@@ -84,6 +84,19 @@ pub enum GpuOp {
     /// with them.
     ArchOver = 40,
     Bridged = 41,
+    /// A Raised Land node's islands over a column, and the ground with them.
+    IslandOver = 42,
+    Raised = 43,
+    /// A Fins node's fins over a column, and the ground with them.
+    FinOver = 44,
+    Bladed = 45,
+    /// A Roof node's roof over a column, and the ground with it.
+    RoofOver = 46,
+    Roofed = 47,
+    /// How far down a Chasms node cuts the ground, and whether a place is
+    /// on a chasm's floor or its walls.
+    Chasm = 48,
+    ChasmPart = 49,
 }
 
 /// What a node finds over the ground on the CPU, a cell of its world at a

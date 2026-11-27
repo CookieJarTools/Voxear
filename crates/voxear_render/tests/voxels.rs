@@ -3723,6 +3723,64 @@ fn endless_volume_stands_as_the_cpu_finds(world: WorldGen, from: [f32; 2], name:
     assert!(hit.point.y > ground - low + 3.0, "{name}: the ray meets it at {:.1}, over its ground", hit.point.y);
 }
 
+/// Tablelands cut by chasms, with every part a Volume stands up over the
+/// ground: natural bridges, spires, islands, fins and roofs over the
+/// chasms, one on another, carrying up more than a dozen numbers.
+fn every_standing_part() -> WorldGen {
+    use voxear_terrain::generate::nodes::{
+        Arches, ChasmKind, Chasms, Fins, Joined, Plateaus, RaisedLand, Roof, Spires,
+    };
+    let mut graph = Graph::default();
+    let land = Plateaus { size: 300.0, low: 0.0, high: 40.0, ramps: 0.0, canyon: 40.0, ..Plateaus::default() };
+    let land = graph.add(NodeKind::Plateaus(land), [0.0, 0.0]);
+    let chasms = Chasms {
+        shape: ChasmKind::Sinkholes,
+        often: 0.5,
+        width_from: 40.0,
+        width_to: 90.0,
+        depth_from: 20.0,
+        depth_to: 40.0,
+        ..Chasms::default()
+    };
+    let chasms = graph.add(NodeKind::Chasms(chasms), [200.0, 0.0]);
+    let arches = graph.add(NodeKind::Arches(Arches { often: 0.8, ..Arches::default() }), [0.0, 200.0]);
+    let spires = Spires { size_from: 8.0, size_to: 16.0, height_from: 20.0, height_to: 40.0, ..Spires::default() };
+    let spires = graph.add(NodeKind::Spires(spires), [200.0, 200.0]);
+    let raised = RaisedLand {
+        size_from: 40.0,
+        size_to: 90.0,
+        height_from: 40.0,
+        height_to: 60.0,
+        thickness: 15.0,
+        joined: Joined::Floating,
+        ..RaisedLand::default()
+    };
+    let raised = graph.add(NodeKind::RaisedLand(raised), [400.0, 200.0]);
+    let fins = Fins { height_from: 15.0, height_to: 35.0, spacing: 110.0, often: 0.6, ..Fins::default() };
+    let fins = graph.add(NodeKind::Fins(fins), [600.0, 200.0]);
+    let roof = graph.add(NodeKind::Roof(Roof { thickness: 8.0, cover: 0.8, ..Roof::default() }), [800.0, 200.0]);
+    let output = graph.add(NodeKind::Output(Output::default()), [1000.0, 0.0]);
+    assert!(graph.connect(land, 0, chasms, Chasms::GROUND));
+    assert!(graph.connect(chasms, Chasms::HEIGHT, output, Output::HEIGHT));
+    assert!(graph.connect(arches, 0, spires, Spires::GROUND) && graph.connect(spires, 0, raised, RaisedLand::GROUND));
+    assert!(graph.connect(raised, 0, fins, Fins::GROUND) && graph.connect(fins, 0, roof, Roof::GROUND));
+    assert!(graph.connect(chasms, Chasms::RIM, roof, Roof::TOP) && graph.connect(roof, 0, output, Output::VOLUME));
+    let world = WorldGen::new(9, 1.0, -50.0, graph);
+    assert!(world.faults().is_empty(), "{:?}", world.faults());
+    world
+}
+
+#[test]
+fn an_endless_volume_draws_every_standing_part_at_once_as_the_cpu_finds_them() {
+    let world = every_standing_part();
+    let program = world.gpu_program().expect("it runs on the GPU");
+    let volume = program.volume.as_ref().expect("its Volume runs on the GPU");
+    eprintln!("its Volume carries up {} with {} spans", volume.carried.len(), volume.spans.len());
+    assert!(volume.carried.len() > 12 && volume.spans.len() > 4, "more than a Volume once carried");
+    assert_eq!(program.finds.len(), 4, "the bridges, spires, islands and fins are found on the CPU");
+    endless_volume_stands_as_the_cpu_finds(world, [-300.0, -300.0], "every standing part");
+}
+
 #[test]
 fn an_endless_volume_draws_raised_land_as_the_cpu_finds_it() {
     endless_volume_stands_as_the_cpu_finds(raised_islands(), [-300.0, -300.0], "raised land");

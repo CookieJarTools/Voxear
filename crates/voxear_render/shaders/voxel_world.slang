@@ -221,8 +221,8 @@ struct WorldMake
     uint densitySlot;
     uint carriedCount;
     uint spanCount;
-    uint4 carriedSlots[3];
-    uint4 spans;
+    uint4 carriedSlots[6];
+    uint4 spans[3];
     float reach;
     float depth;
     // How many kinds of tree there are, and how far the furthest reaches across from its trunk, in metres.
@@ -1627,7 +1627,7 @@ static const float TREE_CELL = 5.0;
 static const uint TREE_KINDS_AT = 4;
 static const uint TREE_PLANTS_AT = TREE_KINDS_AT + 8 * 4;
 static const uint TREE_PLANT_WORDS = 8;
-static const uint MOST_CARRIED_HERE = 12;
+static const uint MOST_CARRIED_HERE = 24;
 static const uint MODELS_AT = 4;
 static const uint MODEL_WORDS = 8;
 static const uint MODEL_SECTOR_WORDS = 25;
@@ -2433,7 +2433,7 @@ void voxelWorldCandidates(uint3 id: SV_DispatchThreadID)
                 uint* carried = carriedOf(make, job, bx * 8 + x, bz * 8 + z);
                 for (uint span = 0; span < make->spanCount; span++)
                 {
-                    uint places = make->spans[span];
+                    uint places = make->spans[span >> 2][span & 3u];
                     float foot = asfloat(carried[places & 255u]);
                     float top = asfloat(carried[(places >> 8) & 255u]);
                     if (top > foot)

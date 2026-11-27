@@ -85,9 +85,11 @@ fn a_world_of_blocks_ground_generator_says_what_runs_on_the_gpu() {
         let mut heights = vec![0.0; xs.len()];
         ground.heights(&xs, &zs, &mut heights);
         let standing = volume.standing(&xs, &zs, &heights);
-        let mut shown = 0;
+        let (mut shown, mut printed) = (0, 0);
         for i in (0..xs.len()).filter(|&i| !standing[i].is_empty()) {
-            if shown < 40 {
+            // Over the land, every eleventh, so they come from all round.
+            if printed < 40 && heights[i] > 2.0 && i % 11 == 0 {
+                printed += 1;
                 eprintln!("stands at ({}, {}) ground {:.1}: {:?}", xs[i], zs[i], heights[i], standing[i]);
             }
             shown += 1;

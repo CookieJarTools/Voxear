@@ -22,7 +22,7 @@ With no biomes listed, the ground is the world's own **Top block**, **Under bloc
 
 ## Making a biome
 
-Right-click in the Project panel and choose **New Biome**, or run **New Biome** from the command bar, which makes one in the project's **Biomes** folder. A biome is called what its file is. Select it, and the Inspector shows:
+Right-click in the Project panel and choose **World ▸ Biome**, or run **New Biome** from the command bar, which makes one in the project's **Biomes** folder. A biome is called what its file is. Select it, and the Inspector shows:
 
 ### Biome
 

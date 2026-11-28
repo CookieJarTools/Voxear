@@ -20,7 +20,7 @@ A **Block** is one kind of block: a `.block` asset with how it looks and its rul
 
 While worlds hold a block, **Delete** first says which, and offers **Delete Anyway**. A block deleted so is drawn bright pink in the worlds that hold it, until you put its file back.
 
-A block is called what its file is. Rename it in the Project panel, where **New Block** in a folder's menu makes one too, and **New Glass Block** a block of glass whose panes join (see [Faces that join](#faces-that-join)).
+A block is called what its file is. Rename it in the Project panel, where **World ▸ Block** in a folder's menu makes one too, and **World ▸ Glass Block** a block of glass whose panes join (see [Faces that join](#faces-that-join)).
 
 ## A block's settings
 
@@ -61,7 +61,7 @@ If any of a block's materials is cut out (its sides', its top's or its bottom's)
 
 A block drawn with a material that has **Connected tiles** joins those of its own kind beside it: a wall of glass is one sheet with a frame round the whole of it, not a frame round every pane, and a floor of slabs has one border round its edge.
 
-**New Glass Block** in a folder's menu makes one to start from: a block, its material and its picture, side by side. To make your own, give the block's material a colour map of five tiles side by side, each as wide as it is high, and turn on **Connected tiles** (see [[Materials#Pictures for blocks]]):
+**World ▸ Glass Block** in a folder's menu makes one to start from: a block, its material and its picture, side by side. To make your own, give the block's material a colour map of five tiles side by side, each as wide as it is high, and turn on **Connected tiles** (see [[Materials#Pictures for blocks]]):
 
 | Tile | What it shows |
 | --- | --- |

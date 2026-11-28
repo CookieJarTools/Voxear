@@ -6,7 +6,7 @@ A **Terrain** is a stretch of ground: a field, a valley or a range of hills. It 
 
 ## Making a terrain
 
-Select an Obj and pick **Add Component ▸ Terrain ▸ Terrain**. It starts flat, 512 metres each way, on a new asset of its own in the project's **Terrains** folder, named for its Obj: `Terrains/Ground.terrain`. You can also make one with **New ▸ New Terrain** in the Project panel and pick it as a Terrain's **Data**.
+Select an Obj and pick **Add Component ▸ Terrain ▸ Terrain**. It starts flat, 512 metres each way, on a new asset of its own in the project's **Terrains** folder, named for its Obj: `Terrains/Ground.terrain`. You can also make one with **World ▸ Terrain** in the Project panel and pick it as a Terrain's **Data**.
 
 For ground made of blocks, see [[Block Worlds]].
 

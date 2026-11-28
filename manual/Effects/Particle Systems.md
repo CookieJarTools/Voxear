@@ -27,7 +27,7 @@ In a game an effect that plays once plays once each time it starts: `Play()` sta
 
 ### Making your own effect
 
-Choose **New Particle Effect…** in the Project panel and pick the starter to begin from. That makes a `.particles` file, a copy that's yours to change, and it shows in every Particle System's Effect list.
+Choose **Look ▸ Particle Effect…** in the Project panel and pick the starter to begin from. That makes a `.particles` file, a copy that's yours to change, and it shows in every Particle System's Effect list.
 
 Double-click the file to open the effect on its own, in place of the level, as a prefab opens:
 

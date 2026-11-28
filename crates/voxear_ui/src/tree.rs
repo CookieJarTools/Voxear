@@ -360,8 +360,13 @@ pub struct Ui {
     /// Menu items chosen since the last frame, by the element each menu was
     /// for, and a popup just opened, to keep on screen once laid out, with
     /// where its bottom goes when it has no room below.
-    pub(crate) menu_choices: Vec<(taffy::NodeId, usize)>,
+    pub(crate) menu_choices: Vec<(taffy::NodeId, usize, Option<usize>)>,
     pub(crate) placing_menu: Option<(taffy::NodeId, f32)>,
+    /// The open menu's items, for the submenus its rows open.
+    pub(crate) menu_items: Vec<crate::MenuItem>,
+    /// The submenu open beside the open menu: the row it is for, its popup,
+    /// and whether it is still to be kept on screen once laid out.
+    pub(crate) open_submenu: Option<(taffy::NodeId, taffy::NodeId, bool)>,
     /// Something pressed, and maybe being dragged; rows let go of in their
     /// lists, drops onto elements, and drops from elsewhere onto lists'
     /// rows since the last frame; and the elements that drag and that take
@@ -461,6 +466,8 @@ impl Ui {
             dock_drag: None,
             menu_choices: Vec::new(),
             placing_menu: None,
+            menu_items: Vec::new(),
+            open_submenu: None,
             drag: None,
             row_drops: Vec::new(),
             element_drops: Vec::new(),
@@ -980,8 +987,12 @@ impl Ui {
         if self.open_popup.is_some_and(|(dropdown, _)| dropdown == node.0) {
             self.close_popup();
         }
+        if self.open_submenu.is_some_and(|(_, submenu, _)| submenu == node.0) {
+            self.open_submenu = None;
+        }
         if self.open_popup.is_some_and(|(_, popup)| popup == node.0) {
             self.open_popup = None;
+            self.close_submenu();
         }
         for child in self.tree.children(node.0).unwrap_or_default() {
             self.remove(NodeId(child));
@@ -1128,7 +1139,7 @@ impl Ui {
             self.layout(width, height, scale);
             self.update_scroll_limits();
         }
-        if self.place_menu() {
+        if self.place_menu() | self.place_submenu() {
             if !self.restyles.is_empty() {
                 self.cascade();
             }

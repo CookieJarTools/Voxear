@@ -4,7 +4,7 @@ order: 2
 
 ## Tool kinds
 
-A **Tool Kind** is a kind of tool: a pickaxe, an axe, a shovel, or whatever your game has. It is nothing but its name. Choose **New Data Asset…** and pick **Items ▸ Tool Kind**, and name the file for the kind.
+A **Tool Kind** is a kind of tool: a pickaxe, an axe, a shovel, or whatever your game has. It is nothing but its name. Choose **Scripting ▸ Data Asset…** and pick **Items ▸ Tool Kind**, and name the file for the kind.
 
 A block's **Tool** names the kind that breaks it fast, and an item's **Tool** the kind it is. So a game adds a kind of tool, a drill or a wand, by making a data asset, with no code.
 

@@ -173,6 +173,109 @@ pub struct AssetPart {
     pub reference: Option<String>,
 }
 
+/// What a context menu's item does, or each of its submenu's items do.
+#[derive(Clone, Debug, Default)]
+struct MenuActions {
+    action: Option<MenuAction>,
+    items: Vec<Option<MenuAction>>,
+}
+
+/// A context menu's items and what each does, as they are added.
+#[derive(Default)]
+struct MenuBuilder {
+    items: Vec<MenuItem>,
+    actions: Vec<MenuActions>,
+}
+
+impl MenuBuilder {
+    fn add(&mut self, item: MenuItem, action: MenuAction) {
+        self.items.push(item);
+        self.actions.push(MenuActions { action: Some(action), items: Vec::new() });
+    }
+
+    fn separator(&mut self) {
+        self.items.push(MenuItem::separator());
+        self.actions.push(MenuActions::default());
+    }
+
+    fn submenu(&mut self, label: &str, of: Vec<(MenuItem, MenuAction)>) {
+        let (items, actions): (Vec<MenuItem>, Vec<Option<MenuAction>>) =
+            of.into_iter().map(|(item, action)| (item, Some(action))).unzip();
+        self.items.push(MenuItem::submenu(label, items));
+        self.actions.push(MenuActions { action: None, items: actions });
+    }
+}
+
+/// Something the menu makes: a file of a kind, or one of the kinds that ask
+/// what the new one starts as.
+#[derive(Clone, Copy)]
+enum NewItem {
+    File(NewFile),
+    Shader,
+    Effect,
+    Dimension,
+    DataAsset,
+}
+
+impl NewItem {
+    fn label(self) -> &'static str {
+        match self {
+            NewItem::File(kind) => kind.label().strip_prefix("New ").unwrap_or(kind.label()),
+            NewItem::Shader => "Shader…",
+            NewItem::Effect => "Particle Effect…",
+            NewItem::Dimension => "Dimension…",
+            NewItem::DataAsset => "Data Asset…",
+        }
+    }
+
+    fn action(self) -> MenuAction {
+        match self {
+            NewItem::File(kind) => MenuAction::New(kind),
+            NewItem::Shader => MenuAction::NewShader,
+            NewItem::Effect => MenuAction::NewEffect,
+            NewItem::Dimension => MenuAction::NewDimension,
+            NewItem::DataAsset => MenuAction::NewDataAsset,
+        }
+    }
+
+    fn module(self) -> Option<voxear_engine::modules::Module> {
+        match self {
+            NewItem::File(kind) => kind.module(),
+            _ => None,
+        }
+    }
+}
+
+/// The Project menu's submenus of what it makes, by the kind of work each
+/// is for. A New File kind left out of these is not offered.
+const NEW_CATEGORIES: [(&str, &[NewItem]); 6] = [
+    ("Scenes", &[NewItem::File(NewFile::Scene), NewItem::File(NewFile::Level), NewItem::Dimension]),
+    (
+        "Look",
+        &[
+            NewItem::File(NewFile::Material),
+            NewItem::Shader,
+            NewItem::File(NewFile::Lighting),
+            NewItem::File(NewFile::LookPack),
+            NewItem::File(NewFile::TexturePack),
+            NewItem::Effect,
+        ],
+    ),
+    ("Models", &[NewItem::File(NewFile::BoxModel)]),
+    ("Animation", &[NewItem::File(NewFile::MotionSet), NewItem::File(NewFile::GunHandling)]),
+    (
+        "World",
+        &[
+            NewItem::File(NewFile::Terrain),
+            NewItem::File(NewFile::WorldGen),
+            NewItem::File(NewFile::Block),
+            NewItem::File(NewFile::GlassBlock),
+            NewItem::File(NewFile::Biome),
+        ],
+    ),
+    ("Scripting", &[NewItem::File(NewFile::Script), NewItem::DataAsset, NewItem::File(NewFile::PromptIcons)]),
+];
+
 /// What a context menu's item does.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum MenuAction {
@@ -184,7 +287,8 @@ enum MenuAction {
     Duplicate,
     Delete,
     Favourite,
-    FolderColour,
+    /// A colour from [`FOLDER_COLOURS`], by its place.
+    FolderColour(usize),
     Import,
     OpenFab,
     New(NewFile),
@@ -704,9 +808,7 @@ pub struct ProjectView {
     focus_rename: bool,
     /// The open context menu: what it was opened on (nothing for the open
     /// folder), and what each of its items does.
-    menu: Option<(NodeId, Option<Entry>, Vec<Option<MenuAction>>)>,
-    /// The open menu of colours for a folder: what it opened on, and the folder's path.
-    colour_menu: Option<(NodeId, String)>,
+    menu: Option<(NodeId, Option<Entry>, Vec<MenuActions>)>,
     /// Whether the marks changed here since the editor last took them.
     marks_changed: bool,
     /// How many seconds the pinged entry stays lit.
@@ -758,7 +860,6 @@ impl ProjectView {
             renaming: None,
             focus_rename: false,
             menu: None,
-            colour_menu: None,
             marks_changed: false,
             ping_left: 0.0,
             lock,
@@ -865,7 +966,6 @@ impl ProjectView {
         }
         self.open_menus(ui);
         // Before the context menu, whose pick of Folder Colour… opens it with the same owner this frame.
-        self.colour_choice(ui);
         events.extend(self.menu_choice(ui));
         if let Some((source, folder)) = self.dropped(ui) {
             events.push(ProjectEvent::Dropped { source, folder });
@@ -1121,12 +1221,7 @@ impl ProjectView {
         };
         // A part is not a file of its own, to rename or delete.
         let Some((owner, entry)) = target.filter(|(_, entry)| !matches!(entry, Some(Entry::Part(..)))) else { return };
-        let mut items = Vec::new();
-        let mut actions = Vec::new();
-        let mut add = |item: MenuItem, action: Option<MenuAction>| {
-            items.push(item);
-            actions.push(action);
-        };
+        let mut menu = MenuBuilder::default();
         let is_root = entry == Some(Entry::Folder(0));
         // A package from the cache, and the Packages section, change in the Package Manager alone.
         let (fixed, open_to_new) = {
@@ -1139,7 +1234,7 @@ impl ProjectView {
             (fixed, !contents.folders.get(folder).is_some_and(|f| f.read_only))
         };
         if let Some(entry) = entry {
-            add(MenuItem::new("Open"), Some(MenuAction::Open));
+            menu.add(MenuItem::new("Open"), MenuAction::Open);
             let contents = self.contents.borrow();
             let scene =
                 matches!(entry, Entry::File(file) if contents.files[file].kind == FileKind::Asset(AssetKind::Scene));
@@ -1148,73 +1243,61 @@ impl ProjectView {
             let duplicates = matches!(entry, Entry::File(_)) && open_to_new;
             drop(contents);
             if scene {
-                add(MenuItem::new("Open Additively"), Some(MenuAction::OpenAdditively));
+                menu.add(MenuItem::new("Open Additively"), MenuAction::OpenAdditively);
             }
             if model {
-                add(MenuItem::new("Make Voxel Print").enabled(open_to_new), Some(MenuAction::MakeVoxelPrint));
+                menu.add(MenuItem::new("Make Voxel Print").enabled(open_to_new), MenuAction::MakeVoxelPrint);
             }
-            add(MenuItem::new("Show in Files"), Some(MenuAction::Reveal));
-            add(MenuItem::new("Copy Path"), Some(MenuAction::CopyPath));
+            menu.add(MenuItem::new("Show in Files"), MenuAction::Reveal);
+            menu.add(MenuItem::new("Copy Path"), MenuAction::CopyPath);
             let contents = self.contents.borrow();
             if let Some(path) = contents.mark_path(entry) {
                 let liked = contents.marks.favourites.iter().any(|f| f == path);
                 let label = if liked { "Remove from Favourites" } else { "Add to Favourites" };
                 let folder = matches!(entry, Entry::Folder(_));
+                let now = contents.marks.folder_colours.get(path).cloned();
                 drop(contents);
-                add(MenuItem::new(label), Some(MenuAction::Favourite));
+                menu.add(MenuItem::new(label), MenuAction::Favourite);
                 if folder && !is_root {
-                    add(MenuItem::new("Folder Colour…"), Some(MenuAction::FolderColour));
+                    let now = now.as_deref().unwrap_or("None");
+                    let colours = FOLDER_COLOURS.iter().enumerate().map(|(at, (name, _))| {
+                        (MenuItem::new(name).checked(now == *name), MenuAction::FolderColour(at))
+                    });
+                    menu.submenu("Folder Colour", colours.collect());
                 }
             }
-            add(MenuItem::separator(), None);
-            add(MenuItem::new("Rename").enabled(!is_root && !fixed), Some(MenuAction::Rename));
-            add(MenuItem::new("Duplicate").enabled(duplicates && !fixed), Some(MenuAction::Duplicate));
-            add(MenuItem::new("Delete").enabled(!is_root && !fixed), Some(MenuAction::Delete));
+            menu.separator();
+            menu.add(MenuItem::new("Rename").enabled(!is_root && !fixed), MenuAction::Rename);
+            menu.add(MenuItem::new("Duplicate").enabled(duplicates && !fixed), MenuAction::Duplicate);
+            menu.add(MenuItem::new("Delete").enabled(!is_root && !fixed), MenuAction::Delete);
         } else {
-            add(MenuItem::new("Show in Files"), Some(MenuAction::Reveal));
-            add(MenuItem::new("Copy Path"), Some(MenuAction::CopyPath));
+            menu.add(MenuItem::new("Show in Files"), MenuAction::Reveal);
+            menu.add(MenuItem::new("Copy Path"), MenuAction::CopyPath);
         }
-        add(MenuItem::separator(), None);
-        add(MenuItem::new("Import New Asset…").enabled(open_to_new), Some(MenuAction::Import));
-        add(MenuItem::new("Open Fab"), Some(MenuAction::OpenFab));
-        add(MenuItem::separator(), None);
-        // Shaders are one item, offering what a new one starts as, to keep the menu short enough to show whole.
-        for kind in NewFile::ALL {
-            match kind {
-                NewFile::Shader => add(MenuItem::new("New Shader…").enabled(open_to_new), Some(MenuAction::NewShader)),
-                NewFile::UnlitShader | NewFile::UiShader | NewFile::LookShader => {}
-                // Dimensions too: one item offering each kind.
-                NewFile::Dimension(voxear_engine::dimensions::DimensionKind::Overworld) => {
-                    add(MenuItem::new("New Dimension…").enabled(open_to_new), Some(MenuAction::NewDimension));
-                }
-                NewFile::Dimension(_) => {}
-                _ if kind.module().is_some_and(|module| !self.modules.has(module)) => {}
-                _ => add(MenuItem::new(kind.label()).enabled(open_to_new), Some(MenuAction::New(kind))),
-            }
-            // Particle effects, after the shaders, as one item offering each starter to copy.
-            if kind == NewFile::LookShader {
-                add(MenuItem::new("New Particle Effect…").enabled(open_to_new), Some(MenuAction::NewEffect));
-            }
-            // Data assets, after the scripts that describe them, as one item offering each Definition.
-            if kind == NewFile::Script {
-                add(MenuItem::new("New Data Asset…").enabled(open_to_new), Some(MenuAction::NewDataAsset));
+        menu.separator();
+        menu.add(MenuItem::new("Import New Asset…").enabled(open_to_new), MenuAction::Import);
+        menu.add(MenuItem::new("Open Fab"), MenuAction::OpenFab);
+        menu.separator();
+        menu.add(MenuItem::new("New Folder").enabled(open_to_new), MenuAction::New(NewFile::Folder));
+        // What can be made, in a submenu for each kind of work, leaving out what the project's modules don't have.
+        for (category, kinds) in NEW_CATEGORIES {
+            let made: Vec<(MenuItem, MenuAction)> = kinds
+                .iter()
+                .filter(|new| !new.module().is_some_and(|module| !self.modules.has(module)))
+                .map(|new| (MenuItem::new(new.label()).enabled(open_to_new), new.action()))
+                .collect();
+            if !made.is_empty() {
+                menu.submenu(category, made);
             }
         }
+        let MenuBuilder { items, actions } = menu;
         let at = ui.pointer_position().unwrap_or_default();
         ui.open_menu(owner, at, &items);
         self.menu = Some((owner, entry, actions));
     }
 
-    /// Colours a folder as its menu of colours picked.
-    fn colour_choice(&mut self, ui: &mut Ui) {
-        let Some((owner, path)) = self.colour_menu.clone() else { return };
-        let Some(choice) = ui.menu_choice(owner) else {
-            if !ui.is_menu_open(owner) {
-                self.colour_menu = None;
-            }
-            return;
-        };
-        self.colour_menu = None;
+    /// Colours a folder by its place in [`FOLDER_COLOURS`]; None takes its colour away.
+    fn set_folder_colour(&mut self, ui: &mut Ui, path: String, choice: usize) {
         {
             let mut contents = self.contents.borrow_mut();
             let colours = &mut contents.marks.folder_colours;
@@ -1269,8 +1352,14 @@ impl ProjectView {
     fn menu_choice(&mut self, ui: &mut Ui) -> Vec<ProjectEvent> {
         let Some((owner, entry, actions)) = self.menu.as_ref() else { return Vec::new() };
         let owner = *owner;
-        let Some(choice) = ui.menu_choice(owner) else { return Vec::new() };
-        let (entry, action) = (*entry, actions.get(choice).copied().flatten());
+        let picked = match ui.menu_sub_choice(owner) {
+            Some((parent, sub)) => actions.get(parent).and_then(|a| a.items.get(sub).copied().flatten()),
+            None => match ui.menu_choice(owner) {
+                Some(choice) => actions.get(choice).and_then(|a| a.action),
+                None => return Vec::new(),
+            },
+        };
+        let (entry, action) = (*entry, picked);
         self.menu = None;
         // Nothing chosen on an item means the open folder.
         let item = self.contents.borrow().item(entry.unwrap_or(Entry::Folder(self.open)));
@@ -1306,15 +1395,11 @@ impl ProjectView {
                 self.marks_shown(ui);
                 Vec::new()
             }
-            MenuAction::FolderColour => {
-                let now = self.contents.borrow().marks.folder_colours.get(&item.path).cloned();
-                let items: Vec<MenuItem> = FOLDER_COLOURS
-                    .iter()
-                    .map(|(name, _)| MenuItem::new(name).checked(now.as_deref().unwrap_or("None") == *name))
-                    .collect();
-                let at = ui.pointer_position().unwrap_or_default();
-                ui.open_menu(owner, at, &items);
-                self.colour_menu = Some((owner, item.path.clone()));
+            MenuAction::FolderColour(colour) => {
+                let path = entry.and_then(|entry| self.contents.borrow().mark_path(entry).map(str::to_string));
+                if let Some(path) = path {
+                    self.set_folder_colour(ui, path, colour);
+                }
                 Vec::new()
             }
             MenuAction::Reveal => {

@@ -302,6 +302,11 @@ impl Ui {
         !self.pointer.hovered.is_empty()
     }
 
+    /// Everything under the pointer, from the root down.
+    pub(crate) fn pointer_hovered_path(&self) -> Vec<taffy::NodeId> {
+        self.pointer.hovered.clone()
+    }
+
     /// The innermost element under the pointer.
     pub fn pointer_hovered(&self) -> Option<NodeId> {
         self.pointer.hovered.last().copied().map(NodeId)
@@ -341,6 +346,7 @@ impl Ui {
         self.set_states(&left, States::HOVER, false);
         self.set_states(&path, States::HOVER, true);
         self.pointer.hovered = path;
+        self.hover_menu();
     }
 
     fn set_states(&mut self, nodes: &[taffy::NodeId], state: States, on: bool) {

@@ -65,7 +65,7 @@ The choice is kept beside the game's saves, and the game starts wearing it. In t
 
 ## Making a pack
 
-In the Project panel, right-click a folder and pick **New Look Pack**. A pack is text:
+In the Project panel, right-click a folder and pick **Look ▸ Look Pack**. A pack is text:
 
 ```toml
 format = 1
@@ -113,7 +113,7 @@ Every change is written into the pack's file at once, and a scene shown under th
 
 A pack can name a **look shader**: a small shader of your game's that is given each pixel of the finished picture and says what colour to show. It runs last, after the level's own post-processing, so it suits what settings cannot do: a picture in a few flat steps of colour, in two inks, with scan lines, as a negative.
 
-In the Project panel, **New Shader…** has **Look** among what a new shader starts as:
+In the Project panel, **Look ▸ Shader…** has **Look** among what a new shader starts as:
 
 ```
 struct Print

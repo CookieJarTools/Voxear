@@ -21,7 +21,7 @@ On the **Lighting** page, under **Look pack**, **Texture pack** shows the open s
 
 ## Making a pack
 
-In the Project panel, right-click a folder and pick **New Texture Pack**. A pack is text:
+In the Project panel, right-click a folder and pick **Look ▸ Texture Pack**. A pack is text:
 
 ```toml
 format = 1

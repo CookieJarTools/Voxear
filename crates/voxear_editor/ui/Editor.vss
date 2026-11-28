@@ -998,16 +998,16 @@
     color: var(--vx-muted);
 }
 
-/* A Project folder's colour, picked from its menu, on its icon in the tree, its tile and its row; and the
-   Favourites star at the top of the tree. */
-.folder-red { color: #e5534b; }
-.folder-orange { color: #e8955a; }
-.folder-yellow { color: #e2b340; }
-.folder-green { color: #4cb782; }
-.folder-teal { color: #3fb5b0; }
-.folder-blue { color: #5e8bf0; }
-.folder-purple { color: #9a7cf0; }
-.folder-pink { color: #e06bb0; }
+/* A Project folder's colour, picked from its menu, on its icon in the tree, its tile and its row (over a
+   tile's own grey, and its accent when selected); and the Favourites star at the top of the tree. */
+.folder-red, .tile .tile-icon.folder-red, .tile:checked .tile-icon.folder-red { color: #e5534b; }
+.folder-orange, .tile .tile-icon.folder-orange, .tile:checked .tile-icon.folder-orange { color: #e8955a; }
+.folder-yellow, .tile .tile-icon.folder-yellow, .tile:checked .tile-icon.folder-yellow { color: #e2b340; }
+.folder-green, .tile .tile-icon.folder-green, .tile:checked .tile-icon.folder-green { color: #4cb782; }
+.folder-teal, .tile .tile-icon.folder-teal, .tile:checked .tile-icon.folder-teal { color: #3fb5b0; }
+.folder-blue, .tile .tile-icon.folder-blue, .tile:checked .tile-icon.folder-blue { color: #5e8bf0; }
+.folder-purple, .tile .tile-icon.folder-purple, .tile:checked .tile-icon.folder-purple { color: #9a7cf0; }
+.folder-pink, .tile .tile-icon.folder-pink, .tile:checked .tile-icon.folder-pink { color: #e06bb0; }
 .favourites-icon { color: var(--vx-warning); }
 
 /* Each kind of row's icon in a colour of its own, so the tree reads at a glance: scenes amber, Objs blue, meshes

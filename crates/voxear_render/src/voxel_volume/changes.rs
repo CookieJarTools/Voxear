@@ -39,7 +39,7 @@ pub const MOST_KINDS: usize = 255;
 
 /// What a region file starts with, and its version.
 const MAGIC: &[u8; 4] = b"VXRG";
-const VERSION: u32 = 2;
+const VERSION: u32 = 3;
 
 /// A kind of voxel placed: its ground or paving, and its tint.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -110,9 +110,22 @@ pub struct Felled {
     pub high: [i32; 3],
 }
 
+/// A join of what was built from one brick to its neighbour or to what
+/// holds it, as kept with the changes: which way it goes and which part of
+/// the brick it is from (see `strain::JoinKey`), the load it bore at rest
+/// (pull, shear and moment, seven numbers each the upper half of a 32-bit
+/// float: its range, to about 0.4%), and whether it is cracked.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct KeptJoin {
+    pub way: u8,
+    pub tag: u16,
+    pub rest: Option<[u16; 7]>,
+    pub cracked: bool,
+}
+
 /// The voxels of an endless volume set one at a time: dug out (air) or
-/// placed (a kind), over what its ground and edits make; and its cut grass
-/// and felled trees.
+/// placed (a kind), over what its ground and edits make; its cut grass and
+/// felled trees; and what its buildings' joins bore at rest, by brick.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct VoxelChanges {
     kinds: Vec<VoxelKind>,
@@ -120,6 +133,7 @@ pub struct VoxelChanges {
     /// Cut columns, by the column of bricks they are in.
     cuts: BTreeMap<[i32; 2], Arc<CutColumns>>,
     felled: BTreeMap<[i32; 2], Felled>,
+    strain: BTreeMap<[i32; 3], Arc<Vec<KeptJoin>>>,
 }
 
 /// What one region file holds: its bricks, its cut columns' bricks and its
@@ -129,6 +143,7 @@ struct Region<'a> {
     bricks: Vec<([i32; 3], &'a ChangedBrick)>,
     cuts: Vec<([i32; 2], &'a CutColumns)>,
     felled: Vec<([i32; 2], &'a Felled)>,
+    strain: Vec<([i32; 3], &'a [KeptJoin])>,
 }
 
 /// What a voxel is set to: dug out, or placed.
@@ -136,7 +151,25 @@ pub type VoxelSet = Option<VoxelKind>;
 
 impl VoxelChanges {
     pub fn is_empty(&self) -> bool {
-        self.bricks.is_empty() && self.cuts.is_empty() && self.felled.is_empty()
+        self.bricks.is_empty() && self.cuts.is_empty() && self.felled.is_empty() && self.strain.is_empty()
+    }
+
+    /// What the joins of what was built bore at rest, brick by brick.
+    pub fn strain(&self) -> impl Iterator<Item = (&[i32; 3], &Arc<Vec<KeptJoin>>)> {
+        self.strain.iter()
+    }
+
+    /// Keeps `joins` as what was built bore at rest, in place of what was
+    /// kept: brick by brick, a brick whose joins are as they were shared
+    /// still, so a copy for the network or for undo costs nothing.
+    pub fn set_strain(&mut self, joins: BTreeMap<[i32; 3], Vec<KeptJoin>>) {
+        let mut kept: BTreeMap<[i32; 3], Arc<Vec<KeptJoin>>> = BTreeMap::new();
+        for (brick, mut joins) in joins {
+            joins.sort_by_key(|join| (join.way, join.tag));
+            let same = self.strain.get(&brick).filter(|was| ***was == joins).cloned();
+            kept.insert(brick, same.unwrap_or_else(|| Arc::new(joins)));
+        }
+        self.strain = kept;
     }
 
     /// Whether no voxel is set one at a time: none dug or placed.
@@ -396,6 +429,9 @@ impl VoxelChanges {
             let region = region_of(foot[0].div_euclid(BRICK), foot[1].div_euclid(BRICK));
             by.entry(region).or_default().felled.push((*foot, felled));
         }
+        for (brick, joins) in &self.strain {
+            by.entry(region_of(brick[0], brick[2])).or_default().strain.push((*brick, joins));
+        }
         by.into_iter().map(|(region, held)| (region, self.region_bytes(region, &held))).collect()
     }
 
@@ -406,7 +442,11 @@ impl VoxelChanges {
     /// how many columns of bricks with cut grass, each its place (X and Z a
     /// byte), its bits cut and fading and what is left of each column cut;
     /// then how many trees felled, each its foot's column and its stump's
-    /// height and box, as whole numbers of four bytes.
+    /// height and box, as whole numbers of four bytes; then how many bricks
+    /// with joins kept (the third version on), each its place as a brick's,
+    /// how many joins (two bytes), and each join's way, part (two bytes), a
+    /// byte of marks (bore a load at rest, cracked) and its load's seven
+    /// numbers, two bytes each.
     fn region_bytes(&self, region: [i32; 2], held: &Region) -> Vec<u8> {
         let bricks = &held.bricks;
         let mut out = Vec::new();
@@ -444,6 +484,21 @@ impl VoxelChanges {
         for (foot, felled) in &held.felled {
             let numbers = [foot[0], foot[1], felled.cut].into_iter().chain(felled.low).chain(felled.high);
             numbers.for_each(|n| payload.extend_from_slice(&n.to_le_bytes()));
+        }
+        payload.extend_from_slice(&(held.strain.len() as u32).to_le_bytes());
+        for (brick, joins) in &held.strain {
+            payload.push((brick[0] - region[0] * REGION_BRICKS) as u8);
+            payload.extend_from_slice(&(brick[1] as i16).to_le_bytes());
+            payload.push((brick[2] - region[1] * REGION_BRICKS) as u8);
+            payload.extend_from_slice(&(joins.len() as u16).to_le_bytes());
+            for join in *joins {
+                payload.push(join.way);
+                payload.extend_from_slice(&join.tag.to_le_bytes());
+                payload.push(u8::from(join.rest.is_some()) | u8::from(join.cracked) << 1);
+                for n in join.rest.unwrap_or_default().iter().filter(|_| join.rest.is_some()) {
+                    payload.extend_from_slice(&n.to_le_bytes());
+                }
+            }
         }
         out.extend_from_slice(&(payload.len() as u32).to_le_bytes());
         out.extend_from_slice(&zstd::bulk::compress(&payload, 3).unwrap_or_default());
@@ -506,7 +561,8 @@ impl VoxelChanges {
         let count = u32::from_le_bytes(take(4)?.try_into()?);
         for _ in 0..count {
             let place = take(2)?;
-            let brick = [i32::from(place[0]) + region[0] * REGION_BRICKS, i32::from(place[1]) + region[1] * REGION_BRICKS];
+            let brick =
+                [i32::from(place[0]) + region[0] * REGION_BRICKS, i32::from(place[1]) + region[1] * REGION_BRICKS];
             let mut cut = CutColumns { set: u64::from_le_bytes(take(8)?.try_into()?), ..CutColumns::default() };
             // Once which were still fading.
             take(8)?;
@@ -526,6 +582,39 @@ impl VoxelChanges {
             }
             let felled = Felled { cut: n[2], low: [n[3], n[4], n[5]], high: [n[6], n[7], n[8]] };
             self.fell([n[0], n[1]], felled);
+        }
+        // The second version kept no strain.
+        if version < 3 {
+            return Ok(());
+        }
+        let count = u32::from_le_bytes(take(4)?.try_into()?);
+        for _ in 0..count {
+            let place = take(4)?;
+            let brick = [
+                i32::from(place[0]) + region[0] * REGION_BRICKS,
+                i32::from(i16::from_le_bytes([place[1], place[2]])),
+                i32::from(place[3]) + region[1] * REGION_BRICKS,
+            ];
+            let joins = u16::from_le_bytes(take(2)?.try_into()?);
+            let mut kept = Vec::with_capacity(usize::from(joins));
+            for _ in 0..joins {
+                let head = take(4)?;
+                let (way, tag, marks) = (head[0], u16::from_le_bytes([head[1], head[2]]), head[3]);
+                let rest = match marks & 1 {
+                    0 => None,
+                    _ => {
+                        let mut n = [0u16; 7];
+                        for number in &mut n {
+                            *number = u16::from_le_bytes(take(2)?.try_into()?);
+                        }
+                        Some(n)
+                    }
+                };
+                kept.push(KeptJoin { way, tag, rest, cracked: marks & 2 != 0 });
+            }
+            if !kept.is_empty() {
+                self.strain.insert(brick, Arc::new(kept));
+            }
         }
         Ok(())
     }
@@ -549,6 +638,7 @@ impl VoxelChanges {
         let mut keys: Vec<[i32; 2]> = self.bricks.keys().map(|b| Self::region_of(b[0], b[2])).collect();
         keys.extend(self.cuts.keys().map(|b| Self::region_of(b[0], b[1])));
         keys.extend(self.felled.keys().map(|f| Self::region_of(f[0].div_euclid(BRICK), f[1].div_euclid(BRICK))));
+        keys.extend(self.strain.keys().map(|b| Self::region_of(b[0], b[2])));
         keys.sort();
         keys.dedup();
         keys
@@ -583,7 +673,14 @@ impl VoxelChanges {
                 parts[0].felled.push((*foot, felled));
             }
         }
-        let empty = |part: &Region| part.bricks.is_empty() && part.cuts.is_empty() && part.felled.is_empty();
+        for (brick, joins) in &self.strain {
+            if Self::region_of(brick[0], brick[2]) == region {
+                parts[0].strain.push((*brick, joins));
+            }
+        }
+        let empty = |part: &Region| {
+            part.bricks.is_empty() && part.cuts.is_empty() && part.felled.is_empty() && part.strain.is_empty()
+        };
         if parts.iter().all(empty) {
             return Vec::new();
         }
@@ -596,6 +693,7 @@ impl VoxelChanges {
         self.bricks.retain(|b, _| Self::region_of(b[0], b[2]) != region);
         self.cuts.retain(|b, _| Self::region_of(b[0], b[1]) != region);
         self.felled.retain(|f, _| Self::region_of(f[0].div_euclid(BRICK), f[1].div_euclid(BRICK)) != region);
+        self.strain.retain(|b, _| Self::region_of(b[0], b[2]) != region);
     }
 
     /// What `older` must take to become these: each brick, column of cut
@@ -655,6 +753,20 @@ impl VoxelChanges {
                 delta.felled.push((foot, now));
             }
         }
+        let mut strained: Vec<[i32; 3]> = self.strain.keys().chain(older.strain.keys()).copied().collect();
+        strained.sort();
+        strained.dedup();
+        for brick in strained {
+            let (now, was) = (self.strain.get(&brick), older.strain.get(&brick));
+            let same = match (now, was) {
+                (Some(now), Some(was)) => Arc::ptr_eq(now, was) || now == was,
+                (None, None) => true,
+                _ => false,
+            };
+            if !same {
+                delta.strain.push((brick, now.map(|joins| (**joins).clone())));
+            }
+        }
         delta
     }
 
@@ -685,6 +797,12 @@ impl VoxelChanges {
                 None => drop(self.felled.remove(foot)),
             }
         }
+        for (brick, joins) in &delta.strain {
+            match joins {
+                Some(joins) => drop(self.strain.insert(*brick, Arc::new(joins.clone()))),
+                None => drop(self.strain.remove(brick)),
+            }
+        }
         all
     }
 }
@@ -698,6 +816,8 @@ pub struct VoxelDelta {
     pub bricks: Vec<([i32; 3], Vec<(u16, Option<VoxelSet>)>)>,
     pub cuts: Vec<([i32; 2], Option<CutColumns>)>,
     pub felled: Vec<([i32; 2], Option<Felled>)>,
+    /// Bricks whose joins kept at rest changed, whole, or let go.
+    pub strain: Vec<([i32; 3], Option<Vec<KeptJoin>>)>,
 }
 
 /// Payloads longer than this are packed with zstd.
@@ -708,7 +828,7 @@ const LISTED: usize = 30;
 
 impl VoxelDelta {
     pub fn is_empty(&self) -> bool {
-        self.bricks.is_empty() && self.cuts.is_empty() && self.felled.is_empty()
+        self.bricks.is_empty() && self.cuts.is_empty() && self.felled.is_empty() && self.strain.is_empty()
     }
 
     /// How many voxels it sets or lets go.
@@ -782,6 +902,25 @@ impl VoxelDelta {
             out.push(u8::from(felled.is_some()));
             if let Some(felled) = felled {
                 [felled.cut].iter().chain(&felled.low).chain(&felled.high).for_each(|&n| put_zigzag(&mut out, n));
+            }
+        }
+        put_varint(&mut out, self.strain.len() as u64);
+        for (brick, joins) in &self.strain {
+            brick.iter().for_each(|&a| put_zigzag(&mut out, a));
+            match joins {
+                None => out.push(0),
+                Some(joins) => {
+                    out.push(1);
+                    put_varint(&mut out, joins.len() as u64);
+                    for join in joins {
+                        out.push(join.way);
+                        out.extend_from_slice(&join.tag.to_le_bytes());
+                        out.push(u8::from(join.rest.is_some()) | u8::from(join.cracked) << 1);
+                        if let Some(rest) = join.rest {
+                            rest.iter().for_each(|n| out.extend_from_slice(&n.to_le_bytes()));
+                        }
+                    }
+                }
             }
         }
         if out.len() > PACK_OVER
@@ -884,6 +1023,38 @@ impl VoxelDelta {
                 }
             };
             delta.felled.push((foot, felled));
+        }
+        // Joins kept at rest, where it has them.
+        if at < body.len() {
+            for _ in 0..get_varint(body, &mut at)? {
+                let brick = [get_zigzag(body, &mut at)?, get_zigzag(body, &mut at)?, get_zigzag(body, &mut at)?];
+                let joins = match byte(&mut at)? {
+                    0 => None,
+                    _ => {
+                        let count = get_varint(body, &mut at)? as usize;
+                        ensure!(count <= 1 << 16, "a brick of too many joins");
+                        let mut joins = Vec::with_capacity(count);
+                        for _ in 0..count {
+                            let way = byte(&mut at)?;
+                            let tag = u16::from_le_bytes([byte(&mut at)?, byte(&mut at)?]);
+                            let marks = byte(&mut at)?;
+                            let rest = match marks & 1 {
+                                0 => None,
+                                _ => {
+                                    let mut n = [0u16; 7];
+                                    for number in &mut n {
+                                        *number = u16::from_le_bytes([byte(&mut at)?, byte(&mut at)?]);
+                                    }
+                                    Some(n)
+                                }
+                            };
+                            joins.push(KeptJoin { way, tag, rest, cracked: marks & 2 != 0 });
+                        }
+                        Some(joins)
+                    }
+                };
+                delta.strain.push((brick, joins));
+            }
         }
         Ok(delta)
     }

@@ -3990,3 +3990,76 @@ fn an_endless_volume_is_made_round_the_camera_looked_through() {
     let kept = found.iter().filter(|&&place| place != 0).count();
     assert!(kept > 50, "the ground under the camera looked through is made: {kept} voxels kept");
 }
+
+#[test]
+fn pieces_stamped_turned_are_drawn_whole_and_one_nearly_square_square() {
+    use voxear_core::math::{IVec3, Mat4};
+    let Some(mut renderer) = renderer() else { return };
+    // Flat bare ground, nothing between the camera and the pieces.
+    let mut scene = bare_hills_view();
+    for volume in scene.query::<&mut VoxelVolume>() {
+        volume.generator = None;
+        volume.ground = Some(VoxelGround { height: 24.0, hills: 0.0, grass: 0.0, flowers: 0.0, ..VoxelGround::default() });
+    }
+    let volume = scene.query::<&VoxelVolume>().into_iter().next().unwrap().clone();
+    let ground = voxear_render::voxel_raycast(&volume, Vec3::ZERO, Vec3::new(8.0, 47.0, 8.0), -Vec3::Y, 60.0).unwrap().point;
+    let block = |size: [u32; 3], colour: [u8; 4]| {
+        let mut voxels = Vec::new();
+        for z in 0..size[2] {
+            for y in 0..size[1] {
+                for x in 0..size[0] {
+                    // A darker stripe every fourth voxel along X, to see its rows by.
+                    voxels.push(([x as u16, y as u16, z as u16], if x % 4 == 0 { 2u8 } else { 1u8 }));
+                }
+            }
+        }
+        let dark = [colour[0] / 2, colour[1] / 2, colour[2] / 2, 255];
+        voxear_render::VoxelPiece {
+            low: IVec3::ZERO,
+            size,
+            voxels,
+            palette: vec![colour, dark],
+            wood: vec![true, true],
+            voxel: 1.0 / 16.0,
+            mass: 1.0,
+        }
+    };
+    // In the air over the ground: a block 4 degrees off square, the same turned well off square, and a plank a
+    // voxel thick turned.
+    let up = ground + Vec3::Y * 1.5;
+    let pieces = [
+        (block([24, 8, 16], [190, 150, 110, 255]), Mat4::from_translation(up + Vec3::new(-3.2, 0.0, -0.5)) * Mat4::from_rotation_y(4f32.to_radians())),
+        (
+            block([24, 8, 16], [170, 170, 180, 255]),
+            Mat4::from_translation(up + Vec3::new(-0.6, 0.0, -0.5)) * Mat4::from_rotation_z(30f32.to_radians()) * Mat4::from_rotation_y(20f32.to_radians()),
+        ),
+        (
+            block([40, 1, 10], [150, 110, 70, 255]),
+            Mat4::from_translation(up + Vec3::new(1.8, 0.0, -0.3)) * Mat4::from_rotation_z(35f32.to_radians()) * Mat4::from_rotation_x(15f32.to_radians()),
+        ),
+    ];
+    let mut changes = voxear_render::VoxelChanges::default();
+    for (piece, pose) in &pieces {
+        let placed = voxear_render::voxel_stamp(&volume, &mut changes, piece, *pose);
+        assert!(placed as f32 > piece.voxels.len() as f32 * 0.95, "{placed} of {}", piece.voxels.len());
+    }
+    let changed = changes.clone();
+    for volume in scene.query::<&mut VoxelVolume>() {
+        volume.changes = Arc::new(changes.clone());
+    }
+    // Looked at from in front, a little over them: the camera faces +Z, tipped down.
+    for (_, place) in scene.query::<(&Camera, &mut Transform)>() {
+        let (eye, at) = (Vec3::new(7.6, ground.y + 2.3, 4.6), Vec3::new(7.6, ground.y + 1.8, 8.0));
+        let down = ((eye.y - at.y) / (at.z - eye.z)).atan();
+        place.position = eye;
+        place.rotation = Quat::from_rotation_x(down);
+    }
+    let pixels = render(&mut renderer, &scene, 3);
+    keep_image("voxels pieces stamped turned.png", &pixels);
+    let low = ((ground + Vec3::new(-4.5, 0.5, -2.0)) * 16.0).floor().as_ivec3();
+    let reaches = |c: IVec3, _: i32| changed.get(c).is_some();
+    let (differ, kept, _) = gpu_against_cpu(&renderer, &scene, (low.to_array(), [144, 64, 64]), &reaches);
+    eprintln!("{differ} differ, {kept} kept");
+    assert!(kept > 500);
+    assert_eq!(differ, 0, "the GPU's voxels are the CPU's");
+}

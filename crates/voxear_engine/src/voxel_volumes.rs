@@ -938,13 +938,14 @@ pub(crate) fn register() {
         };
         let options = CutOptions {
             toward: toward.map(Vec3::from),
-            pieces: if pieces == 1 { CutPieces::Gone } else { CutPieces::Fall },
+            pieces: if pieces & 1 == 1 { CutPieces::Gone } else { CutPieces::Fall },
             rest: match rest {
                 0 => Some(PieceRest::Stay),
                 1 => Some(PieceRest::Stamp),
                 2 => Some(PieceRest::Remove),
                 _ => None,
             },
+            wait: pieces & 2 == 2,
         };
         if crate::voxel_sync::asks(world) {
             let ask = crate::voxel_sync::VoxelAsk::Cut {
@@ -1040,7 +1041,7 @@ pub(crate) fn make_ask(content: &mut Content, world: &mut World, ask: &crate::vo
         }
         VoxelAsk::Restore { points } => unset_voxels(world, points, None),
         VoxelAsk::Cut { cut, toward, pieces, rest } => {
-            let options = CutOptions { toward: *toward, pieces: *pieces, rest: *rest };
+            let options = CutOptions { toward: *toward, pieces: *pieces, rest: *rest, wait: false };
             crate::voxel_felling::cut(world, cut, options, None);
         }
         VoxelAsk::Blast { at, radius, pieces, throw } => {

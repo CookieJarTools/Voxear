@@ -140,7 +140,15 @@ impl Match {
                 self.clients.iter().map(|c| c.engine.world.query_ref::<&ShownPiece>().into_iter().count()).collect();
             shown = shown.max(counts.iter().copied().max().unwrap_or(0));
             let falling = self.server.engine.world.query_ref::<&VoxelPieceBody>().into_iter().count();
-            if frame > 30 && falling == 0 && all_settled(&self.server.engine.world) && counts.iter().all(|&c| c == 0) {
+            let caught_up = self.clients.iter().all(|c| voxel_sync::is_joined(&c.engine.world));
+            let worked_out = voxear_engine::voxel_felling::working(&self.server.engine.world) == 0;
+            if frame > 30
+                && falling == 0
+                && all_settled(&self.server.engine.world)
+                && worked_out
+                && caught_up
+                && counts.iter().all(|&c| c == 0)
+            {
                 // A few frames more for the last news to arrive.
                 self.frames(20);
                 return (frame, shown);
@@ -371,6 +379,12 @@ fn a_felled_tree_and_a_blown_in_house_end_stamped_the_same_on_every_machine() {
         };
         voxel_sync::ask(&mut game.clients[0].engine.world, &ask);
         game.frames(4);
+        // What comes loose is worked out on a thread of its own, the frames going on.
+        let started = std::time::Instant::now();
+        while voxear_engine::voxel_felling::working(&game.server.engine.world) > 0 {
+            game.frames(1);
+            assert!(started.elapsed().as_secs() < 30, "never worked out");
+        }
         if game.server.engine.world.query_ref::<&VoxelPieceBody>().into_iter().count() > 0 {
             felled = true;
             break;
@@ -438,6 +452,19 @@ fn a_felled_tree_and_a_blown_in_house_end_stamped_the_same_on_every_machine() {
     );
     assert!(fell >= 1 && shown >= 1, "what was built came loose and players saw it fall");
     agree(&game, low, high, "a house blown in");
+    // What its joins bore at rest, kept with the changes, is every player's the same, and a late joiner's, so a
+    // house blown in again gives way alike wherever it is worked out.
+    let kept = |game: &Game| -> Vec<([i32; 3], Vec<voxear_render::VoxelKeptJoin>)> {
+        volume(game).changes.strain().map(|(brick, joins)| (*brick, (**joins).clone())).collect()
+    };
+    let server = kept(&game.server);
+    assert!(!server.is_empty(), "the house's joins at rest are kept");
+    for client in &game.clients {
+        assert_eq!(kept(client), server, "a player's are the server's");
+    }
+    game.join();
+    game.frames(30);
+    assert_eq!(kept(game.clients.last().unwrap()), server, "and a player's joining late");
 }
 
 #[test]

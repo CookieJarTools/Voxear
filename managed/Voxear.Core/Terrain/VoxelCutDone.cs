@@ -4,7 +4,7 @@ using System.Numerics;
 namespace Voxear;
 
 /// <summary>
-/// What a cut did (<see cref="Voxels.Cut(System.Numerics.Vector3, float, VoxelPieces, VoxelPieceRest?)"/>,
+/// What a cut did (<see cref="Voxels.Cut(System.Numerics.Vector3, float, VoxelPieces, VoxelPieceRest?, bool)"/>,
 /// <see cref="Voxels.Slice"/>): how many endless Voxel Volumes it reached, how many voxel columns of grass, cover and
 /// crops it cut, how many voxels of logs and leaves it cut through, and the pieces of trees that came loose. Grass
 /// alone leaves <see cref="Felled"/> 0; a tree cut through its trunk is one piece, a branch cut off another.

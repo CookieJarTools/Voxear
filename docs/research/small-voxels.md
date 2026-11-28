@@ -1806,8 +1806,8 @@ Chambers, and without its biomes' rock layers. Its rivers were already laid in.
 
   Making a column is about 5 ms of the GPU's time where it was 0.5 ms. Most of that is the overhangs' steepness: the
   Realm's height program run four more times for every voxel column.
-- **Not yet.** Raised Land, Fins and Roof still leave the Volume out. The steepness is now worked out four columns
-  apart (below).
+- **Not yet.** Raised Land, Fins and Roof still leave the Volume out (since done, below). The steepness is now worked
+  out four columns apart (below).
 
 ## The Realm's ground at its old speed (2026-11-27)
 
@@ -1922,4 +1922,54 @@ column, and the loading loop round them.
   voxel by voxel in the finest ring, and the height program in the rings' 13,500 columns. Going on would change
   what is made: the rings' columns worked out further apart, or the loading ending once what is on the screen is
   made. Sixty-four columns a round takes 11.2 s but keeps 340 MB more on the GPU.
+
+## Islands, fins, roofs and chasms on the GPU (2026-11-28)
+
+A Volume with Raised Land, Fins or Roof was left out on the GPU, and a graph with Chasms (which a Roof lies over)
+made the volume's own ground. The Realm has none of them yet; shots are of copies of it with one added.
+
+- **Islands and fins are found on the CPU.** Raised Land picks an island for each region a little wider than its
+  widest (142–223 m) and stands it over the highest of the ground at nine places round it; Fins picks a group of up
+  to twelve fins for each cell of its spacing and sets each fin's foot at the lowest of the ground along it. Both
+  read the ground's height round the place, which a program run a column at a time cannot, so each finds its cells
+  on the CPU as Spires and Arches do (`GpuFinds`): an island is nine words, a cell of fins one and ten for each fin.
+  The GPU's steps (`islandOver`, `islandRaised`, `finOver`, `finBladed` in `generator.slang`) shape them from the
+  records as the CPU's kernels do. Roof and Chasms read only the column, and run on the GPU as they are
+  (`roofOver`, `roofed`, `chasmSunk`).
+- **Agreement.** Over 48,000 cells up columns where each stands, the GPU and the CPU put every one on the same side
+  of the ground and all near a surface within a centimetre, for islands, fins and roofs alike. In an endless volume,
+  the islands' voxels open to the air are the CPU's to the voxel (129,404), the fins' to one voxel of 29,234, and a
+  world with every standing part at once (bridges, spires, islands, fins and a roof over sinkholes) to the voxel
+  (215,190). The roof misses 231 of 46,538: where its edge lies on a chasm's wall, a voxel column of it is drawn on
+  one side and not the other. The edge is where the land under the roof is low enough, and the chasm's floor there
+  falls 28 m a metre; it is worked out from how fast a noise changes, and the last bits of the GPU's noise differ
+  from the CPU's, which on that wall is about 2 cm of height.
+- **More carried up a column.** The Realm's Volume carries 9 numbers and 4 spans (where something stands over the
+  ground, its foot and top) up each column. With Raised Land it is 11 and 5, Fins 13 and 6, a Roof over Chasms 15
+  and 6: past the 12 and 4 the GPU had room for, so the Volume was left out. A Volume may now carry 24 and 12. The
+  buffers are sized for what a Volume carries, so the room costs nothing where it is not used; a world with every
+  standing part carries 19 and 9.
+
+  ![Raised Land over the Realm: without it (left) and with it](../images/small-voxels/realm-raised-land.webp)
+
+  ![Fins over the Realm, and close by](../images/small-voxels/realm-fins.webp)
+
+  ![A roof over the Realm's chasms (left), and under it](../images/small-voxels/realm-roof.webp)
+- **Cost on the Realm** (1920×1080, reach 128 m in rings to 2 km, the average of 60 frames; the same camera with and
+  without each, run back to back twice on a GPU and CPU shared with other sessions):
+
+  | | Without | With |
+  |---|---|---|
+  | Raised Land: window made | 12.5–14.9 s | 10.9–13.6 s (once 113 s) |
+  | Raised Land: frame | 6.0–6.4 ms | 9.2–9.8 ms |
+  | Fins: window made | 10.7–16.7 s | 14.7–14.8 s |
+  | Fins: frame | 8.6–9.1 ms | 10.4–10.9 ms |
+  | Roof over Chasms: window made | 11.3–11.6 s | 11.7–14.3 s |
+  | Roof over Chasms: frame | 8.5–9.6 ms | 9.5–10.1 ms |
+  | On the GPU | 3.07 GB | 3.07–3.09 GB |
+
+  Making the window costs no more with them. The frame's rise is what it shows: a sky of islands over open land
+  (Depth and Opaque for voxels 1.9 and 0.8 ms before, 2.7 and 2.1 now), a field of fins filling the view. The one
+  window that took 113 s was made while the CPU's load was 28 on 24 cores, and two more runs after it took 11 s; a
+  column waits for the islands reaching it to be found, on the CPU.
 

@@ -4672,6 +4672,13 @@ horizon, editable a voxel at a time. Research, measurements and the plan:
   trees by the same. Since (2026-11-26): ground tens of kilometres from the volume's Obj is drawn as near it, each
   pixel's ray worked out from the camera's own place, not from two places of the world a few centimetres apart.
   Since: volumes up to 1,024 m tall (below).
+- **Islands, fins, roofs and chasms on the GPU (2026-11-28).** A generator's Raised Land, Fins, Roof and Chasms
+  run on the GPU, so a Volume holding any of them is drawn whole in an endless volume: islands and fins are found on
+  the CPU a region or cell at a time as spires are, and shaped on the GPU as the CPU shapes them (48,000 of 48,000
+  cells on the same side for each). A Volume may carry 24 numbers and 12 spans up a column, not 12 and 4: the
+  Realm's carries 9 and 4, and 11 to 15 with one of these added. Collision, rays and navigation meet the rock
+  drawn; a roof's edge on a chasm's wall may differ by a voxel column (1 voxel in 200). On the Realm, the window is
+  made in as long as without them, and the frame costs 0.4–3.4 ms more where they fill the view.
 - **The Realm's spires, bridges and rock (2026-11-27).** A generator's Spires and Arches run on the GPU: each node
   finds its spires and bridges on the CPU a cell at a time (72 m and 166 m in the Realm, 0.04 and 0.5 ms each),
   the renderer keeps them in a table round each ring's window, and the GPU shapes them from it as the CPU does

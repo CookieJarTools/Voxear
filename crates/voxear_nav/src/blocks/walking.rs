@@ -126,7 +126,9 @@ fn walking(faces: &[BlockFaces], id: BlockId) -> Walking {
 /// does: whether it swims across deep water, opens shut doors, jumps gaps
 /// (as many blocks across as `jump`, none for 0), and climbs vines, ropes
 /// and ladders. One `width` blocks wide stands on that many columns each
-/// way, a place being the corner column of what it stands on.
+/// way, a place being the corner column of what it stands on: each within
+/// half a block of the corner's floor, or, `uneven`, within its step, as on
+/// ground of small blocks that steps a little every few columns.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Walker {
     pub height: u16,
@@ -137,13 +139,24 @@ pub struct Walker {
     pub jump: u8,
     pub climbs: bool,
     pub width: u8,
+    pub uneven: bool,
 }
 
 impl Walker {
     /// A walker `tall` blocks high that steps up a block and drops three,
     /// as mobs walk worlds of blocks, and does nothing more.
     pub const fn blocks(tall: u16) -> Self {
-        Self { height: tall * 16, step: 16, drop: 48, swims: false, doors: false, jump: 0, climbs: false, width: 1 }
+        Self {
+            height: tall * 16,
+            step: 16,
+            drop: 48,
+            swims: false,
+            doors: false,
+            jump: 0,
+            climbs: false,
+            width: 1,
+            uneven: false,
+        }
     }
 
     /// A walker `height` metres tall in a world of blocks `size` metres a
@@ -163,6 +176,12 @@ impl Walker {
     /// The same walker climbing as `climbs` says.
     pub const fn climbing(self, climbs: bool) -> Self {
         Self { climbs, ..self }
+    }
+
+    /// The same walker standing on ground as uneven as its step, when wider
+    /// than a block, as `uneven` says.
+    pub const fn on_uneven(self, uneven: bool) -> Self {
+        Self { uneven, ..self }
     }
 
     /// The same walker `width` blocks wide, one at least.

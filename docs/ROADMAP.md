@@ -4857,7 +4857,8 @@ horizon, editable a voxel at a time. Research, measurements and the plan:
   go where nothing walks. `Navigation.FindPath` and `vox editor call navigation.path` find them too. Agents that swim
   cross deep water, Nav Links and Portals within the dimension are taken by the layers they let along, Nav Areas,
   Obstacles and agent types' costs count, and cells are made as deep as each agent stands and where it goes, so ways
-  run through caves. Not yet: the Navigation gizmo, agents as wide as they are.
+  run through caves. Agents wider than half a metre are routed at their width (`Walker::uneven`: a wide walker's
+  footprint may step as much as it steps up), and Gizmos ▸ Navigation shows the cells round the Scene view's camera.
 - **Shared over the network (2026-11-27).** What a game changes in an endless volume reaches every player, the
   same to the voxel for drawing, collision, rays and ways (`voxel_sync`, `net/voxels.rs`).
   - The server's volume counts: a client's `Voxels` calls are requests the server checks and makes.

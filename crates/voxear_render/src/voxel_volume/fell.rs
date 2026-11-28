@@ -232,10 +232,68 @@ fn cover_layer(volume: &VoxelVolume, voxel: f32) -> i32 {
 /// trees comes loose taken out with them. Gives the volume's changes after
 /// it, and what it did.
 pub fn cut(volume: &VoxelVolume, cut: &VoxelCut) -> (VoxelChanges, VoxelCutDone) {
+    let (mut changes, mut done, loosening) = cut_begun(volume, cut);
+    if let Some(loosening) = loosening {
+        let loosened = loosening.work();
+        loosened.apply(&mut changes);
+        done.pieces = loosened.pieces;
+    }
+    (changes, done)
+}
+
+/// What of the trees a cut reached is still to come loose: the volume as
+/// the cut left it and the trees whose logs it cut through. Worked out
+/// ([`VoxelTreeWork::work`]) on a thread of its own, as it may take a
+/// good part of a second, and given back to the volume after
+/// ([`VoxelTreesLoose::apply`]).
+#[derive(Clone)]
+pub struct VoxelTreeWork {
+    volume: VoxelVolume,
+    woods: std::sync::Arc<Woods>,
+    trees: Vec<Tree>,
+}
+
+/// What came loose of the trees a cut reached: the voxels dug out, the
+/// trees felled by the column of their foot, and the pieces.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct VoxelTreesLoose {
+    dug: Vec<IVec3>,
+    felled: Vec<([i32; 2], Felled)>,
+    pub pieces: Vec<VoxelPiece>,
+}
+
+impl VoxelTreeWork {
+    /// How many trees' logs the cut went through.
+    pub fn trees(&self) -> usize {
+        self.trees.len()
+    }
+
+    /// Works out what comes loose.
+    pub fn work(&self) -> VoxelTreesLoose {
+        loosen(&self.volume, &self.woods, &self.trees)
+    }
+}
+
+impl VoxelTreesLoose {
+    /// Takes out of `changes` what came loose: its pieces' voxels dug out,
+    /// its trees felled.
+    pub fn apply(&self, changes: &mut VoxelChanges) {
+        for c in &self.dug {
+            changes.set(*c, None);
+        }
+        for (foot, felled) in &self.felled {
+            changes.fell(*foot, *felled);
+        }
+    }
+}
+
+/// [`cut`] as far as the trees it cut through: the grass cut and the kerf
+/// dug, given at once, with what of the trees is still to come loose.
+pub fn cut_begun(volume: &VoxelVolume, cut: &VoxelCut) -> (VoxelChanges, VoxelCutDone, Option<VoxelTreeWork>) {
     let mut changes = (*volume.changes).clone();
     let mut done = VoxelCutDone::default();
     if !volume.endless {
-        return (changes, done);
+        return (changes, done, None);
     }
     let block = volume.voxels_per_metre.clamp(1, MOST_VOXELS_A_METRE);
     let woods = trees::woods(&volume.trees, block);
@@ -243,7 +301,7 @@ pub fn cut(volume: &VoxelVolume, cut: &VoxelCut) -> (VoxelChanges, VoxelCutDone)
     let voxel = ground.voxel;
     let (low, high) = cut.bounds(voxel);
     if low.cmpgt(high).any() {
-        return (changes, done);
+        return (changes, done, None);
     }
     // The grass of each column it reaches, cut where the cut first meets it going up from the ground: what is under
     // that stays.
@@ -284,11 +342,11 @@ pub fn cut(volume: &VoxelVolume, cut: &VoxelCut) -> (VoxelChanges, VoxelCutDone)
     mown.sort_by_key(|(brick, _)| *brick);
     mown.dedup_by_key(|(brick, _)| *brick);
     done.mown = mown.into_iter().map(|(_, at)| at).collect();
-    let Some(woods) = woods.as_deref() else { return (changes, done) };
+    let Some(woods) = woods.clone() else { return (changes, done, None) };
     // The logs and leaves it reaches are dug out.
     let near = ground.trees_near(low, high);
     if near.is_empty() {
-        return (changes, done);
+        return (changes, done, None);
     }
     let edits = ground.edits_near(low, high);
     let mut felled: Vec<Tree> = Vec::new();
@@ -313,11 +371,10 @@ pub fn cut(volume: &VoxelVolume, cut: &VoxelCut) -> (VoxelChanges, VoxelCutDone)
         }
     }
     if felled.is_empty() {
-        return (changes, done);
+        return (changes, done, None);
     }
-    let pieces = loosen(volume, woods, &felled, &mut changes);
-    done.pieces = pieces;
-    (changes, done)
+    let after = VoxelVolume { changes: std::sync::Arc::new(changes.clone()), ..volume.clone() };
+    (changes, done, Some(VoxelTreeWork { volume: after, woods, trees: felled }))
 }
 
 /// How heavy wood is, in kilograms a cubic metre.
@@ -397,9 +454,9 @@ fn nearest(buckets: &HashMap<IVec3, Vec<(IVec3, u32)>>, at: Vec3) -> Option<u32>
 
 /// Takes out of `changes` what of the trees comes loose after logs of
 /// `cut` were cut through, and gives it as pieces.
-fn loosen(volume: &VoxelVolume, woods: &Woods, cut: &[Tree], changes: &mut VoxelChanges) -> Vec<VoxelPiece> {
-    let after = VoxelVolume { changes: std::sync::Arc::new(changes.clone()), ..volume.clone() };
-    let mut ground = Ground::new(&after, Some(woods));
+fn loosen(volume: &VoxelVolume, woods: &Woods, cut: &[Tree]) -> VoxelTreesLoose {
+    let mut loosened = VoxelTreesLoose::default();
+    let mut ground = Ground::new(volume, Some(woods));
     let voxel = ground.voxel;
     // Where they stood, and every tree that reaches there.
     let (mut low, mut high) = (IVec3::MAX, IVec3::MIN);
@@ -587,7 +644,7 @@ fn loosen(volume: &VoxelVolume, woods: &Woods, cut: &[Tree], changes: &mut Voxel
     // Without edits, voxels placed or a generator's Volume, nothing is solid but the ground under its top: only logs
     // within a voxel of that are asked about.
     let plain = edits.is_empty()
-        && changes.kinds().is_empty()
+        && volume.changes.kinds().is_empty()
         && volume.generator.as_ref().is_none_or(|generator| generator.world.volume().is_none());
     for (id, segment) in segments.iter().enumerate() {
         let resting = segment.voxels.iter().any(|c| {
@@ -618,7 +675,7 @@ fn loosen(volume: &VoxelVolume, woods: &Woods, cut: &[Tree], changes: &mut Voxel
         }
         if sizes[&root] < CHIP {
             for c in &segments[id].voxels {
-                changes.set(*c, None);
+                loosened.dug.push(*c);
                 logs.remove(c);
             }
             continue;
@@ -632,7 +689,7 @@ fn loosen(volume: &VoxelVolume, woods: &Woods, cut: &[Tree], changes: &mut Voxel
         }
     }
     if count == 0 {
-        return Vec::new();
+        return loosened;
     }
     // What each tree with a piece loses: its logs in pieces, and its leaves. A tree felled through its trunk, all
     // its logs over what it keeps lost, loses all its leaves over that; else each brick of its leaves goes with the
@@ -709,13 +766,13 @@ fn loosen(volume: &VoxelVolume, woods: &Woods, cut: &[Tree], changes: &mut Voxel
         let cut = if kept_top == i32::MIN { tree.least[1] } else { kept_top + 1 };
         let (least, most) = woods.bounds(tree);
         if cut <= lost_top && cut < tree.cut {
-            changes.fell(tree.foot, Felled { cut, low: least, high: most });
+            loosened.felled.push((tree.foot, Felled { cut, low: least, high: most }));
         }
         for c in lost.into_iter().filter(|c| c.y < cut) {
             // Not where another tree, which stands, has a voxel too.
             let shared = near.iter().any(|other| other != tree && woods.at(other, c.to_array()) != AIR);
             if !shared {
-                changes.set(c, None);
+                loosened.dug.push(c);
             }
         }
     }
@@ -728,7 +785,7 @@ fn loosen(volume: &VoxelVolume, woods: &Woods, cut: &[Tree], changes: &mut Voxel
         piece.1 = piece.1.max(c);
         piece.2.push((c, colour, wood));
     }
-    pieces
+    loosened.pieces = pieces
         .into_iter()
         .filter(|(_, _, voxels)| voxels.iter().any(|(_, _, wood)| *wood))
         .map(|(least, most, mut found)| {
@@ -754,7 +811,8 @@ fn loosen(volume: &VoxelVolume, woods: &Woods, cut: &[Tree], changes: &mut Voxel
             let mass = logs as f32 * voxel.powi(3) * WOOD;
             VoxelPiece { low: least, size, voxels, palette, wood, voxel, mass }
         })
-        .collect()
+        .collect();
+    loosened
 }
 
 /// Stamps `piece` back into `volume`'s `changes` where it lies: its least

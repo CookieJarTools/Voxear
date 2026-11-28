@@ -51,7 +51,10 @@ pub use changes::{
     CutColumns as VoxelCutColumns, FULL as UNCUT, Felled as VoxelFelledTree, REGION_BRICKS as VOXEL_REGION_BRICKS, VoxelChanges,
     VoxelDelta, VoxelKind, VoxelSet,
 };
-pub use fell::{VoxelCut, VoxelCutDone, VoxelPiece, cut as voxel_cut, stamp as voxel_stamp, tree_trunks as voxel_tree_trunks};
+pub use fell::{
+    VoxelCut, VoxelCutDone, VoxelPiece, VoxelTreeWork, VoxelTreesLoose, cut as voxel_cut, cut_begun as voxel_cut_begun,
+    stamp as voxel_stamp, tree_trunks as voxel_tree_trunks,
+};
 pub use collapse::{
     CRUMBS as VOXEL_CRUMBS, VoxelAnchor, VoxelBlast, VoxelBlastDone, VoxelLoosened, VoxelSettled, VoxelStuff,
     blast as voxel_blast, blast_dig as voxel_blast_dig, dug_between as voxel_dug_between, loosen as voxel_loosen, settle as voxel_settle,

@@ -4833,7 +4833,10 @@ horizon, editable a voxel at a time. Research, measurements and the plan:
   - A felled tree is kept as its foot and stump height; GPU, collision and rays agree to the voxel.
   - All of it from C#: `Voxels.Felled`, `Voxels.Regrow`, `Voxels.Felling` (push, rest, leaves pressed, wood density,
     clippings), `VoxelCutDone.MownAt`.
-  - Not yet: felling off the main thread (0.14 s a tree), bodies kept by a save.
+  - What comes loose of a tree is worked out on a thread of its own: the kerf at once, the tree falling a few frames
+    later, the frame never held up; each player's machine works out the server's cut the same way (`wait: true`
+    for a cut whose pieces are wanted at once).
+  - Not yet: bodies kept by a save.
 - **Buildings that come loose and give way (2026-11-26).**
   - What is built (filled, printed, placed) holds by touching the ground, or earth with the volume's Anchor. A dig,
     carve or `Voxels.Blast` lets what it cuts off fall: checked from the voxels dug, by half-metre bricks, then voxels.

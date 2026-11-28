@@ -2611,7 +2611,9 @@ impl Editor {
         for entity in volumes {
             let Some(before) = ObjState::of(&self.game.engine.world, entity) else { continue };
             let world = &mut self.game.engine.world;
-            let made = voxear_engine::voxel_felling::cut(world, &cut, CutOptions { toward, pieces, rest: None }, Some(entity));
+            // Worked out before the answer, its pieces in it and its change undone whole.
+            let options = CutOptions { toward, pieces, rest: None, wait: true };
+            let made = voxear_engine::voxel_felling::cut(world, &cut, options, Some(entity));
             if made.reached > 0 {
                 reached += 1;
                 (columns, voxels) = (columns + made.columns, voxels + made.voxels);

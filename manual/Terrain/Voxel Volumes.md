@@ -450,7 +450,9 @@ if (Voxels.Raycast(camera.Position, camera.Forward, out var blade, 2f, VoxelRayM
 
 - `Columns`: how many voxel columns of grass, cover and crops it cut. A swing through grass alone has these and nothing else.
 - `Voxels`: how many voxels of logs and leaves it cut through.
-- `Pieces` (and `All`, `Felled`): each piece of tree that came loose, a `VoxelFelledPiece` with its Obj, where the middle of its logs is, its size, how many voxels of logs and of leaves it has, and whether it has come to rest. A tree cut through its trunk is one piece of thousands of log voxels; a branch is a smaller one.
+- `Pieces` (and `All`, `Felled`): each piece of tree that came loose, a `VoxelFelledPiece` with its Obj, where the middle of its logs is, its size, how many voxels of logs and of leaves it has, and whether it has come to rest. A tree cut through its trunk is one piece of thousands of log voxels; a branch is a smaller one. These are there only for a cut made with `wait: true` (see below).
+
+**Worked out while the game goes on.** What comes loose of a tree takes a tenth to a third of a second to work out, so it is worked out on a thread of its own: the grass is cut and the kerf dug at once, and the tree comes loose and falls a few frames later, the game never held up. Its pieces are not in what the cut gives back, then. Pass `wait: true` for a cut whose pieces the game needs at once, as for taking the tree away and dropping its own logs; that cut holds the frame up while it is worked out. A cut made of a volume while one before it is still being worked out waits for it, grass and all. In co-op, each player's machine works out the same cut on a thread of its own as the server does, and the pieces fall there as on the server.
 
 **Cut grass.** Grass, cover and crops are cut where the cut meets them going up from the ground: what is under the cut stays, and the tips over it are gone at once, with the column's flowers and the heads of its crops. A sweep a quarter of a metre over the ground leaves even stubble a quarter of a metre tall; a cut at the ground leaves it bare. Clippings fly up where it was cut (the built-in **Clippings** effect). The stubble grows back over the volume's **Regrow** seconds, a little at a time; with Regrow at 0 it never does. A cut costs a byte for each column, kept eight by eight columns, and is saved in the region files with the other changes.
 
@@ -465,7 +467,7 @@ A game can choose for itself, cut by cut and piece by piece:
 
 ```csharp
 // The tree vanishes over its stump at once, and the game drops logs of its own where it stood.
-var done = Voxels.Slice(hit.Point, Vector3.UnitY, 0.8f, pieces: VoxelPieces.Remove);
+var done = Voxels.Slice(hit.Point, Vector3.UnitY, 0.8f, pieces: VoxelPieces.Remove, wait: true);
 foreach (var piece in done.All)
 {
     for (var i = 0; i < piece.Logs / 4000; i++) LogPrefab.Instantiate(piece.Place + Vector3.UnitY * i, Quaternion.Identity);
@@ -475,7 +477,7 @@ foreach (var piece in done.All)
 Voxels.Slice(hit.Point, Vector3.UnitY, 0.8f, fall: camera.Forward, rest: VoxelPieceRest.Stamp);
 
 // It falls and stays a body; the game decides later, piece by piece.
-var felled = Voxels.Slice(hit.Point, Vector3.UnitY, 0.8f, rest: VoxelPieceRest.Stay).Pieces[0].Obj;
+var felled = Voxels.Slice(hit.Point, Vector3.UnitY, 0.8f, rest: VoxelPieceRest.Stay, wait: true).Pieces[0].Obj;
 // ...each frame:
 if (felled is { } tree && Voxels.Piece(tree, out var lying) && lying.Resting)
 {
@@ -488,7 +490,7 @@ if (felled is { } tree && Voxels.Piece(tree, out var lying) && lying.Resting)
 
 A tree felled through its trunk is kept as the column of its foot and the height of its stump, a few bytes, and the GPU, collision and rays all leave out what it grew over that height. What a branch, or a tree held up by a neighbour, loses is dug out a voxel at a time. A stamped tree's voxels are voxels placed one at a time, so a wood stamped flat costs as much as building it would.
 
-In the brush, **Cut** cuts as you drag. In the editor nothing falls: what comes loose is taken away, so a cut clears a tree and leaves its stump. While the game plays it falls as in the game. `vox editor call` does the same:
+In the brush, **Cut** cuts as you drag. In the editor nothing falls: what comes loose is taken away, so a cut clears a tree and leaves its stump. While the game plays it falls as in the game. `vox editor call` does the same, its answer waiting for what comes loose:
 
 ```
 vox editor call voxels.cut '{ "at": [12.0, 24.5, 9.0], "radius": 1.0 }'

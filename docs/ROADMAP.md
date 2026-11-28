@@ -4872,7 +4872,7 @@ horizon, editable a voxel at a time. Research, measurements and the plan:
   - Since (2026-11-27): a player's own digging, building and grass cutting shows at once and is let go of as the
     server's answer comes with what it made; Voxel Ropes are shared, tied and cut from any machine; requests are
     checked by rules or a typed C# check (`VoxelRequests`); `vox editor call net.voxels` shows what each player
-    costs, what waits and what was refused.
+    costs, what waits and what was refused. A script's rule refusing digs is checked in a running game.
   - Not yet: volumes in other dimensions, a player's own prints and blasts shown before the server's answer.
 - **An abyss: a second dimension of small voxels (2026-11-27).** The first game's other world, entered through a
   Portal from the Realm: a dead plain of ash and broken ledges under a sky of smoke lit orange from behind, jagged

@@ -180,7 +180,10 @@ fn the_guns_package_makes_inspects_and_picks_its_guns_in_the_editor() {
     editor.ui.pointer_secondary(true);
     editor.ui.pointer_secondary(false);
     frame(&mut editor, &mut renderer);
-    let item = menu_item(&editor.ui, "New Data Asset…").expect("the menu makes data assets");
+    let scripting = menu_item(&editor.ui, "Scripting").expect("a submenu of what it makes");
+    click(&mut editor.ui, scripting);
+    frame(&mut editor, &mut renderer);
+    let item = menu_item(&editor.ui, "Data Asset…").expect("the menu makes data assets");
     click(&mut editor.ui, item);
     for _ in 0..3 {
         frame(&mut editor, &mut renderer);

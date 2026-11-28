@@ -223,6 +223,7 @@ An error has a `kind` a script can test for: `no_such_obj`, `no_such_component`,
 | `look_pack.get`, `look_pack.set` | Read a look pack of the project's, and write one of its settings, its look shader and that shader's properties among them, as its Inspector page does |
 | `commands`, `command.run` | Run anything the command palette runs, by its id |
 | `game.calls`, `game.call` | List the game's own calls, its scripts' `[Call]` methods, and make one; each is also called by its own name (see [[Commands]]) |
+| `menu.items`, `menu.run` | List the scripts' items in the Project panel's right-click menu on a file, or the Hierarchy's on an Obj, and run one, as picking it does (see [[Adding to Right-Click Menus]]) |
 | `save`, `level.open`, `scene.open_alongside`, `scene.reload`, `files.look` | Save, open levels and scenes, and read files changed outside the editor |
 | `assets.list`, `asset.get`, `asset.create`, `asset.rename`, `asset.move`, `asset.duplicate`, `asset.delete` | Work with the project's files, as the Project panel does |
 | `box_model.sheet_save`, `box_model.sheet_load` | Write a box model's sheet beside it as a picture, and paint its sheet from a picture, as the Model window's **Save Sheet** and a picture dropped on its sheet do |

@@ -12,6 +12,12 @@
 //! (`menu-shortcut`). The menu closes on a choice, Escape or a press
 //! elsewhere, and the choice comes back through `menu_choice`, asked by the
 //! element the menu was opened for.
+//!
+//! An item with items of its own ([`MenuItem::submenu`]) shows an arrow
+//! (`menu-arrow`) and opens them in a `menu-popup` with `submenu` beside it
+//! when pointed at or clicked, the menu staying open behind; pointing at
+//! another of the menu's items closes it. A choice from it comes back
+//! through `menu_sub_choice`.
 
 use taffy::{LengthPercentageAuto, Position};
 
@@ -24,6 +30,8 @@ use crate::{
 
 /// How far a menu keeps from the screen's edges.
 const MARGIN: f32 = 4.0;
+/// How far a submenu stands from its menu, and above its item: the menu's padding.
+const SUBMENU_GAP: f32 = 4.0;
 
 /// One line of a menu.
 #[derive(Clone, Debug, PartialEq)]
@@ -35,11 +43,25 @@ pub struct MenuItem {
     pub shortcut: String,
     /// A line between groups, rather than something to choose.
     pub separator: bool,
+    /// Items of its own, opened beside it; none for an item to choose.
+    pub items: Vec<MenuItem>,
 }
 
 impl MenuItem {
     pub fn new(label: &str) -> Self {
-        Self { label: label.to_string(), checked: false, enabled: true, shortcut: String::new(), separator: false }
+        Self {
+            label: label.to_string(),
+            checked: false,
+            enabled: true,
+            shortcut: String::new(),
+            separator: false,
+            items: Vec::new(),
+        }
+    }
+
+    /// An item that opens `items` beside it rather than being chosen.
+    pub fn submenu(label: &str, items: Vec<MenuItem>) -> Self {
+        Self { items, ..Self::new(label) }
     }
 
     pub fn separator() -> Self {
@@ -66,6 +88,14 @@ impl Ui {
     /// the menu.
     pub fn open_menu(&mut self, owner: NodeId, at: (f32, f32), items: &[MenuItem]) {
         self.close_popup();
+        let popup = self.menu_popup(owner, at, items, None);
+        self.menu_items = items.to_vec();
+        self.open_popup = Some((owner.0, popup.0));
+        self.placing_menu = Some((popup.0, at.1));
+    }
+
+    /// A popup of `items` at `at`, those of item `parent`'s submenu when given.
+    fn menu_popup(&mut self, owner: NodeId, at: (f32, f32), items: &[MenuItem], parent: Option<usize>) -> NodeId {
         // On the screen the pointer is on, as a menu from a tab in a desktop window opens in it.
         let layer = self.popup_layer_here();
         let mut style = Style::column();
@@ -74,6 +104,9 @@ impl Ui {
         style.layout.inset.top = LengthPercentageAuto::length(at.1);
         let popup = self.panel(layer, style);
         self.add_class(popup, "menu-popup");
+        if parent.is_some() {
+            self.add_class(popup, "submenu");
+        }
         // It lives in the top layer, so it takes its owner's text rather than the screen's.
         if let Some(text) = self.text_style(owner) {
             self.set_text_style(popup, text);
@@ -84,10 +117,12 @@ impl Ui {
                 self.add_class(line, "menu-separator");
                 continue;
             }
-            let row = Element {
-                control: Some(Control::MenuItem { owner: owner.0, index }),
-                ..Element::new(Kind::Panel, Style::row())
+            let control = match parent {
+                Some(parent) => Control::SubmenuItem { owner: owner.0, parent, index },
+                None if !item.items.is_empty() => Control::MenuParent { index },
+                None => Control::MenuItem { owner: owner.0, index },
             };
+            let row = Element { control: Some(control), ..Element::new(Kind::Panel, Style::row()) };
             let row = self.add(popup, row);
             self.add_class(row, "menu-item");
             self.set_checked(row, item.checked);
@@ -104,9 +139,83 @@ impl Ui {
                 let keys = self.add(row, keys);
                 self.add_class(keys, "menu-shortcut");
             }
+            if parent.is_none() && !item.items.is_empty() {
+                let arrow = self.icon(row, "chevron-right");
+                self.add_class(arrow, "menu-arrow");
+            }
         }
-        self.open_popup = Some((owner.0, popup.0));
-        self.placing_menu = Some((popup.0, at.1));
+        popup
+    }
+
+    /// Opens the submenu of item `index` of the open menu beside its row.
+    pub(crate) fn open_submenu(&mut self, row: taffy::NodeId, index: usize) {
+        if self.open_submenu.is_some_and(|(open, _, _)| open == row) {
+            return;
+        }
+        self.close_submenu();
+        let Some((owner, _)) = self.open_popup else { return };
+        let Some(items) = self.menu_items.get(index).map(|item| item.items.clone()) else { return };
+        if items.is_empty()
+            || self.element(NodeId(row)).is_some_and(|e| e.states.contains(crate::selector::States::DISABLED))
+        {
+            return;
+        }
+        let [x, y, width, _] = self.rect(NodeId(row));
+        // Level with its row, the popup's padding above its first item.
+        let popup = self.menu_popup(NodeId(owner), (x + width + SUBMENU_GAP, y - SUBMENU_GAP), &items, Some(index));
+        self.open_submenu = Some((row, popup.0, true));
+    }
+
+    /// Closes the submenu open beside the menu, if one is.
+    pub(crate) fn close_submenu(&mut self) {
+        if let Some((_, popup, _)) = self.open_submenu.take() {
+            self.remove(NodeId(popup));
+        }
+    }
+
+    /// Opens a submenu as its item is pointed at, and closes it as another
+    /// of the menu's items is.
+    pub(crate) fn hover_menu(&mut self) {
+        let Some((_, popup)) = self.open_popup else { return };
+        if self.menu_items.iter().all(|item| item.items.is_empty()) {
+            return;
+        }
+        let path: Vec<taffy::NodeId> = self.pointer_hovered_path();
+        if !path.contains(&popup) {
+            return;
+        }
+        let parent = path.iter().find_map(|&node| match self.element(NodeId(node)).and_then(|e| e.control.as_ref()) {
+            Some(Control::MenuParent { index }) => Some((node, *index)),
+            _ => None,
+        });
+        match parent {
+            Some((row, index)) => self.open_submenu(row, index),
+            // Over another item, not the gaps between them.
+            None if path.iter().any(|&node| self.has_class(NodeId(node), "menu-item")) => self.close_submenu(),
+            None => {}
+        }
+    }
+
+    /// Keeps a submenu opened since the last layout on screen: beside its
+    /// item on the left when it has no room on the right, and as low as the
+    /// screen lets it. Returns whether it moved.
+    pub(crate) fn place_submenu(&mut self) -> bool {
+        let Some((row, popup, true)) = self.open_submenu else { return false };
+        self.open_submenu = Some((row, popup, false));
+        let [x, y, width, height] = self.rect(NodeId(popup));
+        let (screen_width, screen_height) = self.screen_size_of(NodeId(popup));
+        // On the left, its right edge against the menu's left.
+        let menu_left = self.open_popup.map_or(self.rect(NodeId(row))[0], |(_, menu)| self.rect(NodeId(menu))[0]);
+        let left = if x + width + MARGIN <= screen_width { x } else { (menu_left - width).max(MARGIN) };
+        let top = y.min(screen_height - height - MARGIN).max(MARGIN);
+        if (left, top) == (x, y) {
+            return false;
+        }
+        let mut style = self.element(NodeId(popup)).map(|e| e.base.clone()).unwrap_or_default();
+        style.layout.inset.left = LengthPercentageAuto::length(left);
+        style.layout.inset.top = LengthPercentageAuto::length(top);
+        self.set_style(NodeId(popup), style);
+        true
     }
 
     /// Whether the menu opened for `owner` is still open.
@@ -117,12 +226,22 @@ impl Ui {
     /// The index of the item chosen from the menu opened for `owner`, since
     /// the last frame.
     pub fn menu_choice(&self, owner: NodeId) -> Option<usize> {
-        self.menu_choices.iter().find(|(open, _)| *open == owner.0).map(|&(_, index)| index)
+        self.menu_choices.iter().find(|(open, _, sub)| *open == owner.0 && sub.is_none()).map(|&(_, index, _)| index)
+    }
+
+    /// The item chosen from a submenu of the menu opened for `owner`, since
+    /// the last frame: the menu's item it is under, and its place in that
+    /// item's items.
+    pub fn menu_sub_choice(&self, owner: NodeId) -> Option<(usize, usize)> {
+        self.menu_choices
+            .iter()
+            .find(|(open, _, _)| *open == owner.0)
+            .and_then(|&(_, parent, sub)| Some((parent, sub?)))
     }
 
     /// An item was chosen: noted for its owner, and the menu closes.
-    pub(crate) fn choose_menu_item(&mut self, owner: taffy::NodeId, index: usize) {
-        self.menu_choices.push((owner, index));
+    pub(crate) fn choose_menu_item(&mut self, owner: taffy::NodeId, index: usize, sub: Option<usize>) {
+        self.menu_choices.push((owner, index, sub));
         self.close_popup();
     }
 

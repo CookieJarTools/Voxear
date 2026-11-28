@@ -62,6 +62,7 @@ internal static class ScriptCatalog
 			WriteWindows(json, assemblies);
 			WriteSideBar(json, assemblies);
 			WriteCreateObjects(json, assemblies);
+			WriteMenuItems(json, assemblies);
 			json.WriteEndObject();
 		}
 		return Encoding.UTF8.GetString(stream.ToArray());
@@ -423,6 +424,77 @@ internal static class ScriptCatalog
 		}
 		json.WriteEndArray();
 		json.WriteEndObject();
+	}
+
+	/// <summary>
+	/// What the game adds to the Project panel's and the Hierarchy's right-click menus: each [ProjectMenuItem] method
+	/// taking one Ref&lt;T&gt;, with the asset type it takes, and each [ObjMenuItem] method taking one Obj, with the
+	/// script an Obj needs for it, if any. Each comes with its path, the method, and its parameter's name.
+	/// </summary>
+	private static void WriteMenuItems(Utf8JsonWriter json, IReadOnlyList<Assembly> assemblies)
+	{
+		json.WriteStartObject("menu_items");
+		json.WriteStartArray("project");
+		foreach (var (type, method) in StaticMethods(assemblies))
+		{
+			var parameters = method.GetParameters();
+			if (method.ReturnType != typeof(void) || parameters.Length != 1 || !FieldValues.IsGeneric(parameters[0].ParameterType, typeof(Ref<>)))
+			{
+				continue;
+			}
+			foreach (var item in method.GetCustomAttributes<ProjectMenuItemAttribute>())
+			{
+				json.WriteStartObject();
+				json.WriteString("path", item.Path);
+				json.WriteString("asset", parameters[0].ParameterType.GetGenericArguments()[0].FullName);
+				WriteMethod(json, type, method, parameters[0]);
+				json.WriteEndObject();
+			}
+		}
+		json.WriteEndArray();
+		json.WriteStartArray("objs");
+		foreach (var (type, method) in StaticMethods(assemblies))
+		{
+			var parameters = method.GetParameters();
+			if (method.ReturnType != typeof(void) || parameters.Length != 1 || parameters[0].ParameterType != typeof(Obj))
+			{
+				continue;
+			}
+			foreach (var item in method.GetCustomAttributes<ObjMenuItemAttribute>())
+			{
+				json.WriteStartObject();
+				json.WriteString("path", item.Path);
+				if (item.For != null)
+				{
+					json.WriteString("for", item.For.FullName);
+				}
+				WriteMethod(json, type, method, parameters[0]);
+				json.WriteEndObject();
+			}
+		}
+		json.WriteEndArray();
+		json.WriteEndObject();
+	}
+
+	private static IEnumerable<(Type Type, MethodInfo Method)> StaticMethods(IReadOnlyList<Assembly> assemblies)
+	{
+		foreach (var type in Loadable(assemblies))
+		{
+			foreach (var method in type?.GetMethods(BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly) ?? [])
+			{
+				if (!method.ContainsGenericParameters)
+				{
+					yield return (type!, method);
+				}
+			}
+		}
+	}
+
+	private static void WriteMethod(Utf8JsonWriter json, Type type, MethodInfo method, ParameterInfo parameter)
+	{
+		json.WriteString("type", type.FullName);
+		json.WriteString("method", method.Name);
+		json.WriteString("parameter", parameter.Name);
 	}
 
 	/// <summary>

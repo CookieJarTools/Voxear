@@ -6,7 +6,7 @@ A material says what a surface looks like. Every Mesh Renderer draws its shape w
 
 ## Making a material
 
-Right-click in the Project panel and choose **New Material**, then type its name. Select it, and the Inspector shows what it holds:
+Right-click in the Project panel and choose **Look ▸ Material**, then type its name. Select it, and the Inspector shows what it holds:
 
 | Setting | What it does |
 | --- | --- |

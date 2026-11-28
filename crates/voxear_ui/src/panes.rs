@@ -386,6 +386,7 @@ impl Ui {
 
     /// Closes whatever popup is open.
     pub fn close_popup(&mut self) {
+        self.close_submenu();
         let Some((dropdown, popup)) = self.open_popup.take() else { return };
         if let Some(Control::Dropdown(state)) = self.element_mut(NodeId(dropdown)).and_then(|e| e.control.as_mut()) {
             state.popup = None;
@@ -414,7 +415,7 @@ impl Ui {
     /// and anywhere else closes the popup and is used up.
     pub(crate) fn press_popup(&mut self, path: &[taffy::NodeId]) -> bool {
         let Some((dropdown, popup)) = self.open_popup else { return false };
-        if path.contains(&popup) {
+        if path.contains(&popup) || self.open_submenu.is_some_and(|(_, sub, _)| path.contains(&sub)) {
             return false;
         }
         self.close_popup();
@@ -457,7 +458,17 @@ impl Ui {
                 }
                 Some(Control::MenuItem { owner, index }) => {
                     let (owner, index) = (*owner, *index);
-                    self.choose_menu_item(owner, index);
+                    self.choose_menu_item(owner, index, None);
+                    return;
+                }
+                Some(Control::SubmenuItem { owner, parent, index }) => {
+                    let (owner, parent, index) = (*owner, *parent, *index);
+                    self.choose_menu_item(owner, parent, Some(index));
+                    return;
+                }
+                Some(Control::MenuParent { index }) => {
+                    let index = *index;
+                    self.open_submenu(node, index);
                     return;
                 }
                 _ => {}

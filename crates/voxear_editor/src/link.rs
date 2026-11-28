@@ -1270,6 +1270,27 @@ pub const CALLS: &[CallInfo] = &[
         returns: "{ result }",
     },
     CallInfo {
+        name: "menu.items",
+        about: "The scripts' items in the Project panel's right-click menu on a file (`[ProjectMenuItem]`), or the Hierarchy's on an Obj (`[ObjMenuItem]`): each one's path, as `Tools/Count Pixels`, and the method it runs.",
+        args: &[
+            maybe("asset", ArgKind::Asset, "A file, for the Project panel's items on it."),
+            maybe("obj", ArgKind::Obj, "An Obj, for the Hierarchy's items on it."),
+        ],
+        changes: false,
+        returns: "{ items: [{ path, type, method }] }",
+    },
+    CallInfo {
+        name: "menu.run",
+        about: "Runs a script's menu item on a file or an Obj, as picking it in the Project panel's or the Hierarchy's right-click menu does: against the level being edited, the scripts starting first if they have not, one step to undo; or against the game while it plays.",
+        args: &[
+            arg("path", ArgKind::Text, "The item's path, as `menu.items` lists it."),
+            maybe("asset", ArgKind::Asset, "The file it runs on."),
+            maybe("obj", ArgKind::Obj, "The Obj it runs on."),
+        ],
+        changes: true,
+        returns: "{}",
+    },
+    CallInfo {
         name: "command.run",
         about: "Runs a command palette command by its id, as picking it does.",
         args: &[arg("id", ArgKind::Text, "As `commands` lists it, as `command:Save` or `script:Game.Tools.Rebuild`.")],

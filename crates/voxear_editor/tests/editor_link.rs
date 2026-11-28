@@ -1390,6 +1390,17 @@ fn a_command_on_the_edited_level_puts_blocks_the_engines_behaviours_are_offered_
                  \tprivate static Vector3 Move(Obj obj, Vector3 to)\n\t{\n\t\tobj.Position = to;\n\t\treturn obj.Position;\n\t}\n\n\
                  \t[Call(\"tools.playing\", When = CallWhen.Playing)]\n\tprivate static bool Playing() => true;\n}\n";
     std::fs::write(dir.path().join("Scripts/ToolCalls.cs"), calls).unwrap();
+    // And items for the Project panel's and the Hierarchy's right-click menus.
+    let menus = "using System.Numerics;\nusing Voxear;\n\nnamespace Hello;\n\ninternal static class MenuTools\n{\n\
+                 \tprivate static string last = string.Empty;\n\n\
+                 \t[ProjectMenuItem(\"Tools/Note Scene\")]\n\
+                 \tprivate static void NoteScene(Ref<SceneAsset> scene)\n\t{\n\t\tlast = scene.Path;\n\t}\n\n\
+                 \t[Call(\"tools.last_scene\")]\n\tprivate static string LastScene() => last;\n\n\
+                 \t[ObjMenuItem(\"Tools/Raise\")]\n\
+                 \tprivate static void Raise(Obj obj)\n\t{\n\t\tobj.Position += new Vector3(0f, 1f, 0f);\n\t}\n\n\
+                 \t[ObjMenuItem<Spinner>(\"Spin Faster\")]\n\
+                 \tprivate static void SpinFaster(Obj obj)\n\t{\n\t}\n}\n";
+    std::fs::write(dir.path().join("Scripts/MenuTools.cs"), menus).unwrap();
     let built = done(&mut editor, &mut renderer, "scripts.build", json!({}));
     assert_eq!(built["ok"], true, "{built}");
 
@@ -1452,6 +1463,84 @@ fn a_command_on_the_edited_level_puts_blocks_the_engines_behaviours_are_offered_
     assert!(refused.message.contains("only while the game plays"), "{}", refused.message);
     let none = ask(&mut editor, &mut renderer, "game.call", json!({ "name": "tools.none" })).unwrap_err();
     assert_eq!(none.kind, ErrorKind::NoSuchCall);
+
+    // The scripts' menu items: a Project one on scenes alone, an Obj one on every Obj, and one on a script's Objs.
+    let paths = |answer: serde_json::Value| -> Vec<String> {
+        answer["items"].as_array().unwrap().iter().map(|item| item["path"].as_str().unwrap().to_string()).collect()
+    };
+    let on_scene = done(&mut editor, &mut renderer, "menu.items", json!({ "asset": "Scenes/Day.scene" }));
+    assert_eq!(paths(on_scene), ["Tools/Note Scene"]);
+    let on_prefab = done(&mut editor, &mut renderer, "menu.items", json!({ "asset": "Prefabs/Lamp.prefab" }));
+    assert!(paths(on_prefab).is_empty(), "a scene's item is not on a prefab");
+    assert_eq!(paths(done(&mut editor, &mut renderer, "menu.items", json!({ "obj": sign }))), ["Tools/Raise"]);
+    let spun = done(&mut editor, &mut renderer, "obj.create", json!({ "kind": "Empty", "name": "Spun" }));
+    let spun = spun["obj"].clone();
+    done(&mut editor, &mut renderer, "component.add", json!({ "obj": spun, "component": "Hello.Spinner" }));
+    let spinner = done(&mut editor, &mut renderer, "menu.items", json!({ "obj": spun }));
+    assert_eq!(paths(spinner), ["Tools/Raise", "Spin Faster"], "with the Spinner script, its item too");
+
+    // Run on an Obj: one step to undo. Run on a file: given its path.
+    let undo = done(&mut editor, &mut renderer, "editor.state", json!({}))["undo"].as_u64().unwrap();
+    done(&mut editor, &mut renderer, "menu.run", json!({ "path": "Tools/Raise", "obj": sign }));
+    assert_eq!(done(&mut editor, &mut renderer, "obj.get", json!({ "obj": sign }))["position"], json!([0.0, 1.0, 0.0]));
+    assert_eq!(done(&mut editor, &mut renderer, "editor.state", json!({}))["undo"].as_u64().unwrap(), undo + 1);
+    done(&mut editor, &mut renderer, "menu.run", json!({ "path": "Tools/Note Scene", "asset": "Scenes/Day.scene" }));
+    assert_eq!(done(&mut editor, &mut renderer, "tools.last_scene", json!({}))["result"], "Scenes/Day.scene");
+    let missing = ask(&mut editor, &mut renderer, "menu.run", json!({ "path": "Spin Faster", "obj": sign }));
+    let missing = missing.unwrap_err();
+    assert!(missing.message.contains("no script's menu item"), "{}", missing.message);
+
+    // In the Hierarchy's right-click menu, the scripts' items in their submenu.
+    let row = hierarchy_row_of(&editor.ui, "Sign").expect("the Sign's row");
+    let [x, y, w, h] = editor.ui.rect(row);
+    editor.ui.pointer_move(x + w / 2.0, y + h / 2.0);
+    editor.ui.pointer_secondary(true);
+    editor.ui.pointer_secondary(false);
+    frames(&mut editor, &mut renderer, 1);
+    let tools = menu_item_of(&editor.ui, "Tools").expect("the scripts' submenu");
+    let [x, y, w, h] = editor.ui.rect(tools);
+    editor.ui.pointer_move(x + w / 2.0, y + h / 2.0);
+    frames(&mut editor, &mut renderer, 1);
+    let raise = menu_item_of(&editor.ui, "Raise").expect("its item");
+    assert!(menu_item_of(&editor.ui, "Spin Faster").is_none(), "not on an Obj without a Spinner");
+    let [x, y, w, h] = editor.ui.rect(raise);
+    editor.ui.pointer_move(x + w / 2.0, y + h / 2.0);
+    editor.ui.pointer_button(true);
+    editor.ui.pointer_button(false);
+    frames(&mut editor, &mut renderer, 2);
+    assert_eq!(done(&mut editor, &mut renderer, "obj.get", json!({ "obj": sign }))["position"], json!([0.0, 2.0, 0.0]));
+}
+
+/// The Hierarchy's row showing `name`.
+fn hierarchy_row_of(ui: &voxear_ui::Ui, name: &str) -> Option<voxear_ui::NodeId> {
+    let tree = ui.find(ui.root(), "hierarchy-tree")?;
+    let mut rows = Vec::new();
+    with_class_of(ui, tree, "list-row", &mut rows);
+    rows.into_iter().find(|&row| texts_of(ui, row).iter().any(|text| text == name))
+}
+
+/// The open menu's item, or a submenu's, saying `label`.
+fn menu_item_of(ui: &voxear_ui::Ui, label: &str) -> Option<voxear_ui::NodeId> {
+    let mut items = Vec::new();
+    with_class_of(ui, ui.root(), "menu-item", &mut items);
+    items.into_iter().find(|&item| ui.children(item).iter().any(|&part| ui.text(part) == label))
+}
+
+fn with_class_of(ui: &voxear_ui::Ui, node: voxear_ui::NodeId, class: &str, out: &mut Vec<voxear_ui::NodeId>) {
+    if ui.has_class(node, class) && ui.is_visible(node) {
+        out.push(node);
+    }
+    for child in ui.children(node) {
+        with_class_of(ui, child, class, out);
+    }
+}
+
+fn texts_of(ui: &voxear_ui::Ui, node: voxear_ui::NodeId) -> Vec<String> {
+    let mut found = vec![ui.text(node)];
+    for child in ui.children(node) {
+        found.extend(texts_of(ui, child));
+    }
+    found
 }
 
 #[test]

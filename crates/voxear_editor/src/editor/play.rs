@@ -93,6 +93,9 @@ pub(super) struct Play {
     /// A `[Command]` to run once the scripts are built and started, instead
     /// of playing: its type and method.
     command: Option<(String, String)>,
+    /// Scripts' menu items picked before the scripts had started, to run
+    /// once they have: each one's type, method and arguments.
+    menu_items: Vec<(String, String, String)>,
     /// The scripts are being built and started for a VoxDocs guide's checks,
     /// not to play.
     start_only: bool,
@@ -100,7 +103,8 @@ pub(super) struct Play {
 
 impl Play {
     pub fn new() -> Self {
-        Self { mode: Mode::Editing, scripts: None, ready: false, error: None, command: None, start_only: false }
+        let (scripts, error, command, menu_items) = (None, None, None, Vec::new());
+        Self { mode: Mode::Editing, scripts, ready: false, error, command, menu_items, start_only: false }
     }
 
     /// The scripts edit mode runs the Inspector's code with, once they have
@@ -242,6 +246,31 @@ impl Editor {
         if let Err(error) = ran {
             tracing::error!("{error:#}");
             self.notify(&format!("{error}"));
+        }
+    }
+
+    /// Runs a script's menu item (`[ProjectMenuItem]`, `[ObjMenuItem]`) with
+    /// its arguments as JSON, as a `[Call]` runs: against the edited level,
+    /// one step to undo, or the game while it plays. Picked before the
+    /// scripts have started, it runs once they have.
+    pub(super) fn run_menu_item(&mut self, type_name: &str, method: &str, args: String) {
+        match self.run_game_call(type_name, method, &args) {
+            Some(Ok(_)) => {}
+            Some(Err(error)) => {
+                tracing::error!("{error:#}");
+                self.notify(&format!("{error}"));
+            }
+            None => {
+                self.play.start_only = true;
+                self.play.menu_items.push((type_name.to_string(), method.to_string(), args));
+            }
+        }
+    }
+
+    /// Runs the menu items picked while the scripts started.
+    fn run_waiting_menu_items(&mut self) {
+        for (type_name, method, args) in std::mem::take(&mut self.play.menu_items) {
+            self.run_menu_item(&type_name, &method, args);
         }
     }
 
@@ -538,11 +567,12 @@ impl Editor {
             if let Err(error) = self.reload_edit_scripts() {
                 return self.fail("The scripts could not reload", error);
             }
-            return match self.play.command.take() {
+            match self.play.command.take() {
                 Some((type_name, method)) => self.run_script_command(&type_name, &method),
                 None if std::mem::take(&mut self.play.start_only) => {}
                 None => self.start_run(renderer),
-            };
+            }
+            return self.run_waiting_menu_items();
         }
         let started = Project::open(&self.game.project.root).and_then(|project| scripts::start(&project));
         match started {
@@ -555,8 +585,12 @@ impl Editor {
                     None if std::mem::take(&mut self.play.start_only) => {}
                     None => self.start_run(renderer),
                 }
+                self.run_waiting_menu_items();
             }
-            Err(error) => self.fail("The scripts could not start", error),
+            Err(error) => {
+                self.play.menu_items.clear();
+                self.fail("The scripts could not start", error)
+            }
         }
     }
 

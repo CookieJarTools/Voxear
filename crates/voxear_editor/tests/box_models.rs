@@ -107,12 +107,11 @@ fn a_new_box_model_is_made_shown_in_the_inspector_and_followed_as_its_file_chang
     editor.ui.pointer_secondary(true);
     editor.ui.pointer_secondary(false);
     frame(&mut editor, &mut renderer);
-    // The menu is longer than this window is high: the wheel brings its last items up.
-    let import = menu_item(&editor.ui, "Import New Asset…").expect("the folder's menu");
-    point_at(&mut editor.ui, import);
-    editor.ui.pointer_scroll(0.0, 1000.0);
+    // What it makes is in submenus by kind, each opening as it is pointed at.
+    let models = menu_item(&editor.ui, "Models").expect("the folder's menu");
+    point_at(&mut editor.ui, models);
     frame(&mut editor, &mut renderer);
-    let new = menu_item(&editor.ui, "New Box Model").expect("the menu makes box models");
+    let new = menu_item(&editor.ui, "Box Model").expect("the menu makes box models");
     let [_, top, _, height] = editor.ui.rect(new);
     assert!(top + height <= SIZE.1 as f32, "in the window: {top} + {height}");
     point_at(&mut editor.ui, new);

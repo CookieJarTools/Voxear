@@ -4,7 +4,7 @@ order: 4
 
 A **Motion Set** holds what a character can do: the ways it gets about, as walking, crouching or falling, and the [[Actions]] it plays over them, as jumping, casting or dying. Every character that plays the set shares it, so a change to it shows on all of them.
 
-Right-click in the Project panel and choose **New Motion Set**. Select it, and the Inspector shows its states and actions. Give it to a [[Motion Matching|Motion Matcher]] in its **Motion Set** field.
+Right-click in the Project panel and choose **Animation ▸ Motion Set**. Select it, and the Inspector shows its states and actions. Give it to a [[Motion Matching|Motion Matcher]] in its **Motion Set** field.
 
 ## States
 

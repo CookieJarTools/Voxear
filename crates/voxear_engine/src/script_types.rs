@@ -75,6 +75,55 @@ pub struct ScriptTypes {
     /// Object, each by a static `Ref<Prefab>` marked `[CreateObject]`.
     #[serde(default)]
     pub create_objects: Vec<ScriptCreateObject>,
+    /// What the scripts add to the Project panel's and the Hierarchy's
+    /// right-click menus.
+    #[serde(default)]
+    pub menu_items: ScriptMenuItems,
+}
+
+/// The scripts' items in the editor's right-click menus: `[ProjectMenuItem]`
+/// methods on files of one kind, `[ObjMenuItem]` methods on Objs.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+pub struct ScriptMenuItems {
+    #[serde(default)]
+    pub project: Vec<ScriptMenuItem>,
+    #[serde(default)]
+    pub objs: Vec<ScriptMenuItem>,
+}
+
+/// A script's menu item: where it shows, the method it runs and the name
+/// of what it is given, the file or Obj it was picked on. A Project item
+/// takes the asset type `asset` names; an Obj item shows on the Objs with
+/// the script `for` names, or on every Obj.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct ScriptMenuItem {
+    pub path: String,
+    #[serde(default)]
+    pub asset: Option<String>,
+    #[serde(default, rename = "for")]
+    pub for_script: Option<String>,
+    #[serde(rename = "type")]
+    pub type_name: String,
+    pub method: String,
+    pub parameter: String,
+}
+
+impl ScriptMenuItem {
+    /// The submenu it shows in, if its path names one, and its own name:
+    /// `Tools/Count Pixels` is Count Pixels in Tools.
+    pub fn place(&self) -> (Option<&str>, &str) {
+        let path = self.path.trim().trim_matches('/');
+        match path.split_once('/') {
+            Some((submenu, name)) => (Some(submenu.trim()), name.trim()),
+            None => (None, path),
+        }
+    }
+
+    /// The arguments it runs with, given `value`, the file's path or the
+    /// Obj, as JSON.
+    pub fn arguments(&self, value: serde_json::Value) -> String {
+        serde_json::json!({ self.parameter.as_str(): value }).to_string()
+    }
 }
 
 /// A prefab a script adds to Create Object: its menu path, folders and a

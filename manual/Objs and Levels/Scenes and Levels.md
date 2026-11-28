@@ -40,7 +40,7 @@ Opening another level closes the scenes you opened alongside.
 
 ## Making a level
 
-1. Right-click in the Project panel and choose **New Scene**, and type its name. Do the same with **New Level**.
+1. Right-click in the Project panel and choose **Scenes ▸ Scene**, and type its name. Do the same with **Scenes ▸ Level**.
 2. Click the new level in the Project panel. The Inspector shows its scenes, which is none yet.
 3. Click **Add Scene** and pick your scene from the list. Type to search it. You can also drag the scene from the Project panel onto **Add Scene**.
 

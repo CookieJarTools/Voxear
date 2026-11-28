@@ -480,7 +480,10 @@ mod tests {
         let mut volume = flat();
         let top = VoxelSolids::of(&volume).unwrap().heights([0, 0], [1, 1])[0];
         let ground = (top + 1) as f32 / 16.0;
-        dig(&mut volume, VoxelEdit::boxed(Vec3::new(4.0, ground - 0.5, 4.0), Vec3::new(1.0, 0.5, 1.0), Default::default(), None));
+        dig(
+            &mut volume,
+            VoxelEdit::boxed(Vec3::new(4.0, ground - 0.5, 4.0), Vec3::new(1.0, 0.5, 1.0), Default::default(), None),
+        );
         let poured = pour(&mut volume, &[IVec3::new(64, top + 8, 64)], Some(top - 4));
         assert_eq!(poured.voxels, 16 * 16 * 4);
         // A shape of water poured into the half-full pit raises it to the shape's top.
@@ -501,11 +504,17 @@ mod tests {
         let mut volume = flat();
         let top = VoxelSolids::of(&volume).unwrap().heights([0, 0], [1, 1])[0];
         let ground = (top + 1) as f32 / 16.0;
-        dig(&mut volume, VoxelEdit::boxed(Vec3::new(4.0, ground - 0.5, 4.0), Vec3::new(1.0, 0.5, 1.0), Default::default(), None));
+        dig(
+            &mut volume,
+            VoxelEdit::boxed(Vec3::new(4.0, ground - 0.5, 4.0), Vec3::new(1.0, 0.5, 1.0), Default::default(), None),
+        );
         pour(&mut volume, &[IVec3::new(64, top, 64)], None);
         let before = water(&volume).len();
         // A trench from the pond's side, a quarter of a metre deep: it fills to the pond's level.
-        dig(&mut volume, VoxelEdit::boxed(Vec3::new(5.0, ground - 0.25, 4.0), Vec3::new(1.0, 0.25, 0.5), Default::default(), None));
+        dig(
+            &mut volume,
+            VoxelEdit::boxed(Vec3::new(5.0, ground - 0.25, 4.0), Vec3::new(1.0, 0.25, 0.5), Default::default(), None),
+        );
         let after = water(&volume).len();
         assert_eq!(after - before, 16 * 8 * 4, "{before} {after}");
         // A ball scooped out of the pond's water alone takes it away.
@@ -525,8 +534,19 @@ mod tests {
         let mut volume = flat();
         let top = VoxelSolids::of(&volume).unwrap().heights([0, 0], [1, 1])[0];
         let ground = (top + 1) as f32 / 16.0;
-        dig(&mut volume, VoxelEdit::boxed(Vec3::new(4.0, ground - 0.5, 4.0), Vec3::new(1.0, 0.5, 1.0), Default::default(), None));
-        let poured = fill(&mut volume, &VoxelEdit::boxed(Vec3::new(4.0, ground - 0.5, 4.0), Vec3::splat(2.0), Default::default(), Some(VoxelMaterial::Water)));
+        dig(
+            &mut volume,
+            VoxelEdit::boxed(Vec3::new(4.0, ground - 0.5, 4.0), Vec3::new(1.0, 0.5, 1.0), Default::default(), None),
+        );
+        let poured = fill(
+            &mut volume,
+            &VoxelEdit::boxed(
+                Vec3::new(4.0, ground - 0.5, 4.0),
+                Vec3::splat(2.0),
+                Default::default(),
+                Some(VoxelMaterial::Water),
+            ),
+        );
         assert_eq!(poured.voxels, 16 * 16 * 8);
         assert!(water(&volume).iter().all(|c| c.y <= top));
     }

@@ -903,6 +903,9 @@ fn a_tool_pours_water_into_a_pit_it_dug_which_fills_no_ground_one_step_to_undo_a
     done(&mut editor, &mut renderer, "component.add", json!({ "obj": volume, "component": "voxel_volume" }));
     let endless = json!({ "obj": volume, "component": "voxel_volume", "field": "endless", "value": true });
     done(&mut editor, &mut renderer, "field.set", endless);
+    // Flat ground: among hills the water would fill the hollow between them too.
+    let flat = json!({ "obj": volume, "component": "voxel_volume", "field": "hills", "value": 0.0 });
+    done(&mut editor, &mut renderer, "field.set", flat);
     let ground = done(&mut editor, &mut renderer, "voxels.raycast", json!({ "from": [4.0, 40.0, 4.0], "direction": [0, -1, 0] }));
     let top = ground["point"][1].as_f64().unwrap() as f32;
     // On open ground water runs away.

@@ -432,3 +432,90 @@ fn hello_copy() -> tempfile::TempDir {
     copy(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../samples/Hello"), dir.path());
     dir
 }
+
+const DIG_RULE: &str = r#"using System.Numerics;
+using Voxear;
+
+namespace Hello;
+
+/// On the server, digs in the town (west of x 4) are refused; on the player's machine, a dig in the town and one
+/// outside it, then where rays down meet the ground at both.
+public sealed class DigRule : SystemBase
+{
+	private static readonly Vector3 InTown = new(3.03f, 0f, 3.03f);
+	private static readonly Vector3 OutOfTown = new(5.03f, 0f, 5.03f);
+	private int frames;
+
+	protected override void Update()
+	{
+		if (Net.IsServer && VoxelRequests.Check is null)
+		{
+			VoxelRequests.Allowed = VoxelRequestKinds.Building;
+			VoxelRequests.Check = request =>
+			{
+				var town = request.Kind == VoxelRequestKind.Dig && request.At.X < 4f;
+				Log.Info($"{request.Kind} by {request.Player.Id} at {request.At.X:F2}: {(town ? "refused" : "made")}");
+				return town ? VoxelAnswer.Refuse("in the town") : VoxelAnswer.Accept;
+			};
+			Log.Info("the rule is set");
+		}
+		if (!Net.IsClient || !Net.IsConnected)
+		{
+			return;
+		}
+		frames++;
+		if (frames == 120)
+		{
+			// The top voxel of the ground at each, where a ray down meets it.
+			var (town, outside) = (Top(InTown), Top(OutOfTown));
+			Log.Info($"before: {town:F4} {outside:F4}");
+			Voxels.Dig(InTown with { Y = town - 0.01f });
+			Voxels.Dig(OutOfTown with { Y = outside - 0.01f });
+			Log.Info($"dug: at once {Top(InTown):F4} {Top(OutOfTown):F4}");
+		}
+		if (frames == 240)
+		{
+			Log.Info($"answered: {Top(InTown):F4} {Top(OutOfTown):F4}");
+		}
+	}
+
+	private static float Top(Vector3 at)
+	{
+		return Voxels.Raycast(new Vector3(at.X, 6f, at.Z), -Vector3.UnitY, out var hit, 10f) ? hit.Point.Y : -1f;
+	}
+}
+"#;
+
+const VOXEL_SCENE: &str = "format = 1\n\n[[obj]]\nid = 1\nname = \"Ground\"\n[obj.voxel_volume]\nsize = [16.0, 16.0, 16.0]\n\
+                           endless = true\nreach = 16.0\n[obj.voxel_volume.ground]\nheight = 2.0\nhills = 0.0\n";
+
+#[test]
+fn a_scripts_rule_refuses_a_players_dig_in_the_town_and_makes_the_one_outside() {
+    if voxear_scripting::find_dotnet().is_none() {
+        return eprintln!("skipping: needs .NET");
+    }
+    let dir = hello_copy();
+    std::fs::write(dir.path().join("Scripts/DigRule.cs"), DIG_RULE).unwrap();
+    std::fs::write(dir.path().join("Scenes/Dig.scene"), VOXEL_SCENE).unwrap();
+    std::fs::write(dir.path().join("Levels/Dig.level"), "format = 1\n[[scene]]\nscene = \"Scenes/Dig.scene\"\n").unwrap();
+    let settings = dir.path().join("voxear.toml");
+    let text = std::fs::read_to_string(&settings).unwrap().replace("Levels/Day.level", "Levels/Dig.level");
+    std::fs::write(&settings, text).unwrap();
+    let (server, client) = play(dir.path(), 47797, 300);
+    let line = |lines: &[String], text: &str| lines.iter().find(|l| l.contains(text)).cloned();
+    assert!(line(&server, "the rule is set").is_some(), "the server set its rule: {server:?}");
+    assert!(line(&server, "Dig by 1 at 3.03: refused").is_some(), "the town's dig refused: {server:?}");
+    assert!(line(&server, "Dig by 1 at 5.03: made").is_some(), "the other made: {server:?}");
+    let tops = |text: &str| -> Vec<f32> {
+        let found = line(&client, text).unwrap_or_else(|| panic!("the client logged `{text}`: {client:?}"));
+        found.rsplit(text).next().unwrap().split_whitespace().filter_map(|n| n.parse().ok()).collect()
+    };
+    let (before, at_once, answered) = (tops("before:"), tops("dug: at once"), tops("answered:"));
+    eprintln!("ground tops before {before:?}, at once {at_once:?}, answered {answered:?}");
+    // A voxel is 1/16 m: a dig takes the top voxel off the ground.
+    let dug = |y: f32| (y - (before[0] - 1.0 / 16.0)).abs() < 1e-3;
+    let whole = |y: f32| (y - before[0]).abs() < 1e-3;
+    assert!(whole(before[1]), "flat ground: {before:?}");
+    assert!(dug(at_once[0]) && dug(at_once[1]), "both shown dug at once: {at_once:?}");
+    assert!(whole(answered[0]) && dug(answered[1]), "the town's back, the other dug: {answered:?}");
+}

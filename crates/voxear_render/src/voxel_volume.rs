@@ -747,6 +747,12 @@ pub(crate) struct GpuVoxelVolume {
     /// How it is turned about its corner with its Obj, as a quaternion: all
     /// 0 for not turned, as an endless volume never is.
     turn: [f32; 4],
+    /// Where its corner was and how it was turned the frame before, where it
+    /// has moved since and was drawn then (`moved` 1), so its voxels' motion
+    /// is their own as well as the camera's; 0 where it hasn't.
+    was_corner: [f32; 3],
+    moved: u32,
+    was_turn: [f32; 4],
 }
 
 /// A view's volumes (`VoxelVolumes` in shaders/common.slang).
@@ -838,6 +844,12 @@ pub(crate) struct VoxelVolumes {
     /// each volume's were made by.
     rocks: HashMap<(Entity, [i32; 2]), RockMade>,
     rocks_of: HashMap<Entity, VoxelRocks>,
+    /// Where each volume of a fixed size and each floating rock was drawn
+    /// last frame and this, its corner and turn, by its Obj and a rock's
+    /// place ([`NOT_A_ROCK`] for a volume's own): what its voxels' motion is
+    /// worked out from.
+    poses: HashMap<(Entity, [i32; 2]), (Vec3, [f32; 4])>,
+    posed: HashMap<(Entity, [i32; 2]), (Vec3, [f32; 4])>,
     /// The water over endless volumes' rivers: how many times each one's
     /// changed as last seen, a count of the changes to all of it, and for
     /// each frame slot its buffer, which change it holds and how many squares.
@@ -867,6 +879,9 @@ enum RockMade {
 /// The most floating rocks made on threads at once.
 const ROCKS_MAKING: usize = 3;
 
+/// The place among a volume's floating rocks a volume's own pose is kept by.
+const NOT_A_ROCK: [i32; 2] = [i32::MIN; 2];
+
 /// How many volumes are drawn, and their bricks and bytes on the GPU.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct VoxelCounts {
@@ -890,6 +905,7 @@ impl VoxelVolumes {
         voxear_core::profile_scope!("Voxel Volumes");
         self.drawn.clear();
         self.drawn_in.clear();
+        self.poses = std::mem::take(&mut self.posed);
         let mut seen = Vec::new();
         let found: Vec<(Entity, VoxelVolume, Vec3, Quat)> = world
             .query_ref::<(Entity, &VoxelVolume, &voxear_scene::Transform, Option<&voxear_scene::WorldTransform>)>()
@@ -977,11 +993,12 @@ impl VoxelVolumes {
                     frames.retire(Retired::Buffer(old.buffer));
                 }
             }
-            if let Some((_, resident)) = self.resident.get(&entity) {
+            if let Some(resident) = self.resident.get(&entity).map(|(_, resident)| resident.record) {
                 // Turned with its Obj about its corner; unturned, it keeps the walk it had.
                 let turned = turn.angle_between(Quat::IDENTITY) > 1e-5;
                 let turn = if turned { turn.normalize().to_array() } else { [0.0; 4] };
-                self.drawn.push((GpuVoxelVolume { turn, ..resident.record }, corner));
+                let record = self.posed((entity, NOT_A_ROCK), GpuVoxelVolume { turn, ..resident }, corner);
+                self.drawn.push((record, corner));
                 self.drawn_in.push(dimension);
             }
         }
@@ -1086,11 +1103,25 @@ impl VoxelVolumes {
         for rock in &wanted {
             if let Some(RockMade::Made(rock, resident, extent, ground)) = self.rocks.get(&(entity, rock.cell)) {
                 let (at, turn) = rocks::pose(&settings, rock, *extent, *ground, time);
-                self.drawn.push((GpuVoxelVolume { turn: turn.normalize().to_array(), ..resident.record }, corner + at));
+                let (rock, record) = (*rock, GpuVoxelVolume { turn: turn.normalize().to_array(), ..resident.record });
+                let record = self.posed((entity, rock.cell), record, corner + at);
+                self.drawn.push((record, corner + at));
                 self.drawn_in.push(dimension);
             }
         }
         Ok(())
+    }
+
+    /// `record` drawn at `corner` this frame, with where it was last frame
+    /// where it has moved since: kept by `key` for the next.
+    fn posed(&mut self, key: (Entity, [i32; 2]), record: GpuVoxelVolume, corner: Vec3) -> GpuVoxelVolume {
+        self.posed.insert(key, (corner, record.turn));
+        match self.poses.get(&key) {
+            Some(&(was, was_turn)) if was != corner || was_turn != record.turn => {
+                GpuVoxelVolume { was_corner: was.to_array(), moved: 1, was_turn, ..record }
+            }
+            _ => record,
+        }
     }
 
     /// Whether every floating rock wanted round the camera is made.
@@ -1315,7 +1346,8 @@ pub(crate) fn volumes_record(drawn: &[(GpuVoxelVolume, Vec3)], offset: Vec3) -> 
     let mut drawn: Vec<_> = drawn.iter().take(MAX_VOXEL_VOLUMES).collect();
     drawn.sort_by(|a, b| b.0.voxel.total_cmp(&a.0.voxel));
     for (slot, (record, corner)) in drawn.into_iter().enumerate() {
-        volumes.volumes[slot] = GpuVoxelVolume { corner: (*corner - offset).to_array(), ..*record };
+        let was_corner = (Vec3::from(record.was_corner) - offset).to_array();
+        volumes.volumes[slot] = GpuVoxelVolume { corner: (*corner - offset).to_array(), was_corner, ..*record };
     }
     volumes
 }
@@ -1628,6 +1660,9 @@ fn upload(gpu: &Gpu, volume: &VoxelVolume, packed: &Packed, palette: &[[u8; 4]])
         hole: [0.0; 4],
         outer: [0.0; 4],
         turn: [0.0; 4],
+        was_corner: [0.0; 3],
+        moved: 0,
+        was_turn: [0.0; 4],
     };
     Ok(Resident { buffer, record, bytes: total as u64, bricks: packed.brick_count() })
 }
@@ -1639,8 +1674,8 @@ mod tests {
 
     #[test]
     fn the_gpu_records_are_laid_out_as_the_shaders_read_them() {
-        assert_eq!(size_of::<GpuVoxelVolume>(), 160);
-        assert_eq!(size_of::<GpuVoxelVolumes>(), 128 + 160 * MAX_VOXEL_VOLUMES);
+        assert_eq!(size_of::<GpuVoxelVolume>(), 192);
+        assert_eq!(size_of::<GpuVoxelVolumes>(), 128 + 192 * MAX_VOXEL_VOLUMES);
     }
 
     #[test]

@@ -278,13 +278,28 @@ bool voxelSwayedBrick(uint* bits, int3 b, float3 o, float3 d, float t, int axisI
     float3 tf = max(a0, a1);
     float enter = max(max(tn.x, tn.y), tn.z);
     float exit = min(min(tf.x, tf.y), tf.z);
+    // A ray through the brick that misses its voxels where they have moved to runs along one of its sides, in the gap
+    // they moved away from, which a brick beside fills: it meets the voxels on that side, as if drawn out over the gap.
+    // Else a ray along a brick's side, as from a camera on it, goes through every crown it passes.
+    if (enter >= exit)
+    {
+        float3 b0 = (-moved - so) * inv;
+        float3 b1 = (8.0 - moved - so) * inv;
+        tn = min(b0, b1);
+        tf = max(b0, b1);
+        enter = max(max(tn.x, tn.y), tn.z);
+        exit = min(min(tf.x, tf.y), tf.z);
+    }
     int axis = enter > t ? (tn.x >= tn.y && tn.x >= tn.z ? 0 : (tn.y >= tn.z ? 1 : 2)) : axisIn;
     float at = max(enter, t);
     int size = level == 1u ? 2 : 1;
     int3 up = int3(sd > 0.0);
     for (int k = 0; k < 26 && at < exit; k++)
     {
-        int3 q = clamp(int3(floor(so + sd * min(at + 0.001, exit))), int3(0), int3(7));
+        // Going back along an axis it lies exactly on a side of, it is in the voxel below the side, as in voxelTrace:
+        // else a ray along a brick's side, from a camera on it, stays where it is and passes the brick.
+        float3 p = so + sd * min(at + 0.001, exit);
+        int3 q = clamp(int3(select(sd < 0.0, ceil(p) - 1.0, floor(p))), int3(0), int3(7));
         bool solid = level == 1u ? voxelBit(bits + 16, uint((q.x >> 1) + 4 * ((q.y >> 1) + 4 * (q.z >> 1))))
                                  : voxelBit(bits, uint(q.x + 8 * (q.y + 8 * q.z)));
         if (solid)
@@ -296,7 +311,8 @@ bool voxelSwayedBrick(uint* bits, int3 b, float3 o, float3 d, float t, int axisI
             return true;
         }
         float3 edge = float3((q & ~(size - 1)) + up * size);
-        float3 te = (edge - so) * inv;
+        // An edge behind the ray, outside the voxels in the gap beside them, is never crossed.
+        float3 te = select((edge - so) * inv > at, (edge - so) * inv, 1e30);
         axis = te.x < te.y && te.x < te.z ? 0 : (te.y < te.z ? 1 : 2);
         at = max(te[axis], at);
     }
@@ -1109,6 +1125,17 @@ VoxelDepthOut voxelDepth(VoxelVertex input)
     return o;
 }
 
+// Where the voxel of `volume` at `world` was the frame before, the volume moved with its Obj or drifting since:
+// how far it went on the screen is its own motion as well as the camera's, so the anti-aliasing doesn't smear it.
+float3 voxelWasAt(VoxelVolume volume, float3 world)
+{
+    if (volume.moved == 0u)
+    {
+        return world;
+    }
+    return volume.wasCorner + voxelTurned(volume.wasTurn, voxelInto(volume, world - volume.corner));
+}
+
 struct VoxelOut
 {
     float4 color : SV_Target0;
@@ -1223,7 +1250,8 @@ VoxelOut voxelWaterLit(Frame* frame, float2 pixel, float3 d, VoxelHit hit)
     color = cloudsBefore(frame, pixel / float2(frame->viewport), world, color);
     VoxelOut o;
     o.color = float4(color, 1.0);
-    o.velocity = motion(transform(frame->unjitteredViewProj, float4(world, 1.0)), transform(frame->prevViewProj, float4(world, 1.0)));
+    float4 was = float4(voxelWasAt(volumes->volumes[hit.volume], world), 1.0);
+    o.velocity = motion(transform(frame->unjitteredViewProj, float4(world, 1.0)), transform(frame->prevViewProj, was));
     o.depth = voxelLitDepth(frame, world);
     return o;
 }
@@ -1389,10 +1417,11 @@ VoxelOut voxelOpaque(VoxelVertex input)
     }
 
     // A voxel the wind moves goes under a tenth of a voxel a frame, too little for the anti-aliasing to smear: its
-    // motion is the camera's alone, which keeps the pass light.
+    // motion is its volume's and the camera's alone, which keeps the pass light.
     VoxelOut o;
     o.color = float4(color, 1.0);
-    o.velocity = motion(transform(frame->unjitteredViewProj, float4(world, 1.0)), transform(frame->prevViewProj, float4(world, 1.0)));
+    float4 was = float4(voxelWasAt(volumes->volumes[hit.volume], world), 1.0);
+    o.velocity = motion(transform(frame->unjitteredViewProj, float4(world, 1.0)), transform(frame->prevViewProj, was));
     o.depth = voxelLitDepth(frame, world);
     return o;
 }

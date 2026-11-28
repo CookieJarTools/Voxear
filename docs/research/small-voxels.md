@@ -1315,6 +1315,18 @@ Since, the same day:
 - **Cost**, the street of houses at 1080p, least of 60 frames: the frame from 9.16 to 10.31 ms with post off,
   14.07 to 14.97 with the GI; glass 0.30 to 1.03 ms (its samples and two passes), voxel shadows 2.51 to 3.45 ms (the
   walk through foliage); the opaque pass unchanged at 1.1 ms.
+- **A seam through crowns along the camera's planes.** From a camera standing on a sector's side (whole multiples of
+  4 m, as one placed by hand often is), a one-pixel line of sky ran down the middle column and along the horizon
+  through every crown over it. Rays along a side stay in the bricks on one side of it the whole way, and the wind
+  moves each brick of leaves on its own: where it moved them away from the side, the ray ran in the gap and met
+  nothing, the brick beside, which fills the gap, never walked. A ray through a brick that misses its moved voxels now
+  meets those on its side, as if drawn out over the gap; and one going back along an axis from a side it lies on is
+  in the voxel below it, as the main walk has it. The felling shot's Wood at 1600x900 went from 129 to 187 pale pixels
+  in each of columns 801–804 to none.
+- **A moving volume's own motion.** Each volume of a set size and each floating rock keeps where it was drawn last
+  frame, its corner and turn, and the lit pass works out where a voxel was from them (`voxelWasAt`), so the
+  anti-aliasing follows a felled piece or a drifting rock in place of smearing it. A field spun 3 degrees a frame:
+  3,138 pixels apart by more than 12 from it held still, about 1,100 now. 32 bytes more a volume on the GPU.
 
 Not done:
 

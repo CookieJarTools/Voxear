@@ -12,7 +12,7 @@ Add one with **Add Component ▸ Rendering ▸ Voxel Volume**, or make one with 
 - **Voxels a Metre**: how small its voxels are. 16 makes voxels about 6 cm across; 8 makes them 12 cm, and 32 about 3 cm. Halving the voxels' size takes about four to five times the memory.
 - **Roughness**: how rough its voxels are, from 0 to 1.
 
-Its box's least corner is at its Obj's place, and it turns with its Obj about there: a crate of voxels tumbles, and a felled tree's piece falls and lies as voxels. Each pixel's ray is walked through the volume in its own frame, so a turned volume costs what an upright one does. An endless volume is never turned.
+Its box's least corner is at its Obj's place, and it turns with its Obj about there: a crate of voxels tumbles, and a felled tree's piece falls and lies as voxels. Each pixel's ray is walked through the volume in its own frame, so a turned volume costs what an upright one does. A volume that moves or turns from one frame to the next is drawn with its own motion, so the anti-aliasing keeps it sharp. An endless volume is never turned.
 
 A volume is made again on a thread of its own whenever it changes; until then the last one made is drawn. A meadow 80 m by 120 m at 16 voxels a metre, with sixty trees stamped in, takes under two seconds.
 

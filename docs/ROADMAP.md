@@ -4821,6 +4821,8 @@ horizon, editable a voxel at a time. Research, measurements and the plan:
     glow against the sun and are softly lit inside. Glass is a body: thicker is cloudier, and milky crystal glows on its
     sunlit side. Lone black pixels on flat walls, a depth rounding between two passes, are gone. On the street the
     glass pass 0.30 → 1.03 ms, voxel shadows 2.51 → 3.45 ms.
+  - A camera on a sector's side no longer sees a line of sky through crowns down the middle and along the horizon;
+    turned and drifting volumes have motion of their own, so the anti-aliasing doesn't smear them.
 - **Ground hundreds of metres tall (2026-11-26).** An endless Voxel Volume may be 256 sectors tall, 1,024 m at 16
   voxels a metre, in place of 64 m, so a world of mountains such as the Realm (54 m under its sea to 655 m) is shown
   whole. Each 4 m column keeps only a band of 24 sectors round its own ground, and the walk stops at the highest

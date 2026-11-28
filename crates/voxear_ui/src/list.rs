@@ -6,8 +6,11 @@
 //! matches `:selected` when selected, for sheets to style.
 //!
 //! A tree view is a list of the items that are open. Each row holds a
-//! spacer that indents it by depth (`tree-indent`), with a thin line down
-//! it under each item above it (`tree-guide`), to show what is inside what, a chevron icon that
+//! spacer that indents it by depth (`tree-indent`), with thin lines in it
+//! (`tree-guide`) to show what is inside what: each open item has one line
+//! down from under its chevron to its last child, with a short tick into
+//! each child, and an item's line runs on past its child's own children
+//! only when more of its children come after them. Then comes a chevron icon that
 //! opens and closes it (`tree-arrow`, with `expanded` when open), and then
 //! what `make` builds (in `tree-content`). The editor's Hierarchy and
 //! Project views are tree views.
@@ -149,6 +152,8 @@ struct Row {
     indent: Option<taffy::NodeId>,
     arrow: Option<taffy::NodeId>,
     index: Option<usize>,
+    /// The gap its guides were placed for, as the sheets gave it then.
+    guide_gap: Option<f32>,
 }
 
 enum Source {
@@ -162,6 +167,10 @@ struct TreeState {
     expanded: HashSet<u64>,
     /// Every open item, in order: its id, depth and whether it has children.
     open: Vec<(u64, u32, bool)>,
+    /// For each open item, which levels' lines run on below it: bit `k` for
+    /// the line of the item it is inside at depth `k`, which runs on when
+    /// that item has more children after this row's branch.
+    lines: Vec<u64>,
 }
 
 impl TreeState {
@@ -174,6 +183,19 @@ impl TreeState {
             if has_children && self.expanded.contains(&id) {
                 stack.extend(self.items.children(Some(id)).into_iter().rev().map(|child| (child, depth + 1)));
             }
+        }
+        // From the end: a level's line runs on below a row when a row one deeper than it comes later, with none
+        // shallower between.
+        self.lines = vec![0; self.open.len()];
+        let mut later: Vec<bool> = Vec::new();
+        for (at, &(_, depth, _)) in self.open.iter().enumerate().rev() {
+            let depth = depth as usize;
+            if later.len() <= depth {
+                later.resize(depth + 1, false);
+            }
+            self.lines[at] = (0..depth.min(64)).filter(|&k| later[k + 1]).fold(0, |mask, k| mask | 1 << k);
+            later[depth] = true;
+            later[depth + 1..].fill(false);
         }
     }
 }
@@ -213,7 +235,8 @@ impl Ui {
     /// Gives a tree, such as one declared in markup, its items.
     pub fn bind_tree(&mut self, tree: NodeId, items: impl TreeItems + 'static) {
         let Some(state) = self.list_state(tree) else { return };
-        let mut tree_state = TreeState { items: Box::new(items), expanded: HashSet::new(), open: Vec::new() };
+        let mut tree_state =
+            TreeState { items: Box::new(items), expanded: HashSet::new(), open: Vec::new(), lines: Vec::new() };
         tree_state.flatten();
         state.count = tree_state.open.len();
         state.source = Source::Tree(tree_state);
@@ -739,6 +762,18 @@ impl ListState {
             self.bind_row(ui, slot, index);
             changed = true;
         }
+        // A row made this frame had no sheets yet to give its gap, so its guides go where the gap now is.
+        if let Source::Tree(tree) = &self.source {
+            for row in &mut self.rows {
+                let (Some(index), Some(indent)) = (row.index, row.indent) else { continue };
+                let gap = row_gap(ui, NodeId(row.node));
+                if row.guide_gap != Some(gap) {
+                    set_guides(ui, NodeId(indent), tree.open[index].1, tree.lines[index], gap);
+                    row.guide_gap = Some(gap);
+                    changed = true;
+                }
+            }
+        }
         for row in &self.rows {
             if row.index.is_none() && ui.is_visible(NodeId(row.node)) {
                 ui.set_visible(NodeId(row.node), false);
@@ -781,7 +816,7 @@ impl ListState {
         ui.add_class(bar, "row-bar");
         let line = ui.panel(row, marker);
         ui.add_class(line, "drop-line");
-        Row { node: row.0, content: content.0, indent, arrow, index: None }
+        Row { node: row.0, content: content.0, indent, arrow, index: None, guide_gap: None }
     }
 
     fn bind_row(&mut self, ui: &mut Ui, slot: usize, index: usize) {
@@ -805,12 +840,9 @@ impl ListState {
             style.layout.size.height = Dimension::percent(1.0);
             style.layout.flex_shrink = 0.0;
             ui.set_style(NodeId(indent), style);
-            // The arrow sits a gap after the indent, so each line does too, to come under its item's arrow.
-            let gap = ui.style(row).map_or(0.0, |style| {
-                let raw = style.layout.gap.width.into_raw();
-                if raw.tag() == taffy::CompactLength::LENGTH_TAG { raw.value() } else { 0.0 }
-            });
-            set_guides(ui, NodeId(indent), depth, gap);
+            let gap = row_gap(ui, row);
+            set_guides(ui, NodeId(indent), depth, tree.lines[index], gap);
+            self.rows[slot].guide_gap = Some(gap);
         }
         ui.set_state(row, States::SELECTED, self.selection.binary_search(&index).is_ok());
         match &mut self.source {
@@ -834,29 +866,57 @@ impl ListState {
     }
 }
 
-/// One thin line down a tree row's indent for each level above it, each
-/// under the chevron of the item it is inside, which is `gap` after its
+/// The gap between a row's parts, as the sheets give it: its arrow sits a
+/// gap after its indent, so its guides do too, to come under their items'
+/// arrows.
+fn row_gap(ui: &Ui, row: NodeId) -> f32 {
+    ui.style(row).map_or(0.0, |style| {
+        let raw = style.layout.gap.width.into_raw();
+        if raw.tag() == taffy::CompactLength::LENGTH_TAG { raw.value() } else { 0.0 }
+    })
+}
+
+/// How far a guide's tick reaches into its row, toward the row's chevron.
+const TICK: f32 = 6.0;
+
+/// The lines in a tree row's indent: the line of each item it is inside
+/// that runs on below it (`lines`, bit `k` for depth `k`), down the whole
+/// row, and its parent's line, down to the row's middle, or on through the
+/// row when more of its parent's children follow, with a tick across into
+/// it. Each line is under the chevron of its item, which is `gap` after its
 /// own indent.
-fn set_guides(ui: &mut Ui, indent: NodeId, depth: u32, gap: f32) {
+fn set_guides(ui: &mut Ui, indent: NodeId, depth: u32, lines: u64, gap: f32) {
+    let column = |k: u32| k as f32 * INDENT + INDENT / 2.0 + gap - 0.5;
+    let runs_on = |k: u32| k < 64 && lines & (1 << k) != 0;
+    // Each piece: left, top and height as fractions of the row, and width.
+    let mut pieces: Vec<(f32, f32, f32, f32)> =
+        (0..depth.saturating_sub(1)).filter(|&k| runs_on(k)).map(|k| (column(k), 0.0, 1.0, 1.0)).collect();
+    if let Some(parent) = depth.checked_sub(1) {
+        let x = column(parent);
+        pieces.push((x, 0.0, if runs_on(parent) { 1.0 } else { 0.5 }, 1.0));
+        pieces.push((x, 0.5, 0.0, TICK));
+    }
     let mut guides = ui.children(indent);
-    while guides.len() > depth as usize {
-        ui.remove(guides.pop().expect("there are more guides than levels"));
+    while guides.len() > pieces.len() {
+        ui.remove(guides.pop().expect("there are more guides than pieces"));
     }
-    for (level, &guide) in guides.iter().enumerate() {
-        ui.set_inline_property(guide, "left", &format!("{}px", level as f32 * INDENT + INDENT / 2.0 + gap));
-    }
-    while guides.len() < depth as usize {
-        let mut style = Style { pickable: false, ..Style::default() };
-        style.layout.position = Position::Absolute;
-        style.layout.size.width = Dimension::length(1.0);
-        style.layout.inset = Rect {
-            left: LengthPercentageAuto::length(guides.len() as f32 * INDENT + INDENT / 2.0 + gap),
-            right: LengthPercentageAuto::auto(),
-            top: LengthPercentageAuto::length(0.0),
-            bottom: LengthPercentageAuto::length(0.0),
-        };
-        let guide = ui.panel(indent, style);
+    while guides.len() < pieces.len() {
+        let guide = ui.panel(indent, Style::default());
         ui.add_class(guide, "tree-guide");
         guides.push(guide);
+    }
+    for (&guide, &(left, top, height, width)) in guides.iter().zip(&pieces) {
+        let mut style = Style { pickable: false, ..Style::default() };
+        style.layout.position = Position::Absolute;
+        style.layout.size.width = Dimension::length(width);
+        // A tick is a line across, one pixel high.
+        style.layout.size.height = if height > 0.0 { Dimension::percent(height) } else { Dimension::length(1.0) };
+        style.layout.inset = Rect {
+            left: LengthPercentageAuto::length(left),
+            right: LengthPercentageAuto::auto(),
+            top: LengthPercentageAuto::percent(top),
+            bottom: LengthPercentageAuto::auto(),
+        };
+        ui.set_style(guide, style);
     }
 }

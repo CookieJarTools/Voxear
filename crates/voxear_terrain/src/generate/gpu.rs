@@ -221,6 +221,9 @@ pub struct GpuProgram {
     /// Its Volume, where it has one that is more than its height made solid
     /// and that runs on the GPU.
     pub volume: Option<GpuVolume>,
+    /// Its programs for a ring of a volume, which works the ground out at
+    /// every second column each way and reads between (see [`GpuRing`]).
+    pub ring: Option<GpuRing>,
     /// What its steps and its Volume's read of what their nodes find on the
     /// CPU, by the place their first number names.
     pub finds: Vec<GpuFinder>,
@@ -264,12 +267,24 @@ pub struct GpuVolume {
     pub coarse: Option<(Vec<u32>, u32)>,
 }
 
+/// A generator's programs for a ring of a volume, seen only from afar, which
+/// works the ground out at every second column each way and reads between:
+/// the height, climate and rock alone, and the slots it leaves them in
+/// (`u32::MAX` for no rock); and, with a Volume, what its columns carry up
+/// given the ground's height as a cell's height is given, with the slot of
+/// each row made at every column, in their order. Both read what the
+/// generator's program reads beside its own numbers.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct GpuRing {
+    pub words: Vec<u32>,
+    pub outs: [u32; 4],
+    pub carried: Option<(Vec<u32>, Vec<u32>)>,
+}
+
 /// The program that makes a Volume's carried numbers read between columns
 /// four apart (see [`GpuVolume::spread`]): its words and the slot of each
-/// number it makes. It shares what its steps read beside their own numbers
-/// with its generator's program, whose words the GPU reads after its own:
-/// its words, then the program's words, then the program's data, so a
-/// painted map is in memory once.
+/// number it makes. It reads what its generator's program reads beside
+/// their own numbers, as every program of the generator's does.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GpuSpread {
     pub words: Vec<u32>,
@@ -528,6 +543,9 @@ impl WorldGen {
         let rock = compiled.rock.as_ref().map(|_| outputs[3]);
         let mut kept: Vec<u32> =
             [Some(outputs[0]), Some(outputs[1]), Some(outputs[2]), rock].into_iter().flatten().collect();
+        // The height, climate and rock alone, for a ring that works them out at every second column (`GpuRing`).
+        let ground_steps = (steps.clone(), kept.clone());
+        let mut ring_carried = None;
         let mut left_out = Vec::new();
         // What the cells' steps read of what their nodes find, shared with the columns' steps.
         let mut cells_data = Data::default();
@@ -546,6 +564,15 @@ impl WorldGen {
             };
             // The rows carried up that are made at every column: those read between columns are made apart.
             let columns = lower(&voxels.exact, start, given, &mut missing);
+            // The same given the ground's height as a cell's height is given, for a ring that reads the ground between
+            // columns.
+            let given_read = |which: Given| match which {
+                Given::X => Some((GpuStep::new(GpuOp::X), Vec::new())),
+                Given::Z => Some((GpuStep::new(GpuOp::Z), Vec::new())),
+                Given::Ground => Some((GpuStep::new(GpuOp::Y), Vec::new())),
+                _ => None,
+            };
+            let read_columns = lower(&voxels.exact, 0, given_read, &mut missing);
             let spread = match voxels.between.contains(&true) {
                 false => None,
                 true => {
@@ -604,6 +631,7 @@ impl WorldGen {
                 kept.extend(&carried);
                 steps.extend(columns);
                 spread_steps = spread;
+                ring_carried = Some((read_columns, voxels.exact.outputs.clone()));
                 left_out.extend(cells_left_out);
                 let spans = voxels.spans.iter().map(|([foot, top], _)| [*foot as u32, *top as u32]).collect();
                 volume = Some((
@@ -643,15 +671,8 @@ impl WorldGen {
         // what the nodes find in the same table as the rest's.
         let mut spread = None;
         if let Some((steps, made)) = spread_steps {
-            // What it reads is placed after the program's words and data, which follow its own words: what the program
-            // reads already is read where it is.
-            let before = words.len() + data.words.len();
-            let starts = data.starts.iter().map(|&(key, start)| (key, start + words.len() as u32)).collect();
-            let mut spread_data = Data { words: vec![0; before], starts, finds: data.finds.clone() };
-            match encode(&steps, &made, &mut spread_data, true) {
+            match encode(&steps, &made, &mut data, true) {
                 Ok((spread_words, slot_of, _, spread_left_out)) => {
-                    data.finds = spread_data.finds;
-                    data.words.extend_from_slice(&spread_data.words[before..]);
                     for what in spread_left_out {
                         if !left_out.contains(&what) {
                             left_out.push(what);
@@ -666,6 +687,33 @@ impl WorldGen {
                 }
             }
         }
+        // A ring's programs: the height, climate and rock alone, and what a Volume's columns carry up given the height
+        // read between columns.
+        let ring = {
+            let (ground, ground_kept) = &ground_steps;
+            let made = encode(ground, ground_kept, &mut data, true).ok();
+            let carried = match (&ring_carried, &volume) {
+                (Some((steps, made)), Some(_)) => {
+                    encode(steps, made, &mut data, true).ok().map(|(words, slot_of, _, _)| {
+                        (words, made.iter().map(|&row| slot_of[row as usize]).collect::<Vec<u32>>())
+                    })
+                }
+                _ => None,
+            };
+            made.map(|(words, slot_of, _, _)| {
+                let slot = |row: u32| slot_of[row as usize];
+                GpuRing {
+                    words,
+                    outs: [
+                        slot(ground_kept[0]),
+                        slot(ground_kept[1]),
+                        slot(ground_kept[2]),
+                        rock.map_or(u32::MAX, |_| slot(ground_kept[3])),
+                    ],
+                    carried,
+                }
+            })
+        };
         let volume = volume.map(|(carried, between, volume)| {
             // Each carried row by its place among the rows made at every column, or among those read between.
             let (mut exact, mut spread_at) = (carried.into_iter(), 0);
@@ -691,6 +739,7 @@ impl WorldGen {
             wetness: slot(outputs[2]),
             rock: rock.map_or(u32::MAX, slot),
             volume,
+            ring,
             finds: data.finds,
             left_out,
         })

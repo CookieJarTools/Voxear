@@ -1199,21 +1199,7 @@ impl VoxelVolumes {
         }
         let any = rings.iter().any(|(recording, _)| recording.job_count() > 0);
         if !rings.is_empty() {
-            if std::env::var("DIAG_STAGES").is_ok() {
-                let mut line = Vec::new();
-                for (recording, make) in &rings {
-                    let mut t = Vec::new();
-                    for stage in 0..endless::STAGES {
-                        let started = std::time::Instant::now();
-                        gpu.immediate(|cmd| recording.stage(gpu, cmd, (pipelines, bindless), *make, stage))?;
-                        t.push(format!("{:.2}", started.elapsed().as_secs_f32() * 1000.0));
-                    }
-                    line.push(t.join(","));
-                }
-                eprintln!("DIAG ringstages {}", line.join(" "));
-            } else {
-                gpu.immediate(|cmd| endless::record_rings(gpu, cmd, (pipelines, bindless), &rings))?;
-            }
+            gpu.immediate(|cmd| endless::record_rings(gpu, cmd, (pipelines, bindless), &rings))?;
         }
         Ok(any)
     }

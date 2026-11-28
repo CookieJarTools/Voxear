@@ -270,17 +270,24 @@ void vx_world_step(VxWorld *world, float dt, int steps) {
 // Moves everything by `by`, as the world's origin moves: every body, without
 // waking those asleep or changing how fast any goes, and every character,
 // which then finds what it touches where it is now.
-void vx_world_shift(VxWorld *world, const float by[3]) {
+// Moves every body and character by `by`, or those of one dimension alone where `dimension` is not negative.
+void vx_world_shift(VxWorld *world, const float by[3], int32_t dimension) {
 	Vec3 offset(by[0], by[1], by[2]);
 	BodyInterface &bodies = world->system.GetBodyInterface();
 	BodyIDVector ids;
 	world->system.GetBodies(ids);
 	for (BodyID id : ids) {
+		if (dimension >= 0 && dimension_of(bodies.GetObjectLayer(id)) != uint32_t(dimension)) {
+			continue;
+		}
 		bodies.SetPosition(id, bodies.GetPosition(id) + offset, EActivation::DontActivate);
 	}
 	world->system.OptimizeBroadPhase();
 	for (Character &character : world->characters) {
 		if (character.inner == nullptr) {
+			continue;
+		}
+		if (dimension >= 0 && character.layer / VOXEAR_LAYERS != uint32_t(dimension)) {
 			continue;
 		}
 		character.inner->SetPosition(character.inner->GetPosition() + offset);

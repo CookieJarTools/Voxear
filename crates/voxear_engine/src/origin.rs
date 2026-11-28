@@ -19,9 +19,11 @@
 //! step = 1024          # metres it moves by, a whole number of them
 //! ```
 
+use std::collections::HashSet;
+
 use serde::{Deserialize, Serialize};
 use voxear_core::math::{IVec3, Vec3};
-use voxear_ecs::World;
+use voxear_ecs::{Entity, World};
 use voxear_physics::scene::PhysicsScene;
 use voxear_scene::{Destroying, WorldOrigin};
 
@@ -114,33 +116,49 @@ fn without_end(world: &World) -> bool {
             .into_iter()
             .any(|asset| asset.file.generate.as_ref().is_some_and(|generate| generate.endless.is_some()))
     };
-    endless_terrain || endless_blocks()
+    let endless_voxels = || {
+        world
+            .query_ref::<&voxear_render::VoxelVolume>()
+            .without::<Destroying>()
+            .into_iter()
+            .any(|volume| volume.endless)
+    };
+    endless_terrain || endless_blocks() || endless_voxels()
 }
 
-/// Moves everything kept in `world` by `by` whole metres, and gives the new
-/// origin: every Obj, the poses kept between ticks, physics, where terrain
+/// Moves everything of the dimension the game is seen from kept in `world`
+/// by `by` whole metres, and gives its new origin: every Obj, the poses kept
+/// between ticks, physics, where terrain
 /// is made round, and what smokes, mists, animation, first-person eyes, gun
 /// holders and debug drawing keep of where things were. Sound, the
 /// renderer and scripts are moved by their owners.
 pub fn shift(world: &mut World, by: IVec3) -> WorldOrigin {
-    let origin = voxear_scene::move_objs(world, by);
+    // Only the dimension the game is seen from: every other keeps its own middle, so its positions stay its own.
+    let seen = voxear_scene::CurrentDimension::of(world);
+    let others: HashSet<Entity> = world
+        .query_ref::<(Entity, &voxear_scene::Transform)>()
+        .into_iter()
+        .map(|(entity, _)| entity)
+        .filter(|&entity| voxear_scene::dimension_of(world, entity) != seen)
+        .collect();
+    let origin = voxear_scene::move_dimension(world, by, seen);
     let moved = by.as_vec3();
-    crate::tick_smoothing::shift(world, moved);
+    crate::tick_smoothing::shift(world, moved, &others);
     if let Some(viewer) = world.resource_mut::<TerrainViewer>() {
         viewer.0 += moved;
     }
     if let Some(mut physics) = world.remove_resource::<PhysicsScene>() {
-        physics.shift(world, moved);
+        physics.shift_in(world, moved, Some(seen));
         world.insert_resource(physics);
     }
-    crate::smoke::shift(world, moved);
-    crate::mist::shift(world, moved);
-    crate::animation::MotionMatcherState::shift(world, moved);
-    crate::first_person::FirstPersonState::shift(world, moved);
-    crate::guns::holder::GunHolderState::shift(world, moved);
+    crate::smoke::shift(world, moved, &others);
+    crate::mist::shift(world, moved, &others);
+    crate::animation::MotionMatcherState::shift(world, moved, &others);
+    crate::first_person::FirstPersonState::shift(world, moved, &others);
+    crate::guns::holder::GunHolderState::shift(world, moved, &others);
     voxear_core::debug_draw::shift(moved);
     crate::net::shift(world, moved);
-    crate::portals::shift(world, moved);
+    crate::portals::shift(world, moved, &others);
     tracing::debug!(target: "origin", "the world moved by {by}: its middle is {} from the level's", origin.0);
     origin
 }

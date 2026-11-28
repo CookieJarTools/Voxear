@@ -162,16 +162,25 @@ fn waiting(world: &World) -> Vec<(Entity, Smoke, Vec3, Timing)> {
 /// Moves every Smoke's cells, filled or filling, and its holes by `by`, as
 /// the world's origin moves everything (see `crate::origin`): its cells are
 /// kept, not filled again for a smoke that seems to have moved.
-pub(crate) fn shift(world: &mut World, by: Vec3) {
-    for filling in world.query::<&mut SmokeFilling>() {
+pub(crate) fn shift(world: &mut World, by: Vec3, others: &std::collections::HashSet<Entity>) {
+    for (entity, filling) in world.query::<(Entity, &mut SmokeFilling)>() {
+        if others.contains(&entity) {
+            continue;
+        }
         filling.middle += by;
         filling.fill.origin += by;
     }
-    for fill in world.query::<&mut SmokeFill>() {
+    for (entity, fill) in world.query::<(Entity, &mut SmokeFill)>() {
+        if others.contains(&entity) {
+            continue;
+        }
         fill.origin += by;
         fill.filled_for.1 += by;
     }
-    for holes in world.query::<&mut SmokeHoles>() {
+    for (entity, holes) in world.query::<(Entity, &mut SmokeHoles)>() {
+        if others.contains(&entity) {
+            continue;
+        }
         for shot in &mut holes.shots {
             shot.from += by;
             shot.to += by;

@@ -402,7 +402,14 @@ impl PhysicsWorld {
     /// everything: none wakes, and each keeps how fast it goes.
     pub fn shift(&mut self, by: Vec3) {
         let by = by.to_array();
-        unsafe { ffi::vx_world_shift(self.world, by.as_ptr()) };
+        unsafe { ffi::vx_world_shift(self.world, by.as_ptr(), -1) };
+    }
+
+    /// Moves the bodies and characters of `dimension` alone by `by`, as
+    /// [`World::shift`] moves them all.
+    pub fn shift_dimension(&mut self, by: Vec3, dimension: u16) {
+        let by = by.to_array();
+        unsafe { ffi::vx_world_shift(self.world, by.as_ptr(), i32::from(dimension % DIMENSIONS)) };
     }
 
     pub fn box_shape(&mut self, half_extents: Vec3) -> ShapeId {

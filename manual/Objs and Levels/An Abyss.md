@@ -96,14 +96,14 @@ into = { dimension = "Dimensions/Abyss.dimension", portal = 3 }
 
 ![The Realm's meadow with the Portal standing in it, the abyss's plain and orange horizon through it](images/abyss-gate.webp)
 
-The abyss is made once a camera comes within the Dimension distance of the Portal. Its endless ground is made round where going through would take that camera, so the far side is already there to see. The view through the opening is drawn at the size the camera's own view is drawn at, and its voxels only where the opening shows.
+The abyss is made once a camera comes within the Dimension distance of the Portal. Its endless ground is made round where going through would take that camera, so the far side is already there to see. The view through the opening is drawn at the size the camera's own view is drawn at, and its voxels are walked only where the opening shows. It makes no map of the voxels' shadows from above for its fog, water and particles, which are lit there as in the open.
 
 ## What it costs
 
 On an RTX 3070 at 1920 × 1080:
 
 - Standing on the plain with the rocks and the Portal back in view: 15.2 ms a frame.
-- The Realm looking through the Portal: 17.0 ms, of which the far side's voxels are 2.7 ms.
+- The Realm looking through the Portal: 16.3 ms, of which the far side's voxels are 2.1 ms.
 - The rocks: drawn at every pixel, 32 of them took 4.9 ms of a frame of 26.4 ms; at Balanced the whole frame is the 15.2 ms above. Each keeps a few MB on the GPU, and is made on a thread in under a second.
 
 ## Not done yet

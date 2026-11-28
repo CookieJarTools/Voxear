@@ -148,8 +148,11 @@ impl FirstPersonState {
     /// Moves where the eyes are this frame by `by`, as the world's origin
     /// moves everything (see `crate::origin`), for shots fired before the
     /// eyes are placed again.
-    pub(crate) fn shift(world: &mut World, by: Vec3) {
-        for state in world.query::<&mut FirstPersonState>() {
+    pub(crate) fn shift(world: &mut World, by: Vec3, others: &std::collections::HashSet<voxear_ecs::Entity>) {
+        for (entity, state) in world.query::<(voxear_ecs::Entity, &mut FirstPersonState)>() {
+            if others.contains(&entity) {
+                continue;
+            }
             state.eye = Mat4::from_translation(by) * state.eye;
         }
     }

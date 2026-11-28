@@ -623,10 +623,12 @@ pub fn let_go(world: &mut World, id: DimensionId) -> Option<Vec<Entity>> {
     if dimensions.current == id {
         dimensions.level.put(world);
         dimensions.current = DimensionId::LEVEL;
-        world.insert_resource(voxear_scene::CurrentDimension(DimensionId::LEVEL));
+        voxear_scene::see_from(world, DimensionId::LEVEL);
     }
     dimensions.made.remove(at);
     let doomed = letting_go(world, id);
+    // Made again, its Objs are where its file puts them.
+    voxear_scene::forget_dimension(world, id);
     if let Some(looks) = world.resource_mut::<voxear_render::DimensionLooks>() {
         looks.0.remove(&id);
     }
@@ -760,6 +762,10 @@ pub fn update(world: &mut World, level: Option<&str>) -> Vec<Entity> {
         }
         world.remove_resource::<voxear_scene::CurrentDimension>();
         world.remove_resource::<voxear_render::DimensionLooks>();
+        // Their middles go with them.
+        if let Some(origins) = world.resource_mut::<voxear_scene::DimensionOrigins>() {
+            origins.0.retain(|id, _| id.is_level());
+        }
         return doomed;
     }
     let now = seen_from(world);
@@ -778,6 +784,8 @@ pub fn update(world: &mut World, level: Option<&str>) -> Vec<Entity> {
             false => dimensions.get(now).map(|made| made.kept.clone()).unwrap_or_default(),
         };
         coming.put(world);
+        // Its positions are its own: the world's middle becomes its middle, and the one left keeps its own.
+        voxear_scene::see_from(world, now);
         dimensions.current = now;
     }
     // Every other dimension's look, for a view through a Portal into one.

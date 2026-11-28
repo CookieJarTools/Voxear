@@ -4910,6 +4910,17 @@ horizon, editable a voxel at a time. Research, measurements and the plan:
     body, and the speed it gives back leaves the ground's out. Physics rays meet the rocks. `NeedsNoVoxels` keeps
     physics from making the ground solid round a body that never meets it (it had made a 40 m rock's frames take
     half a second). Not yet: `Voxels.Raycast` and navigation onto them.
+  - **Each dimension keeps its own middle (2026-11-28).** Under a floating origin the world's middle moved every
+    dimension's Objs with the level's, so a dimension made 23 km out sat 23 km from its own coordinates and a
+    script's `MoveTo` into it landed far from its file's places. Now `voxear_scene::move_dimension` moves the seen
+    dimension's Objs alone, physics shifts that dimension's bodies and characters alone (by object layer in the
+    shim), effects, poses, guns and Portal tracks of other dimensions stay; `DimensionOrigins` keeps each middle,
+    `WorldOrigin` is the seen dimension's, swapped as the camera crosses; a dimension made or let go starts from its
+    file. Endless Voxel Volumes now count as ground without end for the floating origin. Test
+    `tests/dimension_origins.rs`.
+  - **A Portal's far side walks only its opening (2026-11-28).** Its coarse rays are dispatched over the opening and
+    a ray round it, and it makes no sun map (its fog is unlit, its water and particles lit as in the open): 1.25 ms to
+    0.31 ms at 1080p, the least of 60 frames.
   - **Grain and Warp** in `[post]`: film grain strongest in the dark, and a view that slowly breathes and wavers.
     The **Abyss** look (`look = "abyss"`, `PostPreset.Abyss`, `LightingSettings.Abyss`) sets the sky, sun, haze,
     fringes, grain and warp together.

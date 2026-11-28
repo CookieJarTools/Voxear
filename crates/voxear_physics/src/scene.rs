@@ -1104,8 +1104,23 @@ impl PhysicsScene {
     /// went; that is taken as its body's place, and a still body is put there
     /// too.
     pub fn shift(&mut self, world: &World, by: Vec3) {
-        self.world.shift(by);
+        self.shift_in(world, by, None);
+    }
+
+    /// Moves what is kept of `dimension` alone by `by`, as [`Self::shift`]
+    /// moves everything: the Objs of that dimension alone were moved (see
+    /// `voxear_scene::move_dimension`), and every other dimension's bodies
+    /// stay where their Objs are.
+    pub fn shift_in(&mut self, world: &World, by: Vec3, dimension: Option<voxear_scene::DimensionId>) {
+        let within = |entity: Entity| dimension.is_none_or(|dimension| voxear_scene::dimension_of(world, entity) == dimension);
+        match dimension {
+            Some(dimension) => self.world.shift_dimension(by, dimension.0),
+            None => self.world.shift(by),
+        }
         for (entity, kept) in &mut self.bodies {
+            if !within(*entity) {
+                continue;
+            }
             kept.placed.0 += by;
             let (_, rotation, position) = voxear_scene::world_matrix(world, *entity).to_scale_rotation_translation();
             if same_place(kept.placed, (position, rotation)) || position.distance(kept.placed.0) > ROUNDING {
@@ -1116,22 +1131,34 @@ impl PhysicsScene {
             }
             kept.placed = (position, rotation);
         }
-        for walker in self.characters.values_mut() {
+        for (entity, walker) in &mut self.characters {
+            if !within(*entity) {
+                continue;
+            }
             walker.placed += by;
             if let Some(state) = walker.state.as_mut() {
                 state.position += by;
             }
         }
-        for kept in self.terrains.values_mut() {
-            kept.corner += by;
+        for (entity, kept) in &mut self.terrains {
+            if within(*entity) {
+                kept.corner += by;
+            }
         }
-        for kept in self.block_worlds.values_mut() {
-            kept.corner += by;
+        for (entity, kept) in &mut self.block_worlds {
+            if within(*entity) {
+                kept.corner += by;
+            }
         }
-        for kept in self.voxel_bodies.values_mut() {
-            kept.shift(by);
+        for (entity, kept) in &mut self.voxel_bodies {
+            if within(*entity) {
+                kept.shift(by);
+            }
         }
         for (entity, kept) in &mut self.plants {
+            if !within(*entity) {
+                continue;
+            }
             kept.model.w_axis += by.extend(0.0);
             // As the Obj's transforms will be worked out at the end of the frame.
             let now = voxear_scene::world_matrix(world, *entity);

@@ -182,8 +182,11 @@ impl GunHolderState {
     /// Moves where the gun was and where its holder was last by `by`, as the
     /// world's origin moves everything (see `crate::origin`), so the move
     /// reads as no motion: no lag, no bob, and no brass thrown at its speed.
-    pub(crate) fn shift(world: &mut World, by: Vec3) {
-        for state in world.query::<&mut GunHolderState>() {
+    pub(crate) fn shift(world: &mut World, by: Vec3, others: &std::collections::HashSet<voxear_ecs::Entity>) {
+        for (entity, state) in world.query::<(voxear_ecs::Entity, &mut GunHolderState)>() {
+            if others.contains(&entity) {
+                continue;
+            }
             if let Some(held) = state.held.as_mut() {
                 *held = Mat4::from_translation(by) * *held;
             }

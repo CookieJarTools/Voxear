@@ -47,6 +47,14 @@ Everything moves together, so nothing the player sees or hears changes:
 
 A prop left far behind comes back exactly where it was put, however far the camera goes and returns. Loading a level starts again from its own middle, and Objs that stay through it, such as the player, move with the world.
 
+## In other dimensions
+
+Each [[Dimensions|dimension]] has a middle of its own. The world's middle moves with the camera in the dimension it is in, and only that dimension's Objs, bodies and effects move with it; every other dimension stays where it is. So a dimension's positions are its own coordinates, where its file puts things, until a camera in it goes far enough out to move its middle:
+
+- A dimension made while the level's middle has moved far out is still where its file puts it, and `obj.MoveTo(dimension, position)` at a place of its file lands beside what stands there.
+- Going into a dimension, the world's middle becomes that dimension's: `Origin.Position` says where its middle is, and the level keeps its own for when the camera comes back.
+- A dimension let go forgets its middle: made again, it is where its file puts it.
+
 ## Patterns far out
 
 Grass, wind gusts, the seasons' patches, puddles and glitter on the ground, foam, caustics and streams on water, lava's plates, glows' flicker, the sun's cookie and its shadows' texels all take their pattern from where things are measured from the level's middle. They stay where they are when the middle moves, and are as fine 100 km out as at the middle.

@@ -654,15 +654,19 @@ pub(crate) fn carry_objs(world: &mut World) {
 
 /// The world's middle moved by `by`: where each Obj was moves with it, so
 /// the move reads as no crossing.
-pub(crate) fn shift(world: &mut World, by: Vec3) {
+pub(crate) fn shift(world: &mut World, by: Vec3, others: &std::collections::HashSet<Entity>) {
     if let Some(tracks) = world.resource_mut::<PortalTracks>() {
-        for last in tracks.last.values_mut() {
-            *last += by;
+        for (entity, last) in &mut tracks.last {
+            if !others.contains(entity) {
+                *last += by;
+            }
         }
     }
     if let Some(views) = world.resource_mut::<PortalViews>() {
-        for (last, _) in views.cameras.values_mut() {
-            *last += by;
+        for (entity, (last, _)) in &mut views.cameras {
+            if !others.contains(entity) {
+                *last += by;
+            }
         }
     }
 }

@@ -576,12 +576,13 @@ impl Game {
             .map(|(_, entity)| *entity)
             .filter(|&entity| !world.has::<voxear_scene::Parent>(entity))
             .collect();
-        // Its Objs are where it puts them from the level's real middle, as a scene's are, wherever the world's is.
-        let moved = voxear_scene::WorldOrigin::of(world).is_moved();
+        // Its Objs are where its file puts them from its own middle, which no other dimension's moving moves: a new
+        // dimension's positions are its own coordinates, whatever has become of the level's middle.
+        let moved = voxear_scene::WorldOrigin::in_dimension(world, id).is_moved();
         for &root in &roots {
             dimensions::set_dimension(world, root, id);
             if moved && let Some(file) = world.get::<voxear_scene::Transform>(root).map(|t| t.position) {
-                voxear_scene::place_at_level(world, root, file.as_dvec3());
+                voxear_scene::place_in_dimension(world, root, file.as_dvec3(), id);
             }
         }
         dimensions::record_made(world, id, (Some(asset), key), objs);

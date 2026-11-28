@@ -101,9 +101,12 @@ pub fn hide(world: &mut World) -> bool {
 /// Moves the poses kept for root Objs by `by`, as the world's origin moves
 /// them (see `voxear_scene::move_objs`), so the move reads as neither a
 /// teleport nor a tick's motion. Children's poses are their parents'.
-pub fn shift(world: &mut World, by: Vec3) {
+pub fn shift(world: &mut World, by: Vec3, others: &std::collections::HashSet<voxear_ecs::Entity>) {
     let Some(mut smoothing) = world.remove_resource::<TickSmoothing>() else { return };
     for (&entity, obj) in &mut smoothing.objs {
+        if others.contains(&entity) {
+            continue;
+        }
         let parent = world.get::<Parent>(entity).map(|parent| parent.0);
         if parent.is_some_and(|parent| world.has::<Transform>(parent)) {
             continue;

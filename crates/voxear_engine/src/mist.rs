@@ -59,8 +59,11 @@ struct MistClock(f32);
 
 /// Moves every Mist's trail by `by`, as the world's origin moves everything
 /// (see `crate::origin`).
-pub(crate) fn shift(world: &mut World, by: Vec3) {
-    for trail in world.query::<&mut MistTrail>() {
+pub(crate) fn shift(world: &mut World, by: Vec3, others: &std::collections::HashSet<voxear_ecs::Entity>) {
+    for (entity, trail) in world.query::<(voxear_ecs::Entity, &mut MistTrail)>() {
+        if others.contains(&entity) {
+            continue;
+        }
         for (at, _) in &mut trail.points {
             *at += by;
         }

@@ -2,7 +2,7 @@
 order: 6
 ---
 
-A **dimension** is a world of its own inside the game: its own [[Block Worlds|Block World]], its own sky, sun and weather, and its own coordinates. Two dimensions can use the same coordinates and never meet. Nothing in one is drawn, lit, heard, collided with or made round a player in the other. Players go from one to another through [[Portals]].
+A **dimension** is a world of its own inside the game: its own [[Block Worlds|Block World]], its own sky, sun and weather, and its own coordinates. Two dimensions can use the same coordinates and never meet. Each keeps its coordinates under a [[Floating Origin|floating origin]], too: the world's middle moving with a camera in one dimension leaves every other where its file puts it. Nothing in one is drawn, lit, heard, collided with or made round a player in the other. Players go from one to another through [[Portals]].
 
 The level's own scenes are its first dimension. Every level has it, and a level made before dimensions is that one alone. Any other dimension is a `.dimension` file, or a dungeon's: each [[Structures#Dungeons|dungeon]] is a dimension of its own, entered through a Portal in its gate.
 

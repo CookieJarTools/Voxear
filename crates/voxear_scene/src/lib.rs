@@ -20,7 +20,9 @@ pub use dimensions::{
 pub use hierarchy::{Parent, WorldTransform, propagate_transforms, world_matrix};
 pub use layers::{LAYER_COUNT, Layer, Layers};
 pub use lifecycle::{Adopted, BehaviourHandle, BehaviourHost, Callbacks, Lifecycle, Phase, Registration, Request};
-pub use origin::{WorldOrigin, move_objs, place_at_level};
+pub use origin::{
+    DimensionOrigins, WorldOrigin, forget_dimension, move_dimension, move_objs, place_at_level, place_in_dimension, see_from,
+};
 pub use path::{Path, PathPoint, PathSample};
 pub use plants::{CutPlants, Plant, PlantSet, Plants, Trunk};
 pub use obj::{

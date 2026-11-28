@@ -619,15 +619,18 @@ impl Levels {
             None => scene_file::spawn(engine, content, renderer, &scene, &survivors)
                 .with_context(|| format!("loading {}", target.path))?,
         };
-        // A scene's Objs are where it puts them from the level's real middle, wherever the world's has got to.
-        if voxear_scene::WorldOrigin::of(&engine.world).is_moved() {
-            let world = &mut engine.world;
-            for &(_, entity) in &objs {
-                let Some(file) = world.get::<voxear_scene::Transform>(entity).map(|t| t.position) else { continue };
-                if !world.has::<Parent>(entity) {
-                    voxear_scene::place_at_level(world, entity, file.as_dvec3());
-                }
+        // A scene's Objs are where it puts them from its dimension's own middle, wherever that has got to.
+        let world = &mut engine.world;
+        for &(_, entity) in &objs {
+            if world.has::<Parent>(entity) {
+                continue;
             }
+            let dimension = voxear_scene::dimension_of(world, entity);
+            if !voxear_scene::WorldOrigin::in_dimension(world, dimension).is_moved() {
+                continue;
+            }
+            let Some(file) = world.get::<voxear_scene::Transform>(entity).map(|t| t.position) else { continue };
+            voxear_scene::place_in_dimension(world, entity, file.as_dvec3(), dimension);
         }
         let own = scene.own_sun();
         let lighting = match scene.lighting {

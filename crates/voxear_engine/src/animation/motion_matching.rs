@@ -239,8 +239,11 @@ impl MotionMatcherState {
     /// Moves where the Obj was last and where its feet are held by `by`, as
     /// the world's origin moves everything (see `crate::origin`), so the move
     /// reads as no step at all.
-    pub(crate) fn shift(world: &mut World, by: Vec3) {
-        for state in world.query::<&mut MotionMatcherState>() {
+    pub(crate) fn shift(world: &mut World, by: Vec3, others: &std::collections::HashSet<voxear_ecs::Entity>) {
+        for (entity, state) in world.query::<(voxear_ecs::Entity, &mut MotionMatcherState)>() {
+            if others.contains(&entity) {
+                continue;
+            }
             if let Some(last) = state.last.as_mut() {
                 *last += by;
             }

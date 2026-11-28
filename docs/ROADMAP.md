@@ -270,6 +270,11 @@ Done so far:
   fields; a tile's long name scrolls on hover. The Light's Inspector picks its type with icon buttons, shows a
   live picture of the light and sets its rows under headings with sliders and units; the Mesh Renderer shows
   previews; the terrain tools have icons, headings and a picture of the brush.
+- **Voxel Volume Inspector:** an endless volume's brush tools in a strip with icons (Off, Carve, Fill, Box, Area,
+  Cover, Dig, Build, Cut, Print), a picture of the picked tool cut through the ground with its sizes, a line of
+  how it is used and only its settings; the rest in folded sections with icons (Size and Voxels, Seen Far Off,
+  Ground, Water and Sea, Trees, Crops and Cover, Floating Rocks, Building, Mobs, Stamps), each showing only what
+  applies. `field.set` names every brush field whichever tool is picked.
 - **Preferences:** the editor's own settings (Scene view, Play mode, Console, appearance, external tools, keys,
   tools) in the rail's drawer, laid out as Project Settings is, and in the palette, kept per project with the palette's
   recent items.

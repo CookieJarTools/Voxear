@@ -2478,12 +2478,31 @@ pub fn props(world: &World, entity: Entity, part: &Part, types: &ScriptTypes) ->
             let ground = source.is_some_and(|source| source.0.ground_on);
             let endless = source.is_some_and(|source| source.0.endless);
             let generated = endless && source.is_some_and(|source| source.0.generator.is_some());
-            let mut props = vec![Prop::VoxelSize, Prop::VoxelsPerMetre, Prop::VoxelRoughness, Prop::VoxelEndless];
+            // The brush's rows first, under its tools, then each folded section's in turn.
+            let mut props = Vec::new();
+            if endless {
+                props.extend(crate::voxel_brush::fields(world).into_iter().map(Prop::VoxelBrush));
+            }
+            props.extend([Prop::VoxelSize, Prop::VoxelsPerMetre, Prop::VoxelRoughness, Prop::VoxelEndless]);
             if endless {
                 props.extend([Prop::VoxelReach, Prop::VoxelDistance, Prop::VoxelGenerator]);
             }
             if generated {
-                props.extend([Prop::VoxelGeneratorFloor, Prop::VoxelGeneratorAt, Prop::VoxelSea, Prop::VoxelWater]);
+                props.extend([Prop::VoxelGeneratorFloor, Prop::VoxelGeneratorAt]);
+            }
+            props.push(Prop::VoxelGround);
+            // A generator's ground has its own hills: the volume's ground gives it grass and flowers.
+            if ground && !generated {
+                props.extend([Prop::VoxelGroundHeight, Prop::VoxelHills, Prop::VoxelHillSpacing]);
+            }
+            if ground {
+                props.extend([Prop::VoxelGrass, Prop::VoxelGrassHeight, Prop::VoxelFlowers, Prop::VoxelSeed]);
+            }
+            if endless {
+                props.push(Prop::VoxelRegrow);
+            }
+            if generated {
+                props.extend([Prop::VoxelSea, Prop::VoxelWater]);
             }
             if endless {
                 let kinds = source.map_or(0, |source| source.0.trees.len());
@@ -2492,7 +2511,13 @@ pub fn props(world: &World, entity: Entity, part: &Part, types: &ScriptTypes) ->
                     props.extend(crate::voxel_growth_props::tree_rows(kind).map(Prop::VoxelGrowth));
                 }
                 props.push(Prop::VoxelTreeAdd);
-                props.extend([Prop::VoxelFelled, Prop::VoxelRegrow]);
+                props.push(Prop::VoxelFelled);
+                let growth: Vec<Prop> = source
+                    .map(|source| crate::voxel_growth_props::fields(&source.0).into_iter().map(Prop::VoxelGrowth).collect())
+                    .unwrap_or_default();
+                let (mobs, cover): (Vec<Prop>, Vec<Prop>) =
+                    growth.into_iter().partition(|prop| crate::voxel_volume_panel::section(prop) == Some("Mobs"));
+                props.extend(cover);
                 props.push(Prop::VoxelRocks);
                 if source.is_some_and(|source| source.0.rocks.is_some()) {
                     props.extend([
@@ -2508,18 +2533,7 @@ pub fn props(world: &World, entity: Entity, part: &Part, types: &ScriptTypes) ->
                     ]);
                 }
                 props.extend([Prop::VoxelAnchor, Prop::VoxelStrain, Prop::VoxelBuilt, Prop::VoxelMostPieces]);
-                if let Some(source) = source {
-                    props.extend(crate::voxel_growth_props::fields(&source.0).into_iter().map(Prop::VoxelGrowth));
-                }
-                props.extend(crate::voxel_brush::fields(world).into_iter().map(Prop::VoxelBrush));
-            }
-            props.push(Prop::VoxelGround);
-            // A generator's ground has its own hills: the volume's ground gives it grass and flowers.
-            if ground && !generated {
-                props.extend([Prop::VoxelGroundHeight, Prop::VoxelHills, Prop::VoxelHillSpacing]);
-            }
-            if ground {
-                props.extend([Prop::VoxelGrass, Prop::VoxelGrassHeight, Prop::VoxelFlowers, Prop::VoxelSeed]);
+                props.extend(mobs);
             }
             // An endless volume's ground has no stamps yet.
             if !endless {
@@ -3164,21 +3178,21 @@ pub fn label(prop: &Prop) -> String {
         Prop::VoxelWater => "Water",
         Prop::VoxelFelled => "Felled",
         Prop::VoxelRegrow => "Regrow",
-        Prop::VoxelRocks => "Floating Rocks",
-        Prop::VoxelRockSpacing => "Rock Spacing",
-        Prop::VoxelRockHowOften => "Rocks How Often",
-        Prop::VoxelRockSize => "Rock Size",
-        Prop::VoxelRockHeight => "Rock Height",
-        Prop::VoxelRockDrift => "Rock Drift",
-        Prop::VoxelRockTurn => "Rock Turn",
-        Prop::VoxelRockEmbers => "Rock Embers",
-        Prop::VoxelMostRocks => "Most Rocks",
-        Prop::VoxelRockSeed => "Rock Seed",
+        Prop::VoxelRocks => "Rocks",
+        Prop::VoxelRockSpacing => "Spacing",
+        Prop::VoxelRockHowOften => "How Often",
+        Prop::VoxelRockSize => "Size",
+        Prop::VoxelRockHeight => "Height",
+        Prop::VoxelRockDrift => "Drift",
+        Prop::VoxelRockTurn => "Turn",
+        Prop::VoxelRockEmbers => "Embers",
+        Prop::VoxelMostRocks => "Most",
+        Prop::VoxelRockSeed => "Seed",
         Prop::VoxelAnchor => "Anchor",
         Prop::VoxelStrain => "Strain",
         Prop::VoxelBuilt => "Built Of",
         Prop::VoxelMostPieces => "Most Pieces",
-        Prop::VoxelGround => "Ground",
+        Prop::VoxelGround => "Own Ground",
         Prop::VoxelGroundHeight => "Ground Height",
         Prop::VoxelHills => "Hills",
         Prop::VoxelHillSpacing => "Hill Spacing",

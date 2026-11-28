@@ -174,7 +174,7 @@ pub fn ui(world: &World) -> VoxelBrushUi {
     world.resource::<VoxelBrushUi>().copied().unwrap_or_default()
 }
 
-fn ui_mut(world: &mut World) -> &mut VoxelBrushUi {
+pub(crate) fn ui_mut(world: &mut World) -> &mut VoxelBrushUi {
     if world.resource::<VoxelBrushUi>().is_none() {
         world.insert_resource(VoxelBrushUi::default());
     }
@@ -219,16 +219,16 @@ pub fn fields(world: &World) -> Vec<VoxelBrushField> {
 pub fn label(field: VoxelBrushField) -> &'static str {
     match field {
         VoxelBrushField::Mode => "Brush",
-        VoxelBrushField::Size => "Brush Size",
-        VoxelBrushField::Ground => "Brush Ground",
-        VoxelBrushField::Height => "Brush Height",
-        VoxelBrushField::Clear => "Brush Clear",
-        VoxelBrushField::Snap => "Brush Snap",
-        VoxelBrushField::Tint => "Brush Tint",
-        VoxelBrushField::Print => "Brush Print",
-        VoxelBrushField::Turn => "Brush Turn",
-        VoxelBrushField::Fit => "Brush Fit",
-        VoxelBrushField::Footing => "Brush Footing",
+        VoxelBrushField::Size => "Size",
+        VoxelBrushField::Ground => "Ground",
+        VoxelBrushField::Height => "Height",
+        VoxelBrushField::Clear => "Clear",
+        VoxelBrushField::Snap => "Snap",
+        VoxelBrushField::Tint => "Tint",
+        VoxelBrushField::Print => "Print",
+        VoxelBrushField::Turn => "Turn",
+        VoxelBrushField::Fit => "Fit",
+        VoxelBrushField::Footing => "Footing",
     }
 }
 

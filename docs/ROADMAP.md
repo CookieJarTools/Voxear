@@ -4885,7 +4885,13 @@ horizon, editable a voxel at a time. Research, measurements and the plan:
   - **Floating rocks** (`[obj.voxel_volume.rocks]`, Inspector Floating Rocks): rocks of facets and tails, most
     small and a few huge, hung over an endless volume's ground as a hash of their place says, each its own set-size
     volume made on a thread, drifting and turning slowly, ash on top and seams that glow. The 32 that matter most
-    are drawn. Not yet: colliding with them, or sharing them in a networked game beyond each machine making the same.
+    are drawn.
+  - **Floating rocks are solid (2026-11-28).** A rock within reach of a character, a moving Rigidbody or a camera gets a
+    kinematic body of boxes (its inside on a grid from 0.25 m, at most 1,024 boxes, 0.3–0.5 s on a thread for rocks
+    20–70 m across), moved each physics step to where the rock is drawn. Characters stand on rocks and are carried as
+    they drift and turn: a character now moves with the ground under its feet, any kinematic or moving body, and the
+    speed it gives back leaves the ground's out. Physics rays meet the rocks. Not yet: `Voxels.Raycast` and navigation
+    onto them.
   - **Grain and Warp** in `[post]`: film grain strongest in the dark, and a view that slowly breathes and wavers.
     The **Abyss** look (`look = "abyss"`, `PostPreset.Abyss`, `LightingSettings.Abyss`) sets the sky, sun, haze,
     fringes, grain and warp together.

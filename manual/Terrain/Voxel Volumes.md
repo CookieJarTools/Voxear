@@ -169,7 +169,17 @@ turn = 0.6
 embers = 0.3
 ```
 
-`vox editor call field.set` sets them as the Inspector does: `{"obj": "Ground", "component": "voxel_volume", "field": "rocks", "value": true}`, then `rock_size`, `rock_height`, `rock_spacing`, `rock_how_often`, `rock_drift`, `rock_turn`, `rock_embers`, `most_rocks` and `rock_seed`. Rocks do not collide yet.
+`vox editor call field.set` sets them as the Inspector does: `{"obj": "Ground", "component": "voxel_volume", "field": "rocks", "value": true}`, then `rock_size`, `rock_height`, `rock_spacing`, `rock_how_often`, `rock_drift`, `rock_turn`, `rock_embers`, `most_rocks` and `rock_seed`.
+
+### Standing on the rocks
+
+A rock is solid where something can touch it. Once a Character Controller, a moving Rigidbody or a camera comes within about 24 m of a rock (past the rock's own size), the rock gets a body: kinematic, made of boxes that fill its inside on a grid a quarter of a metre fine, or up to three quarters for the largest. It is made on a thread from the rock's shape, in under half a second for a rock 70 m across (250 to 1,000 boxes), and moved every physics step to where the rock is drawn, at the same time. So:
+
+- A character stands on a rock and is carried as it drifts and turns, as on any moving ground (see [[Colliders and Rigidbodies#Character Controllers|Character Controllers]]).
+- What is thrown or falls lands on it, and is pushed as it moves.
+- `Physics.Raycast` and the other physics queries meet it, so a shot hits it and a camera stops against it.
+
+A rock's body goes five seconds after nothing is near it. Its boxes follow its rock to within half a grid cell, so a foot may stand a few centimetres off its voxels, more on the largest rocks. `Voxels.Raycast` meets only the ground, not the rocks, and navigation does not walk onto them yet.
 
 ## In another dimension
 

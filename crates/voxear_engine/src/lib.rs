@@ -79,6 +79,7 @@ pub mod voxel_nav;
 pub mod voxel_collapse;
 pub mod voxel_felling;
 pub mod voxel_ropes;
+pub mod voxel_rocks;
 pub mod voxel_volumes;
 pub mod voxel_ways;
 pub mod tick_smoothing;

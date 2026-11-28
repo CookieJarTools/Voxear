@@ -64,6 +64,8 @@ Physics moves bodies in fixed steps, 50 times a second, straight after each `Fix
 
 The character's capsule stands on the Obj's origin, so the Obj's position is where its feet are. Physics never pushes a character around on its own. It moves only when your code moves it, and gravity is up to your code too, so a jump is just a velocity upwards. Flowing water and shoves from scripts add to each move it makes (see [[Physics from Scripts#Pushing a character|Pushing a character]]).
 
+A character standing on something that moves is carried with it: on a kinematic lift or platform, a floating rock drifting and turning, or a crate sliding along, each move it makes adds the speed of what is under its feet where it stands. The speed it gives back is its own, without its ground's, so code that keeps a character's speed from move to move, as for falling, never gathers it. A character put inside a deck's Obj rides it as part of it instead.
+
 ## Joints
 
 A **Joint** holds an Obj's Rigidbody to another Obj's, or to the spot it is in when it holds to nothing: a door on its hinges, a lamp on a chain, a trailer behind a car. Add one with **Add Component**, under **Physics**.

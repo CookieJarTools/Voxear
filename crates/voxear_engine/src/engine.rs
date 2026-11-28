@@ -848,6 +848,9 @@ impl Engine {
             scene
         };
         crate::voxel_volumes::sync_colliders(&mut self.world);
+        // Floating rocks near what collides get bodies where their drift has them, at the time they are drawn at.
+        let drawn_at = self.world.resource::<voxear_render::ParticleTime>().map_or(self.time.elapsed, |time| f64::from(time.0));
+        crate::voxel_rocks::step(&mut self.world, drawn_at);
         let mut stepped: Vec<PhysicsEvent> = Vec::new();
         let scene = self.world.remove_resource::<PhysicsScene>();
         if let Some(mut physics) = scene.or_else(|| PhysicsScene::wanted(&self.world).then(made)) {

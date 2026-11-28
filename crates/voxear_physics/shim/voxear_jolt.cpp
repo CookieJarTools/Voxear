@@ -738,7 +738,16 @@ void vx_character_move(VxWorld *world, uint32_t character, const float velocity[
 		return;
 	}
 	CharacterVirtual &inner = *world->characters[character - 1].inner;
-	inner.SetLinearVelocity(Vec3(velocity[0], velocity[1], velocity[2]));
+	// Standing on something that moves, as a rock drifting or a lift, it is carried with it: the ground's speed where
+	// it stands is added to its own, and taken off again from the speed given back, so the game's own speed for it
+	// never gathers the ground's. A body moved with its Obj under a deck it was put inside has no speed of its own here,
+	// as the deck carries it already.
+	Vec3 carried = Vec3::sZero();
+	if (inner.GetGroundState() == CharacterBase::EGroundState::OnGround) {
+		inner.UpdateGroundVelocity();
+		carried = inner.GetGroundVelocity();
+	}
+	inner.SetLinearVelocity(Vec3(velocity[0], velocity[1], velocity[2]) + carried);
 	CharacterVirtual::ExtendedUpdateSettings settings;
 	settings.mWalkStairsStepUp = inner.GetUp() * step_height;
 	settings.mStickToFloorStepDown = inner.GetUp() * -step_height;
@@ -751,7 +760,7 @@ void vx_character_move(VxWorld *world, uint32_t character, const float velocity[
 	DefaultObjectLayerFilter layers(world->layer_pairs, layer);
 	inner.ExtendedUpdate(dt, Vec3(gravity[0], gravity[1], gravity[2]), settings, broad, layers, {}, {}, world->temp);
 	RVec3 at = inner.GetPosition();
-	Vec3 moving = inner.GetLinearVelocity();
+	Vec3 moving = inner.GetLinearVelocity() - carried;
 	Vec3 ground = inner.GetGroundNormal();
 	state->position[0] = float(at.GetX());
 	state->position[1] = float(at.GetY());

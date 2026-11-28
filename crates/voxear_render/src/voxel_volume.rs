@@ -62,7 +62,10 @@ pub use ground::{GROUND_COLORS, VoxelGround};
 pub use growth::{MOST_COVER_KINDS, areas_allow as voxel_areas_allow};
 pub use voxear_terrain::generate::structures::AreaRules as VoxelAreaRules;
 pub use print::{VoxelPrint, VoxelPrintFill, VoxelPrintMaterial, VoxelPrintPicture, VoxelPrintSettings};
-pub use rocks::{MOST_ROCKS, VoxelRocks};
+pub use rocks::{
+    MOST_ROCKS, Rock as VoxelRock, VoxelRocks, collision_boxes as rock_collision_boxes, extent as rock_extent,
+    near as rocks_near, pose as rock_pose,
+};
 pub use ray::{VoxelRayHit, VoxelRayMeets, raycast, raycast_meeting};
 pub use rivers::{GpuVoxelWater, VoxelWaterPoint, water_at};
 pub use solid::{VoxelSolids, ground_at as voxel_ground_at};

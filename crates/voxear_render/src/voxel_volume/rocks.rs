@@ -78,7 +78,7 @@ impl Default for VoxelRocks {
 
 /// A rock that hangs at a place of the grid.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct Rock {
+pub struct Rock {
     /// Its place in the grid, which names it.
     pub cell: [i32; 2],
     /// Where its middle hangs over the ground, in metres from the volume's
@@ -117,8 +117,100 @@ pub(crate) fn round(rocks: &VoxelRocks, camera: [f32; 2], reach: f32, most: usiz
     found.into_iter().take(most.min(MOST_ROCKS)).map(|(_, rock)| rock).collect()
 }
 
+/// Every rock whose middle is within `reach` metres of `place` along X and
+/// Z (in metres from the volume's corner), however many: those that
+/// something there could touch.
+pub fn near(rocks: &VoxelRocks, place: [f32; 2], reach: f32) -> Vec<Rock> {
+    let spacing = rocks.spacing.max(8.0);
+    let cells = (reach / spacing).ceil() as i32 + 1;
+    let middle = [(place[0] / spacing).floor() as i32, (place[1] / spacing).floor() as i32];
+    let mut found = Vec::new();
+    for dz in -cells..=cells {
+        for dx in -cells..=cells {
+            let Some(rock) = rock_in(rocks, [middle[0] + dx, middle[1] + dz]) else { continue };
+            let away = ((rock.at[0] - place[0]).powi(2) + (rock.at[1] - place[1]).powi(2)).sqrt();
+            if away <= reach {
+                found.push(rock);
+            }
+        }
+    }
+    found
+}
+
+/// How large a rock's volume is, in metres: what [`pose`] takes.
+pub fn extent(rock: &Rock) -> Vec3 {
+    Shape::new(rock).extent
+}
+
+/// A rock as boxes for collision, in its volume's own space from its corner,
+/// each its middle and half its size: its inside on a grid as fine as a
+/// quarter of a metre, or coarser for a large rock, rows of it joined into
+/// boxes, at most `most` of them.
+pub fn collision_boxes(rock: &Rock, most: usize) -> Vec<(Vec3, Vec3)> {
+    let shape = Shape::new(rock);
+    let mut cell = (rock.size / 80.0).clamp(0.25, 0.75);
+    loop {
+        let boxes = boxes_of(&shape, cell);
+        if boxes.len() <= most || cell > rock.size {
+            return boxes;
+        }
+        cell *= 1.4;
+    }
+}
+
+/// The shape's inside on a grid of `cell` metres, joined greedily into
+/// boxes: runs along X, rows of like runs along Z, then slabs along Y.
+fn boxes_of(shape: &Shape, cell: f32) -> Vec<(Vec3, Vec3)> {
+    let n = (shape.extent / cell).ceil().as_ivec3().max(voxear_core::math::IVec3::ONE);
+    let (nx, ny, nz) = (n.x as usize, n.y as usize, n.z as usize);
+    let index = |x: usize, y: usize, z: usize| (y * nz + z) * nx + x;
+    let mut solid = vec![false; nx * ny * nz];
+    for y in 0..ny {
+        for z in 0..nz {
+            for x in 0..nx {
+                let p = (Vec3::new(x as f32, y as f32, z as f32) + 0.5) * cell;
+                solid[index(x, y, z)] = shape.distance(p) <= 0.0;
+            }
+        }
+    }
+    let mut boxes = Vec::new();
+    for y in 0..ny {
+        for z in 0..nz {
+            for x in 0..nx {
+                if !solid[index(x, y, z)] {
+                    continue;
+                }
+                let mut x1 = x + 1;
+                while x1 < nx && solid[index(x1, y, z)] {
+                    x1 += 1;
+                }
+                let row = |solid: &[bool], y: usize, z: usize| (x..x1).all(|x| solid[index(x, y, z)]);
+                let mut z1 = z + 1;
+                while z1 < nz && row(&solid, y, z1) {
+                    z1 += 1;
+                }
+                let mut y1 = y + 1;
+                while y1 < ny && (z..z1).all(|z| row(&solid, y1, z)) {
+                    y1 += 1;
+                }
+                for yy in y..y1 {
+                    for zz in z..z1 {
+                        for xx in x..x1 {
+                            solid[index(xx, yy, zz)] = false;
+                        }
+                    }
+                }
+                let low = Vec3::new(x as f32, y as f32, z as f32) * cell;
+                let high = Vec3::new(x1 as f32, y1 as f32, z1 as f32) * cell;
+                boxes.push(((low + high) * 0.5, (high - low) * 0.5));
+            }
+        }
+    }
+    boxes
+}
+
 /// The rock in `cell`, if it has one.
-pub(crate) fn rock_in(rocks: &VoxelRocks, cell: [i32; 2]) -> Option<Rock> {
+pub fn rock_in(rocks: &VoxelRocks, cell: [i32; 2]) -> Option<Rock> {
     let seed = hash3(cell[0] as u32, cell[1] as u32, rocks.seed ^ 0x5eed_0f0c);
     let unit = |n: u32| (hash3(seed, n, 77) >> 8) as f32 / (1u32 << 24) as f32;
     if unit(0) >= rocks.how_often.clamp(0.0, 1.0) {
@@ -187,7 +279,7 @@ pub(crate) fn build(rocks: &VoxelRocks, rock: &Rock) -> (VoxelVolume, Packed, Ve
 /// Where a rock's volume stands at `time` seconds, and how it is turned:
 /// its corner in metres from the endless volume's corner, its middle having
 /// hung over ground `ground` metres over the volume's floor.
-pub(crate) fn pose(rocks: &VoxelRocks, rock: &Rock, extent: Vec3, ground: f32, time: f32) -> (Vec3, Quat) {
+pub fn pose(rocks: &VoxelRocks, rock: &Rock, extent: Vec3, ground: f32, time: f32) -> (Vec3, Quat) {
     let unit = |n: u32| (hash3(rock.seed, n, 191) >> 8) as f32 / (1u32 << 24) as f32;
     // Small rocks drift further and turn faster than great ones.
     let small = (20.0 / rock.size.max(1.0)).clamp(0.5, 3.0);
@@ -418,6 +510,44 @@ mod tests {
         assert!(counts[ASH as usize] > 0, "ash lies on top: {counts:?}");
         assert!(counts[EMBER as usize] > 0, "seams glow: {counts:?}");
         assert!((1..=SHADES as usize).all(|shade| counts[shade] > 0), "shades of rock: {counts:?}");
+    }
+
+    #[test]
+    fn a_rocks_boxes_fill_its_inside_and_keep_out_of_the_air_round_it() {
+        let rock = Rock { cell: [1, 2], at: [0.0, 0.0], size: 20.0, lift: 40.0, seed: 99 };
+        let boxes = collision_boxes(&rock, 1024);
+        assert!(!boxes.is_empty() && boxes.len() <= 1024, "{} boxes", boxes.len());
+        let shape = Shape::new(&rock);
+        let inside = |p: Vec3| boxes.iter().any(|(at, half)| ((p - *at).abs() - *half).max_element() <= 0.0);
+        // Points well inside the rock are in a box, and points well out of it are in none.
+        let mut checked = [0, 0];
+        for k in 0..4000u32 {
+            let unit = |n: u32| (hash3(k, n, 5) >> 8) as f32 / (1u32 << 24) as f32;
+            let p = Vec3::new(unit(1), unit(2), unit(3)) * shape.extent;
+            let d = shape.distance(p);
+            if d < -0.6 {
+                assert!(inside(p), "inside the rock at {p}, {d} m in, but in no box");
+                checked[0] += 1;
+            } else if d > 0.6 {
+                assert!(!inside(p), "in the air at {p}, {d} m out, but in a box");
+                checked[1] += 1;
+            }
+        }
+        assert!(checked[0] > 50 && checked[1] > 50, "{checked:?}");
+        // Held to the most asked for, the grid coarsens.
+        assert!(collision_boxes(&rock, 40).len() <= 40);
+    }
+
+    /// What a rock's collision boxes cost to make, by its size: run by hand, `--ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn measure_collision_boxes() {
+        for size in [5.0, 20.0, 40.0, 70.0] {
+            let rock = Rock { cell: [3, 3], at: [0.0, 0.0], size, lift: 90.0, seed: 4242 };
+            let started = std::time::Instant::now();
+            let boxes = collision_boxes(&rock, 1024);
+            eprintln!("a rock {size} m across: {} boxes in {:?}", boxes.len(), started.elapsed());
+        }
     }
 
     #[test]

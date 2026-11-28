@@ -50,7 +50,7 @@ size = [3.0, 70.0]
 height = [15.0, 120.0]
 ```
 
-The same settings hang the same rocks over the same ground every time, so every player sees them alike. See [[Voxel Volumes#Floating rocks|Floating rocks]] for how they are made and what they cost.
+The same settings hang the same rocks over the same ground every time, so every player sees them alike. They are solid: a player standing on one is carried as it drifts and turns, and what is thrown lands on it. See [[Voxel Volumes#Floating rocks|Floating rocks]] for how they are made and what they cost.
 
 ## The sky, the light and the picture
 
@@ -108,5 +108,4 @@ On an RTX 3070 at 1920 × 1080:
 
 ## Not done yet
 
-- Floating rocks do not collide; walking off a cliff onto one finds nothing.
 - The far side of a Portal is finished with the post-processing of the view it is seen in, not the abyss's own: its grain and warp show only once you are through.

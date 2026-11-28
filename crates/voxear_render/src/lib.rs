@@ -174,7 +174,7 @@ pub use lightmaps::{
 pub use voxel_volume::{
     GROUND_COLORS as VOXEL_GROUND_COLORS, LARGEST_VOLUME, PAVING_COLORS as VOXEL_PAVING_COLORS, MOST_VOXELS_A_METRE,
     VoxelBiomes, VoxelCounts, VoxelEdit, VoxelGenerator,
-    VoxelGround, VoxelMaterial, VoxelPicture, VoxelRocks, MOST_ROCKS, VoxelPrint, VoxelPrintFill, VoxelPrintMaterial, VoxelPrintPicture,
+    VoxelGround, VoxelMaterial, VoxelPicture, VoxelRocks, MOST_ROCKS, VoxelRock, rock_collision_boxes, rock_extent, rocks_near, rock_pose, VoxelPrint, VoxelPrintFill, VoxelPrintMaterial, VoxelPrintPicture,
     VoxelPrintSettings, VoxelArea, VoxelAreaRules, VoxelChanges, VoxelCover, VoxelCoverKind, VoxelHeld, VoxelKind,
     VoxelPrinted, VoxelRayHit, VoxelSet, VoxelShape, VoxelSolids, VoxelStamp, VoxelTrees, VoxelVolume, VoxelWaterLook,
     VoxelWaterPoint, MOST_COVER_KINDS, voxel_areas_allow, voxel_ground_at, print::MOST_COLOURS as MOST_PRINT_COLOURS,

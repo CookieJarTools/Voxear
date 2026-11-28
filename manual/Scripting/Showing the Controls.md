@@ -49,6 +49,8 @@ The Layout view draws your actions as the game reads them, and redraws as soon a
 
 The device is drawn as itself behind its keys: the keyboard's case and the mouse, with its side buttons (**M4** and **M5**) on its left, or a gamepad's body and grips. The legend under the device says what each colour means. A key whose actions are all hidden shows dark and unlabelled, so you can see it is taken without it cluttering the picture. A key's name is made smaller to fit when it is long, as **Backspace**.
 
+To look closely at part of a device, turn the mouse wheel over it to zoom in, up to four times; the keys grow and the labels are placed round them again. Drag with the left or middle button to move around, and double-click off the keys to fit it back in the window.
+
 ## Categories and hidden actions
 
 Group your actions into categories in the `.inputactions` file, each with a colour, and give each action its category:

@@ -87,6 +87,7 @@ impl InputPanel {
         ui.set_name(hidden, "input-hidden");
         let keymap = ui.keymap(panel);
         ui.set_name(keymap, "input-keymap");
+        ui.set_keymap_movable(keymap, true);
         let legend = ui.panel(panel, Style::row());
         ui.add_class(legend, "input-legend");
         Self {

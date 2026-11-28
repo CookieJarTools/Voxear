@@ -163,6 +163,42 @@ fn a_key_asking_for_a_side_has_its_label_there() {
 
 /// Every line runs level or upright, from its key's edge to its label's,
 /// and comes near no other key, label or line.
+#[test]
+fn a_movable_key_map_zooms_round_a_point_and_moves_within_its_reach() {
+    let keys = vec![
+        key([0.0, 0.0, 1.0, 1.0], "Esc", &["Pause"]),
+        key([8.0, 2.0, 1.0, 1.0], "P", &["Map"]),
+        key([3.0, 4.0, 4.0, 1.0], "Space", &["Jump"]),
+    ];
+    let (mut ui, map) = map_with(KeymapData { size: [10.0, 5.0], keys, ..KeymapData::default() }, [1000, 600]);
+    let frames = |ui: &mut Ui| (0..3).for_each(|_| drop(ui.frame(1000, 600, 1.0)));
+    ui.set_keymap_movable(map, true);
+    frames(&mut ui);
+    let fitted = ui.keymap_key_rect(map, 0).unwrap();
+
+    ui.zoom_keymap(map, 3.0, [500.0, 300.0]);
+    frames(&mut ui);
+    let zoomed = ui.keymap_key_rect(map, 0).unwrap();
+    assert!((zoomed[2] / fitted[2] - 3.0).abs() < 0.05, "three times as wide: {fitted:?} {zoomed:?}");
+    assert_clean(&ui, map);
+
+    // Moved far to the right, it stops where its left edge meets the map's; far left, where its right does.
+    ui.move_keymap(map, [100_000.0, 0.0]);
+    frames(&mut ui);
+    let (_, pan) = ui.keymap_view(map).unwrap();
+    assert_eq!(pan[0], 0.0, "no further than its left edge");
+    ui.move_keymap(map, [-100_000.0, 0.0]);
+    frames(&mut ui);
+    let (_, pan) = ui.keymap_view(map).unwrap();
+    let space = ui.keymap_key_rect(map, 2).unwrap();
+    assert!(pan[0] < 0.0 && space[0] + space[2] <= 1000.0, "its right edge in the map: {space:?}");
+
+    ui.zoom_keymap(map, 1.0, [0.0; 2]);
+    frames(&mut ui);
+    assert_eq!(ui.keymap_key_rect(map, 0).unwrap(), fitted, "back where it fits");
+    assert_eq!(ui.keymap_view(map), Some((1.0, [0.0; 2])));
+}
+
 fn assert_clean(ui: &Ui, map: voxear_ui::NodeId) {
     assert_eq!(ui.keymap_lines(map).len(), all(ui, map, "keymap-callout").len(), "a line for each label");
     let problems = ui.keymap_crossings(map);

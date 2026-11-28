@@ -36,6 +36,11 @@
 //! stand in the order of their lines, as near their keys as they can, and
 //! each line bends once, in a column of its own where it would cross
 //! another. Lines keep clear of keys and of each other.
+//!
+//! A map made movable ([`Ui::set_keymap_movable`]) zooms with the wheel, up
+//! to four times, round the pointer: its devices grow and the labels are
+//! placed again round them, their text staying as it is. Dragging it moves
+//! it, and a double click off its keys and labels puts it back.
 
 use taffy::NodeId as TaffyNode;
 
@@ -218,7 +223,22 @@ pub(crate) struct Keymap {
     placed_lines: Vec<(usize, Vec<[f32; 2]>)>,
     /// The map's size it was last arranged for.
     arranged: Option<[f32; 4]>,
+    /// Whether the wheel zooms it and a drag moves it.
+    movable: bool,
+    /// How many times bigger its devices are drawn than fits, from 1.
+    zoom: f32,
+    /// How far it is moved from where it fits, in logical pixels.
+    pan: [f32; 2],
+    /// Where the pointer was last frame while a press dragged it.
+    dragging: Option<[f32; 2]>,
+    /// Whether the press held now has moved it, so letting go clicks nothing.
+    dragged: bool,
 }
+
+/// The most a movable key map zooms.
+const MAX_ZOOM: f32 = 4.0;
+/// How far a press moves before it drags the map rather than clicks.
+const DRAG_SLOP: f32 = 3.0;
 
 /// How far out of its device a line first bends, and how far apart the
 /// columns it bends in are, in logical pixels.
@@ -296,6 +316,11 @@ impl Ui {
             swatches,
             placed_lines: Vec::new(),
             arranged: None,
+            movable: false,
+            zoom: 1.0,
+            pan: [0.0; 2],
+            dragging: None,
+            dragged: false,
         };
         self.keymaps.insert(map.0, keymap);
         map
@@ -451,10 +476,95 @@ impl Ui {
         Callout { key: key_at, node: callout.0, chip: first_chip, side }
     }
 
+    /// Lets the wheel zoom a key map and a drag move it, as the editor's
+    /// Input panel does to look closely at a device; off, it always fits.
+    pub fn set_keymap_movable(&mut self, map: NodeId, movable: bool) {
+        let Some(keymap) = self.keymaps.get_mut(&map.0) else { return };
+        keymap.movable = movable;
+        keymap.zoom = 1.0;
+        keymap.pan = [0.0; 2];
+        keymap.arranged = None;
+        self.take_wheel(map, movable);
+        self.set_inline_property(map, "overflow", if movable { "hidden" } else { "visible" });
+    }
+
+    /// How many times bigger a key map's devices are drawn than fits, and
+    /// how far it is moved, in logical pixels.
+    pub fn keymap_view(&self, map: NodeId) -> Option<(f32, [f32; 2])> {
+        self.keymaps.get(&map.0).map(|keymap| (keymap.zoom, keymap.pan))
+    }
+
+    /// Zooms a movable key map to `zoom` (1 fits) round `at`, a point in
+    /// the map's own pixels, as the wheel does there.
+    pub fn zoom_keymap(&mut self, map: NodeId, zoom: f32, at: [f32; 2]) {
+        let Some(keymap) = self.keymaps.get_mut(&map.0) else { return };
+        let zoom = zoom.clamp(1.0, MAX_ZOOM);
+        let by = zoom / keymap.zoom;
+        // What is under `at` stays there, near enough: the labels keep their size as the devices grow.
+        keymap.pan = [0, 1].map(|axis| at[axis] - (at[axis] - keymap.pan[axis]) * by);
+        if zoom <= 1.0 {
+            keymap.pan = [0.0; 2];
+        }
+        keymap.zoom = zoom;
+        keymap.arranged = None;
+    }
+
+    /// Moves a movable key map by `by` logical pixels, as a drag does.
+    pub fn move_keymap(&mut self, map: NodeId, by: [f32; 2]) {
+        let Some(keymap) = self.keymaps.get_mut(&map.0) else { return };
+        keymap.pan = [keymap.pan[0] + by[0], keymap.pan[1] + by[1]];
+        keymap.arranged = None;
+    }
+
+    /// Zooms and moves each movable key map by the wheel and drags over it
+    /// since the last frame.
+    fn move_keymaps(&mut self) {
+        let maps: Vec<TaffyNode> = self.keymaps.iter().filter(|(_, k)| k.movable).map(|(&n, _)| n).collect();
+        let pointer = self.pointer_position().map(|(x, y)| [x, y]);
+        for map in maps {
+            let node = NodeId(map);
+            let rect = self.rect(node);
+            let local = pointer.map(|[x, y]| [x - rect[0], y - rect[1]]);
+            let wheel = self.wheeled(node)[1];
+            if wheel != 0.0
+                && let Some(at) = local
+            {
+                let zoom = self.keymaps[&map].zoom * (-wheel * 0.004).exp();
+                self.zoom_keymap(node, zoom, at);
+            }
+            if self.double_clicked(node) && self.keymap_hovered(node).is_none() {
+                self.zoom_keymap(node, 1.0, [0.0; 2]);
+            }
+            let held = self.is_pressed(node) || self.is_middle_pressed(node);
+            let keymap = self.keymaps.get_mut(&map).expect("listed");
+            match (held, pointer, keymap.dragging) {
+                (true, Some(now), Some(from)) => {
+                    let by = [now[0] - from[0], now[1] - from[1]];
+                    if keymap.dragged || by[0].hypot(by[1]) > DRAG_SLOP {
+                        keymap.dragged = true;
+                        keymap.dragging = Some(now);
+                        if by != [0.0; 2] {
+                            self.move_keymap(node, by);
+                        }
+                    }
+                }
+                (true, Some(now), None) => {
+                    keymap.dragging = Some(now);
+                    keymap.dragged = false;
+                }
+                (false, ..) => keymap.dragging = None,
+                _ => {}
+            }
+        }
+    }
+
     /// The key of a key map clicked since the last frame, by its place in
-    /// the map's data.
+    /// the map's data; none when the press dragged the map.
     pub fn keymap_clicked(&self, map: NodeId) -> Option<usize> {
         let keymap = self.keymaps.get(&map.0)?;
+        if keymap.dragged && keymap.dragging.is_none() {
+            return None;
+        }
         let key = keymap.keys.iter().position(|&key| self.clicked(NodeId(key)));
         key.or_else(|| keymap.callouts.iter().find(|c| self.clicked(NodeId(c.node))).map(|c| c.key))
     }
@@ -568,6 +678,7 @@ impl Ui {
     /// them, as laid out this frame. Returns whether anything moved, for the
     /// frame to be laid out again.
     pub(crate) fn arrange_keymaps(&mut self) -> bool {
+        self.move_keymaps();
         let maps: Vec<TaffyNode> = self.keymaps.keys().copied().collect();
         let mut moved = false;
         for map in maps {
@@ -591,7 +702,7 @@ impl Ui {
             if hidden || (keymap.arranged == Some(rect) && captions_laid && labels.iter().all(|l| l.size[0] > 0.0)) {
                 continue;
             }
-            let placed = arrange(&keymap.data, &labels, [rect[2], rect[3]]);
+            let placed = arrange(&keymap.data, &labels, [rect[2], rect[3]], keymap.zoom, keymap.pan);
             let px = |v: f32| format!("{v:.1}px");
             let (board, lines) = (keymap.board, keymap.lines);
             let data = keymap.data.clone();
@@ -702,6 +813,7 @@ impl Ui {
             let keymap = self.keymaps.get_mut(&map).expect("still there");
             keymap.arranged = Some(rect);
             keymap.placed_lines = placed_lines;
+            keymap.pan = placed.pan;
             moved = true;
         }
         moved
@@ -856,6 +968,9 @@ pub(crate) struct Placed {
     pub callouts: Vec<[f32; 2]>,
     /// Each label's line, from its key to it.
     pub lines: Vec<Vec<[f32; 2]>>,
+    /// How far it was moved from where it fits, kept within what keeps the
+    /// map filled.
+    pub pan: [f32; 2],
 }
 
 /// Something a line keeps clear of: a key or a well, as a box or a circle.
@@ -916,7 +1031,7 @@ fn apart(a: [[f32; 2]; 2], b: [[f32; 2]; 2]) -> (f32, bool) {
 /// placed is measured: when it reaches past the map, the keys are made
 /// smaller, below the size they would keep otherwise, until it fits, and
 /// whatever fits is centred.
-pub(crate) fn arrange(data: &KeymapData, labels: &[Label], size: [f32; 2]) -> Placed {
+pub(crate) fn arrange(data: &KeymapData, labels: &[Label], size: [f32; 2], zoom: f32, pan: [f32; 2]) -> Placed {
     let mut placed = arrange_at(data, labels, size, None);
     let reach = |placed: &Placed| {
         let mut points: Vec<[f32; 2]> = placed.lines.iter().flatten().copied().collect();
@@ -946,10 +1061,25 @@ pub(crate) fn arrange(data: &KeymapData, labels: &[Label], size: [f32; 2]) -> Pl
         let scale = by_width.min(by_height).clamp(SMALLEST_KEY, placed.scale);
         placed = arrange_at(data, labels, size, Some(scale));
     }
-    // Centred on what it reaches, or from the left and top when it is bigger.
+    // Zoomed, the devices grow from what fits and the labels are placed round them again.
+    if zoom > 1.0 {
+        placed = arrange_at(data, labels, size, Some(placed.scale * zoom));
+    }
+    // Centred on what it reaches, or from the left and top when it is bigger, moved by `pan` as far as keeps
+    // the map filled.
     let [l, t, r, b] = reach(&placed);
-    let shift = [(size[0] - (r - l)) / 2.0 - l, (size[1] - (b - t)) / 2.0 - t];
-    let shift = [shift[0].max(-l), shift[1].max(-t)];
+    let extent = [r - l, b - t];
+    let mut shift = [0.0; 2];
+    for axis in 0..2 {
+        let start = [l, t][axis];
+        if extent[axis] <= size[axis] {
+            shift[axis] = (size[axis] - extent[axis]) / 2.0 - start;
+            placed.pan[axis] = 0.0;
+        } else {
+            placed.pan[axis] = pan[axis].clamp(size[axis] - extent[axis], 0.0);
+            shift[axis] = placed.pan[axis] - start;
+        }
+    }
     let moved = |rect: &mut [f32; 4]| {
         rect[0] += shift[0];
         rect[1] += shift[1];
@@ -1216,7 +1346,7 @@ fn arrange_at(data: &KeymapData, labels: &[Label], size: [f32; 2], scale: Option
             }
         }
     }
-    Placed { scale, keys, art, callouts, lines }
+    Placed { scale, keys, art, callouts, lines, pan: [0.0; 2] }
 }
 
 /// Labels stood along a side: each as near as it can be to where it would

@@ -2169,8 +2169,9 @@ struct VoxelVolume
     float voxel;
     // Its least corner, in the world.
     float3 corner;
-    // How rough its voxels are.
-    float roughness;
+    // 1 where any of its colours has a finish of its own, kept in its palette (voxelFinishOf in voxels.slang); 0 for
+    // all matte, which skips looking.
+    float shines;
     // An endless volume's window (src/voxel_volume/endless.rs): its least sector in the world, which its corner is
     // the place of; whether it is one; and a sector with nothing in it, for one of the window's slots not yet made
     // for the sector the walk is in.
@@ -3047,9 +3048,12 @@ float visibilitySmithGgx(float nv, float nl, float a)
     return 0.5 / max(gv + gl, 1e-5);
 }
 
+// A reflectance under 2% reflects less at a grazing angle too, none at 0: so a surface given none, as matte voxels
+// are, takes no glint at all.
 float3 fresnelSchlick(float3 f0, float vh)
 {
-    return f0 + (1.0 - f0) * pow(1.0 - vh, 5.0);
+    float f90 = saturate(50.0 * f0.g);
+    return f0 + (f90 - f0) * pow(1.0 - vh, 5.0);
 }
 
 struct Surface

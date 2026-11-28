@@ -737,9 +737,10 @@ fn room_of(program: Option<&GpuProgram>, trees: &[VoxelTrees], slots: u32, grow:
 /// A palette's colours in a buffer the GPU reads: each colour's sRGB, and
 /// over it, for a colour of a bank, the shared place nearest it, which a
 /// voxel of it takes in a brick of another bank.
-fn palette_buffer(gpu: &Gpu, colours: &[[u8; 4]]) -> Result<Buffer> {
+fn palette_buffer(gpu: &Gpu, colours: &[[u8; 4]], finishes: &[super::VoxelFinish]) -> Result<Buffer> {
     let mut words = palette_words(colours);
     super::add_kinds(&mut words, colours);
+    super::finish::add_finishes(&mut words, &super::finish::finish_bytes(colours.len(), finishes, true));
     let usage = vk::BufferUsageFlags::STORAGE_BUFFER
         | vk::BufferUsageFlags::TRANSFER_DST
         | vk::BufferUsageFlags::SHADER_DEVICE_ADDRESS;
@@ -1088,7 +1089,7 @@ impl Endless {
         let jobs = MAX_JOBS as u64;
         let table = make("table", slots_in * u64::from(layers_of(tall)) * ENTRY_WORDS * 4, none)?;
         let (colours, forest, made, biomes) = forest_buffers(gpu, volume, true)?;
-        let palette = palette_buffer(gpu, &colours)?;
+        let palette = palette_buffer(gpu, &colours, &volume.finishes)?;
         let growth = growth_buffer(gpu, volume)?;
         let trees = make("trees", jobs * MAX_TREES * TREE_WORDS * 4, none)?;
         let tree_carried = make("tree carried", jobs * 64 * MOST_CARRIED as u64 * 4, none)?;
@@ -1412,7 +1413,7 @@ impl Endless {
             words.extend(cuts_table(&changes));
         }
         if self.colours.len() != colours_before {
-            gone.push(std::mem::replace(&mut self.palette, palette_buffer(gpu, &self.colours)?));
+            gone.push(std::mem::replace(&mut self.palette, palette_buffer(gpu, &self.colours, &self.from.finishes)?));
         }
         let bytes = (words.len() as u64 * 4).max(16);
         if self.edit_buffer.as_ref().is_none_or(|buffer| buffer.size < bytes) {
@@ -1566,6 +1567,13 @@ impl Endless {
         Ok(self.print_buffer.replace(buffer).into_iter().collect())
     }
 
+    /// Its palette made again with `finishes`, its voxels as they are:
+    /// gives back the palette let go.
+    pub fn set_finishes(&mut self, gpu: &Gpu, finishes: &[super::VoxelFinish]) -> Result<Vec<Buffer>> {
+        self.from.finishes = finishes.to_vec();
+        Ok(vec![std::mem::replace(&mut self.palette, palette_buffer(gpu, &self.colours, finishes)?)])
+    }
+
     /// Makes `volume`'s ground in the buffers it has, where they fit it: its
     /// generator's program's buffers made again and every column made over,
     /// each slot showing what it held until then. Gives back the buffers let
@@ -1595,7 +1603,7 @@ impl Endless {
         self.tables.clear();
         let edits = self.edits.clone();
         let mut gone_edits = self.write_edits(gpu, &edits)?;
-        let palette = palette_buffer(gpu, &self.colours)?;
+        let palette = palette_buffer(gpu, &self.colours, &volume.finishes)?;
         let mut gone: Vec<Buffer> =
             std::mem::replace(&mut self.program, program).map(|(buffer, _)| buffer).into_iter().collect();
         gone.append(&mut gone_edits);
@@ -1886,7 +1894,7 @@ impl Endless {
             sector_count: [w, self.top() as i32, w],
             voxel,
             corner: [0.0; 3],
-            roughness: self.from.roughness.clamp(0.0, 1.0),
+            shines: if self.from.finishes.is_empty() { 0.0 } else { 1.0 },
             window_sector: self.window_sector,
             windowed: 1,
             empty_sector: self.empty.address,

@@ -176,7 +176,7 @@ pub use voxel_volume::{
     VoxelBiomes, VoxelCounts, VoxelEdit, VoxelGenerator,
     VoxelGround, VoxelMaterial, VoxelPicture, VoxelRocks, MOST_ROCKS, VoxelRock, rock_collision_boxes, rock_extent, rocks_near, rock_pose, VoxelPrint, VoxelPrintFill, VoxelPrintMaterial, VoxelPrintPicture,
     VoxelPrintSettings, VoxelArea, VoxelAreaRules, VoxelChanges, VoxelCover, VoxelCoverKind, VoxelHeld, VoxelKind,
-    VoxelPrinted, VoxelRayHit, VoxelSet, VoxelShape, VoxelSolids, VoxelStamp, VoxelTrees, VoxelVolume, VoxelWaterLook,
+    VoxelFinish, VoxelPrinted, VoxelRayHit, VoxelSet, VoxelShape, VoxelSolids, VoxelStamp, VoxelTrees, VoxelVolume, VoxelWaterLook,
     VoxelWaterPoint, MOST_COVER_KINDS, voxel_areas_allow, voxel_ground_at, print::MOST_COLOURS as MOST_PRINT_COLOURS,
     raycast as voxel_raycast, voxel_print_model, water_at as voxel_water_at, UNCUT, VoxelCut, VoxelCutColumns, VoxelCutDone,
     VoxelFelled, VoxelFelledTree, VoxelFelling, VoxelPiece, VoxelRayMeets, VoxelTreeWork, VoxelTreesLoose, voxel_cut, voxel_cut_begun, voxel_stamp, voxel_tree_trunks,

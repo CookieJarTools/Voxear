@@ -43,7 +43,7 @@ use crate::ui::{
     ui_style, ui_text, ui_value, ui_visible,
 };
 
-pub(crate) const API_VERSION: u32 = 105;
+pub(crate) const API_VERSION: u32 = 106;
 
 /// Engine functions scripts call.
 #[repr(C)]
@@ -707,6 +707,9 @@ pub(crate) struct NativeApi {
     /// `Voxels.Hang` (`act` 0, where it is tied and what it holds, its length and strength in `numbers`) and
     /// `Voxels.CutRope` (1, `obj`): the rope's Obj, or 0.
     pub voxel_rope: unsafe extern "C" fn(act: i32, numbers: *const [f32; 8], obj: u64) -> u64,
+    /// `Voxels.SetFinish` and `Voxels.FinishOf`: with `set` 1 gives every Voxel Volume `finish` (roughness,
+    /// reflectivity) for ground or paving `material`; 1 with the first one's in `finish`, 0 for none.
+    pub voxel_finish: unsafe extern "C" fn(material: i32, set: i32, finish: *mut [f32; 2]) -> i32,
 }
 
 /// What scripts asked of shader packs, for the engine to do after the frame.
@@ -2471,6 +2474,7 @@ pub(crate) fn native_api(time: *const Time) -> NativeApi {
         voxel_raycast_meeting: crate::voxels::voxel_raycast_meeting,
         voxel_blast: crate::voxels::voxel_blast,
         voxel_rope: crate::voxels::voxel_rope,
+        voxel_finish: crate::voxels::voxel_finish,
     }
 }
 

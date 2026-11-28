@@ -1,7 +1,8 @@
 //! The rows of an endless Voxel Volume's Inspector section for what grows
 //! and walks on it: each kind of tree's World Areas, its crops and ground
 //! cover, and the mobs spawned on it. A tag row picks one Area Tag, the
-//! easy way; a scene, or `vox editor call`, can give a rule several.
+//! easy way; a scene, or `vox editor call`, can give a rule several. And
+//! any volume's finishes: which kinds of ground and paving shine, and how.
 
 use voxear_assets::{AssetGuid, AssetKind};
 use voxear_ecs::Entity;
@@ -11,7 +12,7 @@ use voxear_engine::{
     voxel_mobs::VoxelMobsData,
     voxel_volumes::{VoxelCoverData, VoxelVolumeData, VoxelVolumeSource},
 };
-use voxear_render::{MOST_COVER_KINDS, VoxelCoverKind, VoxelMaterial};
+use voxear_render::{MOST_COVER_KINDS, VoxelCoverKind, VoxelFinish, VoxelMaterial};
 
 use crate::{
     fields::{self, Pick},
@@ -46,6 +47,10 @@ pub enum GrowthField {
     MobWithin(usize),
     MobNever(usize),
     MobAdd,
+    FinishMaterial(usize),
+    FinishRoughness(usize),
+    FinishReflectivity(usize),
+    FinishAdd,
 }
 
 use GrowthField as G;
@@ -53,6 +58,22 @@ use GrowthField as G;
 /// The rows a kind of tree has after its plant and its density.
 pub fn tree_rows(kind: usize) -> [GrowthField; 2] {
     [G::TreeWithin(kind), G::TreeNever(kind)]
+}
+
+/// The kinds of ground and paving a finish can be given: all but water,
+/// which shines as water.
+fn finishable() -> Vec<VoxelMaterial> {
+    VoxelMaterial::ALL.into_iter().filter(|material| !material.is_water()).collect()
+}
+
+/// The rows for a volume's `count` finishes, and one to add another.
+pub fn finish_rows(count: usize) -> Vec<GrowthField> {
+    let mut rows: Vec<GrowthField> =
+        (0..count).flat_map(|k| [G::FinishMaterial(k), G::FinishRoughness(k), G::FinishReflectivity(k)]).collect();
+    if count < finishable().len() {
+        rows.push(G::FinishAdd);
+    }
+    rows
 }
 
 /// The rows for the cover and the mobs of an endless volume written so.
@@ -92,6 +113,10 @@ pub fn label(field: GrowthField) -> String {
         G::MobNear(_) => "Near",
         G::MobFar(_) => "Far",
         G::MobAdd => "Add Mob",
+        G::FinishMaterial(_) => "Shines",
+        G::FinishRoughness(_) => "Roughness",
+        G::FinishReflectivity(_) => "Reflectivity",
+        G::FinishAdd => "Add Finish",
     }
     .into()
 }
@@ -120,6 +145,10 @@ pub fn key(field: GrowthField) -> &'static str {
         G::MobWithin(_) => "mob_within",
         G::MobNever(_) => "mob_not_within",
         G::MobAdd => "add_mob",
+        G::FinishMaterial(_) => "finish",
+        G::FinishRoughness(_) => "finish_roughness",
+        G::FinishReflectivity(_) => "finish_reflectivity",
+        G::FinishAdd => "add_finish",
     }
 }
 
@@ -145,6 +174,10 @@ pub fn tooltip(field: GrowthField) -> &'static str {
         G::MobWithin(_) => "An Area Tag: they spawn only in World Areas with it. None for anywhere",
         G::MobNever(_) => "An Area Tag: they never spawn in World Areas with it",
         G::MobAdd => "A prefab to spawn on the volume's ground round the player",
+        G::FinishMaterial(_) => "The ground or paving given this finish; others stay matte. None takes it away",
+        G::FinishRoughness(_) => "How rough it is: 0 a mirror, 1 a soft sheen",
+        G::FinishReflectivity(_) => "How much of the sky and the sun it reflects: 0 none, 1 as polished stone",
+        G::FinishAdd => "A ground or paving that shines, as polished flagstones or ice",
     }
 }
 
@@ -251,6 +284,10 @@ pub fn get(game: &Game, entity: Entity, field: GrowthField) -> Option<Value> {
         G::MobWithin(k) => asset_value(game, first(&mob(k)?.within)),
         G::MobNever(k) => asset_value(game, first(&mob(k)?.never_within)),
         G::MobAdd => Value::Asset("None".into()),
+        G::FinishMaterial(k) => or_none(&finishable(), Some(data.finishes.get(k)?.material), VoxelMaterial::name),
+        G::FinishRoughness(k) => Value::Number(data.finishes.get(k)?.roughness),
+        G::FinishReflectivity(k) => Value::Number(data.finishes.get(k)?.reflectivity),
+        G::FinishAdd => or_none(&finishable(), None, VoxelMaterial::name),
     })
 }
 
@@ -327,6 +364,26 @@ pub fn set(game: &mut Game, entity: Entity, field: GrowthField, value: Value) ->
             (G::MobFar(k), Value::Number(n)) => {
                 let Some(mob) = data.mobs.get_mut(k) else { return false };
                 mob.far = n.clamp(mob.near, 2000.0);
+            }
+            (G::FinishMaterial(k), Value::Choice(at, _)) if k < data.finishes.len() => {
+                match at.checked_sub(1).and_then(|at| finishable().get(at).copied()) {
+                    None => drop(data.finishes.remove(k)),
+                    Some(material) => data.finishes[k].material = material,
+                }
+            }
+            (G::FinishAdd, Value::Choice(at, _)) => {
+                let Some(material) = at.checked_sub(1).and_then(|at| finishable().get(at).copied()) else {
+                    return false;
+                };
+                data.finishes.push(VoxelFinish { material, ..VoxelFinish::default() });
+            }
+            (G::FinishRoughness(k), Value::Number(n)) => {
+                let Some(finish) = data.finishes.get_mut(k) else { return false };
+                finish.roughness = n.clamp(0.0, 1.0);
+            }
+            (G::FinishReflectivity(k), Value::Number(n)) => {
+                let Some(finish) = data.finishes.get_mut(k) else { return false };
+                finish.reflectivity = n.clamp(0.0, 1.0);
             }
             _ => return false,
         }

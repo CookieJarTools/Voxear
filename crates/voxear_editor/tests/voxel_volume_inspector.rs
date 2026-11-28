@@ -180,10 +180,20 @@ fn an_endless_voxel_volumes_inspector_shows_its_brush_and_its_settings() {
     let names: Vec<&str> = shown.iter().map(|(name, _)| name.as_str()).collect();
     assert_eq!(
         names,
-        ["Size and Voxels", "Seen Far Off", "Ground", "Trees", "Crops and Cover", "Floating Rocks", "Building", "Mobs"],
+        [
+            "Size and Voxels",
+            "Seen Far Off",
+            "Ground",
+            "Finish",
+            "Trees",
+            "Crops and Cover",
+            "Floating Rocks",
+            "Building",
+            "Mobs"
+        ],
         "no water without a generator, no stamps while endless"
     );
-    assert!(shown[0].1 && shown[2].1 && !shown[3].1 && !shown[7].1, "what grows starts folded: {shown:?}");
+    assert!(shown[0].1 && shown[2].1 && !shown[3].1 && !shown[4].1 && !shown[8].1, "what grows starts folded: {shown:?}");
     // A click on Box picks it, as the brush's field reads, and its settings show.
     click(&mut editor.ui, tools[3]);
     frames(&mut editor, &mut renderer, 3);
@@ -216,6 +226,15 @@ fn an_endless_voxel_volumes_inspector_shows_its_brush_and_its_settings() {
     with_class(&editor.ui, inspector(&editor.ui), "voxel-tools", &mut strips);
     assert!(strips.is_empty(), "no brush on a volume that ends");
     let names: Vec<String> = sections(&editor.ui).into_iter().map(|(name, _)| name).collect();
-    assert_eq!(names, ["Size and Voxels", "Ground", "Stamps"]);
+    assert_eq!(names, ["Size and Voxels", "Ground", "Finish", "Stamps"]);
     shot(&mut renderer, "volume-bounded.png");
+    // A finish given by `vox editor call`, its rows set by their keys: polished grass, as the scene then writes it.
+    set(&mut editor, &mut renderer, &volume, "add_finish", json!("Grass"));
+    set(&mut editor, &mut renderer, &volume, "finish_roughness", json!(0.2));
+    frames(&mut editor, &mut renderer, 2);
+    let labels = row_labels(&editor.ui);
+    let shown = |row: &&str| labels.iter().any(|label| label == row);
+    assert!(["Shines", "Roughness", "Reflectivity"].iter().all(shown), "{labels:?}");
+    let read = done(&mut editor, &mut renderer, "obj.get", json!({ "obj": volume })).to_string();
+    assert!(read.contains("\"finish_roughness\"") && read.contains("0.2"), "{read}");
 }

@@ -661,7 +661,6 @@ pub enum Prop {
     /// into it.
     VoxelSize,
     VoxelsPerMetre,
-    VoxelRoughness,
     VoxelEndless,
     VoxelReach,
     VoxelDistance,
@@ -1341,7 +1340,6 @@ impl Prop {
             | Prop::SmokePlayOnStart => Part::Smoke,
             Prop::VoxelSize
             | Prop::VoxelsPerMetre
-            | Prop::VoxelRoughness
             | Prop::VoxelEndless
             | Prop::VoxelReach
             | Prop::VoxelDistance
@@ -1805,7 +1803,6 @@ impl Prop {
             Prop::SmokePlayOnStart => "play_on_start",
             Prop::VoxelSize => "size",
             Prop::VoxelsPerMetre => "voxels_per_metre",
-            Prop::VoxelRoughness => "roughness",
             Prop::VoxelEndless => "endless",
             Prop::VoxelReach => "reach",
             Prop::VoxelDistance => "distance",
@@ -2483,7 +2480,7 @@ pub fn props(world: &World, entity: Entity, part: &Part, types: &ScriptTypes) ->
             if endless {
                 props.extend(crate::voxel_brush::fields(world).into_iter().map(Prop::VoxelBrush));
             }
-            props.extend([Prop::VoxelSize, Prop::VoxelsPerMetre, Prop::VoxelRoughness, Prop::VoxelEndless]);
+            props.extend([Prop::VoxelSize, Prop::VoxelsPerMetre, Prop::VoxelEndless]);
             if endless {
                 props.extend([Prop::VoxelReach, Prop::VoxelDistance, Prop::VoxelGenerator]);
             }
@@ -2504,6 +2501,8 @@ pub fn props(world: &World, entity: Entity, part: &Part, types: &ScriptTypes) ->
             if generated {
                 props.extend([Prop::VoxelSea, Prop::VoxelWater]);
             }
+            let finishes = source.map_or(0, |source| source.0.finishes.len());
+            props.extend(crate::voxel_growth_props::finish_rows(finishes).into_iter().map(Prop::VoxelGrowth));
             if endless {
                 let kinds = source.map_or(0, |source| source.0.trees.len());
                 for kind in 0..kinds {
@@ -3167,7 +3166,6 @@ pub fn label(prop: &Prop) -> String {
         Prop::SmokePlayOnStart => "Play On Start",
         Prop::VoxelSize => "Size",
         Prop::VoxelsPerMetre => "Voxels a Metre",
-        Prop::VoxelRoughness => "Roughness",
         Prop::VoxelEndless => "Endless",
         Prop::VoxelReach => "Reach",
         Prop::VoxelDistance => "Distance",
@@ -4378,7 +4376,6 @@ pub fn get(game: &Game, types: &ScriptTypes, entity: Entity, prop: &Prop) -> Opt
         | Prop::SmokePlayOnStart => smoke_value(world.get::<voxear_render::Smoke>(entity)?, prop)?,
         Prop::VoxelSize
         | Prop::VoxelsPerMetre
-        | Prop::VoxelRoughness
         | Prop::VoxelEndless
         | Prop::VoxelReach
         | Prop::VoxelDistance
@@ -6576,7 +6573,6 @@ fn voxel_value(data: &voxear_engine::voxel_volumes::VoxelVolumeData, prop: &Prop
     Some(match prop {
         Prop::VoxelSize => Value::Vector(data.size.to_vec()),
         Prop::VoxelsPerMetre => Value::Whole(i64::from(data.voxels_per_metre)),
-        Prop::VoxelRoughness => Value::Number(data.roughness),
         Prop::VoxelEndless => Value::Toggle(data.endless),
         Prop::VoxelReach => Value::Number(data.reach),
         Prop::VoxelDistance => Value::Number(data.distance),
@@ -6643,7 +6639,6 @@ fn set_voxel_volume(world: &mut World, entity: Entity, prop: &Prop, value: Value
         (Prop::VoxelsPerMetre, Value::Whole(n)) => {
             data.voxels_per_metre = n.clamp(1, i64::from(voxear_render::MOST_VOXELS_A_METRE)) as u32;
         }
-        (Prop::VoxelRoughness, Value::Number(n)) => data.roughness = n.clamp(0.0, 1.0),
         (Prop::VoxelEndless, Value::Toggle(on)) => data.endless = on,
         (Prop::VoxelReach, Value::Number(n)) => data.reach = n.clamp(4.0, 512.0),
         (Prop::VoxelDistance, Value::Number(n)) => data.distance = n.clamp(0.0, 8192.0),
@@ -6697,7 +6692,7 @@ fn set_voxel_volume(world: &mut World, entity: Entity, prop: &Prop, value: Value
     with(world, entity, |volume: &mut voxear_render::VoxelVolume| {
         volume.size = data.size.into();
         volume.voxels_per_metre = data.voxels_per_metre;
-        volume.roughness = data.roughness;
+        volume.finishes = data.finishes.clone();
         volume.ground = data.ground_on.then_some(data.ground);
         volume.endless = data.endless;
         volume.reach = data.reach;
@@ -7556,6 +7551,18 @@ mod tests {
         let shown = props(&world, volume, &Part::VoxelVolume, &types);
         assert!(shown.contains(&Prop::VoxelGrowth(G::CoverSoil(0))) && shown.contains(&Prop::VoxelGrowth(G::CoverWithin(0))));
         assert_eq!([label(&Prop::VoxelGrowth(G::CoverKind(0))), label(&Prop::VoxelGrowth(G::TreeNever(0)))], ["Cover", "Not Within"]);
+        // Its finishes, in a section of their own: none at first, matte; one row to add one, then a finish's rows.
+        let (add, first) = (Prop::VoxelGrowth(G::FinishAdd), Prop::VoxelGrowth(G::FinishMaterial(0)));
+        assert!(shown.contains(&add) && !shown.contains(&first));
+        assert_eq!(crate::voxel_volume_panel::section(&add), Some("Finish"));
+        let snow = voxear_render::VoxelMaterial::Snow;
+        let polished = voxear_render::VoxelFinish { material: snow, ..Default::default() };
+        world.get_mut::<VoxelVolumeSource>(volume).unwrap().0.finishes = vec![polished];
+        let shown = props(&world, volume, &Part::VoxelVolume, &types);
+        let rows = [G::FinishMaterial(0), G::FinishRoughness(0), G::FinishReflectivity(0), G::FinishAdd];
+        assert!(rows.iter().all(|row| shown.contains(&Prop::VoxelGrowth(*row))), "{shown:?}");
+        assert_eq!(Prop::VoxelGrowth(G::FinishReflectivity(0)).lock_key(), "finish_reflectivity");
+        assert_eq!(label(&Prop::VoxelGrowth(G::FinishMaterial(0))), "Shines");
     }
 
     /// A Camera shows its projection, then its field of view while it is

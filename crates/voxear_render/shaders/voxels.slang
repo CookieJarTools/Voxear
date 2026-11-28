@@ -95,6 +95,8 @@ static const uint VOXEL_SEE_THROUGH = 1u << 8;
 static const uint VOXEL_WET = 1u << 16;
 // Where a palette's kinds start after its colours, a byte a place (PALETTE_KINDS in src/voxel_volume.rs).
 static const uint VOXEL_PALETTE_KINDS = 4224u;
+// And after the kinds, each colour's finish, a byte each (src/voxel_volume/finish.rs).
+static const uint VOXEL_PALETTE_FINISHES = 5280u;
 
 // How a voxel's kind, in the top byte of a colour as the glass pass keeps it, says it is see-through, from 0 for
 // solid to 15, and how bright it glows, 0 to 15 (voxel_volume::kind_byte).
@@ -200,6 +202,45 @@ uint voxelPlaceAt(VoxelVolume volume, uint* bits, int3 l)
 uint voxelPaletteAt(VoxelVolume volume, uint* bits, int3 l)
 {
     return volume.palette[voxelPlaceAt(volume, bits, l)];
+}
+
+// How a palette place's colour shines (src/voxel_volume/finish.rs): 0 for matte; else how smooth in its high four bits
+// and how much it reflects in its low four.
+uint voxelPlaceFinish(VoxelVolume volume, uint place)
+{
+    return (volume.palette[VOXEL_PALETTE_FINISHES + (place >> 2)] >> ((place & 3u) * 8u)) & 255u;
+}
+
+// The finish of what `hit` met: its voxel's, or at a coarser level the first voxel's of the group of two each way it
+// met, matte where that has none.
+uint voxelFinishOf(VoxelVolume volume, VoxelHit hit)
+{
+    if (volume.shines == 0.0 || hit.brick < 0)
+    {
+        return 0u;
+    }
+    uint* bits = volume.bricks + uint(hit.brick) * VOXEL_BRICK_WORDS;
+    int3 l = hit.cell & 7;
+    if (hit.level != 0u)
+    {
+        int3 g = l & ~1;
+        for (uint k = 0; k < 8; k++)
+        {
+            l = g + int3(int(k & 1u), int((k >> 1) & 1u), int(k >> 2));
+            if (voxelBit(bits, uint(l.x + 8 * (l.y + 8 * l.z))))
+            {
+                return voxelPlaceFinish(volume, voxelPlaceAt(volume, bits, l));
+            }
+        }
+        return 0u;
+    }
+    return voxelPlaceFinish(volume, voxelPlaceAt(volume, bits, l));
+}
+
+// A finish's roughness and how much it reflects, from 0 to 1: rough and reflecting nothing for matte.
+float2 voxelFinishLook(uint finish)
+{
+    return float2(1.0 - float(finish >> 4) / 15.0, float(finish & 15u) / 15.0);
 }
 
 // The kind of a palette place's colour: how see-through in its low four bits, how bright it glows in its high four.
@@ -1112,7 +1153,7 @@ VoxelDepthOut voxelDepth(VoxelVertex input)
     }
     VoxelVolume volume = volumes->volumes[hit.volume];
     float3 normal = voxelNormal(volume, hit, d);
-    float roughness = smoothedRoughness(frame, normal, volume.roughness);
+    float roughness = smoothedRoughness(frame, normal, voxelFinishLook(voxelFinishOf(volume, hit)).x);
     if (volumes->seenOn != 0u)
     {
         uint2 at = uint2(input.position.xy);
@@ -1307,12 +1348,15 @@ VoxelOut voxelOpaque(VoxelVertex input)
         }
     }
 
+    // Matte unless its kind of ground or paving is given a finish: then as polished stone at most.
+    float2 finish = voxelFinishLook(voxelFinishOf(volume, hit));
+    bool reflects = finish.y > 0.0;
     Surface s;
     s.normal = normal;
     s.view = -d;
-    s.roughness = clamp(smoothedRoughness(frame, normal, volume.roughness), 0.045, 1.0);
+    s.roughness = clamp(smoothedRoughness(frame, normal, finish.x), 0.045, 1.0);
     s.diffuse = albedo;
-    s.f0 = float3(0.04);
+    s.f0 = float3(0.04 * finish.y);
 
     bool facingSun = dot(normal, -frame->sunDirection) > 0.0;
     float shadow = facingSun ? min(sunShadow(frame, world, normal), contactShadow(frame, pixel)) : 0.0;
@@ -1380,19 +1424,23 @@ VoxelOut voxelOpaque(VoxelVertex input)
     }
     ambient *= skyUnder;
     float nv = saturate(dot(s.normal, s.view));
-    float3 ambientFresnel = s.f0 + (max(float3(1.0 - s.roughness), s.f0) - s.f0) * pow(1.0 - nv, 5.0);
     Occlusion occlusion = ambientOcclusion(frame, pixel, nv, s.roughness);
-    float found;
-    float3 reflected = environmentReflection(frame, pixel, world, s.normal, reflect(-s.view, s.normal), s.roughness, ambient, atmosphere, found);
-    float specularOcclusion = lerp(occlusion.specular, 1.0, found);
-    // What it reflects of its surroundings is as dark as the light kept round it leaves it, as a block's face is.
-    if (blockLitHere)
-    {
-        float3 round = reflected * blockSkyShare(blockLit.x, blockGlow.w) + blockGlow.rgb * blockGlowShare(blockLit.y);
-        reflected = lerp(round, reflected, found);
-    }
     color += ambient * s.diffuse * occlusion.diffuse;
-    color += reflected * ambientFresnel * (1.0 - s.roughness * 0.7) * specularOcclusion;
+    // What it reflects of its surroundings, where it reflects at all.
+    if (reflects)
+    {
+        float3 ambientFresnel = s.f0 + (max(float3(1.0 - s.roughness), s.f0) * finish.y - s.f0) * pow(1.0 - nv, 5.0);
+        float found;
+        float3 reflected = environmentReflection(frame, pixel, world, s.normal, reflect(-s.view, s.normal), s.roughness, ambient, atmosphere, found);
+        float specularOcclusion = lerp(occlusion.specular, 1.0, found);
+        // As dark as the light kept round it leaves it, as a block's face is.
+        if (blockLitHere)
+        {
+            float3 round = reflected * blockSkyShare(blockLit.x, blockGlow.w) + blockGlow.rgb * blockGlowShare(blockLit.y);
+            reflected = lerp(round, reflected, found);
+        }
+        color += reflected * ambientFresnel * (1.0 - s.roughness * 0.7) * specularOcclusion;
+    }
     color += albedo * glows * glows * VOXEL_GLOW_SHINE;
 
     if (atmosphere)

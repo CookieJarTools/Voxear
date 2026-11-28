@@ -4838,6 +4838,9 @@ horizon, editable a voxel at a time. Research, measurements and the plan:
     glass pass 0.30 → 1.03 ms, voxel shadows 2.51 → 3.45 ms.
   - A camera on a sector's side no longer sees a line of sky through crowns down the middle and along the horizon;
     turned and drifting volumes have motion of their own, so the anti-aliasing doesn't smear them.
+  - Voxels are matte: grass, earth, rock, leaves and every other natural voxel reflect nothing and take no glint;
+    water and glass keep their shine. A ground or paving can be given a finish of its own, a roughness and a
+    reflectivity, from the Inspector, the scene, `Voxels.SetFinish` or `vox editor call`. No cost on the street.
 - **Ground hundreds of metres tall (2026-11-26).** An endless Voxel Volume may be 256 sectors tall, 1,024 m at 16
   voxels a metre, in place of 64 m, so a world of mountains such as the Realm (54 m under its sea to 655 m) is shown
   whole. Each 4 m column keeps only a band of 24 sectors round its own ground, and the walk stops at the highest

@@ -236,7 +236,7 @@ pub(crate) fn build(rocks: &VoxelRocks, rock: &Rock) -> (VoxelVolume, Packed, Ve
     let voxel = 1.0 / per as f32;
     let shape = Shape::new(rock);
     let size = shape.extent;
-    let volume = VoxelVolume { size, voxels_per_metre: per, roughness: 0.9, ground: None, ..VoxelVolume::default() };
+    let volume = VoxelVolume { size, voxels_per_metre: per, ground: None, ..VoxelVolume::default() };
     let cells = volume.voxel_size();
     let palette = palette(rocks.colour);
     let mut builder = Builder::default();

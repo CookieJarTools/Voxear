@@ -113,7 +113,7 @@ use voxear_core::math::{EulerRot, Quat, Vec3};
 use voxear_ecs::{Entity, World};
 use voxear_assets::AssetGuid;
 use voxear_render::{
-    VoxelArea, VoxelAreaRules, VoxelBiomes, VoxelChanges, VoxelCover, VoxelCoverKind, VoxelEdit, VoxelGenerator,
+    VoxelArea, VoxelAreaRules, VoxelBiomes, VoxelChanges, VoxelCover, VoxelCoverKind, VoxelEdit, VoxelFinish, VoxelGenerator,
     VoxelCut, VoxelFelled, VoxelFelling, VoxelGround, VoxelKind, VoxelMaterial, VoxelRayMeets, VoxelStamp, VoxelTrees, VoxelVolume,
     VoxelWaterLook,
 };
@@ -127,7 +127,10 @@ pub struct VoxelVolumeData {
     /// How large it is, in metres along X, Y and Z, from the Obj's place.
     pub size: [f32; 3],
     pub voxels_per_metre: u32,
-    pub roughness: f32,
+    /// How its kinds of ground and paving shine, where any does: matte
+    /// unless written.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub finishes: Vec<VoxelFinish>,
     /// Whether it has its own ground, and the ground it has.
     pub ground_on: bool,
     pub ground: VoxelGround,
@@ -546,7 +549,7 @@ impl Default for VoxelVolumeData {
         Self {
             size: made.size.to_array(),
             voxels_per_metre: made.voxels_per_metre,
-            roughness: made.roughness,
+            finishes: made.finishes.clone(),
             ground_on: made.ground.is_some(),
             ground: made.ground.unwrap_or_default(),
             stamps: Vec::new(),
@@ -638,7 +641,7 @@ pub fn made(content: &mut Content, data: &VoxelVolumeData) -> VoxelVolume {
     VoxelVolume {
         size: Vec3::from(data.size),
         voxels_per_metre: data.voxels_per_metre,
-        roughness: data.roughness,
+        finishes: data.finishes.clone(),
         ground: data.ground_on.then_some(data.ground),
         stamps,
         endless: data.endless,
@@ -935,6 +938,14 @@ pub(crate) fn register() {
         }
         water_look(world).map(|look| look as i32)
     });
+    voxear_scripting::set_voxel_finish(|world, material, given| {
+        let material = usize::try_from(material).ok().and_then(|at| VoxelMaterial::ALL.get(at).copied())?;
+        if let Some([roughness, reflectivity]) = given {
+            set_finish(world, VoxelFinish { material, roughness, reflectivity }, None);
+        }
+        let first = world.query_ref::<&VoxelVolume>().into_iter().next().map(|volume| finish_of(volume, material))?;
+        Some([first.roughness, first.reflectivity])
+    });
     voxear_scripting::set_voxel_raycast(|world, origin, direction, reach| {
         raycast(world, Vec3::from(origin), Vec3::from(direction), reach, None)
             .map(|(entity, hit)| (entity, hit.point.to_array(), hit.normal.to_array(), hit.distance))
@@ -1158,6 +1169,47 @@ pub fn set_water_look(world: &mut World, look: VoxelWaterLook, only: Option<Enti
         }
         if let Some(source) = world.get_mut::<VoxelVolumeSource>(entity) {
             source.0.water = look;
+        }
+    }
+    reached.len()
+}
+
+/// The finish `volume` gives `material`: its own, else matte.
+pub fn finish_of(volume: &VoxelVolume, material: VoxelMaterial) -> VoxelFinish {
+    let own = volume.finishes.iter().rev().find(|finish| finish.material == material);
+    own.copied().unwrap_or(VoxelFinish::matte(material))
+}
+
+/// Gives every Voxel Volume `finish` for its material, or `only` alone, and
+/// its scene writes it; one reflecting nothing is matte, as unwritten: how
+/// many it reached. Water keeps its own shine.
+pub fn set_finish(world: &mut World, finish: VoxelFinish, only: Option<Entity>) -> usize {
+    if finish.material.is_water() {
+        return 0;
+    }
+    let finish = VoxelFinish {
+        roughness: finish.roughness.clamp(0.0, 1.0),
+        reflectivity: finish.reflectivity.clamp(0.0, 1.0),
+        ..finish
+    };
+    let set = |finishes: &mut Vec<VoxelFinish>| {
+        finishes.retain(|other| other.material != finish.material);
+        if finish.reflectivity > 0.0 {
+            finishes.push(finish);
+        }
+    };
+    let reached: Vec<Entity> = world
+        .query_ref::<(Entity, &VoxelVolume)>()
+        .into_iter()
+        .filter(|(entity, _)| only.is_none_or(|o| o == *entity))
+        .map(|(entity, _)| entity)
+        .collect();
+    for &entity in &reached {
+        if let Some(volume) = world.get_mut::<VoxelVolume>(entity) {
+            set(&mut volume.finishes);
+        }
+        if let Some(source) = world.get_mut::<VoxelVolumeSource>(entity) {
+            set(&mut source.0.finishes);
         }
     }
     reached.len()

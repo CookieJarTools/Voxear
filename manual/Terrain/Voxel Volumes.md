@@ -14,10 +14,11 @@ The rest is in folded sections, each showing only what applies:
 
 | Section | What is in it |
 |---|---|
-| **Size and Voxels** | Size, Voxels a Metre, Roughness, Endless, Reach |
+| **Size and Voxels** | Size, Voxels a Metre, Endless, Reach |
 | **Seen Far Off** | Distance, for an endless volume |
 | **Ground** | Generator, and its Floor and Offset once one is picked; Own Ground and its hills, grass and flowers; Regrow |
 | **Water and Sea** | Sea and Water, for a generator's ground |
+| **Finish** | each ground or paving that shines, Add Finish |
 | **Trees** | each kind of tree, Add Tree, Felled |
 | **Crops and Cover** | each crop or ground cover, Add Cover |
 | **Floating Rocks** | Rocks, and how they hang once on |
@@ -25,17 +26,50 @@ The rest is in folded sections, each showing only what applies:
 | **Mobs** | each kind of mob, Add Mob |
 | **Stamps** | the box models stamped into a volume that ends |
 
-Trees, Crops and Cover, Floating Rocks, Building and Mobs start folded; each stays as you leave it. `vox editor call field.set` sets every field by the same name whichever tool is picked, and `brush` picks the tool as a click in the strip does.
+Finish, Trees, Crops and Cover, Floating Rocks, Building and Mobs start folded; each stays as you leave it. `vox editor call field.set` sets every field by the same name whichever tool is picked, and `brush` picks the tool as a click in the strip does.
 
 ## Its size and voxels
 
 - **Size**: how large the box is, in metres along X, Y and Z.
 - **Voxels a Metre**: how small its voxels are. 16 makes voxels about 6 cm across; 8 makes them 12 cm, and 32 about 3 cm. Halving the voxels' size takes about four to five times the memory.
-- **Roughness**: how rough its voxels are, from 0 to 1.
 
 Its box's least corner is at its Obj's place, and it turns with its Obj about there: a crate of voxels tumbles, and a felled tree's piece falls and lies as voxels. Each pixel's ray is walked through the volume in its own frame, so a turned volume costs what an upright one does. A volume that moves or turns from one frame to the next is drawn with its own motion, so the anti-aliasing keeps it sharp. An endless volume is never turned.
 
 A volume is made again on a thread of its own whenever it changes; until then the last one made is drawn. A meadow 80 m by 120 m at 16 voxels a metre, with sixty trees stamped in, takes under two seconds.
+
+## Finish
+
+Voxels are matte: grass, earth, sand, rock, snow, leaves, logs, flowers, crops and every block a generator's biomes give take no glint of the sun or a lamp and reflect nothing of the sky, from any angle. Water and glass shine as themselves.
+
+A ground or paving that should shine is given a finish in the **Finish** section: **Add Finish** picks the ground or paving, and its rows set how it shines.
+
+- **Shines**: the ground or paving given the finish; None takes the finish away. Every other voxel stays matte.
+- **Roughness**: from 0, a mirror, to 1, a soft sheen.
+- **Reflectivity**: how much of the sky and the sun it reflects, from 0, none, to 1, as much as polished stone.
+
+A finish is the volume's: an endless volume's grass, dirt, rock, sand, snow, gravel and pavings can each have one, and one of a set size its grass and dirt. Changing a finish doesn't make the ground again. Voxels far off, drawn coarser, take the finish of the first voxel of the group they stand for. A felled piece is matte.
+
+A scene writes it as:
+
+```toml
+[[obj.voxel_volume.finishes]]
+material = "flagstones"
+roughness = 0.3
+reflectivity = 1.0
+```
+
+A script gives every volume a finish with `Voxels.SetFinish`, and reads the first one's with `Voxels.FinishOf`:
+
+```csharp
+// The square's flagstones polished, its cobbles left matte.
+Voxels.SetFinish(VoxelMaterial.Flagstones, VoxelFinish.Polished);
+// Snow packed to ice, smooth and bright.
+Voxels.SetFinish(VoxelMaterial.Snow, new VoxelFinish(Roughness: 0.1f, Reflectivity: 0.8f));
+// Matte again.
+Voxels.SetFinish(VoxelMaterial.Snow, VoxelFinish.Matte);
+```
+
+`vox editor call field.set` sets the rows by the keys `add_finish`, `finish`, `finish_roughness` and `finish_reflectivity`, the second finish's numbered after it (`finish_roughness#2`): `{"obj": "Ground", "component": "voxel_volume", "field": "add_finish", "value": "Flagstones"}`.
 
 ## Endless ground
 

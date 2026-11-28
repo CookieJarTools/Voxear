@@ -38,6 +38,9 @@ internal static class VoxelsTests
 		Check.True(!Voxels.Sea && float.IsNaN(Voxels.SeaLevel), "no sea");
 		Voxels.WaterLook = VoxelWaterLook.Smooth;
 		Check.True(Voxels.WaterLook == VoxelWaterLook.Voxels, "no volume to draw smooth water");
+		Voxels.SetFinish(VoxelMaterial.Flagstones, VoxelFinish.Polished);
+		Check.True(Voxels.FinishOf(VoxelMaterial.Flagstones) == VoxelFinish.Matte, "no volume to polish");
+		Check.True(VoxelFinish.Matte.Reflectivity == 0f && VoxelFinish.Polished.Reflectivity > 0f, "matte reflects nothing");
 	}
 
 	[Test]

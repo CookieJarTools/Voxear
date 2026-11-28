@@ -1327,6 +1327,14 @@ Since, the same day:
   frame, its corner and turn, and the lit pass works out where a voxel was from them (`voxelWasAt`), so the
   anti-aliasing follows a felled piece or a drifting rock in place of smearing it. A field spun 3 degrees a frame:
   3,138 pixels apart by more than 12 from it held still, about 1,100 now. 32 bytes more a volume on the GPU.
+- **Matte voxels, and finishes.** Every voxel took the volume's one roughness (0.8) and a 4% reflectance, so grass,
+  leaves and ground took a pale sheen of the sky at grazing angles. Now each colour of a palette has a finish byte
+  after its kinds (`finish.rs`), 0 for matte: no sun's or lamp's glint and no reflection walked at all. A volume's
+  `finishes` give a ground or paving a roughness and a reflectivity (as polished stone at 1); a volume with none skips
+  the lookup, so the street's opaque pass is unchanged (1.20 ms before, 1.19 to 1.21 after). Fresnel's grazing term
+  now fades for a reflectance under 2% (f90 = 50·F0), so a reflectance of 0 is no reflection at all. Flat ground seen
+  low from the sun's side and the other: matte 239 against 242; polished 282 against 279. The far side of a hill seen
+  low towards the sun was washed pale grey; it stays green.
 
 Not done:
 

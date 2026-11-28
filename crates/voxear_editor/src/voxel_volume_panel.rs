@@ -70,7 +70,7 @@ pub fn section(prop: &Prop) -> Option<&'static str> {
     use GrowthField as G;
     Some(match prop {
         Prop::VoxelBrush(_) => return None,
-        Prop::VoxelSize | Prop::VoxelsPerMetre | Prop::VoxelRoughness | Prop::VoxelEndless | Prop::VoxelReach => {
+        Prop::VoxelSize | Prop::VoxelsPerMetre | Prop::VoxelEndless | Prop::VoxelReach => {
             "Size and Voxels"
         }
         Prop::VoxelDistance => "Seen Far Off",
@@ -103,6 +103,9 @@ pub fn section(prop: &Prop) -> Option<&'static str> {
             | G::CoverNever(_)
             | G::CoverAdd,
         ) => "Crops and Cover",
+        Prop::VoxelGrowth(
+            G::FinishMaterial(_) | G::FinishRoughness(_) | G::FinishReflectivity(_) | G::FinishAdd,
+        ) => "Finish",
         Prop::VoxelGrowth(_) => "Mobs",
         Prop::VoxelRocks
         | Prop::VoxelRockSpacing
@@ -120,10 +123,10 @@ pub fn section(prop: &Prop) -> Option<&'static str> {
     })
 }
 
-/// The sections that start folded, the first time they show: what an
-/// endless volume grows, hangs and holds up.
+/// The sections that start folded, the first time they show: how a
+/// volume's voxels shine, and what an endless one grows, hangs and holds up.
 pub fn starts_folded(section: &str) -> bool {
-    matches!(section, "Trees" | "Crops and Cover" | "Floating Rocks" | "Building" | "Mobs")
+    matches!(section, "Finish" | "Trees" | "Crops and Cover" | "Floating Rocks" | "Building" | "Mobs")
 }
 
 /// The icon beside a section's heading.
@@ -139,6 +142,7 @@ pub fn section_icon(section: &str) -> &'static str {
         "Building" => "blocks",
         "Mobs" => "obj",
         "Stamps" => "stamp",
+        "Finish" => "material",
         _ => "",
     }
 }

@@ -188,6 +188,39 @@ pub type VoxelWaterLookCall = fn(&mut World, i32) -> Option<i32>;
 
 static WATER_LOOK: OnceLock<VoxelWaterLookCall> = OnceLock::new();
 
+/// What answers `Voxels.SetFinish` and `Voxels.FinishOf`: given a ground or
+/// paving's number (as `VoxelMaterial` counts them) and, to set, a finish's
+/// roughness and reflectivity, gives every Voxel Volume that finish for it;
+/// gives the first volume's finish for it, if there is a volume.
+pub type VoxelFinishCall = fn(&mut World, i32, Option<[f32; 2]>) -> Option<[f32; 2]>;
+
+static FINISH: OnceLock<VoxelFinishCall> = OnceLock::new();
+
+/// Sets what answers `Voxels.SetFinish` and `Voxels.FinishOf`; the first set
+/// is kept.
+pub fn set_voxel_finish(finish: VoxelFinishCall) {
+    let _ = FINISH.set(finish);
+}
+
+/// `Voxels.SetFinish` and `Voxels.FinishOf`: with `set` 1 gives every Voxel
+/// Volume `finish` (roughness, reflectivity) for `material`; 1 with the
+/// first one's in `finish`, 0 where there is none, -1 while scripts are not
+/// running.
+pub(crate) unsafe extern "C" fn voxel_finish(material: i32, set: i32, finish: *mut [f32; 2]) -> i32 {
+    let Some(call) = FINISH.get() else { return -1 };
+    if finish.is_null() {
+        return -1;
+    }
+    let given = (set == 1).then(|| unsafe { *finish });
+    match with_world(|world| Some(call(world, material, given))).unwrap_or(None) {
+        Some(found) => {
+            unsafe { *finish = found };
+            1
+        }
+        None => 0,
+    }
+}
+
 /// Sets what answers `Voxels.WaterLook`; the first set is kept.
 pub fn set_voxel_water_look(look: VoxelWaterLookCall) {
     let _ = WATER_LOOK.set(look);

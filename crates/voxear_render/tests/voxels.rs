@@ -2359,7 +2359,8 @@ fn foliage_seen_against_the_sun_glows_with_the_light_through_it() {
     let against = shot(-std::f32::consts::FRAC_PI_2, "foliage against the sun.png");
     let behind = shot(std::f32::consts::FRAC_PI_2, "foliage with the sun behind.png");
     eprintln!("foliage against the sun {against:.1}, with it behind {behind:.1}");
-    assert!(against > behind * 0.68, "against the sun {against:.1}, with it behind {behind:.1}");
+    // Without the light through it, 0.57; matte, so with no sheen of the sky against the sun either, 0.65.
+    assert!(against > behind * 0.62, "against the sun {against:.1}, with it behind {behind:.1}");
 }
 
 /// A cube and a ball of milky crystal, each 1.5 m across, printed on flat ground, the low sun from the west, seen
@@ -4289,4 +4290,66 @@ fn measure_water_placed() {
         volume.water = voxear_render::VoxelWaterLook::Smooth;
     }
     least(&mut renderer, &scene, "pond, smooth");
+}
+
+#[test]
+fn voxel_ground_is_matte_unless_given_a_finish_and_then_shines_towards_the_sun() {
+    let Some(mut renderer) = renderer() else { return };
+    // The flat field seen low across it, a metre over it, from the sun's side and from the other: matte ground is as
+    // bright either way, as it reflects nothing; polished, it glints and mirrors the sky looking towards the low sun.
+    let mut look = |finishes: Vec<voxear_render::VoxelFinish>, towards_sun: bool, name: &str| {
+        let mut world = field(false);
+        for volume in world.query::<&mut VoxelVolume>() {
+            volume.finishes = finishes.clone();
+        }
+        let quarter = std::f32::consts::FRAC_PI_2;
+        let (x, yaw) = if towards_sun { (15.5, -quarter) } else { (0.5, quarter) };
+        for (_, place) in world.query::<(&Camera, &mut Transform)>() {
+            place.position = Vec3::new(x, 2.0, 8.0);
+            place.rotation = Quat::from_rotation_y(yaw) * Quat::from_rotation_x(6f32.to_radians());
+        }
+        let pixels = render(&mut renderer, &world, 4);
+        keep_image(name, &pixels);
+        // The ground's mean in the lower half, either side of the pillar and its shadow in the middle.
+        let (mut sum, mut count) = (0i64, 0i64);
+        for y in (HEIGHT / 2..HEIGHT).step_by(2) {
+            for x in (0..WIDTH).step_by(2).filter(|x| *x < WIDTH / 3 || *x > WIDTH * 2 / 3) {
+                let [r, g, b] = rgb_at(&pixels, x, y);
+                if g > r && g > b {
+                    sum += i64::from(r + g + b);
+                    count += 1;
+                }
+            }
+        }
+        assert!(count > 1000, "{name}: ground in view: {count}");
+        sum as f32 / count as f32
+    };
+    let towards = look(Vec::new(), true, "matte towards the sun.png");
+    let away = look(Vec::new(), false, "matte away.png");
+    let grass = VoxelMaterial::Grass;
+    let polished = vec![voxear_render::VoxelFinish { material: grass, roughness: 0.3, reflectivity: 1.0 }];
+    let shiny = look(polished.clone(), true, "polished towards the sun.png");
+    let shiny_away = look(polished, false, "polished away.png");
+    eprintln!("matte towards the sun {towards:.1}, away {away:.1}; polished {shiny:.1}, away {shiny_away:.1}");
+    assert!((towards / away - 1.0).abs() < 0.04, "matte: towards the sun {towards:.1}, away {away:.1}");
+    assert!(shiny > towards * 1.1, "polished glints towards the sun: {shiny:.1} against {towards:.1}");
+}
+
+#[test]
+#[ignore = "pictures for looking at: VOXEAR_TEST_OUTPUT"]
+fn look_low_over_hills_and_into_a_wood_towards_the_sun_and_away() {
+    let Some(mut renderer) = renderer() else { return };
+    let hills = Arc::new(without_rivers(&starter("Rolling Hills")));
+    for (wood, name) in [(false, "hills"), (true, "wood")] {
+        for (yaw, side) in [(-std::f32::consts::FRAC_PI_2, "towards the sun"), (std::f32::consts::FRAC_PI_2, "away")] {
+            let view = generated_view(hills.clone(), 8.0, 8.0, 1.7, 4.0);
+            let mut scene = if wood { with_trees(view) } else { view };
+            for (_, place) in scene.query::<(&Camera, &mut Transform)>() {
+                place.rotation = Quat::from_rotation_y(yaw) * Quat::from_rotation_x(4f32.to_radians());
+            }
+            scene.insert_resource(PostProcess::neutral());
+            let pixels = render(&mut renderer, &scene, 30);
+            keep_image(&format!("{name} {side}.png"), &pixels);
+        }
+    }
 }

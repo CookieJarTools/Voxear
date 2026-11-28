@@ -2195,6 +2195,11 @@ struct VoxelVolume
     float4 outer;
     // How it is turned about its corner with its Obj, as a quaternion: all 0 for not turned, as an endless one never is.
     float4 turn;
+    // Where its corner was and how it was turned the frame before, where it has moved since and was drawn then
+    // (`moved` 1): a voxel's motion is its own as well as the camera's. 0 for one that hasn't, as an endless one.
+    float3 wasCorner;
+    uint moved;
+    float4 wasTurn;
 };
 
 // `v` turned by the quaternion `q`; unturned by one of all 0.

@@ -3764,3 +3764,43 @@ fn an_endless_volume_is_made_round_the_camera_looked_through() {
     let kept = found.iter().filter(|&&place| place != 0).count();
     assert!(kept > 50, "the ground under the camera looked through is made: {kept} voxels kept");
 }
+
+#[test]
+fn a_turning_volume_is_drawn_as_sharp_as_one_held_still_with_the_anti_aliasing_on() {
+    let Some(mut renderer) = renderer() else { return };
+    // The field spun about its middle, 3 degrees a frame, seen from above through the anti-aliasing: its voxels'
+    // motion is the volume's own, so its pillar and edges are drawn where they are, not smeared along where they were.
+    let mut world = field(false);
+    world.insert_resource(PostProcess::neutral());
+    let pose = |world: &mut World, degrees: f32| {
+        let turn = Quat::from_rotation_y(degrees.to_radians());
+        for (_, place) in world.query::<(&VoxelVolume, &mut Transform)>() {
+            place.rotation = turn;
+            place.position = Vec3::new(8.0, 0.0, 8.0) - turn * Vec3::new(8.0, 0.0, 8.0);
+        }
+    };
+    let last = 120.0;
+    pose(&mut world, last);
+    let still = render(&mut renderer, &world, 40);
+    keep_image("voxel field held still.png", &still);
+    let mut time = 10.0;
+    for frame in 0..40 {
+        pose(&mut world, last - 3.0 * (39 - frame) as f32);
+        time += 1.0 / 60.0;
+        renderer.render(&world, time).expect("frame renders");
+    }
+    let turning = renderer.read_pixels().expect("pixels").2;
+    keep_image("voxel field turning.png", &turning);
+    // Its edges and the grass's grain differ from the sky and the ground beside by a little: smeared, they are 3,138
+    // pixels apart by more than 12, with the camera's motion alone.
+    let (mut apart, mut all) = (0, 0);
+    for y in 0..HEIGHT {
+        for x in 0..WIDTH {
+            let (a, b) = (rgb_at(&still, x, y), rgb_at(&turning, x, y));
+            apart += usize::from((0..3).any(|i| (a[i] - b[i]).abs() > 12));
+            all += 1;
+        }
+    }
+    eprintln!("{apart} of {all} pixels apart turning from held still");
+    assert!(apart < 1500, "{apart} of {all} pixels apart");
+}

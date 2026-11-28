@@ -1822,6 +1822,9 @@ impl Endless {
             hole: voxels(self.hole),
             outer: voxels(self.outer),
             turn: [0.0; 4],
+            was_corner: [0.0; 3],
+            moved: 0,
+            was_turn: [0.0; 4],
         };
         (record, self.corner + at)
     }

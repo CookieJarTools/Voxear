@@ -55,6 +55,7 @@ use std::{
 };
 
 use voxear_assets::{Access, AssetDb, AssetKind, Mount, Mounts, PACKAGES_FOLDER};
+use voxear_engine::script_types::ScriptMenuItem;
 use voxear_ui::{DragSource, ImageRef, ListItems, MenuItem, NodeId, Style, TreeItems, Ui};
 
 use crate::project_files::{self, NewFile};
@@ -116,6 +117,8 @@ pub enum ItemKind {
 /// What the panel asks of the editor.
 #[derive(Clone, Debug, PartialEq)]
 pub enum ProjectEvent {
+    /// A script's menu item was picked on a file: the item, and the file's path.
+    RunMenuItem(ScriptMenuItem, String),
     /// An item was selected, to show in the Inspector.
     Selected(ProjectItem),
     /// A file was opened: double-clicked, or Open from its menu.
@@ -173,6 +176,18 @@ pub struct AssetPart {
     pub reference: Option<String>,
 }
 
+/// The scripts' items for the menu (`[ProjectMenuItem]`), and whether each
+/// applies to a file, by its path.
+pub struct ScriptMenu<'a> {
+    pub items: &'a [ScriptMenuItem],
+    pub applies: &'a dyn Fn(&ScriptMenuItem, &str) -> bool,
+}
+
+impl ScriptMenu<'_> {
+    /// None, for a panel without scripts.
+    pub const NONE: ScriptMenu<'static> = ScriptMenu { items: &[], applies: &|_, _| false };
+}
+
 /// What a context menu's item does, or each of its submenu's items do.
 #[derive(Clone, Debug, Default)]
 struct MenuActions {
@@ -203,6 +218,25 @@ impl MenuBuilder {
             of.into_iter().map(|(item, action)| (item, Some(action))).unzip();
         self.items.push(MenuItem::submenu(label, items));
         self.actions.push(MenuActions { action: None, items: actions });
+    }
+}
+
+/// Adds the scripts' `items` to a menu: those naming a submenu in it, in the
+/// order each submenu is first named, and the rest as items of their own.
+fn add_script_items(menu: &mut MenuBuilder, items: &[ScriptMenuItem]) {
+    let mut submenus: Vec<(&str, Vec<(MenuItem, MenuAction)>)> = Vec::new();
+    for (at, item) in items.iter().enumerate() {
+        let (submenu, name) = item.place();
+        match submenu {
+            Some(submenu) => match submenus.iter_mut().find(|(named, _)| *named == submenu) {
+                Some((_, of)) => of.push((MenuItem::new(name), MenuAction::Script(at))),
+                None => submenus.push((submenu, vec![(MenuItem::new(name), MenuAction::Script(at))])),
+            },
+            None => menu.add(MenuItem::new(name), MenuAction::Script(at)),
+        }
+    }
+    for (submenu, of) in submenus {
+        menu.submenu(submenu, of);
     }
 }
 
@@ -289,6 +323,8 @@ enum MenuAction {
     Favourite,
     /// A colour from [`FOLDER_COLOURS`], by its place.
     FolderColour(usize),
+    /// A script's item, by its place among those the menu was opened with.
+    Script(usize),
     Import,
     OpenFab,
     New(NewFile),
@@ -809,6 +845,8 @@ pub struct ProjectView {
     /// The open context menu: what it was opened on (nothing for the open
     /// folder), and what each of its items does.
     menu: Option<(NodeId, Option<Entry>, Vec<MenuActions>)>,
+    /// The scripts' items the open menu shows.
+    script_items: Vec<ScriptMenuItem>,
     /// Whether the marks changed here since the editor last took them.
     marks_changed: bool,
     /// How many seconds the pinged entry stays lit.
@@ -860,6 +898,7 @@ impl ProjectView {
             renaming: None,
             focus_rename: false,
             menu: None,
+            script_items: Vec::new(),
             marks_changed: false,
             ping_left: 0.0,
             lock,
@@ -909,7 +948,7 @@ impl ProjectView {
         ui.set_inline_property(name, "margin-left", &format!("{:.1}px", -over * along));
     }
 
-    pub fn update(&mut self, ui: &mut Ui) -> Vec<ProjectEvent> {
+    pub fn update(&mut self, ui: &mut Ui, scripts: &ScriptMenu) -> Vec<ProjectEvent> {
         let mut events = Vec::new();
         if ui.clicked(self.lock) {
             self.locked = !self.locked;
@@ -964,7 +1003,7 @@ impl ProjectView {
                 _ => {}
             }
         }
-        self.open_menus(ui);
+        self.open_menus(ui, scripts);
         // Before the context menu, whose pick of Folder Colour… opens it with the same owner this frame.
         events.extend(self.menu_choice(ui));
         if let Some((source, folder)) = self.dropped(ui) {
@@ -1191,7 +1230,7 @@ impl ProjectView {
 
     /// Opens a context menu on what was context-clicked: a tile or row, the
     /// space around them, or a folder in the tree.
-    fn open_menus(&mut self, ui: &mut Ui) {
+    fn open_menus(&mut self, ui: &mut Ui, scripts: &ScriptMenu) {
         let tile = {
             let contents = self.contents.borrow();
             let clicked = contents.tiles.iter().find(|(tile, at)| at.is_some() && ui.context_clicked(*tile));
@@ -1270,6 +1309,13 @@ impl ProjectView {
             menu.add(MenuItem::new("Rename").enabled(!is_root && !fixed), MenuAction::Rename);
             menu.add(MenuItem::new("Duplicate").enabled(duplicates && !fixed), MenuAction::Duplicate);
             menu.add(MenuItem::new("Delete").enabled(!is_root && !fixed), MenuAction::Delete);
+            // The scripts' items for a file of its kind, after a line, each in its submenu.
+            let path = self.contents.borrow().item(entry).path;
+            self.script_items = scripts.items.iter().filter(|item| (scripts.applies)(item, &path)).cloned().collect();
+            if !self.script_items.is_empty() {
+                menu.separator();
+                add_script_items(&mut menu, &self.script_items);
+            }
         } else {
             menu.add(MenuItem::new("Show in Files"), MenuAction::Reveal);
             menu.add(MenuItem::new("Copy Path"), MenuAction::CopyPath);
@@ -1395,6 +1441,10 @@ impl ProjectView {
                 self.marks_shown(ui);
                 Vec::new()
             }
+            MenuAction::Script(at) => match self.script_items.get(at) {
+                Some(script) => vec![ProjectEvent::RunMenuItem(script.clone(), item.path.clone())],
+                None => Vec::new(),
+            },
             MenuAction::FolderColour(colour) => {
                 let path = entry.and_then(|entry| self.contents.borrow().mark_path(entry).map(str::to_string));
                 if let Some(path) = path {

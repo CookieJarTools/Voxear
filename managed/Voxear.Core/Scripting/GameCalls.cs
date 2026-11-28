@@ -10,7 +10,8 @@ namespace Voxear.Scripting;
 
 /// <summary>
 /// The game's [Call] methods, as tools make them: listed for the editor's catalog with their arguments, and run with
-/// arguments read from JSON and what they return written back as JSON, as saves read and write values.
+/// arguments read from JSON and what they return written back as JSON, as saves read and write values. The Project
+/// panel's and the Hierarchy's menu items run the same way, given the file or Obj they were picked on.
 /// </summary>
 internal static class GameCalls
 {
@@ -72,7 +73,7 @@ internal static class GameCalls
 		foreach (var assembly in GameScripts.Assemblies)
 		{
 			found = assembly.GetType(typeName)?.GetMethod(methodName, Static);
-			if (found?.GetCustomAttribute<CallAttribute>() != null)
+			if (found != null && (found.GetCustomAttribute<CallAttribute>() != null || IsMenuItem(found)))
 			{
 				break;
 			}
@@ -126,6 +127,12 @@ internal static class GameCalls
 			? "null"
 			: Encoding.UTF8.GetString(SaveFormat.Json.Write(SaveWriter.Write(returned, found.ReturnType)));
 		return Ran.Done;
+	}
+
+	/// <summary>Whether a method is a menu item of the Project panel or the Hierarchy, which run as calls do.</summary>
+	private static bool IsMenuItem(MethodInfo method)
+	{
+		return method.GetCustomAttribute<ProjectMenuItemAttribute>() != null || method.GetCustomAttribute<ObjMenuItemAttribute>() != null;
 	}
 
 	/// <summary>A value a tool gave, as a parameter of <paramref name="type"/> takes it.</summary>

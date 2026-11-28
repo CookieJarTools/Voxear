@@ -12,13 +12,14 @@
 
 use std::collections::HashMap;
 
+use voxear_engine::script_types::ScriptMenuItem;
 use voxear_render::Renderer;
 use voxear_ui::{DragSource, ImageRef, NodeId, Ui};
 
 use super::{Editor, script_namespace};
 use crate::{
     project_files,
-    project_view::{ProjectEvent, ProjectView},
+    project_view::{ProjectEvent, ProjectView, ScriptMenu},
 };
 
 /// What every Project panel is built from.
@@ -113,7 +114,13 @@ impl Editor {
     fn project_frame(&mut self, renderer: &mut Renderer, delta: f32) {
         self.project.fade_ping(&mut self.ui, delta);
         self.project.set_modules(self.game.project.modules());
-        for event in self.project.update(&mut self.ui) {
+        let (game, types) = (&self.game, self.inspector.types());
+        let applies = |item: &ScriptMenuItem, path: &str| {
+            item.asset.as_deref().is_some_and(|asset| crate::fields::is_asset_of(game, types, asset, path))
+        };
+        let scripts = ScriptMenu { items: &types.menu_items.project, applies: &applies };
+        let events = self.project.update(&mut self.ui, &scripts);
+        for event in events {
             self.project_event(event, renderer);
         }
         let taken = |source: DragSource| self.dragged_obj(&source).is_some() || self.dragged_project_entry(&source).is_some();

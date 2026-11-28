@@ -46,7 +46,7 @@ use voxear_engine::{
     audio::AudioSource,
     modules::Modules,
     prefab::{FromPrefab, PrefabInstance},
-    script_types::ScriptTypes,
+    script_types::{ScriptMenuItem, ScriptTypes},
 };
 use voxear_render::{Camera, Light, LodGroup, MeshRenderer, ModelRenderer};
 use voxear_scene::{Destroying, InstanceMarker, Name, Parent};
@@ -102,6 +102,8 @@ struct Row {
     part: bool,
     /// Switched off, by its own tick or one above it, and shown dimmed.
     inactive: bool,
+    /// Its scripts, by their full names, for the menu's script items.
+    scripts: Vec<String>,
 }
 
 /// What the tree shows, rebuilt from the world when it changes.
@@ -230,6 +232,12 @@ pub enum ObjAction {
     UnpackModel(Entity),
     /// Show an Obj in the Scene view, as Frame Selected does.
     Frame(Entity),
+    /// Run a script's menu item (`[ObjMenuItem]`) on an Obj, by the item's
+    /// place among the scripts'.
+    RunMenuItem {
+        item: usize,
+        obj: Entity,
+    },
     /// Add a scene opened alongside the level to the level's file.
     AddToLevel(AssetGuid),
     /// Close an open scene, unloading its Objs.
@@ -246,8 +254,11 @@ pub struct Hierarchy {
     ping_left: f32,
     /// Headers opened once, so a scene starts open but can be closed.
     opened: HashSet<u64>,
-    /// What each item of the menu open now does.
+    /// What each item of the menu open now does, and each of a submenu's.
     menu: Vec<Option<ObjAction>>,
+    submenus: Vec<Vec<Option<ObjAction>>>,
+    /// The scripts' menu items (`[ObjMenuItem]`).
+    script_items: Vec<ScriptMenuItem>,
     /// Each row's parts button, with the item it shows now.
     part_buttons: Rc<RefCell<Vec<(NodeId, Option<u64>)>>>,
     /// The Objs whose models' parts are listed.
@@ -281,6 +292,8 @@ impl Hierarchy {
             showing_parts,
             modules,
             script_objects: Vec::new(),
+            submenus: Vec::new(),
+            script_items: Vec::new(),
         }
     }
 
@@ -297,6 +310,9 @@ impl Hierarchy {
         }
         if let Some((item, onto)) = ui.dropped_item(self.tree) {
             return self.dropped(item, onto);
+        }
+        if let Some((index, sub)) = ui.menu_sub_choice(self.add).or_else(|| ui.menu_sub_choice(self.tree)) {
+            return self.submenus.get(index).and_then(|items| items.get(sub)).copied().flatten();
         }
         if let Some(index) = ui.menu_choice(self.add).or_else(|| ui.menu_choice(self.tree)) {
             return self.menu.get(index).copied().flatten();
@@ -356,8 +372,10 @@ impl Hierarchy {
     fn open_menu(&mut self, ui: &mut Ui, owner: NodeId, at: (f32, f32), on: Option<u64>) {
         let mut items = Vec::new();
         self.menu.clear();
+        self.submenus.clear();
         let shown = self.shown.borrow();
         let row = on.and_then(|item| shown.rows.get(&item));
+        let scripts = row.filter(|row| !row.header && !row.part).map(|row| row.scripts.clone());
         let name = row.map(|row| row.name.clone()).unwrap_or_default();
         let in_prefab = row.is_some_and(|row| row.prefab.is_some());
         let instance_root = row.is_some_and(|row| row.prefab == Some(true));
@@ -409,6 +427,9 @@ impl Hierarchy {
                 items.push(item);
                 self.menu.push(action);
             }
+            if let Some(scripts) = &scripts {
+                self.add_script_items(&mut items, entity, scripts);
+            }
         }
         if on.is_some() {
             items.push(MenuItem::new(&format!("New in {name}")).enabled(false));
@@ -435,7 +456,44 @@ impl Hierarchy {
             items.push(MenuItem::new(name));
             self.menu.push(Some(ObjAction::CreateFrom { entry: *entry, parent, scene }));
         }
+        // A submenu's items are found by its place in the menu, so every item has a list, if only an empty one.
+        self.submenus.resize(items.len(), Vec::new());
         ui.open_menu(owner, at, &items);
+    }
+
+    /// Adds the scripts' items for `obj` to a menu, which has `scripts`:
+    /// those for one of them or for every Obj, each in its submenu, after
+    /// a line.
+    fn add_script_items(&mut self, items: &mut Vec<MenuItem>, obj: Entity, scripts: &[String]) {
+        let applies = |item: &ScriptMenuItem| item.for_script.as_ref().is_none_or(|script| scripts.contains(script));
+        let mut grouped: Vec<(Option<&str>, Vec<(usize, &str)>)> = Vec::new();
+        for (at, item) in self.script_items.iter().enumerate().filter(|(_, item)| applies(item)) {
+            let (submenu, name) = item.place();
+            match grouped.iter_mut().find(|(named, _)| submenu.is_some() && *named == submenu) {
+                Some((_, of)) => of.push((at, name)),
+                None => grouped.push((submenu, vec![(at, name)])),
+            }
+        }
+        if grouped.is_empty() {
+            return;
+        }
+        let run = |&(item, _): &(usize, &str)| Some(ObjAction::RunMenuItem { item, obj });
+        for (submenu, of) in &grouped {
+            self.submenus.resize(items.len(), Vec::new());
+            match submenu {
+                Some(submenu) => {
+                    items.push(MenuItem::submenu(submenu, of.iter().map(|(_, name)| MenuItem::new(name)).collect()));
+                    self.menu.push(None);
+                    self.submenus.push(of.iter().map(run).collect());
+                }
+                None => {
+                    items.push(MenuItem::new(of[0].1));
+                    self.menu.push(run(&of[0]));
+                }
+            }
+        }
+        items.push(MenuItem::separator());
+        self.menu.push(None);
     }
 
     /// Shows the world as it is now, if anything changed. `types` say which
@@ -447,6 +505,9 @@ impl Hierarchy {
             .collect();
         objects.sort_by(|a, b| (&a.1, &a.2).cmp(&(&b.1, &b.2)));
         self.script_objects = objects;
+        if self.script_items != types.menu_items.objs {
+            self.script_items = types.menu_items.objs.clone();
+        }
         let filter = ui.text(self.filter).to_lowercase();
         self.showing_parts.retain(|&owner| world.has::<ModelRenderer>(owner));
         let snapshot = snapshot(world, (levels, content), types, (&filter, &self.showing_parts));
@@ -670,7 +731,9 @@ fn snapshot(
         let badge = if is_instance(world, types, entity) { "Instance" } else { "" };
         let model = world.has::<ModelRenderer>(entity).then(|| showing_parts.contains(&entity));
         let inactive = !switched.is_active(entity);
-        let row = Row { name: name.0.clone(), icon, header: false, badge, prefab, model, part: false, inactive };
+        let scripts = scripts_of(world, entity);
+        let row =
+            Row { name: name.0.clone(), icon, header: false, badge, prefab, model, part: false, inactive, scripts };
         snapshot.rows.insert(entity.to_bits(), row);
         let own = || {
             let at = made.iter().position(|id| *id == dimensioned.of_obj(entity))?;
@@ -707,6 +770,7 @@ fn snapshot(
                 model: None,
                 part: false,
                 inactive: false,
+                scripts: Vec::new(),
             });
         snapshot.scenes.insert(header, *guid);
         if alongside {
@@ -730,6 +794,7 @@ fn snapshot(
             model: None,
             part: false,
             inactive: false,
+            scripts: Vec::new(),
         });
         snapshot.roots.push(header);
         snapshot.children.insert(header, Vec::new());
@@ -756,7 +821,17 @@ fn snapshot(
             let name = names.get(part.node as usize).filter(|name| !name.is_empty()).cloned();
             let name = name.unwrap_or_else(|| format!("Part {}", part.node + 1));
             let inactive = !switched.is_active(owner);
-            let row = Row { name, icon: "box", header: false, badge: "", prefab: None, model: None, part: true, inactive };
+            let row = Row {
+                name,
+                icon: "box",
+                header: false,
+                badge: "",
+                prefab: None,
+                model: None,
+                part: true,
+                inactive,
+                scripts: Vec::new(),
+            };
             snapshot.rows.insert(item, row);
             snapshot.owners.insert(item, owner);
             snapshot.children.entry(owner.to_bits()).or_default().push(item);
@@ -814,6 +889,17 @@ fn prefab(world: &World, entity: Entity) -> Option<bool> {
         return Some(true);
     }
     world.has::<FromPrefab>(entity).then_some(false)
+}
+
+/// The full names of an Obj's scripts: those kept while editing, and those
+/// running while the game plays.
+pub(crate) fn scripts_of(world: &World, entity: Entity) -> Vec<String> {
+    let kept = world.get::<EditBehaviours>(entity).into_iter().flat_map(|kept| kept.0.iter());
+    let kept = kept.map(|spec| spec.type_name.clone());
+    let running = world.get::<voxear_scene::Behaviours>(entity).into_iter().flat_map(|b| b.type_names().map(String::from));
+    let mut names: Vec<String> = kept.chain(running).collect();
+    names.dedup();
+    names
 }
 
 #[cfg(test)]

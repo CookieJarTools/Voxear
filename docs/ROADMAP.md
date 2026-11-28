@@ -4224,7 +4224,9 @@ placed can be moved or deleted and the ground comes back. The plan, with answers
     gathered into quarter-metre cells, solid where collision finds anything within a quarter of a metre, walked as
     a world of blocks one cell wide; cells made in columns 8 m a side round each agent and along each way asked for,
     on threads of their own, again where the volume changes. A column takes 75 ms on a volume's own hills and
-    0.28 s on a generator's rolling hills; a 25 m way 0.3 ms. Tests: ways round a wall and round its other end once that is shut, round a pit, a mob walking round a
+    0.28 s on a generator's rolling hills; a 25 m way 0.3 ms. Swimming, Nav Links, areas, obstacles and caves as on
+    blocks (tests: through an L of tunnel underground, over a ladder across a wall, out to sea from an island's shore).
+    Tests: ways round a wall and round its other end once that is shut, round a pit, a mob walking round a
     wall on a generator's hills.
 - Crowds: hundreds of characters near and thousands in the world, in stages (the research, measured limits and
   the plan: `docs/research/crowds.md`):
@@ -4684,7 +4686,10 @@ horizon, editable a voxel at a time. Research, measurements and the plan:
   is made sixteen columns a pass while loading (0.28 ms a column), so the Realm's window comes in 29–33 s, not
   100–110; the generator's program runs from one place in each pass, 260 MB less of the GPU for the compiled
   passes. The same picture, crop for crop. The frame's rise is the spires and their shadows in view: 1.2 ms of
-  voxel passes, 11.7 → 12.5–13.6 ms measured side by side.
+  voxel passes, 11.7 → 12.5–13.6 ms measured side by side. Since (later): every number and place a step reads is
+  named where it is read (the Volume's 35 steps a voxel are 8), every ring's passes go in one submission a stage at
+  a time, a look pass keeps the bricks with voxels to work out, rings leave their caves out and make nothing under
+  the ring inside them, and loading makes 32 columns a round: the window in 11.3–13.7 s, the frame as it was.
 - **Rivers, lakes and the sea (2026-11-26).** A generator's rivers, found on the CPU, are laid into an endless
   volume's GPU-made ground: the CPU works out the rivers' cut, water and falls at points half a metre apart for each
   column on threads of its own (0.7 ms a column), and the GPU adds the cut, read between the points, to its height.
@@ -4832,8 +4837,10 @@ horizon, editable a voxel at a time. Research, measurements and the plan:
   cells a quarter of a metre a side, solid where collision finds anything within a quarter of a metre, and walked
   by the navigation of worlds of blocks: places, regions, ways pulled tight. Cells are made on threads of their own
   in columns 8 m a side round each agent and along each way asked for, made again where the volume changes, and let
-  go where nothing walks. `Navigation.FindPath` and `vox editor call navigation.path` find them too. Not yet: deep
-  water swum, Nav Links, caves under a column's lowest ground, the Navigation gizmo.
+  go where nothing walks. `Navigation.FindPath` and `vox editor call navigation.path` find them too. Agents that swim
+  cross deep water, Nav Links and Portals within the dimension are taken by the layers they let along, Nav Areas,
+  Obstacles and agent types' costs count, and cells are made as deep as each agent stands and where it goes, so ways
+  run through caves. Not yet: the Navigation gizmo, agents as wide as they are.
 - **Shared over the network (2026-11-27).** What a game changes in an endless volume reaches every player, the
   same to the voxel for drawing, collision, rays and ways (`voxel_sync`, `net/voxels.rs`).
   - The server's volume counts: a client's `Voxels` calls are requests the server checks and makes.
@@ -4844,7 +4851,11 @@ horizon, editable a voxel at a time. Research, measurements and the plan:
   - A player joining late gets the edits since the scene and the region files that differ, nearest first.
   - Measured: a voxel 17–19 bytes, a box 47, a print 65, a felled tree 134 bytes and 2.4 KB of snapshots, a
     house's corner blown in 2.4 KB and about 1.8 KB of snapshots.
-  - Not yet: a client showing its own dig before the server's answer, volumes in other dimensions.
+  - Since (2026-11-27): a player's own digging, building and grass cutting shows at once and is let go of as the
+    server's answer comes with what it made; Voxel Ropes are shared, tied and cut from any machine; requests are
+    checked by rules or a typed C# check (`VoxelRequests`); `vox editor call net.voxels` shows what each player
+    costs, what waits and what was refused.
+  - Not yet: volumes in other dimensions, a player's own prints and blasts shown before the server's answer.
 - **An abyss: a second dimension of small voxels (2026-11-27).** The first game's other world, entered through a
   Portal from the Realm: a dead plain of ash and broken ledges under a sky of smoke lit orange from behind, jagged
   rocks hanging in the air to the horizon, embers and ash drifting, a low drone. Manual: An Abyss.

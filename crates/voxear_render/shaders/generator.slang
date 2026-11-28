@@ -2171,7 +2171,7 @@ float leafInput(uint from, float x, float y, float z, float size, uint* carried,
 // Runs the `words` words of `program` at (x, y, z), in metres in the generator's world, into `slots`: for a cell, `y`
 // is its middle's height, `size` how large it is and `carried` what its column carries up, as the bits of each.
 // `finds` is the table of what the program's nodes found on the CPU (findAt), or nullptr.
-void runSteps(uint* program, uint words, float x, float y, float z, float size, uint* carried, uint* finds, inout float slots[GENERATOR_SLOTS])
+void runSteps(uint* program, uint words, uint* data, float x, float y, float z, float size, uint* carried, uint* finds, inout float slots[GENERATOR_SLOTS])
 {
     uint at = 0;
     while (at < words)
@@ -2182,7 +2182,7 @@ void runSteps(uint* program, uint words, float x, float y, float z, float size, 
         for (uint i = 0; i < 8; i++)
         {
             uint from = i < count ? program[at + 2 + i] : 0u;
-            a[i] = i >= count ? 0.0 : (from < LEAF_INPUT ? slots[from] : leafInput(from, x, y, z, size, carried, program + words));
+            a[i] = i >= count ? 0.0 : (from < LEAF_INPUT ? slots[from] : leafInput(from, x, y, z, size, carried, data));
         }
         uint written = program[at + 2 + count];
         uint numbers = program[at + 3 + count];
@@ -2454,7 +2454,7 @@ void runSteps(uint* program, uint words, float x, float y, float z, float size, 
             value = 1.0 - edgePast(program, p, a[0], a[1]);
             break;
         case OP_PAINTED:
-            value = paintedAt(program + words + program[p], program[p + 1] != 0u, asfloat(program[p + 2]), a[0], a[1]);
+            value = paintedAt(data + program[p], program[p + 1] != 0u, asfloat(program[p + 2]), a[0], a[1]);
             break;
         case OP_SPIRE_OVER:
             value = spireOver(program, p, finds, a[0], a[1]);
@@ -2513,7 +2513,7 @@ Generated runGenerator(uint* program, uint words, uint4 outs, uint* finds, float
     {
         slots[s] = 0.0;
     }
-    runSteps(program, words, x, 0.0, z, 0.0, program, finds, slots);
+    runSteps(program, words, program + words, x, 0.0, z, 0.0, program, finds, slots);
     Generated made;
     made.height = slots[min(outs.x, GENERATOR_SLOTS - 1)];
     made.warmth = slots[min(outs.y, GENERATOR_SLOTS - 1)];

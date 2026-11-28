@@ -186,6 +186,12 @@ struct WorldMake
     // whose data it reads too (GpuSpread).
     uint* spread;
     uint* spreadGrid;
+    // A ring's programs, which work the ground out at every second column each way and read between (GpuRing): the
+    // height, climate and rock alone, what a Volume's columns carry up given the height, and what the first made at
+    // every second column of each job's columns (voxelWorldRingGround).
+    uint* ringGround;
+    uint* ringCarried;
+    uint* ringGrid;
     float height;
     float hills;
     float hillSpacing;
@@ -245,6 +251,12 @@ struct WorldMake
     uint spreadWords;
     uint spreadCount;
     uint4 spreadSlots[3];
+    // How many words a ring's programs have (none where the ground is worked out at every column), the slots of the
+    // height, warmth, wetness and rock, and for each carried number the slot the second leaves it in.
+    uint ringWords;
+    uint ringCarriedWords;
+    uint4 ringOuts;
+    uint4 ringCarriedSlots[6];
     WorldJob jobs[MAX_JOBS];
 };
 
@@ -541,6 +553,13 @@ Generated generatedAt(WorldMake* make, int x, int z)
     return runGenerator(make->program, make->programWords, make->outs, make->finds, gx, gz);
 }
 
+// What the generator's programs read beside their own numbers (painted maps, numbers named where they are read), shared
+// by them all: after the program's words.
+uint* programData(WorldMake* make)
+{
+    return make->program + make->programWords;
+}
+
 bool hasVolume(WorldMake* make)
 {
     return make->volumeWords != 0;
@@ -564,7 +583,7 @@ float densityWith(WorldMake* make, int3 p, uint* carried)
     {
         slots[s] = 0.0;
     }
-    runSteps(make->volume, make->volumeWords, gx, gy, gz, v, carried, make->finds, slots);
+    runSteps(make->volume, make->volumeWords, programData(make), gx, gy, gz, v, carried, make->finds, slots);
     // The rivers' cut moves the ground's surface down by as much, as how far into it a voxel is goes by metres.
     return slots[min(make->densitySlot, GENERATOR_SLOTS - 1)] + riverAt(make, p.x, p.z).x;
 }
@@ -596,7 +615,7 @@ Generated runColumn(WorldMake* make, int x, int z, uint* carried)
     {
         slots[s] = 0.0;
     }
-    runSteps(make->program, make->programWords, (float(x) + 0.5) * v + make->atX, 0.0, (float(z) + 0.5) * v + make->atZ, 0.0, make->program, make->finds, slots);
+    runSteps(make->program, make->programWords, programData(make), (float(x) + 0.5) * v + make->atX, 0.0, (float(z) + 0.5) * v + make->atZ, 0.0, make->program, make->finds, slots);
     uint4 outs = make->outs;
     Generated made;
     made.height = slots[min(outs.x, GENERATOR_SLOTS - 1)];
@@ -626,7 +645,7 @@ void runSpread(WorldMake* make, int x, int z, out float made[MOST_SPREAD])
     {
         slots[s] = 0.0;
     }
-    runSteps(make->spread, make->spreadWords, (float(x) + 0.5) * v + make->atX, 0.0, (float(z) + 0.5) * v + make->atZ, 0.0, make->spread, make->finds, slots);
+    runSteps(make->spread, make->spreadWords, programData(make), (float(x) + 0.5) * v + make->atX, 0.0, (float(z) + 0.5) * v + make->atZ, 0.0, make->spread, make->finds, slots);
     for (uint k = 0; k < MOST_SPREAD; k++)
     {
         made[k] = k < make->spreadCount ? slots[min(make->spreadSlots[k >> 2][k & 3u], GENERATOR_SLOTS - 1)] : 0.0;
@@ -721,6 +740,89 @@ void carriedBetweenOfJob(WorldMake* make, uint job, int x, int z, int2 world, ui
         corners[k] = k < make->spreadCount ? float4(spreadOf(make, job, i, j, k), spreadOf(make, job, i + 1, j, k), spreadOf(make, job, i, j + 1, k), spreadOf(make, job, i + 1, j + 1, k)) : float4(0.0);
     }
     carriedBetween(make, world.x, world.y, carried, corners);
+}
+
+// How many voxel columns apart a ring works its ground out, each way, and how many of those a job's columns and their
+// border reach, from the first to the first past the last.
+static const int RING_APART = 2;
+static const int RING_SIDE = SIDE / RING_APART + 1;
+
+// A ring's ground program run at voxel column (x, z) of the world: its height, warmth, wetness and rock.
+float4 runRingGround(WorldMake* make, int x, int z)
+{
+    float v = make->voxel;
+    float slots[GENERATOR_SLOTS];
+    for (uint s = 0; s < GENERATOR_SLOTS; s++)
+    {
+        slots[s] = 0.0;
+    }
+    runSteps(make->ringGround, make->ringWords, programData(make), (float(x) + 0.5) * v + make->atX, 0.0, (float(z) + 0.5) * v + make->atZ, 0.0, make->ringGround, make->finds, slots);
+    uint4 outs = make->ringOuts;
+    return float4(slots[min(outs.x, GENERATOR_SLOTS - 1)], slots[min(outs.y, GENERATOR_SLOTS - 1)], slots[min(outs.z, GENERATOR_SLOTS - 1)],
+        outs.w < GENERATOR_SLOTS ? slots[outs.w] : 0.0);
+}
+
+// A ring's voxel column (x, z) of the world, read between what its ground program made at the four columns round it:
+// at the column at or before it each way, the next along x, the next along z and the one past both. What its Volume's
+// columns carry up is worked out at the column itself, given the height read between, into `carried`: all but what
+// is read between columns four apart (carriedBetween).
+Generated ringColumnFrom(WorldMake* make, int x, int z, float4 low, float4 high, float4 lowFar, float4 highFar, uint* carried)
+{
+    float alongX = float(x & 1) / float(RING_APART);
+    float alongZ = float(z & 1) / float(RING_APART);
+    float4 near = low + (high - low) * alongX;
+    float4 far = lowFar + (highFar - lowFar) * alongX;
+    float4 ground = near + (far - near) * alongZ;
+    Generated made;
+    made.height = ground.x;
+    made.warmth = ground.y;
+    made.wetness = ground.z;
+    made.rock = ground.w;
+    if (make->ringCarriedWords != 0)
+    {
+        float v = make->voxel;
+        float slots[GENERATOR_SLOTS];
+        for (uint s = 0; s < GENERATOR_SLOTS; s++)
+        {
+            slots[s] = 0.0;
+        }
+        runSteps(make->ringCarried, make->ringCarriedWords, programData(make), (float(x) + 0.5) * v + make->atX, ground.x, (float(z) + 0.5) * v + make->atZ, 0.0, make->ringCarried, make->finds, slots);
+        for (uint c = 0; c < make->carriedCount; c++)
+        {
+            if ((make->carriedSlots[c >> 2][c & 3u] & BETWEEN_ROW) == 0u)
+            {
+                carried[c] = asuint(slots[min(make->ringCarriedSlots[c >> 2][c & 3u], GENERATOR_SLOTS - 1)]);
+            }
+        }
+    }
+    return made;
+}
+
+// What a ring's ground program made at column (i, j) of a job's grid of them (voxelWorldRingGround).
+float4 ringGroundOf(WorldMake* make, uint job, int i, int j)
+{
+    uint at = (job * uint(RING_SIDE * RING_SIDE) + uint(j * RING_SIDE + i)) * 4u;
+    return float4(asfloat(make->ringGrid[at]), asfloat(make->ringGrid[at + 1]), asfloat(make->ringGrid[at + 2]), asfloat(make->ringGrid[at + 3]));
+}
+
+// The generator's ground at voxel column (x, z) of the world, as runColumn gives it: for a ring, read between the
+// columns two apart round it, its ground program run there afresh, as a tree's foot may be outside the job's columns.
+Generated columnAt(WorldMake* make, int x, int z, uint* carried)
+{
+    if (make->ringWords == 0)
+    {
+        return runColumn(make, x, z, carried);
+    }
+    int lineX = x - (x & 1);
+    int lineZ = z - (z & 1);
+    float4 corners[4];
+    // One run in a loop, not four side by side: every place a program is run from is a copy of its steps.
+    [loop]
+    for (uint corner = 0; corner < 4; corner++)
+    {
+        corners[corner] = runRingGround(make, lineX + int(corner & 1u) * RING_APART, lineZ + int(corner >> 1) * RING_APART);
+    }
+    return ringColumnFrom(make, x, z, corners[0], corners[1], corners[2], corners[3], carried);
 }
 
 // A height the generator made, in the volume's voxels from its floor.
@@ -1453,6 +1555,29 @@ void voxelWorldSpread(uint3 id: SV_DispatchThreadID)
     }
 }
 
+// A ring's ground program run at every second column of each job's columns and their border, each way, from the first
+// (whose place in the world is a whole number of RING_APART), for the columns pass to read between.
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void voxelWorldRingGround(uint3 id: SV_DispatchThreadID)
+{
+    WorldMake* make = push.make;
+    uint job = id.y;
+    if (job >= make->jobCount || id.x >= uint(RING_SIDE * RING_SIDE) || make->ringWords == 0)
+    {
+        return;
+    }
+    int2 corner = make->jobs[job].column * 64;
+    int x = corner.x - BORDER + int(id.x % RING_SIDE) * RING_APART;
+    int z = corner.y - BORDER + int(id.x / RING_SIDE) * RING_APART;
+    float4 ground = runRingGround(make, x, z);
+    uint at = (job * uint(RING_SIDE * RING_SIDE) + id.x) * 4u;
+    make->ringGrid[at] = asuint(ground.x);
+    make->ringGrid[at + 1] = asuint(ground.y);
+    make->ringGrid[at + 2] = asuint(ground.z);
+    make->ringGrid[at + 3] = asuint(ground.w);
+}
+
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void voxelWorldColumns(uint3 id: SV_DispatchThreadID)
@@ -1473,7 +1598,19 @@ void voxelWorldColumns(uint3 id: SV_DispatchThreadID)
         return;
     }
     uint* carried = make->carried + (job * SIDE * SIDE + id.x) * make->carriedCount;
-    Generated made = runColumn(make, x, z, carried);
+    Generated made;
+    if (make->ringWords == 0)
+    {
+        made = runColumn(make, x, z, carried);
+    }
+    else
+    {
+        // A ring's ground read between what the ring ground pass made two columns apart.
+        int i = int(id.x % SIDE) / RING_APART;
+        int j = int(id.x / SIDE) / RING_APART;
+        made = ringColumnFrom(make, x, z, ringGroundOf(make, job, i, j), ringGroundOf(make, job, i + 1, j), ringGroundOf(make, job, i, j + 1),
+            ringGroundOf(make, job, i + 1, j + 1), carried);
+    }
     carriedBetweenOfJob(make, job, int(id.x % SIDE), int(id.x / SIDE), int2(x, z), carried);
     // The rivers' cut, laid in from the CPU, over the ground the program made without them.
     make->heights[job * SIDE * SIDE + id.x] = voxelsUp(make, made.height + riverAt(make, x, z).x);
@@ -1732,7 +1869,7 @@ bool grassAt(WorldMake* make, int2 foot, uint* carried, out int h)
     for (uint side = 0; side < 5; side++)
     {
         int2 at = side == 4u ? foot : foot + int2(side == 0u ? 2 : side == 1u ? -2 : 0, side == 2u ? 2 : side == 3u ? -2 : 0);
-        made = runColumn(make, at.x, at.y, carried);
+        made = columnAt(make, at.x, at.y, carried);
         if (side < 4u)
         {
             around[side] = voxelsUp(make, made.height + riverAt(make, at.x, at.y).x);
@@ -3485,7 +3622,7 @@ void voxelWorldPlaces(uint3 id: SV_DispatchThreadID)
     {
         slots[s] = 0.0;
     }
-    runSteps(make->program, make->programWords, x, 0.0, z, 0.0, make->program, make->finds, slots);
+    runSteps(make->program, make->programWords, programData(make), x, 0.0, z, 0.0, make->program, make->finds, slots);
     uint* out = make->loose + id.x * 20;
     uint4 outs = make->outs;
     out[0] = asuint(slots[min(outs.x, GENERATOR_SLOTS - 1)]);
@@ -3508,7 +3645,7 @@ void voxelWorldPlaces(uint3 id: SV_DispatchThreadID)
     }
     if (make->spreadWords != 0)
     {
-        runSteps(make->spread, make->spreadWords, x, 0.0, z, 0.0, make->spread, make->finds, spread);
+        runSteps(make->spread, make->spreadWords, programData(make), x, 0.0, z, 0.0, make->spread, make->finds, spread);
     }
     for (uint c = 0; c < make->carriedCount; c++)
     {
@@ -3523,6 +3660,6 @@ void voxelWorldPlaces(uint3 id: SV_DispatchThreadID)
     {
         cells[s] = 0.0;
     }
-    runSteps(make->volume, make->volumeWords, x, y, z, make->voxel, out + 5, make->finds, cells);
+    runSteps(make->volume, make->volumeWords, programData(make), x, y, z, make->voxel, out + 5, make->finds, cells);
     out[4] = asuint(cells[min(make->densitySlot, GENERATOR_SLOTS - 1)]);
 }

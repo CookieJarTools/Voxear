@@ -2025,3 +2025,30 @@ made the volume's own ground. The Realm has none of them yet; shots are of copie
   window that took 113 s was made while the CPU's load was 28 on 24 cores, and two more runs after it took 11 s; a
   column waits for the islands reaching it to be found, on the CPU.
 
+## The rings' ground worked out two columns apart (2026-11-28)
+
+The four rings round the finest make 13,500 columns of ground for the Realm's window against its 4,225, each running
+the generator's whole height program, though they are seen only from 128 m out.
+
+- **Read between.** A ring works its height, climate and rock out at every second voxel column each way (a pass of
+  its own, 37 × 37 a column of ground) and reads between them (`GpuRing`). What its Volume's columns carry up
+  (where spires and bridges stand, what the overhangs read) is still worked out at every column, given the height
+  read there, so a spire's edge is never half a span read between two columns. A tree's foot in a ring reads the
+  ground the same way, so trees stand on the ground drawn. The finest ring and the CPU's ground for collision work
+  every column out as before.
+- **One place for what programs read.** Every program of a generator reads the painted maps and the numbers named
+  where read from one place after the generator's own program (`programData`), not from after its own words: a
+  ring's programs, the spread program and the program itself share them.
+- **Cost on the Realm** (1920×1080, the GPU otherwise idle, back to back in one build):
+
+  | | Every column | Two apart |
+  |---|---|---|
+  | A ring's columns pass, a whole load | 0.6 s | 0.28 s |
+  | Window made, spires | 10.8–11.5 s | 10.2–11.2 s |
+  | Window made, summit | 13.2 s | 11.9 s |
+  | Frame | 10.3 ms | 10.2–10.4 ms |
+
+  The spires' view differs from before in 1,691 pixels of 2 million, by 22 levels of 255 at most; the summit's by
+  24 at most, none by more. What is left is the finest ring's own (its bricks 2.8 s, its columns, coarse pass,
+  look and tops 2.2 s), a round's fixed costs over its 133 rounds, and about 1.2 s of the CPU's preparing the rounds.
+

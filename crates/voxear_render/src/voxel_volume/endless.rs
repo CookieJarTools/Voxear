@@ -28,7 +28,7 @@ use std::sync::Arc;
 use anyhow::Result;
 use voxear_core::math::Vec3;
 use voxear_rhi::{Bindless, Buffer, Gpu, MemoryLocation, vk};
-use voxear_terrain::generate::{GpuProgram, GpuVolume, WorldGen};
+use voxear_terrain::generate::{BETWEEN_ROW, GpuProgram, GpuVolume, WorldGen};
 
 use super::{
     GROUND_COLORS, GpuVoxelVolume, MOST_VOXELS_A_METRE, PAVING_COLORS, VoxelBiomes, VoxelChanges, VoxelEdit,
@@ -88,6 +88,9 @@ const SIDE: u64 = 72;
 /// How many of the columns four apart that a Volume's spread program runs
 /// at a job's columns and their border reach, a side (`SPREAD_SIDE`).
 const SPREAD_SIDE: u64 = (SIDE - 1) / 4 + 2;
+/// How many of the columns two apart that a ring's ground program runs at a
+/// job's columns and their border reach, a side (`RING_SIDE`).
+const RING_SIDE: u64 = SIDE / 2 + 1;
 const TOPS: u64 = 68;
 const COUNTERS: u64 = 4;
 /// The most trees placed round a column, and the numbers each takes: a
@@ -221,6 +224,9 @@ struct GpuWorldMake {
     finds: u64,
     spread: u64,
     spread_grid: u64,
+    ring_ground: u64,
+    ring_carried: u64,
+    ring_grid: u64,
     height: f32,
     hills: f32,
     hill_spacing: f32,
@@ -267,6 +273,13 @@ struct GpuWorldMake {
     spread_words: u32,
     spread_count: u32,
     spread_slots: [u32; MOST_SPREAD],
+    /// A ring's programs' words (none for a ring that works its ground out
+    /// at every column), the slots of its height, warmth, wetness and rock,
+    /// and the slot of each carried number (`ringWords` and on).
+    ring_words: u32,
+    ring_carried_words: u32,
+    ring_outs: [u32; 4],
+    ring_carried_slots: [u32; MOST_CARRIED],
     jobs: [GpuWorldJob; MAX_JOBS],
 }
 
@@ -308,6 +321,9 @@ pub(crate) struct Endless {
     /// each job's, where it has one (`spreadGrid`): the program is in
     /// `program`'s buffer.
     spread: Option<Buffer>,
+    /// What a ring's ground program makes at every second column of each
+    /// job's (`ringGrid`), where the ring works its ground out so.
+    ring_grid: Option<Buffer>,
     /// Its trees' kinds and plants, where it has trees, with how many kinds
     /// and how far the furthest reaches across from its trunk, in metres;
     /// the trees placed round each column being made, and room for what the
@@ -542,13 +558,16 @@ fn cells_of(cells: &GpuVolume, ring: bool) -> (&[u32], u32) {
 }
 
 /// A program's words in a buffer the GPU reads, what its steps read beside
-/// their own numbers (painted maps) after them; its Volume's spread
-/// program's words before them, where it has one, which reads them too
-/// (`GpuSpread`): the program starts [`spread_words`] words in.
+/// their own numbers (painted maps, numbers named where read) after them,
+/// which every one of its programs reads; then its Volume's spread
+/// program's words and its ring's programs', where it has them, at the
+/// places [`program_places`] gives.
 fn program_buffer(gpu: &Gpu, program: &GpuProgram) -> Result<Buffer> {
     let spread =
         program.volume.as_ref().and_then(|cells| cells.spread.as_ref()).map_or(&[][..], |spread| &spread.words);
-    let words = [spread, program.words.as_slice(), program.data.as_slice()].concat();
+    let ring = program.ring.as_ref().map_or(&[][..], |ring| &ring.words);
+    let ring_carried = program.ring.as_ref().and_then(|ring| ring.carried.as_ref()).map_or(&[][..], |(words, _)| words);
+    let words = [program.words.as_slice(), program.data.as_slice(), spread, ring, ring_carried].concat();
     let buffer = gpu.create_buffer(
         "voxel world program",
         (words.len() as u64 * 4).max(16),
@@ -563,10 +582,13 @@ fn program_buffer(gpu: &Gpu, program: &GpuProgram) -> Result<Buffer> {
     Ok(buffer)
 }
 
-/// How many words of a program's buffer its Volume's spread program takes,
-/// before the program's own.
-fn spread_words(program: &GpuProgram) -> u64 {
-    program.volume.as_ref().and_then(|cells| cells.spread.as_ref()).map_or(0, |spread| spread.words.len() as u64)
+/// Where in a program's buffer its Volume's spread program starts, its
+/// ring's ground program and its ring's carried program, in bytes.
+fn program_places(program: &GpuProgram) -> [u64; 3] {
+    let spread = program.volume.as_ref().and_then(|cells| cells.spread.as_ref()).map_or(0, |spread| spread.words.len());
+    let ring = program.ring.as_ref().map_or(0, |ring| ring.words.len());
+    let at = program.words.len() + program.data.len();
+    [at, at + spread, at + spread + ring].map(|words| words as u64 * 4)
 }
 
 /// How many rows of bricks of a column of bricks may be candidates at
@@ -963,7 +985,7 @@ fn program_buffers(
     gpu: &Gpu,
     program: Option<GpuProgram>,
     ring: bool,
-) -> Result<(Option<(Buffer, GpuProgram)>, Option<(Buffer, Buffer)>, Option<Buffer>)> {
+) -> Result<(Option<(Buffer, GpuProgram)>, Option<(Buffer, Buffer)>, Option<Buffer>, Option<Buffer>)> {
     let caves = match program.as_ref().and_then(|made| made.volume.as_ref()) {
         Some(cells) => {
             let words = cells_of(cells, ring).0.to_vec();
@@ -996,11 +1018,23 @@ fn program_buffers(
         }
         _ => None,
     };
+    // What a ring's ground program makes at every second column of each job's, where it works its ground out so.
+    let ring_grid = match program.as_ref().and_then(|made| made.ring.as_ref()) {
+        Some(_) if ring => Some(gpu.create_buffer(
+            "voxel world ring ground",
+            MAX_JOBS as u64 * (RING_SIDE * RING_SIDE) * 16,
+            vk::BufferUsageFlags::STORAGE_BUFFER
+                | vk::BufferUsageFlags::TRANSFER_DST
+                | vk::BufferUsageFlags::SHADER_DEVICE_ADDRESS,
+            MemoryLocation::GpuOnly,
+        )?),
+        _ => None,
+    };
     let program = match program {
         Some(program) => Some((program_buffer(gpu, &program)?, program)),
         None => None,
     };
-    Ok((program, caves, spread))
+    Ok((program, caves, spread, ring_grid))
 }
 
 impl Endless {
@@ -1039,7 +1073,7 @@ impl Endless {
         let grounds = make("grounds", jobs * SIDE * SIDE * 4, none)?;
         let program = gpu_program_of(volume);
         let coarser = fine.max(1) / volume.voxels_per_metre.clamp(1, MOST_VOXELS_A_METRE);
-        let (program, caves, spread) = program_buffers(gpu, program, coarser > 1)?;
+        let (program, caves, spread, ring_grid) = program_buffers(gpu, program, coarser > 1)?;
         let room = room_of(
             program.as_ref().map(|(_, program)| program),
             &volume.trees,
@@ -1133,6 +1167,7 @@ impl Endless {
             program,
             volume: caves,
             spread,
+            ring_grid,
             forest,
             biomes,
             growth,
@@ -1519,7 +1554,7 @@ impl Endless {
         if plants_of(volume) != plants_of(&self.from) {
             return Ok(None);
         }
-        let (program, caves, spread) = program_buffers(gpu, program, coarser > 1)?;
+        let (program, caves, spread, ring_grid) = program_buffers(gpu, program, coarser > 1)?;
         let (colours, forest, _, biomes) = forest_buffers(gpu, volume, false)?;
         // The prints' and tints' colours placed again after the ground's and the trees', with every column made over.
         self.base_colours = colours.len();
@@ -1535,6 +1570,7 @@ impl Endless {
             std::mem::replace(&mut self.volume, caves).into_iter().flat_map(|(words, carried)| [words, carried]),
         );
         gone.extend(std::mem::replace(&mut self.spread, spread));
+        gone.extend(std::mem::replace(&mut self.ring_grid, ring_grid));
         gone.push(std::mem::replace(&mut self.palette, palette));
         gone.push(std::mem::replace(&mut self.growth, growth_buffer(gpu, volume)?));
         gone.extend(std::mem::replace(&mut self.forest, forest).map(|(buffer, _, _)| buffer));
@@ -1894,13 +1930,19 @@ impl Endless {
         let generator = self.from.generator.as_ref();
         let no_program = GpuProgram::default();
         let (program, words) = match &self.program {
-            Some((buffer, program)) => (buffer.address + spread_words(program) * 4, program),
+            Some((buffer, program)) => (buffer.address, program),
             None => (0, &no_program),
         };
         let spread = match (&self.program, &self.spread) {
-            (Some((buffer, _)), Some(_)) => buffer.address,
+            (Some((buffer, program)), Some(_)) => buffer.address + program_places(program)[0],
             _ => 0,
         };
+        // A ring works its ground out at every second column each way and reads between, where its generator has
+        // the programs for it.
+        let ring = self.fine != self.from.voxels_per_metre;
+        let ring_programs = self.program.as_ref().filter(|_| ring && self.ring_grid.is_some());
+        let ring_of =
+            ring_programs.and_then(|(buffer, program)| program.ring.as_ref().map(|made| (buffer, program, made)));
         let make = GpuWorldMake {
             table: self.table.address,
             bricks: self.bricks.address,
@@ -1939,6 +1981,13 @@ impl Endless {
             carried: self.volume.as_ref().map_or(0, |(_, carried)| carried.address),
             spread,
             spread_grid: self.spread.as_ref().map_or(0, |grid| grid.address),
+            ring_ground: ring_of.map_or(0, |(buffer, program, _)| buffer.address + program_places(program)[1]),
+            ring_carried: ring_of.map_or(0, |(buffer, program, _)| buffer.address + program_places(program)[2]),
+            ring_grid: self.ring_grid.as_ref().filter(|_| ring_of.is_some()).map_or(0, |grid| grid.address),
+            ring_words: ring_of.map_or(0, |(_, _, made)| made.words.len() as u32),
+            ring_carried_words: 0,
+            ring_outs: ring_of.map_or([0; 4], |(_, _, made)| made.outs),
+            ring_carried_slots: [0; MOST_CARRIED],
             spread_words: 0,
             spread_count: 0,
             spread_slots: [0; MOST_SPREAD],
@@ -1985,6 +2034,20 @@ impl Endless {
         if let (Some(cells), Some(_)) = (cells, &self.volume) {
             let voxel = make.voxel;
             volume_fields(&mut make, cells, voxel, self.fine != self.from.voxels_per_metre);
+            // A ring reading its ground between columns works out what its Volume's columns carry up from the height
+            // read there: without that program it works its ground out at every column.
+            match ring_of.and_then(|(_, _, made)| made.carried.as_ref()) {
+                Some((words, slots)) => {
+                    make.ring_carried_words = words.len() as u32;
+                    let mut exact = slots.iter();
+                    for (place, &slot) in make.ring_carried_slots.iter_mut().zip(&cells.carried) {
+                        if slot & BETWEEN_ROW == 0 {
+                            *place = exact.next().copied().unwrap_or(0);
+                        }
+                    }
+                }
+                None => make.ring_words = 0,
+            }
         }
         let buffer = &self.makes[slot.min(self.makes.len() - 1)];
         buffer.write(0, std::slice::from_ref(&make));
@@ -2013,7 +2076,7 @@ pub(crate) struct Recording {
 }
 
 /// How many stages making a frame's columns takes ([`Recording::stage`]).
-pub(crate) const STAGES: usize = 15;
+const STAGES: usize = 15;
 
 impl Recording {
     /// How many columns it makes.
@@ -2024,7 +2087,7 @@ impl Recording {
     /// Records stage `stage` of the passes that make this frame's columns,
     /// from the record at `make`, into `cmd`: each job's materials cleared,
     /// then the passes in turn.
-    pub(crate) fn stage(
+    fn stage(
         &self,
         gpu: &Gpu,
         cmd: vk::CommandBuffer,
@@ -2052,7 +2115,11 @@ impl Recording {
                 device.cmd_fill_buffer(cmd, self.counters, 0, vk::WHOLE_SIZE, 0);
             },
             // What the Volume's columns read between columns apart first, at every fourth column.
-            1 => run(pipelines.voxel_world_spread, [((SPREAD_SIDE * SPREAD_SIDE) as u32).div_ceil(64), jobs, 1]),
+            1 => {
+                run(pipelines.voxel_world_spread, [((SPREAD_SIDE * SPREAD_SIDE) as u32).div_ceil(64), jobs, 1]);
+                // A ring's ground at every second column, which the columns pass reads between.
+                run(pipelines.voxel_world_ring_ground, [((RING_SIDE * RING_SIDE) as u32).div_ceil(64), jobs, 1]);
+            }
             2 => {
                 run(pipelines.voxel_world_columns, [((SIDE * SIDE) as u32).div_ceil(64), jobs, 1]);
                 // The edits that reach each column before its trees, whose feet they may take away.
@@ -2148,6 +2215,7 @@ impl Endless {
         all.extend(self.program.map(|(buffer, _)| buffer));
         all.extend(self.volume.into_iter().flat_map(|(words, carried)| [words, carried]));
         all.extend(self.spread);
+        all.extend(self.ring_grid);
         all.extend(self.makes);
         all.extend(self.rivers.map(|rivers| rivers.table));
         all.extend(self.finds.map(|finds| finds.table));
@@ -2276,7 +2344,7 @@ pub(crate) fn generated_at(
     let record =
         gpu.create_buffer("generator record", size_of::<GpuWorldMake>() as u64, usage, MemoryLocation::CpuToGpu)?;
     let mut make: GpuWorldMake = bytemuck::Zeroable::zeroed();
-    make.program = code.address + spread_words(&program) * 4;
+    make.program = code.address;
     make.program_words = program.words.len() as u32;
     make.outs = [program.height, program.warmth, program.wetness, program.rock];
     make.candidates = asked.address;
@@ -2298,7 +2366,7 @@ pub(crate) fn generated_at(
     if let (Some(volume), Some(words)) = (&program.volume, &cells) {
         make.volume = words.address;
         volume_fields(&mut make, volume, size, false);
-        make.spread = if volume.spread.is_some() { code.address } else { 0 };
+        make.spread = if volume.spread.is_some() { code.address + program_places(&program)[0] } else { 0 };
     }
     // What the generator's nodes find over every place asked about.
     let found = match program.finds.is_empty() || places.is_empty() {

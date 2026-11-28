@@ -1923,6 +1923,15 @@ column, and the loading loop round them.
   what is made: the rings' columns worked out further apart, or the loading ending once what is on the screen is
   made. Sixty-four columns a round takes 11.2 s but keeps 340 MB more on the GPU.
 
+- **Checked in a running game** (2026-11-28): `voxear_cli` test
+  `a_scripts_rule_refuses_a_players_dig_in_the_town_and_makes_the_one_outside`, a Hello copy under `target/` with
+  an endless volume and a `SystemBase` setting `VoxelRequests.Allowed` and `VoxelRequests.Check` on the server, a
+  `vox run --server` and a headless `vox run --connect`. The client digs the top voxel in the town and one outside:
+  both shown dug at once (ground top 2.0625 → 2.0 m by its rays), then the town's back and the other still dug once
+  answered; the server's script logged each request refused or made. The render crate's 62 voxel GPU tests pass
+  (5 failed at first out of GPU memory beside another session's Realm render and passed alone), and the editor's 8
+  voxel link tests, `net.voxels` among them.
+
 ## Strain kept in the save, and pieces stamped back square (2026-11-28)
 
 - **What each join bore at rest is saved** (`VoxelStrainMemory::of` / `keep_in`). It was a map in memory, so a

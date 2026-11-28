@@ -1618,7 +1618,8 @@ fn this_frame(world: &mut World, serving: &mut Serving, resynced: &[Entity]) -> 
     // What is left: the delta from what players have.
     for shared in serving.volumes.iter_mut().filter(|shared| !resynced.contains(&shared.entity)) {
         let Some(volume) = world.get::<VoxelVolume>(shared.entity) else { continue };
-        if Arc::ptr_eq(&volume.changes, &shared.changes) {
+        // A cut's trees being worked out: what it changes goes with its pieces, once they are.
+        if Arc::ptr_eq(&volume.changes, &shared.changes) || crate::voxel_felling::is_working(world, shared.entity) {
             continue;
         }
         let delta = volume.changes.delta_from(&shared.changes);
@@ -1735,6 +1736,8 @@ struct Joined {
     pieces: HashMap<u32, Entity>,
     /// What the last cut made come loose here, for the server's pieces of it to be.
     cut_made: Vec<Arc<VoxelPiece>>,
+    /// A cut's trees being worked out here on a thread of their own: the news after it waits for them.
+    loosening: Option<Loosening>,
     ready: bool,
     /// This machine's requests: the last number given, those shown before the server's answer, and the volumes
     /// as the news has them while they are.
@@ -1744,6 +1747,33 @@ struct Joined {
     ropes: HashMap<u32, Entity>,
 }
 
+/// What comes loose of the trees a cut of `volume` went through, being
+/// worked out from its changes after the kerf, `begun`.
+struct Loosening {
+    volume: Entity,
+    begun: Arc<VoxelChanges>,
+    work: std::thread::JoinHandle<voxear_render::VoxelTreesLoose>,
+}
+
+/// Takes what came loose of a cut's trees into its volume once worked
+/// out, its pieces for the server's; whether the news after it may go on.
+fn loosened(world: &mut World, joined: &mut Joined) -> bool {
+    let Some(loosening) = joined.loosening.take_if(|loosening| loosening.work.is_finished()) else {
+        return joined.loosening.is_none();
+    };
+    let Ok(loose) = loosening.work.join() else {
+        tracing::warn!("working out what the server's cut let loose of a volume's trees failed");
+        return true;
+    };
+    if let Some(volume) = world.get_mut::<VoxelVolume>(loosening.volume) {
+        let mut changes = loosening.begun;
+        loose.apply(Arc::make_mut(&mut changes));
+        volume.changes = changes;
+    }
+    joined.cut_made = loose.pieces.into_iter().map(Arc::new).collect();
+    true
+}
+
 /// How many of this machine's requests it shows before the server's
 /// answer, on a player's machine.
 pub fn predicted(world: &World) -> usize {
@@ -1751,9 +1781,12 @@ pub fn predicted(world: &World) -> usize {
 }
 
 /// Whether a player's machine has everything the server's volumes had when
-/// it joined.
+/// it joined, and all the news since: none waiting, and no cut's trees
+/// still being worked out.
 pub fn is_joined(world: &World) -> bool {
-    world.resource::<Joined>().is_some_and(|joined| joined.ready && joined.waiting.is_empty())
+    world
+        .resource::<Joined>()
+        .is_some_and(|joined| joined.ready && joined.waiting.is_empty() && joined.loosening.is_none())
 }
 
 /// On a player's machine, each frame after what came in: makes what the
@@ -1772,11 +1805,16 @@ pub(crate) fn take_in(content: &mut Content, world: &mut World, levels: &Levels)
         }
     }
     // What this machine asked and shows is taken off while news comes in, and shown again after over it.
-    let shown = !joined.waiting.is_empty() && !joined.confirmed.is_empty();
+    let shown = (!joined.waiting.is_empty() || joined.loosening.is_some()) && !joined.confirmed.is_empty();
     if shown {
         restore(world, &mut joined);
     }
-    while let Some(news) = joined.waiting.front() {
+    loop {
+        // After a cut whose trees are being worked out here, everything waits for them.
+        if !loosened(world, &mut joined) {
+            break;
+        }
+        let Some(news) = joined.waiting.front() else { break };
         let number = match news {
             News::Edits { volume, .. } | News::Region { volume, .. } | News::Piece { volume, .. } => Some(*volume),
             News::Hint { volume, .. } | News::Delta { volume, .. } => Some(*volume),
@@ -1900,16 +1938,26 @@ fn take_news(
                 world.get::<ShownPiece>(*shown).map(|s| (s.piece.clone(), s.middle))
             };
             let changes = match &hint {
-                // A cut's pieces come loose here as on the server, for its pieces to be.
+                // A cut's pieces come loose here as on the server, for its pieces to be: worked out on a thread of
+                // their own where it went through trees, the kerf shown till then.
                 WireHint::Cut(cut) => {
-                    let (changes, made) = voxear_render::voxel_cut(&volume, cut);
-                    joined.cut_made = made.pieces.into_iter().map(Arc::new).collect();
+                    let (changes, _, trees) = voxear_render::voxel_cut_begun(&volume, cut);
+                    let changes = Arc::new(changes);
+                    joined.cut_made = Vec::new();
+                    if let Some(trees) = trees {
+                        let begun = changes.clone();
+                        let work = std::thread::Builder::new()
+                            .name("Felling".into())
+                            .spawn(move || trees.work())
+                            .expect("a thread to work out a felling");
+                        joined.loosening = Some(Loosening { volume: entity, begun, work });
+                    }
                     changes
                 }
-                hint => hinted(&volume, hint, piece),
+                hint => Arc::new(hinted(&volume, hint, piece)),
             };
             if let Some(volume) = world.get_mut::<VoxelVolume>(entity) {
-                volume.changes = Arc::new(changes);
+                volume.changes = changes;
             }
             // A piece stamped back is let go, its voxels shown a moment longer where it lay.
             if let WireHint::Stamp { piece, pose } = hint

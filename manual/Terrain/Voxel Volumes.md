@@ -450,7 +450,9 @@ if (Voxels.Raycast(camera.Position, camera.Forward, out var blade, 2f, VoxelRayM
 
 - `Columns`: how many voxel columns of grass, cover and crops it cut. A swing through grass alone has these and nothing else.
 - `Voxels`: how many voxels of logs and leaves it cut through.
-- `Pieces` (and `All`, `Felled`): each piece of tree that came loose, a `VoxelFelledPiece` with its Obj, where the middle of its logs is, its size, how many voxels of logs and of leaves it has, and whether it has come to rest. A tree cut through its trunk is one piece of thousands of log voxels; a branch is a smaller one.
+- `Pieces` (and `All`, `Felled`): each piece of tree that came loose, a `VoxelFelledPiece` with its Obj, where the middle of its logs is, its size, how many voxels of logs and of leaves it has, and whether it has come to rest. A tree cut through its trunk is one piece of thousands of log voxels; a branch is a smaller one. These are there only for a cut made with `wait: true` (see below).
+
+**Worked out while the game goes on.** What comes loose of a tree takes a tenth to a third of a second to work out, so it is worked out on a thread of its own: the grass is cut and the kerf dug at once, and the tree comes loose and falls a few frames later, the game never held up. Its pieces are not in what the cut gives back, then. Pass `wait: true` for a cut whose pieces the game needs at once, as for taking the tree away and dropping its own logs; that cut holds the frame up while it is worked out. A cut made of a volume while one before it is still being worked out waits for it, grass and all. In co-op, each player's machine works out the same cut on a thread of its own as the server does, and the pieces fall there as on the server.
 
 **Cut grass.** Grass, cover and crops are cut where the cut meets them going up from the ground: what is under the cut stays, and the tips over it are gone at once, with the column's flowers and the heads of its crops. A sweep a quarter of a metre over the ground leaves even stubble a quarter of a metre tall; a cut at the ground leaves it bare. Clippings fly up where it was cut (the built-in **Clippings** effect). The stubble grows back over the volume's **Regrow** seconds, a little at a time; with Regrow at 0 it never does. A cut costs a byte for each column, kept eight by eight columns, and is saved in the region files with the other changes.
 
@@ -465,7 +467,7 @@ A game can choose for itself, cut by cut and piece by piece:
 
 ```csharp
 // The tree vanishes over its stump at once, and the game drops logs of its own where it stood.
-var done = Voxels.Slice(hit.Point, Vector3.UnitY, 0.8f, pieces: VoxelPieces.Remove);
+var done = Voxels.Slice(hit.Point, Vector3.UnitY, 0.8f, pieces: VoxelPieces.Remove, wait: true);
 foreach (var piece in done.All)
 {
     for (var i = 0; i < piece.Logs / 4000; i++) LogPrefab.Instantiate(piece.Place + Vector3.UnitY * i, Quaternion.Identity);
@@ -475,7 +477,7 @@ foreach (var piece in done.All)
 Voxels.Slice(hit.Point, Vector3.UnitY, 0.8f, fall: camera.Forward, rest: VoxelPieceRest.Stamp);
 
 // It falls and stays a body; the game decides later, piece by piece.
-var felled = Voxels.Slice(hit.Point, Vector3.UnitY, 0.8f, rest: VoxelPieceRest.Stay).Pieces[0].Obj;
+var felled = Voxels.Slice(hit.Point, Vector3.UnitY, 0.8f, rest: VoxelPieceRest.Stay, wait: true).Pieces[0].Obj;
 // ...each frame:
 if (felled is { } tree && Voxels.Piece(tree, out var lying) && lying.Resting)
 {
@@ -488,7 +490,7 @@ if (felled is { } tree && Voxels.Piece(tree, out var lying) && lying.Resting)
 
 A tree felled through its trunk is kept as the column of its foot and the height of its stump, a few bytes, and the GPU, collision and rays all leave out what it grew over that height. What a branch, or a tree held up by a neighbour, loses is dug out a voxel at a time. A stamped tree's voxels are voxels placed one at a time, so a wood stamped flat costs as much as building it would.
 
-In the brush, **Cut** cuts as you drag. In the editor nothing falls: what comes loose is taken away, so a cut clears a tree and leaves its stump. While the game plays it falls as in the game. `vox editor call` does the same:
+In the brush, **Cut** cuts as you drag. In the editor nothing falls: what comes loose is taken away, so a cut clears a tree and leaves its stump. While the game plays it falls as in the game. `vox editor call` does the same, its answer waiting for what comes loose:
 
 ```
 vox editor call voxels.cut '{ "at": [12.0, 24.5, 9.0], "radius": 1.0 }'
@@ -664,10 +666,11 @@ Physics rays (`Physics.Raycast`) meet only the chunks made round what moves; `Vo
 
 [[Nav Agents]] and [[Block Mobs]] find their way over an endless volume's ground as over a world of blocks: round walls, trees' trunks and pits, up banks and steps, and over shallow water, wading it. Nothing needs adding or baking. What they walk through and bump into is what collision finds: leaves, grass, flowers and cover are walked through.
 
-- **Cells.** The volume's voxels are gathered into cells about a quarter of a metre a side (four voxels at 16 a metre), a cell solid where any voxel in it is, and the places to stand are worked out from the cells as they are from a world's blocks. An agent steps up 45 cm and drops 2 m at most, and its way keeps its middle about 40 cm from walls and trunks, so a doorway a metre wide is walked through and a gap of half a metre is not.
+- **Cells.** The volume's voxels are gathered into cells about a quarter of a metre a side (four voxels at 16 a metre), a cell solid where any voxel in it is, and the places to stand are worked out from the cells as they are from a world's blocks. An agent steps up 45 cm and drops 2 m at most, and its way keeps its middle about 40 cm from walls and trunks, so a doorway a metre wide is walked through and a gap of half a metre is not. Something wider than about half a metre, a troll or a cart, is found its way as wide as its radius says, up to 2 m: it keeps out of gaps it doesn't fit, and stands on ground that steps under it as much as it steps up.
 - **Made round what walks.** Cells are made in the background in columns 8 m a side, only round each Nav Agent and Block Mob, 24 m each way, and along each way asked for, 96 m ahead, the nearest first. A way asked for further than its cells reach goes as far as they do and is found on from there as it is walked. One asked for where there are no cells yet goes straight there until they are made. Columns far from everything that walks are let go after 30 seconds.
 - **Water.** An open cell under the sea's level, or under a river's or a lake's water, is water: waded where it is shallow. Where it is too deep to stand in, an agent that **Swims** (a Block Mob does, unless told not to) swims across it, and one that doesn't keeps out of it.
 - **Caves.** Cells are made as deep as each agent stands and as deep as where it is going, so an agent in a cave, or sent into one, finds its way along it, round its bends and up and down its floor.
+- **Seeing them.** **Gizmos ▸ Navigation** in the Scene view shows the cells' places round the camera as on a world of blocks, a square on each floor coloured by what it is, while editing too.
 - **Links and areas.** [[Nav Links]] are taken as on a world of blocks: a ladder over a wall, a gap to jump, a Portal within the dimension, each by the agents of the layers it lets along; climbing and jumping ones only by agents that **Climb** or **Jump**. [[Areas and Costs|Nav Areas]] and [[Nav Obstacles]] count as there too, and each agent's [[Agent Types|agent type]] says what each kind of ground costs it and how high it steps.
 - **Changes.** Carving, filling, digging, felling and what gives way make the cells again where they reach, within a few frames, and an agent's way is found again round them.
 
@@ -789,6 +792,6 @@ The Profiler's **Voxel coarse rays**, **Depth (voxels)**, **Voxel shadows**, **O
 - An endless one made by a generator has no Cave Network halls yet. Its rivers' water doesn't flow into a pit carved beside it. Its sea is under the ground inland too, so a cave dug below the sea's level is under water; turn the volume's Sea off where there is no coast.
 - Every tree of a kind is one of four plants. A felled tree lying as a body isn't kept when the level is left: only one stamped back is. A felled piece waits about a second before it falls, while collision round it is made, and felling a tree takes a few tenths of a second on the CPU. Its crops can't be harvested. Grass blades short enough to stand wholly in the half-metre brick with their soil keep still in the wind.
 - A volume of a set size can't be changed yet, only an endless one. A volume of a set size doesn't collide yet; an endless one does.
-- Ways over a volume's ground aren't shown in the Scene view's Navigation gizmo, nor found more than about 100 m over a column's lowest ground, as on a tall building's roof. An agent's way is found for something about 80 cm wide, so a wider one may brush walls and trunks, or stick in a gap narrower than it is; its way may run up to a quarter of a metre past the rim of a drop.
+- Ways over a volume's ground aren't found more than about 100 m over a column's lowest ground, as on a tall building's roof. Its way may run up to a quarter of a metre past the rim of a drop.
 - What gives way under its own weight is found by parts of half-metre bricks: a load is shared as stiffly as each join's thinnest voxels hold, but within a part of a brick it is one body. A piece stamped back where it came to rest is part of the volume again, not of the house it fell from: it holds as what it lies on does. What was built in a volume of a set size, or in a piece, doesn't come loose.
 - Over the network, only volumes placed in the level's scenes are shared, not those in other dimensions. A player's own print, blast or felled tree is shown only once the server has made it. Pieces chipping each other and digging out what they hit are the server's, and reach players as what it dug.

@@ -21,7 +21,7 @@ use voxear_terrain::generate::{WorldGen, nodes::NO_WATER};
 
 use voxear_core::math::Vec3;
 
-use super::{MOST_VOXELS_A_METRE, VoxelGenerator};
+use super::VoxelGenerator;
 
 /// How many points a column's grid has a side: one every [`GRID_STEP`]
 /// voxels, eight steps across the column's 64 voxels and one more each
@@ -127,13 +127,12 @@ pub(crate) struct RiverLayer {
 /// the CPU's rays.
 static LAYERS: Mutex<Vec<Weak<RiverLayer>>> = Mutex::new(Vec::new());
 
-/// The rivers `generator` lays into an endless volume of `voxels_per_metre`:
-/// none where its graph runs none.
-pub(crate) fn layer_of(generator: &VoxelGenerator, voxels_per_metre: u32) -> Option<Arc<RiverLayer>> {
+/// The rivers `generator` lays into an endless volume of voxels `voxel`
+/// metres a side: none where its graph runs none.
+pub(crate) fn layer_of(generator: &VoxelGenerator, voxel: f32) -> Option<Arc<RiverLayer>> {
     if !generator.world.has_rivers() {
         return None;
     }
-    let voxel = 1.0 / voxels_per_metre.clamp(1, MOST_VOXELS_A_METRE) as f32;
     let mut layers = LAYERS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     layers.retain(|layer| layer.strong_count() > 0);
     let same = |layer: &RiverLayer| {
@@ -276,7 +275,7 @@ pub struct VoxelWaterPoint {
 /// corners as high as its highest wet one, as [`water_quads`] draws it.
 pub fn water_at(volume: &super::VoxelVolume, corner: Vec3, at: Vec3) -> Option<VoxelWaterPoint> {
     let generator = volume.generator.as_ref().filter(|_| volume.endless)?;
-    let layer = layer_of(generator, volume.voxels_per_metre)?;
+    let layer = layer_of(generator, volume.voxel_metres())?;
     let voxel = layer.voxel;
     if at.y < corner.y {
         return None;

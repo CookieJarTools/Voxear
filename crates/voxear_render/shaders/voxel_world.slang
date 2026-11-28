@@ -334,6 +334,15 @@ bool coarseRing(WorldMake* make)
     return make->fine > 0.0 && make->fine < make->voxel * 0.99;
 }
 
+// How much a height is moved before it is cut to whole voxels: a ring's lowered by half a voxel of its own, less half
+// of the finest ring's. A column is solid up to the voxel its height is cut to, so its top is up to a voxel over the
+// height, half of one on average: lowered so, a ring's ground lies as far over as under where the finest ring's does.
+// Cut alone, every ring's ground stood half a voxel of its own over the ring's inside it, and their edges showed.
+float ringRounding(WorldMake* make)
+{
+    return coarseRing(make) ? 0.5 * make->fine / make->voxel - 0.5 : 0.0;
+}
+
 struct WorldPush
 {
     WorldMake* make;
@@ -394,7 +403,7 @@ int heightAt(WorldMake* make, int x, int z)
     float v = make->voxel;
     float spacing = max(make->hillSpacing, 0.5);
     float metres = make->height + make->hills * fbm((float(x) + 0.5) * v / spacing, (float(z) + 0.5) * v / spacing, make->seed);
-    return int(floor(metres / v));
+    return int(floor(metres / v + ringRounding(make)));
 }
 
 // Each column's height is kept with a border of four round the column made, so its slope and the flowers from the
@@ -828,7 +837,7 @@ Generated columnAt(WorldMake* make, int x, int z, uint* carried)
 // A height the generator made, in the volume's voxels from its floor.
 int voxelsUp(WorldMake* make, float height)
 {
-    return int(floor((height - make->floor) / make->voxel));
+    return int(floor((height - make->floor) / make->voxel + ringRounding(make)));
 }
 
 // The rivers' water over voxel column (x, z) of the world: in x, how high it stands, in metres of the generator's
@@ -1710,12 +1719,14 @@ void voxelWorldTops(uint3 id: SV_DispatchThreadID)
     bool covered = !bare && coverAt(make, int2(x, z), surface, top, blade, stem, head, headLength, flowers);
     if (!covered && top == GROUND_GRASS && !bare && coarseRing(make))
     {
-        // A ring's blades grow with the finer ring's chance and as tall as its, in whole voxels of the ring's own: a
-        // blade under half of one is left out.
+        // A ring's blades grow with the finer ring's chance and as tall as its, in whole voxels of the ring's own, each
+        // rounded up or down by chance as far as it is between them: a ring has as much grass as the finest, in
+        // fewer blades the coarser, so a meadow thins out ring by ring rather than going bare at one ring's edge.
         float tallest = max(max(make->grassHeight, 0.0) / make->fine, 1.0);
         if (unit(r) < make->grass)
         {
-            blade = uint(round((1.0 + unit(hashOf(x, 1, z, seed)) * tallest) * make->fine / make->voxel));
+            float tall = (1.0 + unit(hashOf(x, 1, z, seed)) * tallest) * make->fine / make->voxel;
+            blade = uint(floor(tall + unit(hashOf(x, 2, z, seed))));
             headLength = float(blade) * make->voxel > 0.2 ? 1u : 0u;
         }
     }

@@ -24,30 +24,24 @@ A reach of 64 m at 16 voxels a metre keeps about 100 MB on the GPU. The ground r
 
 ## Seen far off
 
-An endless volume's **Distance** carries its ground on past its reach, as far as a town across a valley or a coast seen from a ship: in metres each way, and 0 for none. Past the reach it is drawn in rings round the full detail:
+An endless volume's **Distance** carries its ground on past its reach, as far as a town across a valley or a coast seen from a ship, or the mountains at the end of a plain: in metres each way, 3 km unless set, and 0 for none. Past the reach it is drawn in rings round the full detail:
 
-- Each ring's voxels are twice the size of the ring's inside it, and it reaches twice as far. At 16 voxels a metre and a reach of 64 m: voxels of 1/8 m to 128 m, 1/4 m to 256 m, 1/2 m to 512 m, then of a metre as far as the Distance.
-- Each ring is made on the GPU from the same ground or generator, grass, trees and changes as the volume itself, as it comes into view. Far crowns stay loose cubes in their own shades. Flowers are left out where they would be smaller than a pixel.
-- Where one ring meets the next is a square round the camera that moves on with it, so nothing pops as you go. At 1080p with a reach of 64 m, a ring's voxels are about a pixel across where it begins, as the full detail's are drawn two by two there.
+- Each ring's voxels are twice the size of the ring's inside it, and it reaches twice as far. At 16 voxels a metre and a reach of 64 m: voxels of 1/8 m to 128 m, 1/4 m to 256 m, 1/2 m to 512 m, 1 m to 1 km, 2 m to 2 km, then 4 m to the 3 km. Further, they go on in voxels of 8, 16 and 32 m. Each ring's voxels are about a pixel across at 1080p where it begins, however far out, so the land looks as detailed at 20 km as at 200 m.
+- Each ring is made on the GPU from the same ground or generator, grass and changes as the volume itself, as it comes into view. While a level loads, it waits for the rings of voxels up to 2 m, a few kilometres round; the rings past them are made in play over the next seconds, as ground coming into view is, so a view of tens of kilometres loads about as soon as one of three. Its ground lies at the nearest of its voxels to where the full detail's does. A ring has as much grass as the full detail, in fewer blades the coarser it is, so a meadow thins out ring by ring. Flowers are left out where they would be smaller than a pixel, and trees in rings of voxels larger than a metre, where a tree is a few pixels.
+- Where one ring meets the next is a square round the camera that moves on with it, so nothing pops as you go. Along its edge is a band where the two blend: each pixel shows the one or the other, more of them the coarser further out, and the anti-aliasing evens them into a gradient, with no line where they meet.
+- **Ring Size**, from 1 to 4, makes every ring reach that many times as far: each level of detail covers that much more ground, the near ground keeps its full look further out, and the rings take about as many times the memory squared.
 
-With 100 oaks and pines a hectare on rolling hills, at a reach of 64 m on an RTX 3070:
+DISTANCE_TABLE
 
-| Distance | On the GPU | Made before the frames | A view across the land at 1080p |
-|---|---|---|---|
-| None | 122 MB | 1.7 s | 4.7 ms, sky past 64 m |
-| 1 km | 500 MB | 3.0 s | 12.7 ms |
-| 2 km | 618 MB | 5.4 s | 12.9 ms |
-
-Without trees, rings to 2 km take 433 MB against 94 MB. What a view costs goes with how much ground it shows: the land to the horizon costs what a view full of near ground does.
-
-`vox editor call field.set` sets it as the Inspector does: `{"obj": "Ground", "component": "voxel_volume", "field": "distance", "value": 2048}`. In the scene:
+`vox editor call field.set` sets them as the Inspector does: `{"obj": "Ground", "component": "voxel_volume", "field": "distance", "value": 24576}`, and `ring_size` likewise. In the scene:
 
 ```toml
 [obj.voxel_volume]
 size = [16.0, 64.0, 16.0]
 endless = true
 reach = 64.0
-distance = 2048.0
+distance = 24576.0
+ring_size = 1.5
 ```
 
 ## Ground from a world generator

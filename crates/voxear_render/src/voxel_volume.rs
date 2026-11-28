@@ -103,9 +103,17 @@ pub struct VoxelVolume {
     pub reach: f32,
     /// How far an endless volume's ground is seen, in metres each way: past
     /// its reach, in rings round it whose voxels are each twice the size of
-    /// the ring's inside it, as far as one voxel a metre and then as far as
+    /// the ring's inside it, each reaching twice as far, the last as far as
     /// this. None at or under its reach.
     pub distance: f32,
+    /// How many times its voxels are doubled past one a metre: a far ring's
+    /// of an endless volume, whose voxels are 2 m, 4 m and larger. 0 for
+    /// every volume made by hand.
+    pub larger: u32,
+    /// How many times as far each of an endless volume's rings reaches, from
+    /// 1 to 4: each level of detail then covers that much more ground, at
+    /// as many times the memory squared.
+    pub ring_size: f32,
     /// The world generator an endless volume's ground is made by, in place
     /// of its own ground's hills: none for those.
     pub generator: Option<VoxelGenerator>,
@@ -507,6 +515,8 @@ impl Default for VoxelVolume {
             endless: false,
             reach: 64.0,
             distance: 0.0,
+            larger: 0,
+            ring_size: 1.0,
             generator: None,
             trees: Vec::new(),
             cover: Vec::new(),
@@ -574,6 +584,11 @@ impl PartialEq for VoxelStamp {
 }
 
 impl VoxelVolume {
+    /// How large each of its voxels is a side, in metres.
+    pub fn voxel_metres(&self) -> f32 {
+        (1u32 << self.larger.min(MOST_LARGER)) as f32 / self.voxels_per_metre.clamp(1, MOST_VOXELS_A_METRE) as f32
+    }
+
     /// How high its generator's sea stands in the world, its corner at
     /// `corner`: none unless it is endless, has a generator and its Sea on,
     /// nor where the sea is under its floor.
@@ -1450,26 +1465,41 @@ impl VoxelVolumes {
     }
 }
 
-/// The most rings an endless volume is seen in, itself the first.
-const MOST_RINGS: usize = 8;
+/// The most rings an endless volume is seen in, itself the first: from 1/16
+/// m voxels and a reach of 64 m, the last of 64 m voxels reaching 131 km.
+const MOST_RINGS: usize = 12;
+/// The most times a ring's voxels are doubled past a metre.
+const MOST_LARGER: u32 = 10;
 
 /// The volumes an endless volume is seen as, the finest first: itself, then
 /// past its reach as far as its distance, rings each with voxels twice the
-/// size of the one inside it and reaching twice as far, down to one voxel a
-/// metre, the last reaching as far as the distance. Flowers are left out of
-/// rings of voxels four times the size or more, where a flower is under a
-/// pixel.
+/// size of the one inside it and reaching twice as far, past one voxel a
+/// metre to voxels of 2 m, 4 m and on, the last reaching as far as the
+/// distance, each reaching `ring_size` times as far again. Each ring's
+/// voxels are then about a pixel across where it begins, however far, or
+/// that many times smaller. Flowers are left out of rings of voxels four times
+/// the size or more, where a flower is under a pixel.
 pub(crate) fn rings_of(volume: &VoxelVolume) -> Vec<VoxelVolume> {
     let fine = volume.voxels_per_metre.clamp(1, MOST_VOXELS_A_METRE);
     let mut rings = vec![volume.clone()];
-    let (mut voxels, mut reach) = (fine, volume.reach);
-    while volume.distance > reach && voxels > 1 && rings.len() < MOST_RINGS {
-        voxels /= 2;
-        reach *= 2.0;
-        if voxels == 1 {
-            reach = reach.max(volume.distance);
+    let (mut voxels, mut larger, mut doubled) = (fine, 0, volume.reach);
+    let size = volume.ring_size.clamp(1.0, 4.0);
+    let mut reach = volume.reach;
+    while volume.distance > reach && rings.len() < MOST_RINGS && larger < MOST_LARGER {
+        match voxels > 1 {
+            true => voxels /= 2,
+            false => larger += 1,
         }
-        let mut ring = VoxelVolume { voxels_per_metre: voxels, reach, distance: 0.0, ..volume.clone() };
+        doubled *= 2.0;
+        reach = doubled * size;
+        if reach >= volume.distance || rings.len() + 1 == MOST_RINGS || larger == MOST_LARGER {
+            reach = volume.distance;
+        }
+        let mut ring = VoxelVolume { voxels_per_metre: voxels, larger, reach, distance: 0.0, ..volume.clone() };
+        // Its trees' plants are made in voxels of a metre at most: past that, a tree is a few pixels, left out.
+        if larger > 0 {
+            ring.trees.clear();
+        }
         if voxels * 4 <= fine
             && let Some(ground) = ring.ground.as_mut()
         {
@@ -1670,6 +1700,24 @@ mod tests {
         // An opening off the picture's edge keeps within it.
         let (low, high) = coarse_cells(size, Some([0.9, -1.0, 1.0, 1.0]));
         assert_eq!((low, high), ([455, 0], size));
+    }
+
+    #[test]
+    fn rings_go_on_past_a_voxel_a_metre_to_voxels_of_metres_each_reaching_twice_as_far() {
+        let volume = VoxelVolume { endless: true, reach: 64.0, distance: 24576.0, ..VoxelVolume::default() };
+        let rings = rings_of(&volume);
+        let sizes: Vec<f32> = rings.iter().map(VoxelVolume::voxel_metres).collect();
+        assert_eq!(sizes, [0.0625, 0.125, 0.25, 0.5, 1.0, 2.0, 4.0, 8.0, 16.0, 32.0]);
+        let reaches: Vec<f32> = rings.iter().map(|ring| ring.reach).collect();
+        assert_eq!(reaches, [64.0, 128.0, 256.0, 512.0, 1024.0, 2048.0, 4096.0, 8192.0, 16384.0, 24576.0]);
+        // The default 3 km: rings of voxels up to 4 m, the last reaching 3 km.
+        let three = rings_of(&VoxelVolume { distance: 3072.0, ..volume.clone() });
+        assert_eq!(three.last().map(|ring| (ring.voxel_metres(), ring.reach)), Some((4.0, 3072.0)));
+        assert!(rings_of(&VoxelVolume { distance: 0.0, ..volume.clone() }).len() == 1);
+        // Rings twice the size: each level of detail reaches twice as far, and fewer reach the distance.
+        let wide = rings_of(&VoxelVolume { distance: 3072.0, ring_size: 2.0, ..volume });
+        let reaches: Vec<f32> = wide.iter().map(|ring| ring.reach).collect();
+        assert_eq!(reaches, [64.0, 256.0, 512.0, 1024.0, 2048.0, 3072.0]);
     }
 
     #[test]

@@ -111,7 +111,7 @@ impl<'a> Ground<'a> {
             rivers: volume
                 .generator
                 .as_ref()
-                .and_then(|generator| rivers::layer_of(generator, volume.voxels_per_metre)),
+                .and_then(|generator| rivers::layer_of(generator, volume.voxel_metres())),
             growth: growth::growing(&volume.trees)
                 .any(|kind| !kind.areas.within.is_empty() || !kind.areas.never.is_empty())
                 .then(|| Growth::new(&volume.areas, &volume.trees, &volume.cover, voxel)),

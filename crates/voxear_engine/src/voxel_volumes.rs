@@ -139,8 +139,13 @@ pub struct VoxelVolumeData {
     pub reach: f32,
     /// How far an endless volume's ground is seen past its reach, in coarser
     /// rings, in metres each way: none at or under its reach.
-    #[serde(skip_serializing_if = "is_nothing")]
+    /// [`DEFAULT_DISTANCE`] unless set.
+    #[serde(skip_serializing_if = "is_default_distance")]
     pub distance: f32,
+    /// How many times as far each ring reaches, from 1 to 4: larger rings
+    /// keep more detail further out, at more memory.
+    #[serde(skip_serializing_if = "is_one")]
+    pub ring_size: f32,
     /// The world generator an endless volume's ground is made by, a
     /// reference to a `.worldgen`, or to a generated world of blocks for
     /// the ground its chunks are made of: none for its own ground.
@@ -552,7 +557,8 @@ impl Default for VoxelVolumeData {
             stamps: Vec::new(),
             endless: made.endless,
             reach: made.reach,
-            distance: made.distance,
+            distance: DEFAULT_DISTANCE,
+            ring_size: 1.0,
             generator: None,
             generator_floor: None,
             generator_at: [0.0, 0.0],
@@ -578,6 +584,18 @@ impl Default for VoxelVolumeData {
 
 fn is_nothing(value: &f32) -> bool {
     *value == 0.0
+}
+
+/// How far an endless Voxel Volume's ground is seen, in metres each way,
+/// where its scene does not say: 3 km, in rings of voxels up to 4 m.
+pub const DEFAULT_DISTANCE: f32 = 3072.0;
+
+fn is_one(value: &f32) -> bool {
+    *value == 1.0
+}
+
+fn is_default_distance(value: &f32) -> bool {
+    *value == DEFAULT_DISTANCE
 }
 
 /// A box model stamped into a volume, as a scene writes it: the model, its
@@ -644,6 +662,8 @@ pub fn made(content: &mut Content, data: &VoxelVolumeData) -> VoxelVolume {
         endless: data.endless,
         reach: data.reach,
         distance: data.distance,
+        larger: 0,
+        ring_size: data.ring_size,
         generator,
         trees,
         cover: data.cover.iter().map(VoxelCoverData::made).collect(),

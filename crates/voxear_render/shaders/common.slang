@@ -2568,6 +2568,11 @@ bool voxelLightAround(float3 position, float3 normal, out float2 lit, out float3
         return false;
     }
     lit = sum / weight;
+    // Past the light kept is the open sky's: towards its sides along X and Z, over the outer quarter of it, the light
+    // kept gives way to that (its glow is kept), so a meadow's grass is not darker inside it than out with a line where it ends.
+    float2 across = float2(voxels->lightSize.xz);
+    float2 edge = min(inCells.xz, across - inCells.xz);
+    lit.x = lerp(1.0, lit.x, saturate((min(edge.x, edge.y) - 1.0) / (0.25 * min(across.x, across.y))));
     float most = max(max(tint.r, tint.g), max(tint.b, 1e-4));
     colour = tint / most;
     return true;

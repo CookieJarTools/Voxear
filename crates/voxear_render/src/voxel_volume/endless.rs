@@ -15,7 +15,11 @@
 //! the same ground, grass, trees and edits. Each ring draws only inside its
 //! outer box, a square round the camera within what it has made, and the
 //! ring round it passes over that box (its hole) and makes no column wholly
-//! inside it, so where both are made only the finer is seen.
+//! inside it, so where both are made only the finer is seen; but along the
+//! box's edge, a band a column of the coarser ring wide, where each pixel
+//! takes the one or the other, more of them the coarser further out, so the
+//! two blend into each other. Past one voxel a metre, rings go on in voxels
+//! of 2 m, 4 m and on ([`VoxelVolume::larger`]).
 //!
 //! Its ground is its own (rolling hills with grass and flowers), or a world
 //! generator's ([`VoxelGenerator`]): the generator's graph compiled to a
@@ -111,6 +115,9 @@ pub(crate) const MOST_TALL: u32 = 256;
 const BAND: u32 = 24;
 /// The most voxel columns a window is across: 256 sector columns.
 const LARGEST_WINDOW: u32 = 256;
+/// How many times a ring's voxels are doubled past a metre from which it
+/// is not made while a level loads, but in play: voxels of 4 m.
+const LOADED_LARGER: u32 = 2;
 /// The words an edit takes as the GPU reads it (`EDIT_WORDS` in
 /// `shaders/voxel_world.slang`), its kinds, and its marks.
 const EDIT_WORDS: usize = 32;
@@ -473,7 +480,13 @@ fn cuts_table(changes: &VoxelChanges) -> Vec<u32> {
 
 /// How many voxel metres a sector column is a side.
 fn sector_metres(volume: &VoxelVolume) -> f32 {
-    64.0 / volume.voxels_per_metre.clamp(1, MOST_VOXELS_A_METRE) as f32
+    64.0 * volume.voxel_metres()
+}
+
+/// How many times the size of the finest ring's voxels, `fine` a metre,
+/// a ring's are a side: 1 for the finest.
+fn coarser_than(volume: &VoxelVolume, fine: u32) -> u32 {
+    (fine.max(1) << volume.larger) / volume.voxels_per_metre.clamp(1, MOST_VOXELS_A_METRE)
 }
 
 /// How many sectors tall an endless volume's columns are: as tall as the
@@ -487,6 +500,7 @@ pub(crate) fn sectors_tall(volume: &VoxelVolume) -> u32 {
 /// it is drawn from and how its voxels shine.
 pub(crate) fn same_ground(a: &VoxelVolume, b: &VoxelVolume) -> bool {
     a.voxels_per_metre == b.voxels_per_metre
+        && a.larger == b.larger
         && a.reach == b.reach
         && a.size.y == b.size.y
         && a.ground == b.ground
@@ -917,7 +931,7 @@ fn biome_words(biomes: &VoxelBiomes, palette: &mut Vec<[u8; 4]>) -> Vec<u32> {
 /// The words of what grows where on `volume` (see [`growth`]), as the GPU
 /// reads them.
 fn growth_buffer(gpu: &Gpu, volume: &VoxelVolume) -> Result<Buffer> {
-    let voxel = 1.0 / volume.voxels_per_metre.clamp(1, MOST_VOXELS_A_METRE) as f32;
+    let voxel = volume.voxel_metres();
     let first = BASE_COLOURS as u32;
     let words = Growth::new(&volume.areas, &volume.trees, &volume.cover, voxel).words(&volume.cover, voxel, first);
     let usage = vk::BufferUsageFlags::STORAGE_BUFFER
@@ -953,7 +967,7 @@ fn laid_rivers(
     window: u32,
     forest: Option<&(Buffer, u32, f32)>,
 ) -> Result<Option<LaidRivers>> {
-    let layer = volume.generator.as_ref().filter(|_| runs).and_then(|g| rivers::layer_of(g, volume.voxels_per_metre));
+    let layer = volume.generator.as_ref().filter(|_| runs).and_then(|g| rivers::layer_of(g, volume.voxel_metres()));
     let Some(layer) = layer else { return Ok(None) };
     Ok(Some(LaidRivers::new(gpu, layer, window, 1 + tree_ring(volume, forest))?))
 }
@@ -1072,7 +1086,7 @@ impl Endless {
         let column_grounds = make("column grounds", jobs * TOPS * TOPS * 4, none)?;
         let grounds = make("grounds", jobs * SIDE * SIDE * 4, none)?;
         let program = gpu_program_of(volume);
-        let coarser = fine.max(1) / volume.voxels_per_metre.clamp(1, MOST_VOXELS_A_METRE);
+        let coarser = coarser_than(volume, fine);
         let (program, caves, spread, ring_grid) = program_buffers(gpu, program, coarser > 1)?;
         let room = room_of(
             program.as_ref().map(|(_, program)| program),
@@ -1280,7 +1294,12 @@ impl Endless {
     }
 
     fn voxel(&self) -> f32 {
-        1.0 / self.from.voxels_per_metre.clamp(1, MOST_VOXELS_A_METRE) as f32
+        self.from.voxel_metres()
+    }
+
+    /// Whether it is a ring round the finest, of larger voxels.
+    fn ring(&self) -> bool {
+        coarser_than(&self.from, self.fine) > 1
     }
 
     /// Writes `edits` for the GPU: the prints they print that it has none of
@@ -1294,7 +1313,7 @@ impl Endless {
         let changes = self.changes.clone();
         // The voxels set one at a time are in the finest ring's voxels: a coarser ring leaves them out, as too small
         // to see from as far as it draws.
-        let coarser = self.fine != self.from.voxels_per_metre.clamp(1, MOST_VOXELS_A_METRE);
+        let coarser = self.ring();
         let bricks = if coarser { 0 } else { changes.bricks().count() };
         let mut words = vec![0u32; (edits.len() + bricks) * EDIT_WORDS];
         // Each colour table once, however many edits share it.
@@ -1545,7 +1564,7 @@ impl Endless {
             return Ok(None);
         }
         let program = gpu_program_of(volume);
-        let coarser = self.fine.max(1) / volume.voxels_per_metre.clamp(1, MOST_VOXELS_A_METRE);
+        let coarser = coarser_than(volume, self.fine);
         let layers = layers_of(self.tall);
         if room_of(program.as_ref(), &volume.trees, self.window * self.window, self.grow, coarser, layers) != self.room {
             return Ok(None);
@@ -1662,6 +1681,10 @@ impl Endless {
         // A Volume's column is made through the band of sectors it keeps, which a volume hundreds of metres tall keeps
         // three times as deep: as many fewer columns a frame, so the frames stay light. While loading, nothing is drawn
         // to keep light: as many as there is room for, whatever the volume.
+        // Rings of voxels 4 m and larger, past a few kilometres, are not waited for while a level loads: they are made
+        // in play, as columns coming into view are, so a view tens of kilometres long loads as soon as one of a few.
+        let held = loading && self.from.larger >= LOADED_LARGER;
+        let loading = loading && !held;
         let most = match (loading, self.volume.is_some(), self.forest.is_some()) {
             (true, _, _) => MAX_JOBS,
             (false, true, _) => (MAX_VOLUME_JOBS * 8 / layers_of(self.tall) as usize).clamp(1, MAX_VOLUME_JOBS),
@@ -1670,8 +1693,12 @@ impl Endless {
         };
         // A ring's columns are as wide as its voxels, so they come into its window as much less often: as many fewer a
         // frame keeps the frames that every ring makes columns on light.
-        let coarser = self.fine.max(1) / self.from.voxels_per_metre.clamp(1, MOST_VOXELS_A_METRE);
-        let most = if loading { most } else { (most / coarser.max(1) as usize).max(2) };
+        let coarser = coarser_than(&self.from, self.fine);
+        let most = match (held, loading) {
+            (true, _) => 0,
+            (false, true) => most,
+            (false, false) => (most / coarser.max(1) as usize).max(2),
+        };
         // A column is made once the rivers' points round it are laid in, and what the generator's nodes find there.
         let rivers = self.rivers.as_ref();
         let finds = self.finds.as_ref();
@@ -1685,13 +1712,20 @@ impl Endless {
             .map(|(_, column)| column)
             .collect();
         let left = total - ready.len();
+        if loading && total > 0 {
+            tracing::debug!(
+                "endless ring of {} m voxels loading: {total} columns wanted, {} made this round",
+                self.voxel(),
+                ready.len()
+            );
+        }
         for column in ready {
             let slot = self.slot_of(column);
             self.made[slot as usize] = Some(column);
             self.jobs.push((column, slot));
             self.lay_water(column, slot);
         }
-        self.waiting = wanted_any && self.jobs.is_empty();
+        self.waiting = wanted_any && self.jobs.is_empty() && !held;
         // Made all of once this frame's columns are: else what it had made all of that is still in the window.
         let window =
             [self.window_sector[0], self.window_sector[2], self.window_sector[0] + w, self.window_sector[2] + w];
@@ -1707,7 +1741,7 @@ impl Endless {
         // sector at a time: a square as far each way as the window surely reaches, within what it has made all of, its
         // edges on the grid of the ring round it's voxels.
         let half = (self.window / 2) as f32 * metres;
-        let snap = 2.0 / self.from.voxels_per_metre.clamp(1, MOST_VOXELS_A_METRE) as f32;
+        let snap = 2.0 * self.voxel();
         let from = camera - corner;
         // While loading, nothing is drawn until every ring has made its window: a ring's outer box is then where it
         // will be once it has, so the ring round it makes nothing under it, which it would never draw.
@@ -1745,11 +1779,11 @@ impl Endless {
     fn lay_water(&mut self, column: [i32; 2], slot: u32) {
         // A ring's rivers cut their beds, and with water of voxels fill them, as the finest's do; their squares and
         // their waterfalls' lips are the finest's alone, which are laid over the whole window.
-        let ring = self.fine != self.from.voxels_per_metre;
+        let ring = self.ring();
         let quads = match &self.rivers {
             Some(rivers) if !ring => {
                 let grid = rivers.layer.grid(column);
-                let voxel = 1.0 / self.from.voxels_per_metre.clamp(1, MOST_VOXELS_A_METRE) as f32;
+                let voxel = self.voxel();
                 let floor = self.from.generator.as_ref().map_or(0.0, |generator| generator.floor);
                 let made = rivers::water_quads(&grid, column, (self.corner, floor, voxel));
                 // Water of voxels is the columns' own, its waterfalls voxels thrown over their lips; smooth water is
@@ -1831,7 +1865,7 @@ impl Endless {
     /// The volume as the walk reads it this frame, and its corner.
     pub fn drawn(&self) -> (GpuVoxelVolume, Vec3) {
         let metres = sector_metres(&self.from);
-        let voxel = 1.0 / self.from.voxels_per_metre.clamp(1, MOST_VOXELS_A_METRE) as f32;
+        let voxel = self.voxel();
         let w = self.window as i32;
         let at = Vec3::new(self.window_sector[0] as f32, 0.0, self.window_sector[2] as f32) * metres;
         // The hole and the outer box in its own voxels from where it is drawn from.
@@ -1939,7 +1973,7 @@ impl Endless {
         };
         // A ring works its ground out at every second column each way and reads between, where its generator has
         // the programs for it.
-        let ring = self.fine != self.from.voxels_per_metre;
+        let ring = self.ring();
         let ring_programs = self.program.as_ref().filter(|_| ring && self.ring_grid.is_some());
         let ring_of =
             ring_programs.and_then(|(buffer, program)| program.ring.as_ref().map(|made| (buffer, program, made)));
@@ -1963,7 +1997,7 @@ impl Endless {
             grass_height: ground.grass_height,
             flowers: ground.flowers,
             seed: ground.seed,
-            voxel: 1.0 / self.from.voxels_per_metre.clamp(1, MOST_VOXELS_A_METRE) as f32,
+            voxel: self.voxel(),
             window: self.window,
             tall: self.tall,
             layers: layers_of(self.tall),
@@ -2033,7 +2067,7 @@ impl Endless {
         let cells = self.program.as_ref().and_then(|(_, program)| program.volume.as_ref());
         if let (Some(cells), Some(_)) = (cells, &self.volume) {
             let voxel = make.voxel;
-            volume_fields(&mut make, cells, voxel, self.fine != self.from.voxels_per_metre);
+            volume_fields(&mut make, cells, voxel, self.ring());
             // A ring reading its ground between columns works out what its Volume's columns carry up from the height
             // read there: without that program it works its ground out at every column.
             match ring_of.and_then(|(_, _, made)| made.carried.as_ref()) {

@@ -33,6 +33,10 @@
 //! taken away in the editor.
 //!
 //! Every fill but a print's is in **Brush Tint**, white for its own colours.
+//!
+//! **Brush Ground** may be water, which fills only what is open: a ball or
+//! box of it fills the hollow it falls into up to its top, and Build pours
+//! it once where it is pressed, filling the hollow there to its rim.
 
 use voxear_assets::AssetGuid;
 use voxear_core::math::{Quat, Vec3};
@@ -255,7 +259,7 @@ pub fn tooltip(field: VoxelBrushField) -> &'static str {
             "Carve or fill balls, dragging; mark out a box, dragging; click an area's or a cover's outline, closing it on its first point; click to print a Voxel Print; dig and build a voxel at a time; or cut grass and trees, dragging. Shift digs in place of filling"
         }
         VoxelBrushField::Size => "The balls' radius, in metres",
-        VoxelBrushField::Ground => "The ground or paving it fills with",
+        VoxelBrushField::Ground => "What it fills with: a ground, a paving, or water, which fills only open hollows",
         VoxelBrushField::Height => "How tall a box is, how thick an area, how deep a cover, in metres",
         VoxelBrushField::Clear => "How far over its top it clears the ground, in metres",
         VoxelBrushField::Snap => "The grid a box's corners and an area's points keep to, in metres: 0 for none",
@@ -300,6 +304,17 @@ pub fn pick(game: &mut Game, choice: &crate::fields::Pick) -> bool {
     true
 }
 
+/// What a print's footing may be: any ground or paving, not water.
+const FOOTINGS: [VoxelMaterial; 11] = {
+    let mut all = [VoxelMaterial::Dirt; 11];
+    let mut at = 0;
+    while at < 11 {
+        all[at] = VoxelMaterial::ALL[at];
+        at += 1;
+    }
+    all
+};
+
 fn choice<T: PartialEq + Copy>(all: &[T], one: T, name: fn(T) -> &'static str) -> Value {
     let at = all.iter().position(|other| *other == one).unwrap_or_default();
     Value::Choice(at, all.iter().map(|each| name(*each).to_string()).collect())
@@ -321,7 +336,7 @@ pub fn get(game: &Game, field: VoxelBrushField) -> Value {
         }
         VoxelBrushField::Turn => Value::Number(ui.turn),
         VoxelBrushField::Fit => Value::Toggle(ui.fit),
-        VoxelBrushField::Footing => choice(&VoxelMaterial::ALL, ui.footing, VoxelMaterial::name),
+        VoxelBrushField::Footing => choice(&FOOTINGS, ui.footing, VoxelMaterial::name),
     }
 }
 
@@ -342,7 +357,7 @@ pub fn set(world: &mut World, field: VoxelBrushField, value: Value) -> bool {
         (VoxelBrushField::Turn, Value::Number(turn)) => ui.turn = turn.rem_euclid(360.0),
         (VoxelBrushField::Fit, Value::Toggle(fit)) => ui.fit = fit,
         (VoxelBrushField::Footing, Value::Choice(at, _)) => {
-            ui.footing = VoxelMaterial::ALL.get(at).copied().unwrap_or(VoxelMaterial::Ashlar)
+            ui.footing = FOOTINGS.get(at).copied().unwrap_or(VoxelMaterial::Ashlar)
         }
         _ => return false,
     }
@@ -497,7 +512,7 @@ impl VoxelTools {
     /// it has gone a third of the size, or a box's far corner followed.
     pub fn drag_to(&mut self, game: &mut Game, camera: &ViewCamera, point: [f32; 2]) {
         let Some(stroke) = self.stroke.as_ref().filter(|stroke| !stroke.made) else { return };
-        let (entity, last) = (stroke.entity, stroke.last);
+        let (entity, last, fills) = (stroke.entity, stroke.last, stroke.fill);
         let Some(at) = ground_under(game, camera, entity, point) else { return };
         let ui = ui(&game.engine.world);
         if ui.mode == VoxelBrushMode::Box {
@@ -506,7 +521,9 @@ impl VoxelTools {
         }
         if matches!(ui.mode, VoxelBrushMode::Dig | VoxelBrushMode::Build) {
             self.under = Some((entity, at));
-            if at.distance(last) >= 1.0 / 16.0 {
+            // Water is poured once, where the stroke began: it fills the whole hollow there.
+            let pours = fills && ui.ground.is_water();
+            if at.distance(last) >= 1.0 / 16.0 && !pours {
                 self.set_voxel(game, camera, point);
                 if let Some(stroke) = &mut self.stroke {
                     stroke.last = at;

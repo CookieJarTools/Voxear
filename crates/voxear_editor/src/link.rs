@@ -131,7 +131,7 @@ pub const LEVELS: &[&str] = &["info", "warning", "error"];
 /// The grounds and pavings an endless Voxel Volume's edits fill with, as
 /// `VoxelMaterial` names them.
 pub const VOXEL_MATERIALS: &[&str] =
-    &["dirt", "grass", "rock", "sand", "snow", "gravel", "cobbles", "flagstones", "bricks", "planks", "ashlar"];
+    &["dirt", "grass", "rock", "sand", "snow", "gravel", "cobbles", "flagstones", "bricks", "planks", "ashlar", "water"];
 
 /// Every call the editor answers, easy ones first.
 pub const CALLS: &[CallInfo] = &[
@@ -508,7 +508,7 @@ pub const CALLS: &[CallInfo] = &[
     },
     CallInfo {
         name: "voxels.fill",
-        about: "Fills a ball round a point of the world, in metres, with a ground or a paving in every endless Voxel Volume it falls in, or `obj`'s alone, as a script's Voxels.Fill does. One step to undo.",
+        about: "Fills a ball round a point of the world, in metres, with a ground or a paving in every endless Voxel Volume it falls in, or `obj`'s alone, as a script's Voxels.Fill does. Water fills only what is open: it falls to what holds it and fills the hollow there as high as the ball's top, or to the hollow's rim; on open ground it runs away. One step to undo.",
         args: &[
             arg("at", ArgKind::Vector, "The ball's middle, in metres, in the world."),
             arg("radius", ArgKind::Number, "Its radius, in metres."),
@@ -607,7 +607,7 @@ pub const CALLS: &[CallInfo] = &[
     },
     CallInfo {
         name: "voxels.place",
-        about: "Places a voxel of a ground or a paving at each point of the world, in metres, as a script's Voxels.Place does, over everything the volume's edits make. One step to undo.",
+        about: "Places a voxel of a ground or a paving at each point of the world, in metres, as a script's Voxels.Place does, over everything the volume's edits make. Water is poured there instead: it falls to what holds it and fills the hollow there as high as the hollow holds, never over ground already there. One step to undo.",
         args: &[
             arg("points", ArgKind::Value, "The points, in metres, in the world: [[x, y, z], ...]."),
             arg("material", ArgKind::Choice(VOXEL_MATERIALS), "The ground or paving of the voxels."),

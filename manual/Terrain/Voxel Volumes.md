@@ -91,7 +91,7 @@ A generator's **Rivers** node finds its rivers, lakes and waterfalls on the CPU,
 - **Rays and changes meet the same ground.** `Voxels.Raycast` reads the same points, so it meets the riverbed the GPU draws, and a ball carved or filled lands where the ray met it.
 - **Things float and swim in them.** The game's water reads the same points too: a crate or a boat with a Buoyancy floats on a river or a lake and drifts down its current, a character wading a river is pushed along by it as its **Water Push** says, and one in deeper water swims. Its current runs down the water's slope, faster the steeper, as the generator's does; a lake lies still.
 
-The points are worked out on threads of their own as columns come into view, about 0.7 ms of one CPU core for each column, and a column is made once its points and those of the columns round it are ready. A column far from any river costs the GPU nothing more. Water stands only where the generator puts it: a pit carved below a river's level stays dry.
+The points are worked out on threads of their own as columns come into view, about 0.7 ms of one CPU core for each column, and a column is made once its points and those of the columns round it are ready. A column far from any river costs the GPU nothing more. A pit dug beside a river or a lake fills from it, up to its water's level (see Water placed by hand, below).
 
 A script asks about the water at a place with `Voxels.WaterAt`: how high its surface stands and which way its current runs. It is found over the water, and under it down to a metre into the riverbed; not on dry ground, or deeper.
 
@@ -119,6 +119,38 @@ A volume's **Water** sets how its rivers and lakes are drawn:
 Water of voxels costs no more than smooth water. A river at 1920 × 1080 on an RTX 3070 is 8.6 ms a frame against 10.5, and a waterfall 8.7 against 9.9. Making a column costs the same either way.
 
 A script sets it with `Voxels.WaterLook = VoxelWaterLook.Smooth`, for every endless volume. `vox editor call field.set` sets it as the Inspector does: `{"obj": "Ground", "component": "voxel_volume", "field": "water", "value": "Smooth"}`. The scene writes `water = "smooth"`, and nothing while it is voxels.
+
+### Water placed by hand
+
+Water is a fill as the grounds and pavings are: **Water** in the brush's Brush Ground, `VoxelMaterial.Water` in a script and `"material": "water"` in `vox editor call`. It is drawn as the rivers' water is, as voxels or smooth as the volume's Water says, shaded by how deep it lies, with foam where it meets the bank; things float in it and characters swim in it, as in a river. Collision and rays pass through it to the bed.
+
+It fills only what is open: dig a hole first, and the water goes into it, never over ground, a paving or a print already there. It settles as it is placed:
+
+- **It falls and fills the hollow.** Water falls to what holds it and fills the hollow there from the bottom, a layer of voxels at a time.
+- **As high as it is placed.** A ball, box or area of water fills the hollow up to its own top. A voxel of water placed (`Voxels.Place`, `voxels.place`, the brush's Build) fills the hollow as high as it holds.
+- **Never over its rim.** A hollow is filled only to its rim, the highest layer that holds water before it would spill over the side. Water poured on open ground runs away, and nothing is left.
+- **From the water beside it.** A pit or a trench dug beside water, the rivers' and lakes' or water placed before, fills from it to that water's level: dig a channel from a river to a pond, and the pond fills.
+- **Taken away by a dig.** A carve takes the water it reaches away, and a fill takes its place. Water carved out of a pond leaves a dip in it; dig into the bed under it and the water round it fills the hole again.
+
+The level is worked out once, as the water is placed or the hole dug, on the CPU. A hollow wider than 32 m across or holding more than about a million voxels of water (256 m³ at 16 voxels a metre) is taken to spill. It is worked out on the main thread: a pond 5 m across takes about 0.3 s, and water poured on open ground about 0.25 s to find that it runs away. Drawing it costs no more than the ground it covers.
+
+```csharp
+// The player pours a bucket into the hole they look at: it fills to its rim.
+if (Voxels.Raycast(camera.Position, camera.Forward, out var hit, 6f))
+{
+    Voxels.Place(hit.Point + hit.Normal * 0.05f, VoxelMaterial.Water);
+}
+// A pond half a metre deep in a pit dug for it.
+Voxels.CarveBox(pondFoot, new Vector3(4f, 1f, 3f));
+Voxels.Fill(pondFoot + new Vector3(0f, 0.25f, 0f), 0.25f, VoxelMaterial.Water);
+```
+
+```
+vox editor call voxels.place '{ "points": [[12.03, 23.2, 9.03]], "material": "water" }'
+vox editor call voxels.fill '{ "at": [12, 23.5, 9], "radius": 0.5, "material": "water" }'
+```
+
+Water placed is kept as voxels set one at a time, so it is saved in the scene's region files and sent over the network as other voxels set are; it is never written as an edit. It lies still: it doesn't flow on while the game plays, and a bank dug away leaves the water standing where it was.
 
 ### The sea
 
@@ -325,7 +357,7 @@ turn = 30.0
 
 ## Carving and filling
 
-An endless volume's ground can be changed: shapes carved out of it, or filled with a ground (dirt, grass, rock, sand, snow or gravel) or a paving (cobbles, flagstones, bricks, planks or ashlar, dressed stone blocks). A carve takes the ground, its grass and flowers and its trees with it, and opens walls of the layers under the grass. A change goes over the ones before it, so a ball carved into rock just filled takes a bite out of it. The columns a change reaches are made again within a frame or two.
+An endless volume's ground can be changed: shapes carved out of it, or filled with a ground (dirt, grass, rock, sand, snow or gravel), a paving (cobbles, flagstones, bricks, planks or ashlar, dressed stone blocks), or water, which fills only the hollows in it (see [Water placed by hand](#water-placed-by-hand)). A carve takes the ground, its grass and flowers and its trees with it, and opens walls of the layers under the grass. A change goes over the ones before it, so a ball carved into rock just filled takes a bite out of it. The columns a change reaches are made again within a frame or two.
 
 The shapes:
 
@@ -409,7 +441,9 @@ With an endless volume selected, set its **Brush**:
 - **Cover**: an outline clicked as for an area, laying the ground's own top within it, Brush Height deep.
 - **Cut**: a ball as big as Brush Size sits on the grass under the pointer; drag to cut the grass, crops and trees it passes through (see [Cutting grass and felling trees](#cutting-grass-and-felling-trees)).
 
-**Brush Tint** shades the fill, white for its own colours. Each stroke, box or outline is one step to undo. The brush is the editor's own setting, kept for every volume and not saved with the scene.
+**Brush Ground** may be **Water**: a ball, box or area of it fills the hollow it falls into up to its top, and **Build** pours it once where it is pressed, filling the hollow under the pointer to its rim. Carve takes it away.
+
+**Brush Tint** shades the fill, white for its own colours; water takes no tint. Each stroke, box or outline is one step to undo. The brush is the editor's own setting, kept for every volume and not saved with the scene.
 
 ### Digging and building a voxel at a time
 
@@ -800,7 +834,7 @@ The Profiler's **Voxel coarse rays**, **Depth (voxels)**, **Voxel shadows**, **O
 - Fog, particles and water take the voxels' shadows from a map 64 m across round the camera, a texel 25 cm; past it, none.
 - It isn't scaled with its Obj. One of a set size turns with its Obj, about its corner; an endless one doesn't turn. A view draws up to 64 volumes, a felled piece one each.
 - One of a set size is drawn whole, however far away it is. An endless one's rings are made again whenever they come into view, not kept on disk. Smooth water is laid over the full detail's rivers alone: further out, their beds are dry unless the water is of voxels.
-- An endless one made by a generator has no Cave Network halls yet. Its rivers' water doesn't flow into a pit carved beside it. Its sea is under the ground inland too, so a cave dug below the sea's level is under water; turn the volume's Sea off where there is no coast.
+- An endless one made by a generator has no Cave Network halls yet. Water placed, and the rivers' water in a pit dug beside them, lies still: it doesn't flow on while the game plays, nor drain when a bank holding it is dug away. Water placed far from the camera isn't drawn in the rings past its reach. Its sea is under the ground inland too, so a cave dug below the sea's level is under water; turn the volume's Sea off where there is no coast.
 - Every tree of a kind is one of four plants. A felled tree lying as a body isn't kept when the level is left: only one stamped back is. A felled piece waits about a second before it falls, while collision round it is made, and felling a tree takes a few tenths of a second on the CPU. Its crops can't be harvested. Grass blades short enough to stand wholly in the half-metre brick with their soil keep still in the wind.
 - A volume of a set size can't be changed yet, only an endless one. A volume of a set size doesn't collide yet; an endless one does.
 - Ways over a volume's ground aren't found more than about 100 m over a column's lowest ground, as on a tall building's roof. Its way may run up to a quarter of a metre past the rim of a drop.

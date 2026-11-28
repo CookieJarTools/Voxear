@@ -51,8 +51,9 @@ internal static class VoxelsTests
 	[Test]
 	private static void GroundsAreNumberedAsTheEngineNumbersThem()
 	{
-		// VoxelMaterial::ALL in voxear_render: Dirt, Grass, Rock, Sand, Snow, Gravel, then the pavings.
+		// VoxelMaterial::ALL in voxear_render: Dirt, Grass, Rock, Sand, Snow, Gravel, then the pavings, then water.
 		Check.True((int)VoxelMaterial.Dirt == 0 && (int)VoxelMaterial.Rock == 2 && (int)VoxelMaterial.Gravel == 5, "in order");
 		Check.True((int)VoxelMaterial.Cobbles == 6 && (int)VoxelMaterial.Ashlar == 10, "the pavings after the grounds");
+		Check.True((int)VoxelMaterial.Water == 11, "water last");
 	}
 }

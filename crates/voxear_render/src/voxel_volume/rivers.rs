@@ -274,7 +274,20 @@ pub struct VoxelWaterPoint {
 ///
 /// A square of points with water at a corner has water all over, its dry
 /// corners as high as its highest wet one, as [`water_quads`] draws it.
+///
+/// Water placed in the volume (`pour.rs`) is read too, the higher of the
+/// two where both are there.
 pub fn water_at(volume: &super::VoxelVolume, corner: Vec3, at: Vec3) -> Option<VoxelWaterPoint> {
+    let placed = super::pour::placed_water_at(volume, corner, at);
+    let rivers = rivers_at(volume, corner, at);
+    match (placed, rivers) {
+        (Some(placed), Some(rivers)) => Some(if placed.height > rivers.height { placed } else { rivers }),
+        (placed, rivers) => placed.or(rivers),
+    }
+}
+
+/// The water of the rivers and lakes alone, as [`water_at`] reads it.
+fn rivers_at(volume: &super::VoxelVolume, corner: Vec3, at: Vec3) -> Option<VoxelWaterPoint> {
     let generator = volume.generator.as_ref().filter(|_| volume.endless)?;
     let layer = layer_of(generator, volume.voxels_per_metre)?;
     let voxel = layer.voxel;
@@ -297,6 +310,46 @@ pub fn water_at(volume: &super::VoxelVolume, corner: Vec3, at: Vec3) -> Option<V
 }
 
 impl RiverLayer {
+    /// How large a voxel of the volumes it is laid in is, in metres.
+    pub fn voxel(&self) -> f32 {
+        self.voxel
+    }
+
+    /// The voxel the top of the rivers' and lakes' water over voxel column
+    /// (`x`, `z`) is in, counted up from the volume's floor, `floor` metres
+    /// of the generator's world: none where there is none, or where it
+    /// falls. As the GPU finds it (`waterTopAt` in
+    /// `shaders/voxel_world.slang`).
+    pub fn water_top(&self, x: i32, z: i32, floor: f32) -> Option<i32> {
+        let column = [x.div_euclid(64), z.div_euclid(64)];
+        let grid = self.grid(column);
+        let ((i, fx), (j, fz)) = (between(x - column[0] * 64), between(z - column[1] * 64));
+        let points = [(i, j), (i + 1, j), (i, j + 1), (i + 1, j + 1)].map(|(i, j)| j * GRID + i);
+        let four = points.map(|at| grid.water[at]);
+        let highest = four.into_iter().fold(f32::MIN, f32::max);
+        if !wet(highest) {
+            return None;
+        }
+        let read = |v: [f32; 4]| {
+            let low = v[0] + (v[1] - v[0]) * fx;
+            let high = v[2] + (v[3] - v[2]) * fx;
+            low + (high - low) * fz
+        };
+        let top = if four.iter().all(|&water| wet(water)) { read(four) } else { highest };
+        let drops = points.map(|at| grid.falls[at]);
+        if drops.iter().all(|&drop| drop > 0.0) {
+            return None;
+        }
+        let fell = read(drops);
+        let lowest = four.into_iter().filter(|&water| wet(water)).fold(highest, f32::min);
+        let top = match fell > 0.0 {
+            true if lowest > top - 0.5 => return None,
+            true => lowest,
+            false => top,
+        };
+        Some(((top - floor) / self.voxel).floor() as i32)
+    }
+
     /// How high the water stands at (`x`, `z`), in voxels from the
     /// volume's corner, and the bed under it, in metres of the generator's
     /// world, read between the four points round it: none where none of

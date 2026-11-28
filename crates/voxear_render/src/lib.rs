@@ -183,6 +183,8 @@ pub use voxel_volume::{
     raycast_meeting as voxel_raycast_meeting, MOST_PIECES, VOXEL_CRUMBS, VoxelAnchor, VoxelBlast, VoxelBlastDone,
     VoxelLoosened, VoxelSettled, VoxelStuff, voxel_blast, voxel_blast_dig, voxel_loosen, voxel_settle, voxel_dug_between, VoxelRound, VoxelHinge,
     VoxelStrain, VoxelStrainDone, VoxelStrainMemory, VoxelJoinLoad, VoxelDelta, VoxelKeptJoin, VOXEL_REGION_BRICKS,
+    MOST_POURED, POUR_REACH, VoxelPoured, voxel_water_after_dig, voxel_water_after_edit, voxel_water_fill,
+    voxel_placed_water_at, voxel_pour,
 };
 pub use foliage::{Foliage, FoliageInteraction, FoliageMotion, Impostors, Plant, PlantSet, Plants, Walkers, scatter};
 pub use tracks::TrackMaker;

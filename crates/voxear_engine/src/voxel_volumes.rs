@@ -648,7 +648,14 @@ pub fn made(content: &mut Content, data: &VoxelVolumeData) -> VoxelVolume {
         trees,
         cover: data.cover.iter().map(VoxelCoverData::made).collect(),
         areas: Arc::default(),
-        edits: Arc::new(data.edits.iter().filter_map(|edit| edit.made(content)).collect()),
+        // Water is kept as the voxels it filled when it was poured, never as an edit.
+        edits: Arc::new(
+            data.edits
+                .iter()
+                .filter(|edit| edit.print.is_some() || !edit.fill.is_some_and(VoxelMaterial::is_water))
+                .filter_map(|edit| edit.made(content))
+                .collect(),
+        ),
         changes: Arc::new(read_changes(content, data)),
         sea: data.sea,
         water: data.water,
@@ -755,14 +762,25 @@ pub fn set_voxels(world: &mut World, points: &[Vec3], to: Option<VoxelKind>, onl
     let mut set = 0;
     for (entity, corner, per, tall) in volumes {
         let Some(volume) = world.get_mut::<VoxelVolume>(entity) else { continue };
+        let cells: Vec<voxear_core::math::IVec3> = points
+            .iter()
+            .map(|point| *point - corner)
+            .filter(|local| local.y >= 0.0 && local.y < tall)
+            .map(|local| (local * per).floor().as_ivec3())
+            .collect();
+        // Water is poured where it is placed: it fills only what is open, falls to what holds it, and fills the
+        // hollow there as high as the hollow holds.
+        if to.is_some_and(|kind| kind.material.is_water()) {
+            set += voxear_render::voxel_pour(volume, &cells, None).voxels;
+            continue;
+        }
         let changes = Arc::make_mut(&mut volume.changes);
-        for point in points {
-            let local = *point - corner;
-            if local.y < 0.0 || local.y >= tall {
-                continue;
-            }
-            let cell = (local * per).floor().as_ivec3();
+        for &cell in &cells {
             set += usize::from(changes.set(cell, to));
+        }
+        // A hollow dug beside water fills from it.
+        if to.is_none() {
+            voxear_render::voxel_water_after_dig(volume, &cells);
         }
     }
     set
@@ -1333,6 +1351,13 @@ pub fn shape_edit(world: &mut World, data: &VoxelEditData, only: Option<Entity>)
     let reached = reached_by(world, low, high, only);
     for &(entity, corner) in &reached {
         let local = data.moved(-corner);
+        // Water is poured into the shape, kept as the voxels it fills, not as an edit.
+        if data.fill.is_some_and(VoxelMaterial::is_water) {
+            if let Some(volume) = world.get_mut::<VoxelVolume>(entity) {
+                voxear_render::voxel_water_fill(volume, &local.shaped());
+            }
+            continue;
+        }
         keep(world, entity, local.shaped(), local);
     }
     reached.len()
@@ -1365,7 +1390,9 @@ pub(crate) fn keep_edit(world: &mut World, entity: Entity, edit: VoxelEdit, data
 /// and `data` in what its scene writes.
 fn keep(world: &mut World, entity: Entity, edit: VoxelEdit, data: VoxelEditData) {
     if let Some(volume) = world.get_mut::<VoxelVolume>(entity) {
-        Arc::make_mut(&mut volume.edits).push(edit);
+        Arc::make_mut(&mut volume.edits).push(edit.clone());
+        // The water it reaches is taken away, and a hollow it dug beside water fills from it.
+        voxear_render::voxel_water_after_edit(volume, &edit);
     }
     if let Some(source) = world.get_mut::<VoxelVolumeSource>(entity) {
         source.0.edits.push(data);

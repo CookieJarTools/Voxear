@@ -895,6 +895,55 @@ fn a_tool_carves_and_fills_an_endless_voxel_volume_each_one_step_to_undo() {
 }
 
 #[test]
+fn a_tool_pours_water_into_a_pit_it_dug_which_fills_no_ground_one_step_to_undo_and_is_saved() {
+    let dir = hello_copy();
+    let Some((mut renderer, mut editor)) = open(dir.path()) else { return };
+    let made = done(&mut editor, &mut renderer, "obj.create", json!({ "kind": "Empty", "name": "Pond", "position": [0, 0, 0] }));
+    let volume = made["obj"].clone();
+    done(&mut editor, &mut renderer, "component.add", json!({ "obj": volume, "component": "voxel_volume" }));
+    let endless = json!({ "obj": volume, "component": "voxel_volume", "field": "endless", "value": true });
+    done(&mut editor, &mut renderer, "field.set", endless);
+    let ground = done(&mut editor, &mut renderer, "voxels.raycast", json!({ "from": [4.0, 40.0, 4.0], "direction": [0, -1, 0] }));
+    let top = ground["point"][1].as_f64().unwrap() as f32;
+    // On open ground water runs away.
+    let away = json!({ "points": [[4.03, top + 0.03, 4.03]], "material": "water" });
+    assert_eq!(done(&mut editor, &mut renderer, "voxels.place", away)["set"], 0);
+    // A pit 2 m across and half a metre deep, then water poured into it: it fills the pit to its rim.
+    let pit = json!({ "at": [4.0, top - 0.5, 4.0], "size": [2.0, 0.5, 2.0] });
+    assert_eq!(done(&mut editor, &mut renderer, "voxels.box", pit)["reached"], 1);
+    let poured = json!({ "points": [[4.03, top + 0.5, 4.03]], "material": "water" });
+    assert_eq!(done(&mut editor, &mut renderer, "voxels.place", poured)["set"], 32 * 32 * 8);
+    let entity = link::resolve_obj(&editor.game, &volume).unwrap();
+    let water = |editor: &Editor| {
+        let volume = editor.game.engine.world.get::<voxear_render::VoxelVolume>(entity).unwrap();
+        volume.changes.water_in(voxear_core::math::IVec3::splat(-100_000), voxear_core::math::IVec3::splat(100_000)).len()
+    };
+    assert_eq!(water(&editor), 32 * 32 * 8);
+    let at = done(&mut editor, &mut renderer, "voxels.water_at", json!({ "at": [4.0, top - 0.2, 4.0] }));
+    assert!((at["height"].as_f64().unwrap() as f32 - top).abs() < 0.01, "{at}");
+    // Its rays pass through it to the bed.
+    let bed = done(&mut editor, &mut renderer, "voxels.raycast", json!({ "from": [4.0, 40.0, 4.0], "direction": [0, -1, 0] }));
+    assert!((bed["point"][1].as_f64().unwrap() as f32 - (top - 0.5)).abs() < 0.05, "{bed}");
+    // Undone, the pit is dry again.
+    done(&mut editor, &mut renderer, "undo", json!({}));
+    assert_eq!(water(&editor), 0);
+    // A ball of water half as deep as the pit fills it no higher.
+    let ball = json!({ "at": [4.0, top - 0.375, 4.0], "radius": 0.125, "material": "water" });
+    assert_eq!(done(&mut editor, &mut renderer, "voxels.fill", ball)["reached"], 1);
+    assert_eq!(water(&editor), 32 * 32 * 4);
+    frames(&mut editor, &mut renderer, 5);
+    let saved = done(&mut editor, &mut renderer, "save", json!({}));
+    let path = saved["saved"].as_array().unwrap().iter().filter_map(|p| p.as_str()).find(|p| !p.ends_with(".vxr")).unwrap().to_string();
+    let scene = std::fs::read_to_string(dir.path().join(&path)).unwrap();
+    assert!(!scene.contains("fill = \"water\""), "water is never an edit:\n{scene}");
+    drop(editor);
+    let Some((_, editor)) = open(dir.path()) else { return };
+    let volume = editor.game.engine.world.query_ref::<&voxear_render::VoxelVolume>().into_iter().find(|v| v.endless).cloned();
+    let read = volume.map(|v| v.changes.water_in(voxear_core::math::IVec3::splat(-100_000), voxear_core::math::IVec3::splat(100_000)).len());
+    assert_eq!(read, Some(32 * 32 * 4), "the water, read back from its region");
+}
+
+#[test]
 fn a_tool_cuts_an_endless_volumes_grass_which_fades_one_step_to_undo_and_is_saved() {
     let dir = hello_copy();
     let Some((mut renderer, mut editor)) = open(dir.path()) else { return };

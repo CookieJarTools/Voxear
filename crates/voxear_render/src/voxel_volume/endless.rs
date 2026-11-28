@@ -26,7 +26,7 @@
 use std::sync::Arc;
 
 use anyhow::Result;
-use voxear_core::math::Vec3;
+use voxear_core::math::{IVec3, Vec3};
 use voxear_rhi::{Bindless, Buffer, Gpu, MemoryLocation, vk};
 use voxear_terrain::generate::{BETWEEN_ROW, GpuProgram, GpuVolume, WorldGen};
 
@@ -421,6 +421,35 @@ fn table_slot(x: i32, z: i32, mask: u32) -> u32 {
 /// The trees felled as the trees pass looks them up (`felledCut`): how many
 /// slots less one, a power of two, then three words a slot, a foot's voxel
 /// column and how high its stump stands and one, 0 in an empty slot.
+/// The smooth water over the water placed in column `column` of a volume
+/// whose corner is at `corner` and whose voxels are `voxel` across: a
+/// square over each eight by eight voxel columns with water, at its top,
+/// a quarter of a voxel under the ground beside it so the banks hide what
+/// reaches past it, as the rivers' squares reach into their banks.
+fn placed_water_squares(changes: &VoxelChanges, column: [i32; 2], corner: Vec3, voxel: f32) -> Vec<GpuVoxelWater> {
+    let low = IVec3::new(column[0] * 64, i32::MIN / 2, column[1] * 64);
+    let high = IVec3::new(column[0] * 64 + 63, i32::MAX / 2, column[1] * 64 + 63);
+    let mut tops: std::collections::HashMap<[i32; 2], i32> = std::collections::HashMap::new();
+    for cell in changes.water_in(low, high) {
+        let top = tops.entry([cell.x.div_euclid(8), cell.z.div_euclid(8)]).or_insert(cell.y);
+        *top = (*top).max(cell.y);
+    }
+    tops.into_iter()
+        .map(|([x, z], top)| {
+            let height = corner.y + (top as f32 + 0.75) * voxel;
+            GpuVoxelWater {
+                corner: [corner.x + (x * 8) as f32 * voxel, corner.z + (z * 8) as f32 * voxel],
+                size: 8.0 * voxel,
+                wet: 15,
+                heights: [height; 4],
+                flow: [0.0, 0.0],
+                churn: 0,
+                along: 0,
+            }
+        })
+        .collect()
+}
+
 fn felled_table(changes: &VoxelChanges) -> Vec<u32> {
     let felled: Vec<_> = changes.all_felled().collect();
     let slots = (felled.len() * 2).next_power_of_two().max(2) as u32;
@@ -1331,7 +1360,11 @@ impl Endless {
         let kinds: Vec<(u32, Option<Tinted>)> = changes
             .kinds()
             .iter()
-            .map(|kind| (kind.material as u32 + 1, kind.tint.map(|tint| Tinted::Fill(kind.material, tint))))
+            .map(|kind| match kind.water_shade() {
+                // Water: how deep it lies as a shade, over its fill, and no colour table.
+                Some(shade) => (kind.material as u32 + 1 | u32::from(shade) << 8, None),
+                None => (kind.material as u32 + 1, kind.tint.map(|tint| Tinted::Fill(kind.material, tint))),
+            })
             .collect();
         words.extend(std::iter::repeat_n(0, kinds.len() * 2));
         for (k, (fill, tinted)) in kinds.into_iter().enumerate() {
@@ -1761,6 +1794,11 @@ impl Endless {
             }
             _ => ColumnWater::default(),
         };
+        let mut quads = quads;
+        if !ring && self.from.water == VoxelWaterLook::Smooth && self.changes.any_water() {
+            let voxel = 1.0 / self.from.voxels_per_metre.clamp(1, MOST_VOXELS_A_METRE) as f32;
+            quads.squares.extend(placed_water_squares(&self.changes, column, self.corner, voxel));
+        }
         let kept = &mut self.water[slot as usize];
         if !(kept.is_empty() && quads.is_empty()) {
             *kept = quads;

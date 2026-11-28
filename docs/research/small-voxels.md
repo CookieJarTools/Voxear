@@ -2052,3 +2052,65 @@ the generator's whole height program, though they are seen only from 128 m out.
   24 at most, none by more. What is left is the finest ring's own (its bricks 2.8 s, its columns, coarse pass,
   look and tops 2.2 s), a round's fixed costs over its 133 rounds, and about 1.2 s of the CPU's preparing the rounds.
 
+
+## Water placed by hand, and what flowing water would need (2026-11-28)
+
+Water is now a fill. It is kept as voxels set one at a time (`VoxelChanges`), a kind of water each, so saving in
+region files, the network's deltas and the GPU's bricks of changes carry it with nothing new. The kind's tint byte
+holds how deep the water lies (one of the eight shades the rivers' water takes), since water takes no tint. On the
+GPU a set voxel of water is open, not solid (`HELD_WATER` in `voxel_world.slang`), and only those beside open air are
+kept in the bricks, so a pond costs its top, not its depth. Smooth water lays a square over each eight by eight voxel
+columns with water, a quarter of a voxel under the banks so they hide what reaches past the pond's edge.
+
+### How it settles
+
+Worked out on the CPU when the edit is made (`voxel_volume/pour.rs`):
+
+- What is open is found through `VoxelSolids` sixteen voxels a side at a time, with the rivers' water from the
+  same points the GPU reads (`RiverLayer::water_top`).
+- Water falls from each place it is poured to what holds it, then fills the hollow a layer at a time: each layer is
+  everything open joined to what is filled at or under that height. A layer that reaches more than 16 m across or
+  past a million voxels spills, and the hollow is filled only to the layer under it. So water stops at a hollow's
+  rim, and on open ground nothing is left.
+- After an edit, the water within what it carves, fills or prints is taken away. What it opened beside water still
+  standing (the rivers', or water placed before) is poured into from that water's level.
+
+Measured on Rolling Hills (RTX 3070, 1920×1080, least of 60 frames; the GPU was fully busy with other work, so the
+frames are slow and noisy):
+
+| | Frame | Opaque (voxels) | Voxel shadows |
+|---|---|---|---|
+| A pit 5 m across, dry | 46.7 ms | 17.1 ms | 5.1 ms |
+| Filled with water, voxels | 35.4 ms | 14.9 ms | 4.9 ms |
+| Filled with water, smooth | 34.6 ms | 17.8 ms | 5.1 ms |
+
+The water adds nothing seen above the noise. On the CPU, in a development build, the 96,000 voxels of that pond took
+0.30 s to pour, water poured on open ground 0.25 s to run away, and a trench dug from a river 0.29 s to dig and fill.
+That is a hitch on a click: the work would go on a thread, as felling does, if it matters.
+
+Making the bricks over an edit as far as grass grows count as edited (`editGrowth`) fixed a fault seen in the first
+pictures: a carve left the tips of the blades that reached into the brick over it floating where the ground had been.
+
+### What flowing water would need
+
+Water that flows on while the game plays is not built. What it would take:
+
+- **An amount in each voxel.** Today a voxel is water or not. Flowing water needs a level in each (eight, say), so
+  a stream thins as it spreads and a pond drains as it empties. The kinds of placed voxel have room: 255 kinds,
+  water of 8 depths × 8 levels takes 64.
+- **A list of what is still moving.** Only water whose neighbours could take some is stepped: a few hundred voxels at
+  a bank breached, not the whole pond. A step moves water down first, then evens it out sideways, as cellular water
+  does, ten times a second, and lets a voxel go once it and its neighbours have been still for a while. It runs on
+  the server alone, and players are sent what changed.
+- **Making again only what changed.** Every change to the voxels set now writes the whole table of set bricks for
+  the GPU again (`write_edits`) and makes again every column it reaches. That is fine for a dig and too much ten
+  times a second. Flowing water needs the bricks it changed written in place and only their columns made again,
+  about 0.1 ms of GPU a column.
+- **Sending little.** A breached pond's front is a few hundred voxels a step. The deltas are sent per brick of 512
+  voxels, so a front 2 m wide is about 16 bricks, a kilobyte or two a step before packing, ten times a second, to
+  every player. A step number and the voxels that changed level, packed, would be a tenth of that.
+- **The rivers as sources.** Water drained into a channel from a river refills from it without end, as now.
+  Water flowing out onto the generator's own dry ground can only become set voxels.
+
+None of it is large on its own; together it is a stage of its own. The simple settling here stays as what a step
+of flow comes to rest at.

@@ -16,7 +16,9 @@ use super::VoxelPrint;
 /// What an edit fills with: a ground, in the shades the volume's own
 /// ground or a generator's has (dirt; grass, its top the grass's green;
 /// rock; sand; snow; gravel), or a paving laid in its own pattern
-/// (cobbles, flagstones, bricks, planks, or dressed stone blocks).
+/// (cobbles, flagstones, bricks, planks, or dressed stone blocks); or
+/// water, which only fills what is open and settles into the hollow it is
+/// poured into (see `pour.rs`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum VoxelMaterial {
@@ -32,10 +34,11 @@ pub enum VoxelMaterial {
     Bricks,
     Planks,
     Ashlar,
+    Water,
 }
 
 impl VoxelMaterial {
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 12] = [
         Self::Dirt,
         Self::Grass,
         Self::Rock,
@@ -47,6 +50,7 @@ impl VoxelMaterial {
         Self::Bricks,
         Self::Planks,
         Self::Ashlar,
+        Self::Water,
     ];
 
     /// As the editor and scenes name it.
@@ -63,6 +67,7 @@ impl VoxelMaterial {
             Self::Bricks => "Bricks",
             Self::Planks => "Planks",
             Self::Ashlar => "Ashlar",
+            Self::Water => "Water",
         }
     }
 
@@ -73,7 +78,13 @@ impl VoxelMaterial {
 
     /// Whether it is a paving, laid in a pattern of its own.
     pub fn is_paving(self) -> bool {
-        (self as usize) >= Self::Cobbles as usize
+        (Self::Cobbles as usize..=Self::Ashlar as usize).contains(&(self as usize))
+    }
+
+    /// Whether it is water: never solid, and laid only where the voxel is
+    /// open.
+    pub fn is_water(self) -> bool {
+        self == Self::Water
     }
 }
 
@@ -179,9 +190,18 @@ pub enum VoxelHeld {
 }
 
 impl VoxelHeld {
-    /// Whether it leaves the voxel solid.
+    /// Whether it leaves the voxel solid: water does not.
     pub fn solid(self) -> bool {
-        matches!(self, Self::Fill(_) | Self::Colour(_))
+        match self {
+            Self::Fill(material) => !material.is_water(),
+            Self::Colour(_) => true,
+            Self::Not | Self::Air => false,
+        }
+    }
+
+    /// Whether it leaves the voxel water.
+    pub fn water(self) -> bool {
+        self == Self::Fill(VoxelMaterial::Water)
     }
 }
 

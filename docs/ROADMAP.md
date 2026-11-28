@@ -4736,6 +4736,14 @@ horizon, editable a voxel at a time. Research, measurements and the plan:
   lips, falling as thrown water falls, whiter the faster they go, splashing off a churned pool. A whole frame costs
   less than with smooth water: 8.6 ms over a river against 10.5. A first try that walked through the water to the bed
   cost 4.4 ms more and striped sloping rivers. Voxels is the look a volume comes with; Smooth is the other.
+- **Water placed by hand (2026-11-28).** Water is a fill (`VoxelMaterial.Water`, `"material": "water"`, Water in
+  the brush's ground) kept as voxels set one at a time, so it is saved in region files and sent over the network
+  with the other voxels set. It fills only what is open, never ground already there: it falls to what holds it and
+  fills the hollow there a layer at a time, a shape's water up to the shape's top, a voxel's (Place, the brush's
+  Build) to the hollow's rim; on open ground it runs away. A pit or trench dug beside a river, a lake or a pond fills
+  from it to its level; a carve takes water away. It is drawn as the rivers' water is, voxels or smooth, and floats
+  and swims things as they do; collision and rays pass through it. The level is worked out as the edit is made:
+  flowing water while the game plays is written up in the small voxels research, not built.
 - **Stage 7 begun (2026-11-26): collision.** Characters and bodies stand on an endless volume's ground, its prints and
   its fills, bump into its trees' logs, walk through leaves and grass, and fall into what is carved under them. The
   CPU places the trees as the GPU does (`voxel_volume/solid.rs`), so `Voxels.Raycast` meets logs and leaves too. A

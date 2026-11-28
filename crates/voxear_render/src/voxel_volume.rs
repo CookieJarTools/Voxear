@@ -32,6 +32,7 @@ pub(crate) use light::LightView;
 mod ground;
 mod light;
 pub mod print;
+mod pour;
 mod ray;
 mod rivers;
 mod rocks;
@@ -70,6 +71,10 @@ pub use rocks::{
     near as rocks_near, pose as rock_pose,
 };
 pub use ray::{VoxelRayHit, VoxelRayMeets, raycast, raycast_meeting};
+pub use pour::{
+    MOST_POURED, REACH as POUR_REACH, VoxelPoured, after_dig as voxel_water_after_dig, after_edit as voxel_water_after_edit,
+    fill as voxel_water_fill, placed_water_at as voxel_placed_water_at, pour as voxel_pour,
+};
 pub use rivers::{GpuVoxelWater, VoxelWaterPoint, water_at};
 pub use solid::{VoxelSolids, ground_at as voxel_ground_at};
 pub use voxelize::{Picture as VoxelPicture, print_model as voxel_print_model};

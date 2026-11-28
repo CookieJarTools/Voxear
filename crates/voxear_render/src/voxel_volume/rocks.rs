@@ -169,7 +169,9 @@ fn boxes_of(shape: &Shape, cell: f32) -> Vec<(Vec3, Vec3)> {
         for z in 0..nz {
             for x in 0..nx {
                 let p = (Vec3::new(x as f32, y as f32, z as f32) + 0.5) * cell;
-                solid[index(x, y, z)] = shape.distance(p) <= 0.0;
+                // A cell whose middle is within a third of a cell of the rock counts: the boxes' faces then lie
+                // within a sixth of a cell of its voxels, rather than up to half a cell under them.
+                solid[index(x, y, z)] = shape.distance(p) <= cell / 3.0;
             }
         }
     }
@@ -515,8 +517,8 @@ mod tests {
     #[test]
     fn a_rocks_boxes_fill_its_inside_and_keep_out_of_the_air_round_it() {
         let rock = Rock { cell: [1, 2], at: [0.0, 0.0], size: 20.0, lift: 40.0, seed: 99 };
-        let boxes = collision_boxes(&rock, 1024);
-        assert!(!boxes.is_empty() && boxes.len() <= 1024, "{} boxes", boxes.len());
+        let boxes = collision_boxes(&rock, 4096);
+        assert!(!boxes.is_empty() && boxes.len() <= 4096, "{} boxes", boxes.len());
         let shape = Shape::new(&rock);
         let inside = |p: Vec3| boxes.iter().any(|(at, half)| ((p - *at).abs() - *half).max_element() <= 0.0);
         // Points well inside the rock are in a box, and points well out of it are in none.
@@ -534,6 +536,19 @@ mod tests {
             }
         }
         assert!(checked[0] > 50 && checked[1] > 50, "{checked:?}");
+        // Straight down through its middle, the top box is where its top voxel is, within a sixth of a metre.
+        // A little off the middle, so the line runs through one column of boxes rather than between two.
+        let middle = Shape::middle_of(shape.extent) + Vec3::new(0.013, 0.0, 0.017);
+        let voxel_top = (0..4000)
+            .map(|k| shape.extent.y - k as f32 * 0.01)
+            .find(|&y| shape.distance(Vec3::new(middle.x, y, middle.z)) <= 0.0);
+        let box_top = boxes
+            .iter()
+            .filter(|(at, half)| (middle.x - at.x).abs() <= half.x && (middle.z - at.z).abs() <= half.z)
+            .map(|(at, half)| at.y + half.y)
+            .fold(f32::MIN, f32::max);
+        let voxel_top = voxel_top.expect("the rock under its middle");
+        assert!((box_top - voxel_top).abs() < 0.17, "its top box at {box_top}, its voxels' top at {voxel_top}");
         // Held to the most asked for, the grid coarsens.
         assert!(collision_boxes(&rock, 40).len() <= 40);
     }
@@ -545,8 +560,12 @@ mod tests {
         for size in [5.0, 20.0, 40.0, 70.0] {
             let rock = Rock { cell: [3, 3], at: [0.0, 0.0], size, lift: 90.0, seed: 4242 };
             let started = std::time::Instant::now();
-            let boxes = collision_boxes(&rock, 1024);
+            let boxes = collision_boxes(&rock, 4096);
             eprintln!("a rock {size} m across: {} boxes in {:?}", boxes.len(), started.elapsed());
+            let shape = Shape::new(&rock);
+            let cell = (size / 80.0).clamp(0.25, 0.75);
+            let started = std::time::Instant::now();
+            eprintln!("  at its finest grid, {cell} m: {} boxes in {:?}", boxes_of(&shape, cell).len(), started.elapsed());
         }
     }
 

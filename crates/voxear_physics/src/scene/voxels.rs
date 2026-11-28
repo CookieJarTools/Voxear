@@ -227,7 +227,11 @@ impl PhysicsScene {
             .characters
             .values()
             .map(|walker| (walker.placed, walker.state.map_or(Vec3::ZERO, |s| s.velocity), 0.0));
-        let bodies = self.bodies.values().filter(|kept| kept.key.rigidbody.is_some());
+        let bodies = self
+            .bodies
+            .iter()
+            .filter(|(entity, kept)| kept.key.rigidbody.is_some() && !world.has::<super::NeedsNoVoxels>(**entity))
+            .map(|(_, kept)| kept);
         let bodies = bodies.map(|kept| (kept.placed.0, self.world.velocity(kept.body).0, kept.reach));
         let movers: Vec<(Vec3, bool, f32)> = walkers
             .chain(bodies)

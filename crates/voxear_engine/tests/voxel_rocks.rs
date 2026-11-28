@@ -15,10 +15,10 @@ use voxear_scene::{Name, Transform};
 
 /// Level ground of the volume's own 4 m over its floor, and rocks 10 m across hanging with their middles 30 m over
 /// it, one in each 64 m square, drifting further and turning faster than usual so a few seconds show it.
-const SCENE: &str = "format = 1\n\n[[obj]]\nid = 1\nname = \"Ground\"\n[obj.voxel_volume]\nsize = [16.0, 64.0, 16.0]\n\
+const SCENE: &str = "format = 1\n\n[[obj]]\nid = 1\nname = \"Ground\"\nposition = [0.0, -40.0, 0.0]\n[obj.voxel_volume]\nsize = [16.0, 64.0, 16.0]\n\
                      endless = true\nreach = 32.0\n[obj.voxel_volume.ground]\nheight = 4.0\nhills = 0.0\ngrass = 0.0\n\
-                     flowers = 0.0\n[obj.voxel_volume.rocks]\nspacing = 64.0\nhow_often = 1.0\nsize = [10.0, 10.0]\n\
-                     height = [30.0, 30.0]\ndrift = 6.0\nturn = 1.5\n\n[[obj]]\nid = 2\nname = \"Walker\"\n\
+                     flowers = 0.0\n[obj.voxel_volume.rocks]\nspacing = 64.0\nhow_often = 1.0\nsize = [40.0, 40.0]\n\
+                     height = [60.0, 60.0]\ndrift = 6.0\nturn = 1.5\n\n[[obj]]\nid = 2\nname = \"Walker\"\n\
                      position = [0.0, 80.0, 0.0]\n[obj.character]\n";
 
 const FRAME: f32 = 1.0 / 60.0;
@@ -61,13 +61,24 @@ fn a_walker_stands_on_a_floating_rock_and_is_carried_as_it_drifts_and_turns() {
     let over = Vec3::new(rock.at[0], 80.0, rock.at[1]);
     engine.world.get_mut::<Transform>(walker).unwrap().position = over;
     let started = std::time::Instant::now();
+    // The slowest frame while its body is made and taken into physics: the making is on a thread of its own.
+    let mut slowest = std::time::Duration::ZERO;
+    let mut tick = |engine: &mut Engine| {
+        let ticked = std::time::Instant::now();
+        engine.tick(FRAME);
+        slowest = slowest.max(ticked.elapsed());
+    };
     while voxear_engine::voxel_rocks::bodies(&engine.world).is_empty() {
         assert!(started.elapsed().as_secs() < 30, "the rock's body is made within 30 s");
         engine.world.get_mut::<Transform>(walker).unwrap().position = over;
-        engine.tick(FRAME);
+        tick(&mut engine);
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
-    engine.tick(FRAME);
+    tick(&mut engine);
+    tick(&mut engine);
+    eprintln!("the rock's body made in {:?}; the slowest frame {slowest:?}", started.elapsed());
+    // About 5 ms on a desktop: no ground is made solid round a rock, and its boxes are made on a thread.
+    assert!(slowest.as_millis() < 100, "taking a rock's body into physics holds a frame up: {slowest:?}");
     let body = voxear_engine::voxel_rocks::bodies(&engine.world)[0];
 
     // A ray down from over where it has drifted to meets the rock's top, high over the ground.
@@ -78,7 +89,7 @@ fn a_walker_stands_on_a_floating_rock_and_is_carried_as_it_drifts_and_turns() {
     let hit = hit.expect("the ray meets the rock");
     assert_eq!(hit.obj, body, "it meets the rock's body");
     assert!(
-        hit.point.y > 4.0 + 20.0 && hit.point.y < 4.0 + 45.0,
+        hit.point.y > -36.0 + 30.0 && hit.point.y < -36.0 + 110.0,
         "its top hangs well over the ground: {}",
         hit.point.y
     );
@@ -93,7 +104,7 @@ fn a_walker_stands_on_a_floating_rock_and_is_carried_as_it_drifts_and_turns() {
         |engine: &Engine| world_of(engine, body).inverse().transform_point3(world_of(engine, walker).w_axis.truncate());
     let (first, rock_first) = (on_rock(&engine), world_of(&engine, body));
     let feet = world_of(&engine, walker).w_axis.truncate();
-    assert!(feet.y > 4.0 + 18.0, "it stands on the rock, not the ground: {feet}");
+    assert!(feet.y > -36.0 + 30.0, "it stands on the rock, not the ground: {feet}");
 
     // Five seconds on, the rock has drifted and turned, and the walker with it: where it stands on the rock is the
     // same, though where it stands in the world is not.
@@ -118,7 +129,7 @@ fn a_walker_stands_on_a_floating_rock_and_is_carried_as_it_drifts_and_turns() {
         slid < moved * 0.25 + 0.1,
         "it stays where it stood on the rock: slid {slid} m while the rock moved {moved} m, turned {turned} rad"
     );
-    assert!(feet_now.y > 4.0 + 18.0, "still on the rock: {feet_now}");
+    assert!(feet_now.y > -36.0 + 30.0, "still on the rock: {feet_now}");
 
     // Taken far away, the walker leaves the rock's body to go after a while.
     let far = Vec3::new(rock.at[0] + 5000.0, 80.0, rock.at[1]);

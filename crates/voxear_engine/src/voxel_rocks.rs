@@ -18,7 +18,7 @@ use voxear_ecs::{Entity, World};
 use voxear_render::{VoxelRock, VoxelRocks, VoxelVolume};
 use voxear_scene::{DimensionId, Transform};
 
-use crate::physics::{Acoustic, CharacterController, Collider, ColliderBoxes, Rigidbody};
+use crate::physics::{Acoustic, CharacterController, Collider, ColliderBoxes, NeedsNoVoxels, Rigidbody};
 
 /// How far past a rock's own size something brings it a body, in metres
 /// along the ground: a walker running at it, or a stone thrown, gets there
@@ -27,7 +27,7 @@ const NEAR: f32 = 24.0;
 /// How long a body is kept after nothing is near it, in seconds.
 const KEPT: f64 = 5.0;
 /// The most boxes a rock's body is made of.
-const MOST_BOXES: usize = 1024;
+const MOST_BOXES: usize = 4096;
 /// The most rocks' bodies being made on threads at once.
 const MAKING: usize = 2;
 
@@ -152,6 +152,7 @@ pub fn step(world: &mut World, time: f64) {
             let extent = voxear_render::rock_extent(&rock);
             let (at, turn) = voxear_render::rock_pose(&settings, &rock, extent, ground, time as f32);
             let body = spawn_body(world, &rock, boxes, (*corner + at, turn), *dimension);
+            tracing::debug!("floating rock {:?} given a body at {} at {time}", rock.cell, *corner + at);
             rocks.held.insert(key, Held::Made { body, rock, ground, extent, near });
         }
         // Each body where its rock has drifted.
@@ -173,6 +174,7 @@ pub fn step(world: &mut World, time: f64) {
         .collect();
     for key in old {
         if let Some(Held::Made { body, .. }) = rocks.held.remove(&key) {
+            tracing::debug!("floating rock {:?} let go at {time}", key.1);
             world.despawn(body);
         }
     }
@@ -228,6 +230,8 @@ fn spawn_body(
     world.insert(body, Collider { friction: 0.9, acoustic: Acoustic::Rock, ..Collider::default() });
     world.insert(body, ColliderBoxes { key, boxes: boxes.into() });
     world.insert(body, Rigidbody { mass: 1.0e6, kinematic: true, ..Rigidbody::default() });
+    // It hangs in the air: the ground round it need not be made solid for it.
+    world.insert(body, NeedsNoVoxels);
     voxear_scene::set_dimension(world, body, dimension);
     body
 }

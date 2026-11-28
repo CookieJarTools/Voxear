@@ -4887,11 +4887,13 @@ horizon, editable a voxel at a time. Research, measurements and the plan:
     volume made on a thread, drifting and turning slowly, ash on top and seams that glow. The 32 that matter most
     are drawn.
   - **Floating rocks are solid (2026-11-28).** A rock within reach of a character, a moving Rigidbody or a camera gets a
-    kinematic body of boxes (its inside on a grid from 0.25 m, at most 1,024 boxes, 0.3–0.5 s on a thread for rocks
-    20–70 m across), moved each physics step to where the rock is drawn. Characters stand on rocks and are carried as
-    they drift and turn: a character now moves with the ground under its feet, any kinematic or moving body, and the
-    speed it gives back leaves the ground's out. Physics rays meet the rocks. Not yet: `Voxels.Raycast` and navigation
-    onto them.
+    kinematic body of boxes: its inside on a grid from 0.25 m to 0.75 m, at most 4,096 boxes, their faces within a
+    sixth of a cell of its voxels, made on a thread in 0.2–0.5 s for rocks 20–70 m across and taken into physics in
+    a 5 ms frame. It is moved each physics step to where the rock is drawn. Characters stand on rocks and are
+    carried as they drift and turn: a character now moves with the ground under its feet, any kinematic or moving
+    body, and the speed it gives back leaves the ground's out. Physics rays meet the rocks. `NeedsNoVoxels` keeps
+    physics from making the ground solid round a body that never meets it (it had made a 40 m rock's frames take
+    half a second). Not yet: `Voxels.Raycast` and navigation onto them.
   - **Grain and Warp** in `[post]`: film grain strongest in the dark, and a view that slowly breathes and wavers.
     The **Abyss** look (`look = "abyss"`, `PostPreset.Abyss`, `LightingSettings.Abyss`) sets the sky, sun, haze,
     fringes, grain and warp together.

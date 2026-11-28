@@ -215,6 +215,14 @@ pub struct ColliderBoxes {
 
 impl Component for ColliderBoxes {}
 
+/// On a body that never comes near a Voxel Volume's ground, as a rock
+/// hanging in the air: no collision is made of the ground round it, which
+/// for a large body moving each step is a great deal of ground.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct NeedsNoVoxels;
+
+impl Component for NeedsNoVoxels {}
+
 /// Makes physics move its Obj, which needs a Collider beside it. A
 /// kinematic one is moved by the game instead, pushing what is in the way.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]

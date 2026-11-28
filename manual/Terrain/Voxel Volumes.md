@@ -173,13 +173,13 @@ embers = 0.3
 
 ### Standing on the rocks
 
-A rock is solid where something can touch it. Once a Character Controller, a moving Rigidbody or a camera comes within about 24 m of a rock (past the rock's own size), the rock gets a body: kinematic, made of boxes that fill its inside on a grid a quarter of a metre fine, or up to three quarters for the largest. It is made on a thread from the rock's shape, in under half a second for a rock 70 m across (250 to 1,000 boxes), and moved every physics step to where the rock is drawn, at the same time. So:
+A rock is solid where something can touch it. Once a Character Controller, a moving Rigidbody or a camera comes within about 24 m of a rock (past the rock's own size), the rock gets a body: kinematic, made of boxes that fill its inside on a grid a quarter of a metre fine, or up to three quarters for the largest, at most 4,096 of them. It is made on a thread from the rock's shape, in 0.2 to 0.5 s for a rock 20 to 70 m across, and moved every physics step to where the rock is drawn, at the same time. So:
 
 - A character stands on a rock and is carried as it drifts and turns, as on any moving ground (see [[Colliders and Rigidbodies#Character Controllers|Character Controllers]]).
 - What is thrown or falls lands on it, and is pushed as it moves.
 - `Physics.Raycast` and the other physics queries meet it, so a shot hits it and a camera stops against it.
 
-A rock's body goes five seconds after nothing is near it. Its boxes follow its rock to within half a grid cell, so a foot may stand a few centimetres off its voxels, more on the largest rocks. `Voxels.Raycast` meets only the ground, not the rocks, and navigation does not walk onto them yet.
+A rock's body goes five seconds after nothing is near it. Its boxes' faces lie within a sixth of a grid cell of its voxels: 4 cm on a small rock, 12 cm on the largest. No ground is made solid round a rock's body, as it is round a felled tree's, since a rock never touches the ground. `Voxels.Raycast` meets only the ground, not the rocks, and navigation does not walk onto them yet.
 
 ## In another dimension
 

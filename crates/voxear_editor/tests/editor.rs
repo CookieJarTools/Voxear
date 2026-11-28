@@ -1752,6 +1752,50 @@ fn the_hierarchy_shows_scenes_in_their_order_and_reorders_them() {
     shot(&mut renderer, "hierarchy-scenes.png");
 }
 
+#[test]
+fn the_hierarchys_lines_run_from_under_each_open_item_to_its_last_child() {
+    let Some((mut renderer, mut editor)) = open() else { return };
+    frame(&mut editor, &mut renderer);
+    let arrow =
+        |editor: &voxear_editor::Editor, name: &str| editor.ui.children(hierarchy_row(&editor.ui, name).unwrap())[1];
+    let pyramid_arrow = arrow(&editor, "Pyramid");
+    click(&mut editor.ui, pyramid_arrow);
+    for _ in 0..3 {
+        frame(&mut editor, &mut renderer);
+    }
+    // Its child is named Pyramid too: the row under it.
+    let parent = hierarchy_row(&editor.ui, "Pyramid").unwrap();
+    let tree = editor.ui.find(editor.ui.root(), "hierarchy-tree").unwrap();
+    let below = editor.ui.rect(parent)[1] + editor.ui.rect(parent)[3];
+    let child = editor
+        .ui
+        .children(tree)
+        .into_iter()
+        .filter(|&r| editor.ui.has_class(r, "list-row") && editor.ui.is_visible(r))
+        .find(|&r| (editor.ui.rect(r)[1] - below).abs() < 2.0)
+        .expect("the Pyramid open");
+    let middle = |node: NodeId| {
+        let [x, _, w, _] = editor.ui.rect(node);
+        x + w / 2.0
+    };
+    // Pyramid is not Day's last Obj, so Day's line runs on beside Pyramid's child; Pyramid's own line, its last
+    // child's, stops at the child's middle with a tick into it. Both sit under their items' arrows, the child's
+    // row made this frame as much as the rest.
+    let guides = editor.ui.children(editor.ui.children(child)[0]);
+    assert_eq!(guides.len(), 3, "Day's line, then Pyramid's and its tick");
+    let rect = |node: NodeId| editor.ui.rect(node);
+    let (day, row) = (arrow(&editor, "Day"), rect(child));
+    assert!((middle(guides[0]) - middle(day)).abs() <= 1.0, "Day's under its arrow");
+    assert!((rect(guides[0])[3] - row[3]).abs() < 0.5, "on through the row");
+    assert!((middle(guides[1]) - middle(arrow(&editor, "Pyramid"))).abs() <= 1.0, "Pyramid's under its arrow");
+    assert!((rect(guides[1])[3] - row[3] / 2.0).abs() < 0.5, "down to the middle only");
+    assert!(rect(guides[2])[2] > rect(guides[2])[3], "a tick across");
+    let sun = hierarchy_row(&editor.ui, "Sun").unwrap();
+    let sun_line = editor.ui.children(editor.ui.children(sun)[0])[0];
+    assert!((middle(sun_line) - middle(guides[0])).abs() < 0.5, "one line for Day, down every row inside it");
+    shot(&mut renderer, "hierarchy-guides.png");
+}
+
 /// Logs a line as the engine would, for the Console to take in.
 fn log_line(log: &LogCapture, line: voxear_core::logging::LogLine) {
     let mut log = log.lock().unwrap();

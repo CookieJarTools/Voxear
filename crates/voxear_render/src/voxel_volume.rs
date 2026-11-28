@@ -49,7 +49,7 @@ use voxear_scene::DimensionId;
 
 pub use changes::{
     CutColumns as VoxelCutColumns, FULL as UNCUT, Felled as VoxelFelledTree, REGION_BRICKS as VOXEL_REGION_BRICKS, VoxelChanges,
-    VoxelDelta, VoxelKind, VoxelSet,
+    KeptJoin as VoxelKeptJoin, VoxelDelta, VoxelKind, VoxelSet,
 };
 pub use fell::{VoxelCut, VoxelCutDone, VoxelPiece, cut as voxel_cut, stamp as voxel_stamp, tree_trunks as voxel_tree_trunks};
 pub use collapse::{

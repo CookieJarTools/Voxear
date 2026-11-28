@@ -4849,6 +4849,9 @@ horizon, editable a voxel at a time. Research, measurements and the plan:
     was built, which hangs and swings once nothing else holds it, and snap when pulled too hard or cut. A piece
     hangs from every rope whose point is in it, each bearing its share of the weight, and an Obj may have more
     joints than one (`MoreJoints`).
+  - What each join bore at rest, and which are cracked, is saved in the region files and sent with the deltas, so a
+    house loaded again or reached by a late joiner gives way as it would have (2026-11-28). Pieces lying nearly
+    square are stamped back square; turned ones are stamped whole, without holes or stepped faces.
 - **Ways over voxel ground (2026-11-26).** Nav Agents and Block Mobs on an endless Voxel Volume find their way round
   walls, trunks and pits, up banks and through shallow water, with nothing baked. The voxels are gathered into
   cells a quarter of a metre a side, solid where collision finds anything within a quarter of a metre, and walked

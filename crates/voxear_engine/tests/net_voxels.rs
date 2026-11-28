@@ -438,6 +438,19 @@ fn a_felled_tree_and_a_blown_in_house_end_stamped_the_same_on_every_machine() {
     );
     assert!(fell >= 1 && shown >= 1, "what was built came loose and players saw it fall");
     agree(&game, low, high, "a house blown in");
+    // What its joins bore at rest, kept with the changes, is every player's the same, and a late joiner's, so a
+    // house blown in again gives way alike wherever it is worked out.
+    let kept = |game: &Game| -> Vec<([i32; 3], Vec<voxear_render::VoxelKeptJoin>)> {
+        volume(game).changes.strain().map(|(brick, joins)| (*brick, (**joins).clone())).collect()
+    };
+    let server = kept(&game.server);
+    assert!(!server.is_empty(), "the house's joins at rest are kept");
+    for client in &game.clients {
+        assert_eq!(kept(client), server, "a player's are the server's");
+    }
+    game.join();
+    game.frames(30);
+    assert_eq!(kept(game.clients.last().unwrap()), server, "and a player's joining late");
 }
 
 #[test]

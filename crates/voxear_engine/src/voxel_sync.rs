@@ -1639,11 +1639,12 @@ fn split(delta: VoxelDelta) -> Vec<VoxelDelta> {
     if delta.bricks.len() <= BRICKS {
         return vec![delta];
     }
-    let VoxelDelta { bricks, cuts, felled } = delta;
+    let VoxelDelta { bricks, cuts, felled, strain } = delta;
     let mut parts: Vec<VoxelDelta> =
         bricks.chunks(BRICKS).map(|chunk| VoxelDelta { bricks: chunk.to_vec(), ..VoxelDelta::default() }).collect();
     parts[0].cuts = cuts;
     parts[0].felled = felled;
+    parts[0].strain = strain;
     parts
 }
 

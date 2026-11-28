@@ -593,7 +593,9 @@ strength = 25000.0
 
 A Distance joint can hold a point of its Obj as well as its centre (`hold` in `[obj.joint]`), which is what a Voxel Rope uses; an Obj may have more joints beside its Joint (`MoreJoints`, from code), one for each rope holding it.
 
-What comes loose is dug out a voxel at a time, so it costs as much as digging it would, and is saved in the region files with the other changes. What each join bore at rest is kept while the level runs, not saved: a house left cracked but standing is whole again when the level is loaded.
+What comes loose is dug out a voxel at a time, so it costs as much as digging it would, and is saved in the region files with the other changes. So is what each join of a house left standing bore at rest, and which of its joins are cracked: a house loaded again, or reached by a player joining late, gives way to the next blast as it would have had the level never been left, and the same on every machine. Only joins whose load changed by more than a twentieth of what they hold are kept, each in 4 to 18 bytes; three joins of a blown wall take 135 bytes in the region file and 57 in the delta that sends them.
+
+**Stamped back square.** A piece lying within 8 degrees of square to the volume, as most rubble on a floor does, is stamped turned square and moved onto the voxels, so its faces are flat and its rows straight, not stepped. One turned further is stamped where it lies: each voxel of the volume it covers at least half of takes the colour that covers most of it, and any of its own voxels that found no place is set beside its neighbours, so a turned beam or plank a voxel thick is stamped whole, without holes, and about as many voxels as it was.
 
 In the editor nothing falls: a blast takes what comes loose away, and digging and carving there let nothing loose. While the game plays it falls as in the game. `vox editor call` does the same; `wait` settles before it answers, every round at once, and lists the pieces:
 

@@ -1697,7 +1697,7 @@ memory with a little loss and delay).
 - **Pieces.** Each is named by a number of the session. Pieces a hinted cut made are named by their place among
   the pieces the cut makes, so a felled tree's voxels are never sent: sent as voxels they were 150 KB a tree,
   twice (once cut, once pressed), because hashed leaves don't pack. What was built comes loose by the server's
-  settle alone (the strain baselines are in memory, never saved or sent, so a late joiner's settle would differ),
+  settle alone (the strain baselines were then in memory alone; since 2026-11-28 they are saved and sent, below),
   so those pieces go with their voxels: a bit a voxel of the piece's box and a colour byte each, zstd, 200–440
   bytes for the house's pieces, and the client digs them out of its volume as the server did. Leaves are pressed at
   the quantised pose (`voxel_felling::pressed`, now worked out in the volume's own coordinates), so every machine
@@ -1923,3 +1923,33 @@ column, and the loading loop round them.
   what is made: the rings' columns worked out further apart, or the loading ending once what is on the screen is
   made. Sixty-four columns a round takes 11.2 s but keeps 340 MB more on the GPU.
 
+## Strain kept in the save, and pieces stamped back square (2026-11-28)
+
+- **What each join bore at rest is saved** (`VoxelStrainMemory::of` / `keep_in`). It was a map in memory, so a
+  house left cracked was whole again once loaded, and a late joiner's settle could differ from the server's. Now
+  each brick's kept joins are part of `VoxelChanges` (`strain`, brick to `KeptJoin { way, tag, rest, cracked }`):
+  the seven numbers a join bore (three forces, three moments, and the part over its strength) as bf16, which keeps
+  three figures, ample beside the rest-to-capacity margin, and a mark for a cracked join. In the region file
+  (version 3) a brick is its place, a count and each join's way, tag and marks, 4 bytes, and 14 more if it bore
+  anything; the delta carries a brick's joins whole, or that it has none left.
+- **Only joins that moved are kept.** Keeping every join a settle looked at made a 256-voxel restore cost 5.7 KB
+  over the network. A join whose load at rest is within 5% of its strength of nothing, and not cracked, is dropped
+  (`KEEP_AFTER`); the restore is 72 bytes again.
+- Measured: three joins of a blown wall, 135 bytes in the region file and 57 in the delta. A house blown, saved,
+  loaded and blown again gives way exactly as one never saved (1,928 voxels both); forgetting the strain instead,
+  2,062. Over the network the server's, each client's and a late joiner's strain are the same.
+- **Stamping turned pieces** (`fell.rs`, `stamp`). A piece was stamped by sending each of its voxels to the cell
+  its middle landed in, so a turned one came out stepped and with holes on its faces, and a slight turn stepped a
+  flat face across its whole width. Now a pose within 8 degrees of one of the 24 square turns is snapped to it and
+  the piece moved onto the grid (rubble on a floor nearly always is), so it is stamped exact. Further off square, a
+  volume cell is set where at least 4 of 8 samples through it fall in the piece, coloured as most do; then each of
+  the piece's own voxels whose landing cell and its six neighbours were all left empty is set, with the cells
+  between it and its neighbours, so a plank a voxel thick at 35 degrees is one piece without gaps. A block 24 x 6 x
+  12 at 4 degrees is stamped exactly its 1,728 voxels; turned well off square, within 5% of its count (+4.4% at 30
+  by 20 degrees), with no holes inside and one face-connected part.
+- Tests: render `what_joins_bore_at_rest_is_kept_with_the_changes_through_region_files_and_deltas`,
+  `a_house_loaded_again_between_two_blasts_gives_way_as_one_never_saved`,
+  `a_piece_lying_nearly_square_is_stamped_square_its_faces_flat`,
+  `a_piece_turned_well_off_square_is_stamped_whole_without_holes`, GPU
+  `pieces_stamped_turned_are_drawn_whole_and_one_nearly_square_square` (0 voxels differ from the CPU's of 2,724);
+  engine `net_voxels` checks every machine's strain is the server's, a late joiner's too.

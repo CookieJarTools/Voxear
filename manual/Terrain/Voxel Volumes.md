@@ -6,6 +6,27 @@ A **Voxel Volume** is a box of small voxels, a few centimetres across, on an Obj
 
 Add one with **Add Component ▸ Rendering ▸ Voxel Volume**, or make one with the Hierarchy's **+ ▸ Voxel Volume**. Its least corner is at its Obj's place.
 
+## Its Inspector
+
+An endless volume's section starts with the brush's tools in a strip, each with its icon: **Off**, **Carve**, **Fill**, **Box**, **Area**, **Cover**, **Dig**, **Build**, **Cut** and **Print** (see [The brush](#the-brush)). Under the strip, a picture of what the picked tool does, cut through the ground from the side, with its name and sizes on it; a line of how it is used; and only the settings that tool uses.
+
+The rest is in folded sections, each showing only what applies:
+
+| Section | What is in it |
+|---|---|
+| **Size and Voxels** | Size, Voxels a Metre, Roughness, Endless, Reach |
+| **Seen Far Off** | Distance, for an endless volume |
+| **Ground** | Generator, and its Floor and Offset once one is picked; Own Ground and its hills, grass and flowers; Regrow |
+| **Water and Sea** | Sea and Water, for a generator's ground |
+| **Trees** | each kind of tree, Add Tree, Felled |
+| **Crops and Cover** | each crop or ground cover, Add Cover |
+| **Floating Rocks** | Rocks, and how they hang once on |
+| **Building** | Anchor, Strain, Built Of, Most Pieces |
+| **Mobs** | each kind of mob, Add Mob |
+| **Stamps** | the box models stamped into a volume that ends |
+
+Trees, Crops and Cover, Floating Rocks, Building and Mobs start folded; each stays as you leave it. `vox editor call field.set` sets every field by the same name whichever tool is picked, and `brush` picks the tool as a click in the strip does.
+
 ## Its size and voxels
 
 - **Size**: how large the box is, in metres along X, Y and Z.
@@ -180,14 +201,14 @@ generator_at = [1200.0, -300.0]
 
 ## Floating rocks
 
-With **Floating Rocks** on, an endless volume hangs jagged rocks in the air over its ground, as far as it is seen: islands of flat faces and sharp edges drawn out underneath into ragged tails, ash on their tops and seams that glow, most small and a few huge. Each drifts to and fro and turns slowly, its own way, the small ones further and faster. [[An Abyss]] is built round them.
+With **Rocks** on, under **Floating Rocks**, an endless volume hangs jagged rocks in the air over its ground, as far as it is seen: islands of flat faces and sharp edges drawn out underneath into ragged tails, ash on their tops and seams that glow, most small and a few huge. Each drifts to and fro and turns slowly, its own way, the small ones further and faster. [[An Abyss]] is built round them.
 
-- **Rock Spacing** and **Rocks How Often**: how far apart the places a rock may hang are, in metres, and how many of them have one.
-- **Rock Size** and **Rock Height**: how far across, and how high over the ground under it, from least to most.
-- **Rock Drift** and **Rock Turn**: how far the largest drift, in metres, and how fast they turn, in degrees a second.
-- **Rock Embers**: how much of a rock is cracked with glowing seams.
-- **Most Rocks**: the most drawn at once, up to 40, those that look largest first.
-- **Rock Seed**: another seed hangs them in other places.
+- **Spacing** and **How Often**: how far apart the places a rock may hang are, in metres, and how many of them have one.
+- **Size** and **Height**: how far across, and how high over the ground under it, from least to most.
+- **Drift** and **Turn**: how far the largest drift, in metres, and how fast they turn, in degrees a second.
+- **Embers**: how much of a rock is cracked with glowing seams.
+- **Most**: the most drawn at once, up to 40, those that look largest first.
+- **Seed**: another seed hangs them in other places.
 
 Which places have a rock, and each rock's shape, come from a hash of its place, so the same settings hang the same rocks every time and on every machine. Each rock is a volume of a set size of its own, a shell of its voxels three deep, made on a thread as it comes among those that matter most round the camera and let go once it is not. It is drawn turned and moved as its drift has it at the game's time. A rock 60 m across at 8 voxels a metre is about 25,000 bricks, made in about a second.
 
@@ -220,7 +241,7 @@ A volume is drawn only in views of the [[Dimensions|dimension]] it is in. An end
 
 ## Its own ground
 
-With **Ground** on, the volume has rolling ground of its own voxels, grass on it and flowers here and there:
+With **Own Ground** on, the volume has rolling ground of its own voxels, grass on it and flowers here and there:
 
 - **Ground Height**: how high the ground stands over the volume's floor, in metres.
 - **Hills** and **Hill Spacing**: how high its hills rise over that, and how far apart they are.
@@ -433,17 +454,17 @@ Trees don't grow where the ground under them was carved, nor where a change fill
 
 ### The brush
 
-With an endless volume selected, set its **Brush**:
+With an endless volume selected, pick a tool in the strip at the top of its section; **Off** leaves the Scene view to selecting and moving:
 
-- **Carve** or **Fill**: a ball under the pointer in the Scene view shows where it meets the volume's ground, as big as **Brush Size**. Hold the left button and drag to carve balls out along the way, or fill them with **Brush Ground**; hold Shift to do the other.
-- **Box**: drag across the ground to mark out a box's foot, turned **Brush Turn** degrees, its corners on a grid of **Brush Snap** metres (none at 0). Let go and it is filled **Brush Height** tall on the ground where the drag began, clearing **Brush Clear** over it; with Shift it is dug as deep. A Brush Height of 0.5 makes slabs.
-- **Area**: click the points of an outline across the ground, and click its first point again to close it: it is laid flat at the first point's height, Brush Height thick, clearing Brush Clear over it, or dug out with Shift.
-- **Cover**: an outline clicked as for an area, laying the ground's own top within it, Brush Height deep.
-- **Cut**: a ball as big as Brush Size sits on the grass under the pointer; drag to cut the grass, crops and trees it passes through (see [Cutting grass and felling trees](#cutting-grass-and-felling-trees)).
+- **Carve** or **Fill**: a ball under the pointer in the Scene view shows where it meets the volume's ground, as big as **Size**. Hold the left button and drag to carve balls out along the way, or fill them with **Ground**; hold Shift to do the other.
+- **Box**: drag across the ground to mark out a box's foot, turned **Turn** degrees, its corners on a grid of **Snap** metres (none at 0). Let go and it is filled **Height** tall on the ground where the drag began, clearing **Clear** over it; with Shift it is dug as deep. A Height of 0.5 makes slabs.
+- **Area**: click the points of an outline across the ground, and click its first point again to close it: it is laid flat at the first point's height, Height thick, clearing Clear over it, or dug out with Shift.
+- **Cover**: an outline clicked as for an area, laying the ground's own top within it, Height deep.
+- **Cut**: a ball as big as Size sits on the grass under the pointer; drag to cut the grass, crops and trees it passes through (see [Cutting grass and felling trees](#cutting-grass-and-felling-trees)).
 
-**Brush Ground** may be **Water**: a ball, box or area of it fills the hollow it falls into up to its top, and **Build** pours it once where it is pressed, filling the hollow under the pointer to its rim. Carve takes it away.
+**Ground** may be **Water**: a ball, box or area of it fills the hollow it falls into up to its top, and **Build** pours it once where it is pressed, filling the hollow under the pointer to its rim. Carve takes it away.
 
-**Brush Tint** shades the fill, white for its own colours; water takes no tint. Each stroke, box or outline is one step to undo. The brush is the editor's own setting, kept for every volume and not saved with the scene.
+**Tint** shades the fill, white for its own colours; water takes no tint. Each stroke, box or outline is one step to undo. The brush is the editor's own setting, kept for every volume and not saved with the scene.
 
 ### Digging and building a voxel at a time
 
@@ -460,7 +481,7 @@ if (Voxels.Raycast(camera.Position, camera.Forward, out var hit, 6f))
 Voxels.Restore([spot]);
 ```
 
-`Dig`, `Place` and `Restore` take many points at once, too. A volume keeps up to 255 kinds of placed voxel, a ground or paving and a tint each. In the brush, **Dig** digs the voxel under the pointer and **Build** places one of **Brush Ground** on the face under it, as you drag; Shift does the other. `vox editor call` does the same:
+`Dig`, `Place` and `Restore` take many points at once, too. A volume keeps up to 255 kinds of placed voxel, a ground or paving and a tint each. In the brush, **Dig** digs the voxel under the pointer and **Build** places one of **Ground** on the face under it, as you drag; Shift does the other. `vox editor call` does the same:
 
 ```
 vox editor call voxels.dig '{ "points": [[12.03, 23.97, 9.03]] }'

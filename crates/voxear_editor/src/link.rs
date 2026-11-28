@@ -2076,6 +2076,10 @@ pub fn every_prop(world: &mut World, types: &ScriptTypes, entity: Entity, part: 
             let tools = crate::terrain_props::TerrainTool::ALL;
             over(world, &tools, |world| &mut crate::terrain_props::ui_mut(world).tool, list)
         }
+        Part::VoxelVolume => {
+            let tools = crate::voxel_brush::VoxelBrushMode::ALL;
+            over(world, &tools, |world| &mut crate::voxel_brush::ui_mut(world).mode, list)
+        }
         Part::Foliage => {
             let tools = crate::plants_props::FoliageTool::ALL;
             over(world, &tools, |world| &mut crate::plants_props::ui_mut(world).tool, list)

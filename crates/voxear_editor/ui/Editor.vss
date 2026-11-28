@@ -3199,6 +3199,25 @@ TextField.build-title:focus {
     display: flex;
 }
 
+/* A Voxel Volume's brush tools: ten icons sharing the strip, the picked one named on its picture instead. */
+.voxel-tools > .segment {
+    flex-grow: 1;
+    flex-basis: 0px;
+    padding: 0px;
+    justify-content: center;
+}
+
+.voxel-tools > .segment:checked > Label {
+    display: none;
+}
+
+/* A Voxel Volume's line of how its picked tool is used, under its picture. */
+.voxel-brush-help {
+    margin: 2px 0px 6px 2px;
+    font-size: 11px;
+    color: var(--vx-muted);
+}
+
 /* A Light's picture: the sky it lights or its glow, drawn edge to edge, with what it is over it. */
 .light-card {
     flex-shrink: 0;

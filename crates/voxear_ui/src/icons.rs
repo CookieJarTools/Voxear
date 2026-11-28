@@ -118,6 +118,13 @@ pub const NAMES: &[&str] = &[
     "minus",
     "menu",
     "ring",
+    "carve",
+    "fill",
+    "area",
+    "cover",
+    "build",
+    "cut",
+    "stamp",
 ];
 
 fn shapes(name: &str) -> Option<&'static [Part]> {
@@ -232,6 +239,22 @@ fn shapes(name: &str) -> Option<&'static [Part]> {
         "mountain" => &[("M3 19.5l6-10.5 3.5 5.75 2.5-3.75 6 8.5Z", STROKE)],
         // A leaf with its vein: grass and plants.
         "leaf" => &[("M5 19C5 10.5 10.5 5 19 5c0 8.5-5.5 14-14 14ZM5 19l8.5-8.5", STROKE)],
+        // The ground's top with a bowl dug in it, and with a mound on it.
+        "carve" => &[("M2.5 8.5h3.5a6 6 0 0 0 12 0h3.5", STROKE)],
+        "fill" => &[("M2.5 16.5h3.5a6 6 0 0 1 12 0h3.5", STROKE)],
+        // An outline of points across the ground.
+        "area" => &[("M5 7l9-2.5 5 6-4 8.5-9.5-2.5Z", STROKE)],
+        // Rolling ground, and a layer laid over it.
+        "cover" => &[("M3 17c3-3 6-3 9 0s6 3 9 0M3 12c3-3 6-3 9 0s6 3 9 0", STROKE)],
+        // A block, and another to add.
+        "build" => &[("M4.5 10.5h9v9h-9ZM17.5 4v6M14.5 7h6", STROKE)],
+        "cut" => &[(
+            "M6.5 4.5a2.5 2.5 0 1 0 0 5a2.5 2.5 0 1 0 0-5ZM6.5 14.5a2.5 2.5 0 1 0 0 5a2.5 2.5 0 1 0 0-5Z\
+             M8.6 8.4L20 17M8.6 15.6L20 7",
+            STROKE,
+        )],
+        // A stamp: its handle, its block and what it prints.
+        "stamp" => &[("M9.5 3.5h5v5l2 3h-9l2-3ZM5 11.5h14v4H5ZM5 19.5h14", STROKE)],
         "spade" => &[("M9.5 3.5h5M12 3.5v8M8 11.5h8l-1 6a3 3 0 0 1-6 0Z", STROKE)],
         // A drop of water: rain wearing the ground.
         "drop" => &[("M12 3.5c3.5 4.5 6 7.5 6 10.5a6 6 0 0 1-12 0c0-3 2.5-6 6-10.5Z", STROKE)],

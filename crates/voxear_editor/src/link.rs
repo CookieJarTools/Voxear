@@ -131,7 +131,7 @@ pub const LEVELS: &[&str] = &["info", "warning", "error"];
 /// The grounds and pavings an endless Voxel Volume's edits fill with, as
 /// `VoxelMaterial` names them.
 pub const VOXEL_MATERIALS: &[&str] =
-    &["dirt", "grass", "rock", "sand", "snow", "gravel", "cobbles", "flagstones", "bricks", "planks", "ashlar"];
+    &["dirt", "grass", "rock", "sand", "snow", "gravel", "cobbles", "flagstones", "bricks", "planks", "ashlar", "water"];
 
 /// Every call the editor answers, easy ones first.
 pub const CALLS: &[CallInfo] = &[
@@ -508,7 +508,7 @@ pub const CALLS: &[CallInfo] = &[
     },
     CallInfo {
         name: "voxels.fill",
-        about: "Fills a ball round a point of the world, in metres, with a ground or a paving in every endless Voxel Volume it falls in, or `obj`'s alone, as a script's Voxels.Fill does. One step to undo.",
+        about: "Fills a ball round a point of the world, in metres, with a ground or a paving in every endless Voxel Volume it falls in, or `obj`'s alone, as a script's Voxels.Fill does. Water fills only what is open: it falls to what holds it and fills the hollow there as high as the ball's top, or to the hollow's rim; on open ground it runs away. One step to undo.",
         args: &[
             arg("at", ArgKind::Vector, "The ball's middle, in metres, in the world."),
             arg("radius", ArgKind::Number, "Its radius, in metres."),
@@ -607,7 +607,7 @@ pub const CALLS: &[CallInfo] = &[
     },
     CallInfo {
         name: "voxels.place",
-        about: "Places a voxel of a ground or a paving at each point of the world, in metres, as a script's Voxels.Place does, over everything the volume's edits make. One step to undo.",
+        about: "Places a voxel of a ground or a paving at each point of the world, in metres, as a script's Voxels.Place does, over everything the volume's edits make. Water is poured there instead: it falls to what holds it and fills the hollow there as high as the hollow holds, never over ground already there. One step to undo.",
         args: &[
             arg("points", ArgKind::Value, "The points, in metres, in the world: [[x, y, z], ...]."),
             arg("material", ArgKind::Choice(VOXEL_MATERIALS), "The ground or paving of the voxels."),
@@ -1268,6 +1268,27 @@ pub const CALLS: &[CallInfo] = &[
         ],
         changes: false,
         returns: "{ result }",
+    },
+    CallInfo {
+        name: "menu.items",
+        about: "The scripts' items in the Project panel's right-click menu on a file (`[ProjectMenuItem]`), or the Hierarchy's on an Obj (`[ObjMenuItem]`): each one's path, as `Tools/Count Pixels`, and the method it runs.",
+        args: &[
+            maybe("asset", ArgKind::Asset, "A file, for the Project panel's items on it."),
+            maybe("obj", ArgKind::Obj, "An Obj, for the Hierarchy's items on it."),
+        ],
+        changes: false,
+        returns: "{ items: [{ path, type, method }] }",
+    },
+    CallInfo {
+        name: "menu.run",
+        about: "Runs a script's menu item on a file or an Obj, as picking it in the Project panel's or the Hierarchy's right-click menu does: against the level being edited, the scripts starting first if they have not, one step to undo; or against the game while it plays.",
+        args: &[
+            arg("path", ArgKind::Text, "The item's path, as `menu.items` lists it."),
+            maybe("asset", ArgKind::Asset, "The file it runs on."),
+            maybe("obj", ArgKind::Obj, "The Obj it runs on."),
+        ],
+        changes: true,
+        returns: "{}",
     },
     CallInfo {
         name: "command.run",
@@ -2075,6 +2096,10 @@ pub fn every_prop(world: &mut World, types: &ScriptTypes, entity: Entity, part: 
         Part::Terrain => {
             let tools = crate::terrain_props::TerrainTool::ALL;
             over(world, &tools, |world| &mut crate::terrain_props::ui_mut(world).tool, list)
+        }
+        Part::VoxelVolume => {
+            let tools = crate::voxel_brush::VoxelBrushMode::ALL;
+            over(world, &tools, |world| &mut crate::voxel_brush::ui_mut(world).mode, list)
         }
         Part::Foliage => {
             let tools = crate::plants_props::FoliageTool::ALL;

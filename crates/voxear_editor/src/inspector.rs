@@ -38,7 +38,7 @@ use voxear_engine::{
     Game,
     prefab_overrides::ValuePath,
     scene_file,
-    script_types::{BehaviourType, FieldInspector, InfoKind, ScriptTypes},
+    script_types::{BehaviourType, FieldGroup, FieldInspector, GroupKind, InfoKind, ScriptTypes},
 };
 use voxear_render::{LodGroup, Renderer};
 use voxear_scene::{Layer, Layers, Name, ScenePersistence, Switch, Transform};
@@ -439,6 +439,11 @@ pub struct Inspector {
     group_lods: Option<GroupLods>,
     /// A Terrain's tools and its layers (see `terrain_panel`).
     terrain_panel: Option<crate::terrain_panel::TerrainPanel>,
+    /// An endless Voxel Volume's brush tools (see `voxel_volume_panel`).
+    voxel_panel: Option<crate::voxel_volume_panel::VoxelVolumePanel>,
+    /// The Voxel Volume's sections folded the first time they showed, so
+    /// they fold once, not again after being opened.
+    folded_once: std::collections::HashSet<String>,
     /// A Block World's tools and its biomes (see `block_panel`).
     block_panel: Option<crate::block_panel::BlockPanel>,
     /// A Foliage's tools (see `plants_panel`).
@@ -524,6 +529,8 @@ impl Inspector {
             light_card: None,
             group_lods: None,
             terrain_panel: None,
+            voxel_panel: None,
+            folded_once: std::collections::HashSet::new(),
             block_panel: None,
             plants_panel: None,
             portal_buttons: (None, None),
@@ -1210,6 +1217,7 @@ impl Inspector {
         self.group_foldouts.clear();
         (self.mesh_lods, self.group_lods, self.terrain_panel, self.plants_panel) = (None, None, None, None);
         self.light_card = None;
+        self.voxel_panel = None;
         if let Some(panel) = self.volume_panel.take() {
             self.volume_group = Some(panel.group());
         }
@@ -1343,6 +1351,12 @@ impl Inspector {
             if *part == Part::Terrain {
                 self.terrain_panel = Some(crate::terrain_panel::TerrainPanel::new(ui, rows, game, entity));
             }
+            // An endless Voxel Volume's brush tools come first, as a Terrain's do.
+            if *part == Part::VoxelVolume
+                && world.get::<voxear_engine::voxel_volumes::VoxelVolumeSource>(entity).is_some_and(|s| s.0.endless)
+            {
+                self.voxel_panel = Some(crate::voxel_volume_panel::VoxelVolumePanel::new(ui, rows, world));
+            }
             if *part == Part::BlockWorld {
                 self.block_panel = Some(crate::block_panel::BlockPanel::new(ui, rows, game, entity));
             }
@@ -1367,6 +1381,9 @@ impl Inspector {
             let mut bodies: Vec<(Prop, NodeId)> = Vec::new();
             for value in &values {
                 if !self.prefab_mode && !designers_see(value) {
+                    continue;
+                }
+                if !crate::voxel_volume_panel::drawn_as_row(value) {
                     continue;
                 }
                 if let Prop::LodObj(level, _) | Prop::LodAdd(level) | Prop::LodUntil(level) = value
@@ -1488,7 +1505,13 @@ impl Inspector {
                     None => match bodies.iter().rev().find(|(item, _)| props::within(value, item)) {
                         Some((item, body)) => (*body, props::depth(item)),
                         None => {
-                            let outer = groups.container(ui, attributes::top(&self.types, value).group.as_ref());
+                            // A Voxel Volume's rows go in its folded sections.
+                            let section = (*part == Part::VoxelVolume)
+                                .then(|| crate::voxel_volume_panel::section(value))
+                                .flatten()
+                                .map(|name| FieldGroup { kind: GroupKind::Foldout, name: name.into(), tab: None });
+                            let group = section.as_ref().or(attributes::top(&self.types, value).group.as_ref());
+                            let outer = groups.container(ui, group);
                             (self.field_block(ui, drawn_whole, value, outer), 0)
                         }
                     },
@@ -1643,6 +1666,12 @@ impl Inspector {
                 self.group_tabs.push((name, tabs));
             }
             for (name, foldout) in groups.foldouts {
+                if *part == Part::VoxelVolume {
+                    ui.set_foldout_icon(foldout, crate::voxel_volume_panel::section_icon(&name));
+                    if crate::voxel_volume_panel::starts_folded(&name) && self.folded_once.insert(name.clone()) {
+                        self.closed_groups.insert(format!("{prefix}/{name}"));
+                    }
+                }
                 let name = format!("{prefix}/{name}");
                 if self.closed_groups.contains(&name) {
                     ui.set_open(foldout, false);
@@ -1938,7 +1967,8 @@ impl Inspector {
         let remeasured = self.group_lods.as_ref().is_some_and(|lods| Some(lods.measure) != measure);
         let restacked = self.terrain_panel.as_ref().is_some_and(|panel| panel.stale(&game.engine.world, entity))
             || self.block_panel.as_ref().is_some_and(|panel| panel.stale(game, entity))
-            || self.plants_panel.as_ref().is_some_and(|panel| panel.stale(&game.engine.world));
+            || self.plants_panel.as_ref().is_some_and(|panel| panel.stale(&game.engine.world))
+            || self.voxel_panel.as_ref().is_some_and(|panel| panel.stale(&game.engine.world));
         if layout != self.built.0
             || playing != self.built.1
             || locks != self.built.2
@@ -1960,6 +1990,7 @@ impl Inspector {
             || self.terrain_panel.as_ref().is_some_and(|panel| panel.update(ui, game, entity))
             || self.block_panel.as_ref().is_some_and(|panel| panel.update(ui, game, renderer.as_deref_mut(), entity))
             || self.plants_panel.as_ref().is_some_and(|panel| panel.update(ui, game))
+            || self.voxel_panel.as_ref().is_some_and(|panel| panel.update(ui, &mut game.engine.world))
             || self.volume_panel.as_mut().is_some_and(|panel| panel.update(ui, game, entity))
         {
             self.show(ui, game, Some(entity), playing);
@@ -2032,6 +2063,11 @@ impl Inspector {
         }
         if let Some(panel) = &mut self.terrain_panel {
             panel.show_brush(ui, &game.engine.world);
+        }
+        if let Some(panel) = &mut self.voxel_panel {
+            let print = crate::voxel_brush::ui(&game.engine.world).print.and_then(|guid| game.content.db().get(guid));
+            let print = print.and_then(|entry| Some(std::path::Path::new(&entry.path).file_stem()?.to_string_lossy().into()));
+            panel.show_brush(ui, &game.engine.world, print);
         }
         let Some(lods) = &mut self.group_lods else { return self.update_mesh_lods(ui, game, entity, renderer) };
         if let Some(level) = lods.clicked_level(ui).filter(|&level| level != self.lod_level) {

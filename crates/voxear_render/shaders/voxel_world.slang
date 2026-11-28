@@ -1997,12 +1997,16 @@ static const uint EDIT_WIDENED = 1u << 17;
 // What an edit makes of a voxel: nothing (0), air, a fill with what fills it, or a print's voxel with its colour, a
 // place in the print's palette.
 static const uint HELD_AIR = 1u;
+// Water set one at a time (VoxelKind::water): open, but filled with water, with how deep it lies as a shade, 0 to 7.
+static const uint HELD_WATER = 1u << 29;
 static const uint HELD_FILL = 1u << 30;
 static const uint HELD_COLOUR = 1u << 31;
 // The first paving's colours in the palette, a place and one, after the ground's and the generator's: four to a
 // paving, three shades and its joints (PAVING_COLORS in src/voxel_volume/edit.rs).
 static const uint PAVING_FIRST = 23u;
 static const uint FIRST_PAVING_FILL = 7u;
+// Water's fill, VoxelMaterial::Water and one: only voxels set one at a time are filled with it.
+static const uint WATER_FILL = 12u;
 
 uint editKind(WorldMake* make, uint e)
 {
@@ -2123,16 +2127,23 @@ uint editColour(WorldMake* make, uint e, uint colour)
     return make->edits[make->edits[e * EDIT_WORDS + 21] + colour] + 1u;
 }
 
-// The rows of voxels edit `e` reaches, from its lowest to its highest, with a border of one; a cover's from under the
-// lowest ground of the column `ground` gives to over the highest.
+// How many voxels over an edit what grows on the ground it holds may reach: the grass, flowers and crops a carve takes
+// with the ground under them are in the bricks over it too.
+int editGrowth(WorldMake* make)
+{
+    return int(ceil(1.0 / make->voxel)) + 4;
+}
+
+// The rows of voxels edit `e` reaches, from its lowest to its highest, with a border of one and what grows over it; a
+// cover's from under the lowest ground of the column `ground` gives to over the highest.
 int2 editRows(WorldMake* make, uint e, int2 ground)
 {
     uint* edit = make->edits + e * EDIT_WORDS;
     if ((edit[4] & 15u) == EDIT_COVER)
     {
-        return int2(ground.x - int(edit[18]) - 1, ground.y + int(edit[19]) + 1);
+        return int2(ground.x - int(edit[18]) - 1, ground.y + int(edit[19]) + 1 + editGrowth(make));
     }
-    return int2(int(floor(asfloat(edit[7]))) - 1, int(ceil(asfloat(edit[10]))) + 1);
+    return int2(int(floor(asfloat(edit[7]))) - 1, int(ceil(asfloat(edit[10]))) + 1 + editGrowth(make));
 }
 
 // Whether edit `e` reaches the box of voxels from `low` to `high` of the world: within the ball round its place that
@@ -2306,7 +2317,16 @@ uint editHeld(WorldMake* make, uint e, int3 p, int ground)
             return 0u;
         }
         uint code = (voxels[16 + (index >> 2)] >> ((index & 3u) * 8u)) & 255u;
-        return code == 0u ? HELD_AIR : (HELD_FILL | make->edits[edit[21] + (code - 1u) * 2u] | (code << 8));
+        if (code == 0u)
+        {
+            return HELD_AIR;
+        }
+        uint kindFill = make->edits[edit[21] + (code - 1u) * 2u];
+        if ((kindFill & 255u) == WATER_FILL)
+        {
+            return HELD_WATER | (kindFill >> 8);
+        }
+        return HELD_FILL | kindFill | (code << 8);
     }
     if (kind == EDIT_BALL)
     {
@@ -2811,6 +2831,8 @@ groupshared uint sharedSum[4];
 groupshared uint sharedSolid[32];
 // Which of them are see-through, glass of a print: solid, but hiding nothing behind them.
 groupshared uint sharedClear[32];
+// Which of them are water set one at a time: open, but hiding the water beside them.
+groupshared uint sharedWater[32];
 groupshared uint sharedSlot;
 groupshared uint sharedOffset;
 groupshared uint sharedCount;
@@ -2839,6 +2861,30 @@ bool hidesNear(int3 l, int3 off)
     int3 r = l + off + 1;
     uint at = uint(r.x + 10 * (r.y + 10 * r.z));
     return solidNear(l, off) && ((sharedClear[at >> 5] >> (at & 31u)) & 1u) == 0;
+}
+
+// Whether voxel `l` of the brick, water set one at a time, is seen: open air beside it, neither solid nor water.
+bool waterSeen(int3 l)
+{
+    for (uint k = 0; k < 6; k++)
+    {
+        int3 off = k == 0 ? int3(1, 0, 0) : (k == 1 ? int3(-1, 0, 0) : (k == 2 ? int3(0, 1, 0) : (k == 3 ? int3(0, -1, 0)
+            : (k == 4 ? int3(0, 0, 1) : int3(0, 0, -1)))));
+        int3 r = l + off + 1;
+        uint at = uint(r.x + 10 * (r.y + 10 * r.z));
+        if (!solidNear(l, off) && ((sharedWater[at >> 5] >> (at & 31u)) & 1u) == 0u)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+// The voxel at `p` of water set one at a time, `shade` deep (VoxelKind::water), as waterVoxel shades the rivers'.
+uint placedWater(WorldMake* make, uint shade, int3 p)
+{
+    float jitter = (unit(hashOf(p.x, p.y, p.z, make->seed + 71)) - 0.5) * 0.6;
+    return WATER_VOXEL + uint(clamp(float(shade) + 0.5 + jitter, 0.0, float(WATER_SHADES - 1)));
 }
 
 // Whether `held`, what print edit `e` holds at a voxel, is see-through.
@@ -2907,6 +2953,7 @@ void voxelWorldBricks(uint3 group: SV_GroupID, uint index: SV_GroupIndex)
     {
         sharedSolid[index] = 0;
         sharedClear[index] = 0;
+        sharedWater[index] = 0;
         sharedBanks[index] = 0;
     }
     if (index == 0)
@@ -2966,7 +3013,8 @@ void voxelWorldBricks(uint3 group: SV_GroupID, uint index: SV_GroupIndex)
         for (uint k = index; k < columnEdits(make, job); k += 512)
         {
             uint e = make->jobEdits[job * MOST_COLUMN_EDITS + k];
-            if (editReaches(make, e, low - 1, low + 8))
+            // Those under the brick as far as what grows over them reaches, for the grass on the ground they hold.
+            if (editReaches(make, e, low - 1 - int3(0, editGrowth(make), 0), low + 8))
             {
                 uint at;
                 InterlockedAdd(sharedEditCount, 1u, at);
@@ -3028,6 +3076,7 @@ void voxelWorldBricks(uint3 group: SV_GroupID, uint index: SV_GroupIndex)
             int3 w = int3(corner.x + q.x, q.y, corner.y + q.z);
             int under = heightOf(make, job, q.x, q.z);
             bool clear = false;
+            bool wet = false;
             for (uint k = 0; k < editCount; k++)
             {
                 uint held = editHeld(make, sharedEdits[k], w, under);
@@ -3035,7 +3084,12 @@ void voxelWorldBricks(uint3 group: SV_GroupID, uint index: SV_GroupIndex)
                 {
                     solid = heldSolid(held);
                     clear = heldClear(make, sharedEdits[k], held);
+                    wet = (held & HELD_WATER) != 0u;
                 }
+            }
+            if (wet)
+            {
+                InterlockedOr(sharedWater[at >> 5], 1u << (at & 31u));
             }
             if (solid)
             {
@@ -3132,6 +3186,17 @@ void voxelWorldBricks(uint3 group: SV_GroupID, uint index: SV_GroupIndex)
             uint filled = fillVoxel(make, lastHeld & 255u, !solidNear(l, int3(0, 1, 0)), here);
             m = m != 0 && moves == SWAY_STILL ? (editPrints(make, uint(lastEdit)) ? filled : editTinted(make, uint(lastEdit), filled, lastHeld)) : m;
         }
+        else if ((lastHeld & HELD_WATER) != 0u)
+        {
+            // Water placed, drawn as the rivers' is where it is seen: its top, and its sides where it stands beside air.
+            // Smooth water is drawn over it as squares instead (endless.rs).
+            m = make->waterVoxels != 0 && waterSeen(l) ? placedWater(make, lastHeld & 255u, here) : 0u;
+            if (m != 0)
+            {
+                moves = SWAY_STILL;
+                sharedWet = 1u;
+            }
+        }
         else
         {
             m = 0u;
@@ -3139,7 +3204,7 @@ void voxelWorldBricks(uint3 group: SV_GroupID, uint index: SV_GroupIndex)
     }
     // Water of voxels where nothing else is (waterVoxel), keeping still: the ground under it is solid where its column's
     // height says, or where the Volume or the edits leave it so.
-    if (make->waterVoxels != 0 && m == 0)
+    if (make->waterVoxels != 0 && m == 0 && (lastHeld & HELD_WATER) == 0u)
     {
         bool open = (volume || edited) ? !solidNear(l, int3(0, 0, 0)) : y > h;
         uint water = open ? waterVoxel(make, here, volume ? min(surfaceOf(make, job, px, pz), tall - 1) : h) : 0u;

@@ -3,7 +3,7 @@ namespace Voxear;
 /// <summary>
 /// What <see cref="Voxels.Fill"/>, <see cref="Voxels.Box"/> and the other shapes fill with: a ground, its voxels in
 /// the shades the Voxel Volume's own ground or its generator's has, or a paving, laid in a pattern of its own with
-/// joints between its stones, bricks or boards.
+/// joints between its stones, bricks or boards; or water.
 /// </summary>
 public enum VoxelMaterial
 {
@@ -32,4 +32,12 @@ public enum VoxelMaterial
 
 	/// <summary>Dressed stone blocks half a metre long and a quarter tall, each course set half a block along.</summary>
 	Ashlar,
+
+	/// <summary>
+	/// Water, drawn and read as the generator's rivers and lakes are. It only fills what is open, never ground or a
+	/// paving, and settles: it falls to what holds it and fills the hollow there, a shape's water as high as the shape's
+	/// top, water placed with <see cref="Voxels.Place(Vector3, VoxelMaterial, Color?)"/> as high as the hollow holds.
+	/// Poured on open ground it runs away.
+	/// </summary>
+	Water,
 }

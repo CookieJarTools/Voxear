@@ -2,7 +2,7 @@
 order: 3
 ---
 
-A **Recipe** makes an item from others. Choose **New Data Asset…** and pick **Items ▸ Recipe**.
+A **Recipe** makes an item from others. Choose **Scripting ▸ Data Asset…** and pick **Items ▸ Recipe**.
 
 | Setting | What it does |
 | --- | --- |

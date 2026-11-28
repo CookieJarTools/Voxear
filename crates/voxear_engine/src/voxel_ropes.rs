@@ -430,7 +430,7 @@ fn draw(world: &mut World, obj: Entity, rope: VoxelRope, tied: Vec3) {
             voxel,
             mass: 0.0,
         };
-        world.insert(look, crate::voxel_felling::piece_volume(&line, 0.9));
+        world.insert(look, crate::voxel_felling::piece_volume(&line));
         if let Some(kept) = world.get_mut::<RopeHolds>(obj) {
             kept.drawn = count;
         }

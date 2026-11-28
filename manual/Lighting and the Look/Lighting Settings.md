@@ -20,7 +20,7 @@ Select a scene in the Project panel and the Inspector shows its **Lighting** as 
 
 ## Making lighting settings
 
-In the Project panel, right-click a folder and pick **New Lighting Settings**. The new file starts from the Golden Hour look, with a note of what each part holds:
+In the Project panel, right-click a folder and pick **Look ▸ Lighting Settings**. The new file starts from the Golden Hour look, with a note of what each part holds:
 
 ```toml
 format = 1

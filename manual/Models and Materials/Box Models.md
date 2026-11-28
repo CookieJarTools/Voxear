@@ -8,7 +8,7 @@ To the rest of the engine a box model is a model like any other. You place it, d
 
 ## Making a box model
 
-Right-click in the Project panel and choose **New Box Model**. You get a grey block one block across, standing on the ground, with one bone called `Body`.
+Right-click in the Project panel and choose **Models ▸ Box Model**. You get a grey block one block across, standing on the ground, with one bone called `Body`.
 
 Select it to see it in the Inspector. Drag the preview to turn it. The **Box Model** section shows how it is measured and what it is made of:
 

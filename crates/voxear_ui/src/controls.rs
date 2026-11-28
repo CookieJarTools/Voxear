@@ -67,6 +67,16 @@ pub(crate) enum Control {
         owner: taffy::NodeId,
         index: usize,
     },
+    /// One item in an open menu's submenu: under item `parent` of the menu.
+    SubmenuItem {
+        owner: taffy::NodeId,
+        parent: usize,
+        index: usize,
+    },
+    /// An item that opens a submenu beside it, as it is pointed at.
+    MenuParent {
+        index: usize,
+    },
     Dock(Box<crate::dock::DockState>),
 }
 

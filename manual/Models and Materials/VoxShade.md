@@ -8,7 +8,7 @@ A VoxShade shader costs what the same shader written by hand costs. Before any S
 
 ## Making a VoxShade shader
 
-Right-click in the Project panel, choose **New Shader…**, and pick **VoxShade**. It starts as a tint over a picture, lit as the Standard shader is. **Hologram (VoxShade)** and **Sway (VoxShade)** start as the built-in shaders made of nodes, to change. **Sub-graph** makes nodes for other VoxShade graphs to use as one (see [Sub-graphs](#sub-graphs)), and **Particle Graph** a graph that moves and draws Particle Systems' particles (see [Particle graphs](#particle-graphs)).
+Right-click in the Project panel, choose **Look ▸ Shader…**, and pick **VoxShade**. It starts as a tint over a picture, lit as the Standard shader is. **Hologram (VoxShade)** and **Sway (VoxShade)** start as the built-in shaders made of nodes, to change. **Sub-graph** makes nodes for other VoxShade graphs to use as one (see [Sub-graphs](#sub-graphs)), and **Particle Graph** a graph that moves and draws Particle Systems' particles (see [Particle graphs](#particle-graphs)).
 
 Double-click the `.voxshade` file, or press **Open** in its Inspector, to open it in the **VoxShade** panel.
 

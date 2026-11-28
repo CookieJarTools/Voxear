@@ -176,13 +176,15 @@ pub use voxel_volume::{
     VoxelBiomes, VoxelCounts, VoxelEdit, VoxelGenerator,
     VoxelGround, VoxelMaterial, VoxelPicture, VoxelRocks, MOST_ROCKS, VoxelRock, rock_collision_boxes, rock_extent, rocks_near, rock_pose, VoxelPrint, VoxelPrintFill, VoxelPrintMaterial, VoxelPrintPicture,
     VoxelPrintSettings, VoxelArea, VoxelAreaRules, VoxelChanges, VoxelCover, VoxelCoverKind, VoxelHeld, VoxelKind,
-    VoxelPrinted, VoxelRayHit, VoxelSet, VoxelShape, VoxelSolids, VoxelStamp, VoxelTrees, VoxelVolume, VoxelWaterLook,
+    VoxelFinish, VoxelPrinted, VoxelRayHit, VoxelSet, VoxelShape, VoxelSolids, VoxelStamp, VoxelTrees, VoxelVolume, VoxelWaterLook,
     VoxelWaterPoint, MOST_COVER_KINDS, voxel_areas_allow, voxel_ground_at, print::MOST_COLOURS as MOST_PRINT_COLOURS,
     raycast as voxel_raycast, voxel_print_model, water_at as voxel_water_at, UNCUT, VoxelCut, VoxelCutColumns, VoxelCutDone,
     VoxelFelled, VoxelFelledTree, VoxelFelling, VoxelPiece, VoxelRayMeets, VoxelTreeWork, VoxelTreesLoose, voxel_cut, voxel_cut_begun, voxel_stamp, voxel_tree_trunks,
     raycast_meeting as voxel_raycast_meeting, MOST_PIECES, VOXEL_CRUMBS, VoxelAnchor, VoxelBlast, VoxelBlastDone,
     VoxelLoosened, VoxelSettled, VoxelStuff, voxel_blast, voxel_blast_dig, voxel_loosen, voxel_settle, voxel_dug_between, VoxelRound, VoxelHinge,
     VoxelStrain, VoxelStrainDone, VoxelStrainMemory, VoxelJoinLoad, VoxelDelta, VoxelKeptJoin, VOXEL_REGION_BRICKS,
+    MOST_POURED, POUR_REACH, VoxelPoured, voxel_water_after_dig, voxel_water_after_edit, voxel_water_fill,
+    voxel_placed_water_at, voxel_pour,
 };
 pub use foliage::{Foliage, FoliageInteraction, FoliageMotion, Impostors, Plant, PlantSet, Plants, Walkers, scatter};
 pub use tracks::TrackMaker;

@@ -273,7 +273,7 @@ fn cut_volume(
             }
             done.working += trees.trees();
             // The pieces' bodies' parts made there too, for those that fall.
-            let (falls, roughness) = (options.pieces == CutPieces::Fall, volume.roughness);
+            let falls = options.pieces == CutPieces::Fall;
             let work = std::thread::Builder::new()
                 .name("Felling".into())
                 .spawn(move || {
@@ -282,7 +282,7 @@ fn cut_volume(
                     let parts = pieces
                         .into_iter()
                         .map(|piece| {
-                            let parts = falls.then(|| PieceParts::of(&piece, roughness));
+                            let parts = falls.then(|| PieceParts::of(&piece));
                             (piece, parts)
                         })
                         .collect();
@@ -467,8 +467,7 @@ pub(crate) fn spawn_body(
     name: &str,
     acoustic: Acoustic,
 ) -> Entity {
-    let roughness = world.get::<VoxelVolume>(volume).map_or(0.8, |volume| volume.roughness);
-    let parts = PieceParts::of(&piece, roughness);
+    let parts = PieceParts::of(&piece);
     spawn_body_of(world, volume, corner, piece, parts, made, name, acoustic)
 }
 
@@ -482,8 +481,8 @@ pub(crate) struct PieceParts {
 }
 
 impl PieceParts {
-    pub(crate) fn of(piece: &VoxelPiece, roughness: f32) -> Self {
-        Self { boxes: piece.boxes(MOST_BOXES), look: piece_volume(piece, roughness) }
+    pub(crate) fn of(piece: &VoxelPiece) -> Self {
+        Self { boxes: piece.boxes(MOST_BOXES), look: piece_volume(piece) }
     }
 }
 
@@ -553,13 +552,12 @@ pub(crate) fn spawn_shown(
     let key = place.0.to_array().iter().fold(piece.voxels.len() as u64, |key, a| {
         key.rotate_left(17) ^ u64::from(a.to_bits())
     });
-    let roughness = world.get::<VoxelVolume>(volume).map_or(0.8, |volume| volume.roughness);
     let mut placed = Transform::from_position(place.0);
     placed.rotation = place.1;
     let entity = world.spawn((placed, voxear_scene::Name(name.into())));
     let look = world.spawn((Transform::from_position(-middle), voxear_scene::Name(format!("{name} voxels"))));
     world.insert(look, voxear_scene::Parent(entity));
-    world.insert(look, piece_volume(&piece, roughness));
+    world.insert(look, piece_volume(&piece));
     world.insert(entity, Collider { friction: 0.8, acoustic, ..Collider::default() });
     world.insert(entity, ColliderBoxes { key, boxes: boxes.into() });
     world.insert(entity, Rigidbody { mass: piece.mass.max(1.0), kinematic: true, ..Rigidbody::default() });
@@ -571,8 +569,7 @@ pub(crate) fn spawn_shown(
 /// chipped.
 pub(crate) fn reshape_shown(world: &mut World, entity: Entity, piece: Arc<VoxelPiece>) {
     let Some(shown) = world.get::<crate::voxel_sync::ShownPiece>(entity).cloned() else { return };
-    let roughness = world.get::<VoxelVolume>(shown.look).map_or(0.8, |look| look.roughness);
-    world.insert(shown.look, piece_volume(&piece, roughness));
+    world.insert(shown.look, piece_volume(&piece));
     if let Some(kept) = world.get_mut::<crate::voxel_sync::ShownPiece>(entity) {
         kept.piece = piece;
     }
@@ -590,15 +587,13 @@ pub(crate) fn let_go_shown(world: &mut World, entity: Entity, stamped: Option<(V
 }
 
 /// A piece's voxels as a Voxel Volume of a set size, as large as its box,
-/// its voxels the piece's own in their colours, as rough as the volume it
-/// came from.
-pub fn piece_volume(piece: &VoxelPiece, roughness: f32) -> VoxelVolume {
+/// its voxels the piece's own in their colours, matte.
+pub fn piece_volume(piece: &VoxelPiece) -> VoxelVolume {
     let model = piece_model(piece, Vec3::ZERO);
     let stamp = voxear_render::VoxelStamp { model: Arc::new(model), at: Vec3::ZERO, turn: 0.0, scale: 1.0 };
     VoxelVolume {
         size: Vec3::from(piece.size.map(|a| a as f32)) * piece.voxel,
         voxels_per_metre: (1.0 / piece.voxel).round() as u32,
-        roughness,
         ground: None,
         stamps: vec![stamp],
         ..VoxelVolume::default()
@@ -785,8 +780,7 @@ fn crush_leaves(world: &mut World, entity: Entity) {
     let (depth, to) = (volume.felling.press_depth, volume.felling.press_to);
     let Some(pressed) = pressed(&volume, &body.piece, pose, body.middle, depth, to) else { return };
     let pressed = Arc::new(pressed);
-    let roughness = world.get::<VoxelVolume>(body.look).map_or(0.8, |look| look.roughness);
-    world.insert(body.look, piece_volume(&pressed, roughness));
+    world.insert(body.look, piece_volume(&pressed));
     if let Some(kept) = world.get_mut::<VoxelPieceBody>(entity) {
         kept.piece = pressed.clone();
     }
@@ -988,7 +982,7 @@ mod tests {
         assert!(boxes.iter().any(|(from, _)| from.y == -16.0), "the first a metre under its middle: {boxes:?}");
         assert!(!model.mesh().indices.is_empty());
         // As a volume of its own, each voxel where it was, and nothing between.
-        let (packed, _) = piece_volume(&piece, 0.8).build();
+        let (packed, _) = piece_volume(&piece).build();
         assert!(packed.get([0, 0, 0]) != 0 && packed.get([1, 299, 0]) != 0, "its voxels");
         assert_eq!(packed.get([1, 0, 0]), 0, "nothing where it has none");
     }

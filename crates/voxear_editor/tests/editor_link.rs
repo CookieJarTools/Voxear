@@ -895,6 +895,58 @@ fn a_tool_carves_and_fills_an_endless_voxel_volume_each_one_step_to_undo() {
 }
 
 #[test]
+fn a_tool_pours_water_into_a_pit_it_dug_which_fills_no_ground_one_step_to_undo_and_is_saved() {
+    let dir = hello_copy();
+    let Some((mut renderer, mut editor)) = open(dir.path()) else { return };
+    let made = done(&mut editor, &mut renderer, "obj.create", json!({ "kind": "Empty", "name": "Pond", "position": [0, 0, 0] }));
+    let volume = made["obj"].clone();
+    done(&mut editor, &mut renderer, "component.add", json!({ "obj": volume, "component": "voxel_volume" }));
+    let endless = json!({ "obj": volume, "component": "voxel_volume", "field": "endless", "value": true });
+    done(&mut editor, &mut renderer, "field.set", endless);
+    // Flat ground: among hills the water would fill the hollow between them too.
+    let flat = json!({ "obj": volume, "component": "voxel_volume", "field": "hills", "value": 0.0 });
+    done(&mut editor, &mut renderer, "field.set", flat);
+    let ground = done(&mut editor, &mut renderer, "voxels.raycast", json!({ "from": [4.0, 40.0, 4.0], "direction": [0, -1, 0] }));
+    let top = ground["point"][1].as_f64().unwrap() as f32;
+    // On open ground water runs away.
+    let away = json!({ "points": [[4.03, top + 0.03, 4.03]], "material": "water" });
+    assert_eq!(done(&mut editor, &mut renderer, "voxels.place", away)["set"], 0);
+    // A pit 2 m across and half a metre deep, then water poured into it: it fills the pit to its rim.
+    let pit = json!({ "at": [4.0, top - 0.5, 4.0], "size": [2.0, 0.5, 2.0] });
+    assert_eq!(done(&mut editor, &mut renderer, "voxels.box", pit)["reached"], 1);
+    let poured = json!({ "points": [[4.03, top + 0.5, 4.03]], "material": "water" });
+    assert_eq!(done(&mut editor, &mut renderer, "voxels.place", poured)["set"], 32 * 32 * 8);
+    let entity = link::resolve_obj(&editor.game, &volume).unwrap();
+    let water = |editor: &Editor| {
+        let volume = editor.game.engine.world.get::<voxear_render::VoxelVolume>(entity).unwrap();
+        volume.changes.water_in(voxear_core::math::IVec3::splat(-100_000), voxear_core::math::IVec3::splat(100_000)).len()
+    };
+    assert_eq!(water(&editor), 32 * 32 * 8);
+    let at = done(&mut editor, &mut renderer, "voxels.water_at", json!({ "at": [4.0, top - 0.2, 4.0] }));
+    assert!((at["height"].as_f64().unwrap() as f32 - top).abs() < 0.01, "{at}");
+    // Its rays pass through it to the bed.
+    let bed = done(&mut editor, &mut renderer, "voxels.raycast", json!({ "from": [4.0, 40.0, 4.0], "direction": [0, -1, 0] }));
+    assert!((bed["point"][1].as_f64().unwrap() as f32 - (top - 0.5)).abs() < 0.05, "{bed}");
+    // Undone, the pit is dry again.
+    done(&mut editor, &mut renderer, "undo", json!({}));
+    assert_eq!(water(&editor), 0);
+    // A ball of water half as deep as the pit fills it no higher.
+    let ball = json!({ "at": [4.0, top - 0.375, 4.0], "radius": 0.125, "material": "water" });
+    assert_eq!(done(&mut editor, &mut renderer, "voxels.fill", ball)["reached"], 1);
+    assert_eq!(water(&editor), 32 * 32 * 4);
+    frames(&mut editor, &mut renderer, 5);
+    let saved = done(&mut editor, &mut renderer, "save", json!({}));
+    let path = saved["saved"].as_array().unwrap().iter().filter_map(|p| p.as_str()).find(|p| !p.ends_with(".vxr")).unwrap().to_string();
+    let scene = std::fs::read_to_string(dir.path().join(&path)).unwrap();
+    assert!(!scene.contains("fill = \"water\""), "water is never an edit:\n{scene}");
+    drop(editor);
+    let Some((_, editor)) = open(dir.path()) else { return };
+    let volume = editor.game.engine.world.query_ref::<&voxear_render::VoxelVolume>().into_iter().find(|v| v.endless).cloned();
+    let read = volume.map(|v| v.changes.water_in(voxear_core::math::IVec3::splat(-100_000), voxear_core::math::IVec3::splat(100_000)).len());
+    assert_eq!(read, Some(32 * 32 * 4), "the water, read back from its region");
+}
+
+#[test]
 fn a_tool_cuts_an_endless_volumes_grass_which_fades_one_step_to_undo_and_is_saved() {
     let dir = hello_copy();
     let Some((mut renderer, mut editor)) = open(dir.path()) else { return };
@@ -1338,6 +1390,17 @@ fn a_command_on_the_edited_level_puts_blocks_the_engines_behaviours_are_offered_
                  \tprivate static Vector3 Move(Obj obj, Vector3 to)\n\t{\n\t\tobj.Position = to;\n\t\treturn obj.Position;\n\t}\n\n\
                  \t[Call(\"tools.playing\", When = CallWhen.Playing)]\n\tprivate static bool Playing() => true;\n}\n";
     std::fs::write(dir.path().join("Scripts/ToolCalls.cs"), calls).unwrap();
+    // And items for the Project panel's and the Hierarchy's right-click menus.
+    let menus = "using System.Numerics;\nusing Voxear;\n\nnamespace Hello;\n\ninternal static class MenuTools\n{\n\
+                 \tprivate static string last = string.Empty;\n\n\
+                 \t[ProjectMenuItem(\"Tools/Note Scene\")]\n\
+                 \tprivate static void NoteScene(Ref<SceneAsset> scene)\n\t{\n\t\tlast = scene.Path;\n\t}\n\n\
+                 \t[Call(\"tools.last_scene\")]\n\tprivate static string LastScene() => last;\n\n\
+                 \t[ObjMenuItem(\"Tools/Raise\")]\n\
+                 \tprivate static void Raise(Obj obj)\n\t{\n\t\tobj.Position += new Vector3(0f, 1f, 0f);\n\t}\n\n\
+                 \t[ObjMenuItem<Spinner>(\"Spin Faster\")]\n\
+                 \tprivate static void SpinFaster(Obj obj)\n\t{\n\t}\n}\n";
+    std::fs::write(dir.path().join("Scripts/MenuTools.cs"), menus).unwrap();
     let built = done(&mut editor, &mut renderer, "scripts.build", json!({}));
     assert_eq!(built["ok"], true, "{built}");
 
@@ -1400,6 +1463,84 @@ fn a_command_on_the_edited_level_puts_blocks_the_engines_behaviours_are_offered_
     assert!(refused.message.contains("only while the game plays"), "{}", refused.message);
     let none = ask(&mut editor, &mut renderer, "game.call", json!({ "name": "tools.none" })).unwrap_err();
     assert_eq!(none.kind, ErrorKind::NoSuchCall);
+
+    // The scripts' menu items: a Project one on scenes alone, an Obj one on every Obj, and one on a script's Objs.
+    let paths = |answer: serde_json::Value| -> Vec<String> {
+        answer["items"].as_array().unwrap().iter().map(|item| item["path"].as_str().unwrap().to_string()).collect()
+    };
+    let on_scene = done(&mut editor, &mut renderer, "menu.items", json!({ "asset": "Scenes/Day.scene" }));
+    assert_eq!(paths(on_scene), ["Tools/Note Scene"]);
+    let on_prefab = done(&mut editor, &mut renderer, "menu.items", json!({ "asset": "Prefabs/Lamp.prefab" }));
+    assert!(paths(on_prefab).is_empty(), "a scene's item is not on a prefab");
+    assert_eq!(paths(done(&mut editor, &mut renderer, "menu.items", json!({ "obj": sign }))), ["Tools/Raise"]);
+    let spun = done(&mut editor, &mut renderer, "obj.create", json!({ "kind": "Empty", "name": "Spun" }));
+    let spun = spun["obj"].clone();
+    done(&mut editor, &mut renderer, "component.add", json!({ "obj": spun, "component": "Hello.Spinner" }));
+    let spinner = done(&mut editor, &mut renderer, "menu.items", json!({ "obj": spun }));
+    assert_eq!(paths(spinner), ["Tools/Raise", "Spin Faster"], "with the Spinner script, its item too");
+
+    // Run on an Obj: one step to undo. Run on a file: given its path.
+    let undo = done(&mut editor, &mut renderer, "editor.state", json!({}))["undo"].as_u64().unwrap();
+    done(&mut editor, &mut renderer, "menu.run", json!({ "path": "Tools/Raise", "obj": sign }));
+    assert_eq!(done(&mut editor, &mut renderer, "obj.get", json!({ "obj": sign }))["position"], json!([0.0, 1.0, 0.0]));
+    assert_eq!(done(&mut editor, &mut renderer, "editor.state", json!({}))["undo"].as_u64().unwrap(), undo + 1);
+    done(&mut editor, &mut renderer, "menu.run", json!({ "path": "Tools/Note Scene", "asset": "Scenes/Day.scene" }));
+    assert_eq!(done(&mut editor, &mut renderer, "tools.last_scene", json!({}))["result"], "Scenes/Day.scene");
+    let missing = ask(&mut editor, &mut renderer, "menu.run", json!({ "path": "Spin Faster", "obj": sign }));
+    let missing = missing.unwrap_err();
+    assert!(missing.message.contains("no script's menu item"), "{}", missing.message);
+
+    // In the Hierarchy's right-click menu, the scripts' items in their submenu.
+    let row = hierarchy_row_of(&editor.ui, "Sign").expect("the Sign's row");
+    let [x, y, w, h] = editor.ui.rect(row);
+    editor.ui.pointer_move(x + w / 2.0, y + h / 2.0);
+    editor.ui.pointer_secondary(true);
+    editor.ui.pointer_secondary(false);
+    frames(&mut editor, &mut renderer, 1);
+    let tools = menu_item_of(&editor.ui, "Tools").expect("the scripts' submenu");
+    let [x, y, w, h] = editor.ui.rect(tools);
+    editor.ui.pointer_move(x + w / 2.0, y + h / 2.0);
+    frames(&mut editor, &mut renderer, 1);
+    let raise = menu_item_of(&editor.ui, "Raise").expect("its item");
+    assert!(menu_item_of(&editor.ui, "Spin Faster").is_none(), "not on an Obj without a Spinner");
+    let [x, y, w, h] = editor.ui.rect(raise);
+    editor.ui.pointer_move(x + w / 2.0, y + h / 2.0);
+    editor.ui.pointer_button(true);
+    editor.ui.pointer_button(false);
+    frames(&mut editor, &mut renderer, 2);
+    assert_eq!(done(&mut editor, &mut renderer, "obj.get", json!({ "obj": sign }))["position"], json!([0.0, 2.0, 0.0]));
+}
+
+/// The Hierarchy's row showing `name`.
+fn hierarchy_row_of(ui: &voxear_ui::Ui, name: &str) -> Option<voxear_ui::NodeId> {
+    let tree = ui.find(ui.root(), "hierarchy-tree")?;
+    let mut rows = Vec::new();
+    with_class_of(ui, tree, "list-row", &mut rows);
+    rows.into_iter().find(|&row| texts_of(ui, row).iter().any(|text| text == name))
+}
+
+/// The open menu's item, or a submenu's, saying `label`.
+fn menu_item_of(ui: &voxear_ui::Ui, label: &str) -> Option<voxear_ui::NodeId> {
+    let mut items = Vec::new();
+    with_class_of(ui, ui.root(), "menu-item", &mut items);
+    items.into_iter().find(|&item| ui.children(item).iter().any(|&part| ui.text(part) == label))
+}
+
+fn with_class_of(ui: &voxear_ui::Ui, node: voxear_ui::NodeId, class: &str, out: &mut Vec<voxear_ui::NodeId>) {
+    if ui.has_class(node, class) && ui.is_visible(node) {
+        out.push(node);
+    }
+    for child in ui.children(node) {
+        with_class_of(ui, child, class, out);
+    }
+}
+
+fn texts_of(ui: &voxear_ui::Ui, node: voxear_ui::NodeId) -> Vec<String> {
+    let mut found = vec![ui.text(node)];
+    for child in ui.children(node) {
+        found.extend(texts_of(ui, child));
+    }
+    found
 }
 
 #[test]

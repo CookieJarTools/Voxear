@@ -496,6 +496,69 @@ fn menus_open_at_the_pointer_choose_and_stay_on_screen() {
 }
 
 #[test]
+fn a_submenu_opens_beside_its_item_and_the_menu_stays_open() {
+    let mut ui = Ui::new();
+    let root = ui.root();
+    let owner = ui.panel(root, Style::default().at(0.0, 0.0).width(WIDTH as f32).height(HEIGHT as f32));
+    ui.frame(WIDTH, HEIGHT, 1.0);
+    let colours = vec![MenuItem::new("Red"), MenuItem::new("Green").checked(true)];
+    let items = [MenuItem::new("Rename"), MenuItem::submenu("Colour", colours), MenuItem::new("Delete")];
+    ui.open_menu(owner, (100.0, 120.0), &items);
+    ui.frame(WIDTH, HEIGHT, 1.0);
+    let layer = *ui.children(ui.root()).last().unwrap();
+    let menu = ui.children(layer)[0];
+    let rows = ui.children(menu);
+    assert!(ui.children(rows[1]).iter().any(|&part| ui.has_class(part, "menu-arrow")), "an arrow on its item");
+
+    // Pointed at, it opens beside its item, the menu still open behind it.
+    let [x, y, w, h] = ui.rect(rows[1]);
+    ui.pointer_move(x + w / 2.0, y + h / 2.0);
+    ui.frame(WIDTH, HEIGHT, 1.0);
+    let popups = ui.children(layer);
+    assert_eq!(popups.len(), 2, "the menu and its submenu");
+    let submenu = popups[1];
+    assert!(ui.has_class(submenu, "submenu"));
+    let sub = ui.rect(submenu);
+    assert!(sub[0] >= x + w && (sub[1] - y).abs() < 8.0, "beside its item: {sub:?}");
+    assert!(ui.is_checked(ui.children(submenu)[1]));
+
+    // Another of the menu's items closes it; its own item opens it again.
+    let [x2, y2, w2, h2] = ui.rect(rows[0]);
+    ui.pointer_move(x2 + w2 / 2.0, y2 + h2 / 2.0);
+    ui.frame(WIDTH, HEIGHT, 1.0);
+    assert_eq!(ui.children(layer).len(), 1, "closed by pointing at another item");
+    click(&mut ui, rows[1]);
+    ui.frame(WIDTH, HEIGHT, 1.0);
+    assert!(ui.is_menu_open(owner) && ui.children(layer).len() == 2, "a click opens it too");
+
+    // Its choice closes both, and comes back with the item it is under.
+    let submenu = ui.children(layer)[1];
+    let red = ui.children(submenu)[0];
+    click(&mut ui, red);
+    assert_eq!(ui.menu_sub_choice(owner), Some((1, 0)));
+    assert_eq!(ui.menu_choice(owner), None, "no item of the menu's own");
+    assert!(!ui.is_menu_open(owner));
+    ui.frame(WIDTH, HEIGHT, 1.0);
+    let layer = *ui.children(ui.root()).last().unwrap();
+    assert!(ui.children(layer).is_empty(), "both gone");
+
+    // At the screen's right edge, it opens on the left of the menu.
+    ui.open_menu(owner, (WIDTH as f32 - 200.0, 120.0), &items);
+    ui.frame(WIDTH, HEIGHT, 1.0);
+    let layer = *ui.children(ui.root()).last().unwrap();
+    let menu = ui.children(layer)[0];
+    let row = ui.children(menu)[1];
+    let [x, y, w, h] = ui.rect(row);
+    ui.pointer_move(x + w / 2.0, y + h / 2.0);
+    ui.frame(WIDTH, HEIGHT, 1.0);
+    ui.frame(WIDTH, HEIGHT, 1.0);
+    let sub = ui.rect(ui.children(layer)[1]);
+    assert!(sub[0] + sub[2] <= ui.rect(menu)[0] + 0.5, "on the left: {sub:?}");
+    ui.key_down(Key::Escape);
+    assert!(!ui.is_menu_open(owner) && ui.children(layer).is_empty(), "Escape closes both");
+}
+
+#[test]
 fn a_dropdowns_list_fits_its_options_and_the_screen() {
     let mut ui = Ui::new();
     let document = load(

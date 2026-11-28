@@ -2359,7 +2359,8 @@ fn foliage_seen_against_the_sun_glows_with_the_light_through_it() {
     let against = shot(-std::f32::consts::FRAC_PI_2, "foliage against the sun.png");
     let behind = shot(std::f32::consts::FRAC_PI_2, "foliage with the sun behind.png");
     eprintln!("foliage against the sun {against:.1}, with it behind {behind:.1}");
-    assert!(against > behind * 0.68, "against the sun {against:.1}, with it behind {behind:.1}");
+    // Without the light through it, 0.57; matte, so with no sheen of the sky against the sun either, 0.65.
+    assert!(against > behind * 0.62, "against the sun {against:.1}, with it behind {behind:.1}");
 }
 
 /// A cube and a ball of milky crystal, each 1.5 m across, printed on flat ground, the low sun from the west, seen
@@ -4102,4 +4103,253 @@ fn pieces_stamped_turned_are_drawn_whole_and_one_nearly_square_square() {
     eprintln!("{differ} differ, {kept} kept");
     assert!(kept > 500);
     assert_eq!(differ, 0, "the GPU's voxels are the CPU's");
+}
+
+/// Where on screen a point is, seen straight down from `height` metres over
+/// `(cx, ·, cz)` with `generated_view`'s camera: +x to the right, +z up.
+fn under_camera(height: f32, cx: f32, cz: f32, x: f32, z: f32) -> (u32, u32) {
+    let half = (30f32).to_radians().tan() * height;
+    let u = (x - cx) / (half * WIDTH as f32 / HEIGHT as f32);
+    let v = (z - cz) / half;
+    (((u + 1.0) * 0.5 * WIDTH as f32) as u32, ((1.0 - v) * 0.5 * HEIGHT as f32) as u32)
+}
+
+/// How many of the pixels in a square `side` across round `at` are water's
+/// green-blue.
+fn watery_round(pixels: &[u8], at: (u32, u32), side: u32) -> usize {
+    let mut watery = 0;
+    for dy in 0..side {
+        for dx in 0..side {
+            let [r, g, b] = rgb_at(pixels, at.0 + dx - side / 2, at.1 + dy - side / 2);
+            watery += usize::from(b > r + 8 && g > r + 8);
+        }
+    }
+    watery
+}
+
+/// A place beside a river on Rolling Hills: the river's water, a dry bank
+/// a little way along +X from it, and a dry place further on for a pond,
+/// all in the volume's metres (`generated_view`'s volume has its corner at
+/// the world's middle).
+struct RiverBank {
+    world: Arc<WorldGen>,
+    river: [f32; 2],
+    edge: f32,
+    pond: [f32; 2],
+}
+
+fn river_bank() -> RiverBank {
+    let world = Arc::new(starter("Rolling Hills"));
+    let ([x, z], _, _) = river_in(&world, 0.8);
+    let volume = generated_view(world.clone(), x, z, 8.0, 90.0).query_ref::<&VoxelVolume>().into_iter().next().unwrap().clone();
+    let wet = |x: f32| voxear_render::voxel_water_at(&volume, Vec3::ZERO, Vec3::new(x, 30.0, z)).is_some();
+    let edge = (0..200).map(|i| x + i as f32 * 0.25).find(|&x| !wet(x) && !wet(x + 0.5)).expect("a bank");
+    let pond = (0..200)
+        .map(|i| edge + 8.0 + i as f32 * 0.5)
+        .find(|&x| (0..12).all(|k| !wet(x - 3.0 + k as f32 * 0.5)))
+        .expect("dry ground for a pond");
+    RiverBank { world, river: [x, z], edge, pond: [pond, z] }
+}
+
+#[test]
+fn water_poured_into_a_pit_and_a_trench_dug_from_a_river_are_drawn_and_read_as_the_rivers_water() {
+    let Some(mut renderer) = renderer() else { return };
+    let bank = river_bank();
+    let [px, pz] = bank.pond;
+    let mut scene = generated_view(bank.world.clone(), px, pz, 6.0, 90.0);
+    let pond_ground = {
+        let volume = scene.query_ref::<&VoxelVolume>().into_iter().next().unwrap();
+        voxear_render::voxel_ground_at(volume, px, pz).expect("ground").0
+    };
+    // The camera 6 m over the pond's ground.
+    for (_, transform) in scene.query::<(&Camera, &mut Transform)>() {
+        transform.position.y = pond_ground + 6.0;
+    }
+    // A pit 2.5 m across and a metre deep, dug and drawn dry.
+    let pit = VoxelEdit::boxed(Vec3::new(px, pond_ground - 1.0, pz), Vec3::new(2.5, 1.0, 2.5), Quat::IDENTITY, None);
+    for volume in scene.query::<&mut VoxelVolume>() {
+        Arc::make_mut(&mut volume.edits).push(pit.clone());
+        voxear_render::voxel_water_after_edit(volume, &pit);
+    }
+    let dry = render(&mut renderer, &scene, 3);
+    keep_image("pond dug.png", &dry);
+    // Water poured from over its middle fills it to its rim, its lowest side, and no higher.
+    let started = std::time::Instant::now();
+    let poured = {
+        let volume = scene.query::<&mut VoxelVolume>().into_iter().next().unwrap();
+        let cell = (Vec3::new(px, pond_ground + 0.5, pz) * 16.0).floor().as_ivec3();
+        voxear_render::voxel_pour(volume, &[cell], None)
+    };
+    eprintln!("pond poured in {:?}: {poured:?}", started.elapsed());
+    let level = poured.level.expect("water stands in the pit");
+    assert!(poured.voxels > 2 * 16 * 16 * 16, "{poured:?}");
+    assert!(level <= pond_ground + 0.5 && level > pond_ground - 1.0, "{level} against the ground at {pond_ground}");
+    let wet = render(&mut renderer, &scene, 3);
+    keep_image("pond poured.png", &wet);
+    let middle = under_camera(6.0 - (pond_ground - level).max(0.0), px, pz, px, pz);
+    let (before, after) = (watery_round(&dry, middle, 30), watery_round(&wet, middle, 30));
+    assert!(before < 100 && after > 700, "water in the pit: {before} pixels before, {after} after, of 900");
+    // Read as water: things float on it, and rays and collision pass through it to the bed.
+    let volume = scene.query_ref::<&VoxelVolume>().into_iter().next().unwrap().clone();
+    let water = voxear_render::voxel_water_at(&volume, Vec3::ZERO, Vec3::new(px, level - 0.3, pz)).expect("water");
+    assert!((water.height - level).abs() < 1e-3, "{} against {level}", water.height);
+    let hit = voxear_render::voxel_raycast(&volume, Vec3::ZERO, Vec3::new(px, level + 2.0, pz), -Vec3::Y, 10.0).unwrap();
+    assert!(hit.point.y < level - 0.5, "the ray meets the bed at {}, under the water at {level}", hit.point.y);
+    // Drawn smooth, it is squares of smooth water over the pit.
+    for volume in scene.query::<&mut VoxelVolume>() {
+        volume.water = voxear_render::VoxelWaterLook::Smooth;
+    }
+    let smooth = render(&mut renderer, &scene, 3);
+    keep_image("pond poured smooth.png", &smooth);
+    assert!(renderer.stats().voxels.water_squares > 0);
+    let smooth_watery = watery_round(&smooth, middle, 30);
+    assert!(smooth_watery > 700, "smooth water in the pit: {smooth_watery} of 900");
+
+    // A trench dug from the river into its bank, below the river's level, fills from it.
+    let [rx, rz] = bank.river;
+    let mut scene = generated_view(bank.world.clone(), bank.edge + 1.0, rz, 6.0, 90.0);
+    let (river_level, bank_ground) = {
+        let volume = scene.query_ref::<&VoxelVolume>().into_iter().next().unwrap();
+        let river = voxear_render::voxel_water_at(volume, Vec3::ZERO, Vec3::new(rx, 30.0, rz)).unwrap().height;
+        (river, voxear_render::voxel_ground_at(volume, bank.edge + 1.5, rz).expect("ground").0)
+    };
+    for (_, transform) in scene.query::<(&Camera, &mut Transform)>() {
+        transform.position.y = bank_ground + 6.0;
+    }
+    let trench = VoxelEdit::boxed(
+        Vec3::new(bank.edge + 1.0, river_level - 0.75, rz),
+        Vec3::new(3.0, bank_ground - river_level + 2.0, 1.5),
+        Quat::IDENTITY,
+        None,
+    );
+    let undug = render(&mut renderer, &scene, 3);
+    keep_image("trench before.png", &undug);
+    let started = std::time::Instant::now();
+    let filled = {
+        let volume = scene.query::<&mut VoxelVolume>().into_iter().next().unwrap();
+        Arc::make_mut(&mut volume.edits).push(trench.clone());
+        voxear_render::voxel_water_after_edit(volume, &trench)
+    };
+    eprintln!("trench dug and filled in {:?}: {filled:?}", started.elapsed());
+    assert!(filled.voxels > 2 * 16 * 16 * 8, "{filled:?}");
+    let filled_level = filled.level.unwrap();
+    assert!((filled_level - river_level).abs() < 0.2, "filled to {filled_level} beside the river at {river_level}");
+    let dug = render(&mut renderer, &scene, 3);
+    keep_image("trench dug.png", &dug);
+    let middle = under_camera(6.0 - (bank_ground - filled_level), bank.edge + 1.0, rz, bank.edge + 1.5, rz);
+    let (before, after) = (watery_round(&undug, middle, 20), watery_round(&dug, middle, 20));
+    assert!(before < 100 && after > 300, "water in the trench: {before} pixels before, {after} after, of 400");
+}
+
+/// What water placed costs at 1920×1080: the frame and the voxel passes,
+/// the least of 60 frames each, over a pit dug on Rolling Hills, dry and
+/// with water poured into it, as voxels and smooth.
+/// Run by hand: `cargo test -p voxear_render --test voxels measure_water_placed -- --ignored --nocapture`.
+#[test]
+#[ignore]
+fn measure_water_placed() {
+    let Ok(mut renderer) = Renderer::new_offscreen(1920, 1080, &RendererSettings::default()) else { return };
+    let bank = river_bank();
+    let [px, pz] = bank.pond;
+    let mut scene = generated_view(bank.world.clone(), px, pz, 6.0, 90.0);
+    let ground = voxear_render::voxel_ground_at(scene.query_ref::<&VoxelVolume>().into_iter().next().unwrap(), px, pz).unwrap().0;
+    for (_, transform) in scene.query::<(&Camera, &mut Transform)>() {
+        transform.position.y = ground + 6.0;
+    }
+    let pit = VoxelEdit::boxed(Vec3::new(px, ground - 1.0, pz), Vec3::new(5.0, 1.0, 5.0), Quat::IDENTITY, None);
+    let least = |renderer: &mut Renderer, scene: &World, name: &str| {
+        render(renderer, scene, 3);
+        let mut frame = f32::MAX;
+        let mut passes: std::collections::BTreeMap<String, f32> = Default::default();
+        for i in 0..60 {
+            renderer.render(scene, 1.0 + i as f32 / 60.0).unwrap();
+            frame = frame.min(renderer.gpu_frame_ms());
+            for (pass, ms) in renderer.timings() {
+                if pass.contains("oxel") || pass.contains("ater") {
+                    let kept = passes.entry(pass.clone()).or_insert(f32::MAX);
+                    *kept = kept.min(*ms);
+                }
+            }
+        }
+        eprintln!("{name}: frame {frame:.2} ms, {passes:?}");
+    };
+    for volume in scene.query::<&mut VoxelVolume>() {
+        Arc::make_mut(&mut volume.edits).push(pit.clone());
+    }
+    least(&mut renderer, &scene, "pit, dry");
+    for volume in scene.query::<&mut VoxelVolume>() {
+        let started = std::time::Instant::now();
+        let poured = voxear_render::voxel_pour(volume, &[(Vec3::new(px, ground, pz) * 16.0).floor().as_ivec3()], None);
+        eprintln!("poured in {:?}: {poured:?}", started.elapsed());
+        let started = std::time::Instant::now();
+        let away = voxear_render::voxel_pour(volume, &[(Vec3::new(px + 8.0, ground + 1.0, pz) * 16.0).floor().as_ivec3()], None);
+        eprintln!("poured on open ground in {:?}: {away:?}", started.elapsed());
+    }
+    least(&mut renderer, &scene, "pond, voxels");
+    for volume in scene.query::<&mut VoxelVolume>() {
+        volume.water = voxear_render::VoxelWaterLook::Smooth;
+    }
+    least(&mut renderer, &scene, "pond, smooth");
+}
+
+#[test]
+fn voxel_ground_is_matte_unless_given_a_finish_and_then_shines_towards_the_sun() {
+    let Some(mut renderer) = renderer() else { return };
+    // The flat field seen low across it, a metre over it, from the sun's side and from the other: matte ground is as
+    // bright either way, as it reflects nothing; polished, it glints and mirrors the sky looking towards the low sun.
+    let mut look = |finishes: Vec<voxear_render::VoxelFinish>, towards_sun: bool, name: &str| {
+        let mut world = field(false);
+        for volume in world.query::<&mut VoxelVolume>() {
+            volume.finishes = finishes.clone();
+        }
+        let quarter = std::f32::consts::FRAC_PI_2;
+        let (x, yaw) = if towards_sun { (15.5, -quarter) } else { (0.5, quarter) };
+        for (_, place) in world.query::<(&Camera, &mut Transform)>() {
+            place.position = Vec3::new(x, 2.0, 8.0);
+            place.rotation = Quat::from_rotation_y(yaw) * Quat::from_rotation_x(6f32.to_radians());
+        }
+        let pixels = render(&mut renderer, &world, 4);
+        keep_image(name, &pixels);
+        // The ground's mean in the lower half, either side of the pillar and its shadow in the middle.
+        let (mut sum, mut count) = (0i64, 0i64);
+        for y in (HEIGHT / 2..HEIGHT).step_by(2) {
+            for x in (0..WIDTH).step_by(2).filter(|x| *x < WIDTH / 3 || *x > WIDTH * 2 / 3) {
+                let [r, g, b] = rgb_at(&pixels, x, y);
+                if g > r && g > b {
+                    sum += i64::from(r + g + b);
+                    count += 1;
+                }
+            }
+        }
+        assert!(count > 1000, "{name}: ground in view: {count}");
+        sum as f32 / count as f32
+    };
+    let towards = look(Vec::new(), true, "matte towards the sun.png");
+    let away = look(Vec::new(), false, "matte away.png");
+    let grass = VoxelMaterial::Grass;
+    let polished = vec![voxear_render::VoxelFinish { material: grass, roughness: 0.3, reflectivity: 1.0 }];
+    let shiny = look(polished.clone(), true, "polished towards the sun.png");
+    let shiny_away = look(polished, false, "polished away.png");
+    eprintln!("matte towards the sun {towards:.1}, away {away:.1}; polished {shiny:.1}, away {shiny_away:.1}");
+    assert!((towards / away - 1.0).abs() < 0.04, "matte: towards the sun {towards:.1}, away {away:.1}");
+    assert!(shiny > towards * 1.1, "polished glints towards the sun: {shiny:.1} against {towards:.1}");
+}
+
+#[test]
+#[ignore = "pictures for looking at: VOXEAR_TEST_OUTPUT"]
+fn look_low_over_hills_and_into_a_wood_towards_the_sun_and_away() {
+    let Some(mut renderer) = renderer() else { return };
+    let hills = Arc::new(without_rivers(&starter("Rolling Hills")));
+    for (wood, name) in [(false, "hills"), (true, "wood")] {
+        for (yaw, side) in [(-std::f32::consts::FRAC_PI_2, "towards the sun"), (std::f32::consts::FRAC_PI_2, "away")] {
+            let view = generated_view(hills.clone(), 8.0, 8.0, 1.7, 4.0);
+            let mut scene = if wood { with_trees(view) } else { view };
+            for (_, place) in scene.query::<(&Camera, &mut Transform)>() {
+                place.rotation = Quat::from_rotation_y(yaw) * Quat::from_rotation_x(4f32.to_radians());
+            }
+            scene.insert_resource(PostProcess::neutral());
+            let pixels = render(&mut renderer, &scene, 30);
+            keep_image(&format!("{name} {side}.png"), &pixels);
+        }
+    }
 }

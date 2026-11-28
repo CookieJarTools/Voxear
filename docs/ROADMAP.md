@@ -270,6 +270,11 @@ Done so far:
   fields; a tile's long name scrolls on hover. The Light's Inspector picks its type with icon buttons, shows a
   live picture of the light and sets its rows under headings with sliders and units; the Mesh Renderer shows
   previews; the terrain tools have icons, headings and a picture of the brush.
+- **Voxel Volume Inspector:** an endless volume's brush tools in a strip with icons (Off, Carve, Fill, Box, Area,
+  Cover, Dig, Build, Cut, Print), a picture of the picked tool cut through the ground with its sizes, a line of
+  how it is used and only its settings; the rest in folded sections with icons (Size and Voxels, Seen Far Off,
+  Ground, Water and Sea, Trees, Crops and Cover, Floating Rocks, Building, Mobs, Stamps), each showing only what
+  applies. `field.set` names every brush field whichever tool is picked.
 - **Preferences:** the editor's own settings (Scene view, Play mode, Console, appearance, external tools, keys,
   tools) in the rail's drawer, laid out as Project Settings is, and in the palette, kept per project with the palette's
   recent items.
@@ -4736,6 +4741,14 @@ horizon, editable a voxel at a time. Research, measurements and the plan:
   lips, falling as thrown water falls, whiter the faster they go, splashing off a churned pool. A whole frame costs
   less than with smooth water: 8.6 ms over a river against 10.5. A first try that walked through the water to the bed
   cost 4.4 ms more and striped sloping rivers. Voxels is the look a volume comes with; Smooth is the other.
+- **Water placed by hand (2026-11-28).** Water is a fill (`VoxelMaterial.Water`, `"material": "water"`, Water in
+  the brush's ground) kept as voxels set one at a time, so it is saved in region files and sent over the network
+  with the other voxels set. It fills only what is open, never ground already there: it falls to what holds it and
+  fills the hollow there a layer at a time, a shape's water up to the shape's top, a voxel's (Place, the brush's
+  Build) to the hollow's rim; on open ground it runs away. A pit or trench dug beside a river, a lake or a pond fills
+  from it to its level; a carve takes water away. It is drawn as the rivers' water is, voxels or smooth, and floats
+  and swims things as they do; collision and rays pass through it. The level is worked out as the edit is made:
+  flowing water while the game plays is written up in the small voxels research, not built.
 - **Stage 7 begun (2026-11-26): collision.** Characters and bodies stand on an endless volume's ground, its prints and
   its fills, bump into its trees' logs, walk through leaves and grass, and fall into what is carved under them. The
   CPU places the trees as the GPU does (`voxel_volume/solid.rs`), so `Voxels.Raycast` meets logs and leaves too. A
@@ -4838,6 +4851,9 @@ horizon, editable a voxel at a time. Research, measurements and the plan:
     glass pass 0.30 → 1.03 ms, voxel shadows 2.51 → 3.45 ms.
   - A camera on a sector's side no longer sees a line of sky through crowns down the middle and along the horizon;
     turned and drifting volumes have motion of their own, so the anti-aliasing doesn't smear them.
+  - Voxels are matte: grass, earth, rock, leaves and every other natural voxel reflect nothing and take no glint;
+    water and glass keep their shine. A ground or paving can be given a finish of its own, a roughness and a
+    reflectivity, from the Inspector, the scene, `Voxels.SetFinish` or `vox editor call`. No cost on the street.
 - **Ground hundreds of metres tall (2026-11-26).** An endless Voxel Volume may be 256 sectors tall, 1,024 m at 16
   voxels a metre, in place of 64 m, so a world of mountains such as the Realm (54 m under its sea to 655 m) is shown
   whole. Each 4 m column keeps only a band of 24 sectors round its own ground, and the walk stops at the highest

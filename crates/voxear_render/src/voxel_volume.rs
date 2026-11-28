@@ -26,12 +26,14 @@ mod edit;
 mod endless;
 mod fell;
 mod finds;
+mod finish;
 mod growth;
 pub(crate) use endless::generated_at;
 pub(crate) use light::LightView;
 mod ground;
 mod light;
 pub mod print;
+mod pour;
 mod ray;
 mod rivers;
 mod rocks;
@@ -61,6 +63,7 @@ pub use collapse::{
 };
 pub use strain::{JoinLoad as VoxelJoinLoad, VoxelHinge, VoxelRound, VoxelStrain, VoxelStrainDone, VoxelStrainMemory};
 pub use edit::{PAVING_COLORS, VoxelEdit, VoxelHeld, VoxelMaterial, VoxelPrinted, VoxelShape};
+pub use finish::VoxelFinish;
 pub use ground::{GROUND_COLORS, VoxelGround};
 pub use growth::{MOST_COVER_KINDS, areas_allow as voxel_areas_allow};
 pub use voxear_terrain::generate::structures::AreaRules as VoxelAreaRules;
@@ -70,6 +73,10 @@ pub use rocks::{
     near as rocks_near, pose as rock_pose,
 };
 pub use ray::{VoxelRayHit, VoxelRayMeets, raycast, raycast_meeting};
+pub use pour::{
+    MOST_POURED, REACH as POUR_REACH, VoxelPoured, after_dig as voxel_water_after_dig, after_edit as voxel_water_after_edit,
+    fill as voxel_water_fill, placed_water_at as voxel_placed_water_at, pour as voxel_pour,
+};
 pub use rivers::{GpuVoxelWater, VoxelWaterPoint, water_at};
 pub use solid::{VoxelSolids, ground_at as voxel_ground_at};
 pub use voxelize::{Picture as VoxelPicture, print_model as voxel_print_model};
@@ -90,8 +97,10 @@ pub struct VoxelVolume {
     pub size: Vec3,
     /// How many voxels make a metre.
     pub voxels_per_metre: u32,
-    /// How rough its voxels are, from 0 to 1.
-    pub roughness: f32,
+    /// How its kinds of ground and paving shine, where any does: every
+    /// other voxel is matte, but for water and glass, which shine as
+    /// themselves.
+    pub finishes: Vec<VoxelFinish>,
     /// Its own ground, with grass and flowers, if it has one.
     pub ground: Option<VoxelGround>,
     /// The box models stamped into it.
@@ -509,7 +518,7 @@ impl Default for VoxelVolume {
         Self {
             size: Vec3::new(16.0, 8.0, 16.0),
             voxels_per_metre: 16,
-            roughness: 0.8,
+            finishes: Vec::new(),
             ground: Some(VoxelGround::default()),
             stamps: Vec::new(),
             endless: false,
@@ -543,7 +552,7 @@ impl PartialEq for VoxelVolume {
     fn eq(&self, other: &Self) -> bool {
         self.size == other.size
             && self.voxels_per_metre == other.voxels_per_metre
-            && self.roughness == other.roughness
+            && self.finishes == other.finishes
             && self.ground == other.ground
             && self.stamps == other.stamps
             && self.endless == other.endless
@@ -738,7 +747,8 @@ pub(crate) struct GpuVoxelVolume {
     sector_count: [i32; 3],
     voxel: f32,
     corner: [f32; 3],
-    roughness: f32,
+    /// 1 where any of its colours has a finish of its own, else 0.
+    shines: f32,
     window_sector: [i32; 3],
     windowed: u32,
     empty_sector: u64,
@@ -1537,7 +1547,11 @@ fn fit(gpu: &Gpu, frames: &mut Frames, made: &mut endless::Endless, volume: &Vox
         retire(frames, old.into_buffers());
         made_over = true;
     }
-    made.from.roughness = volume.roughness;
+    // How its voxels shine is in its palette alone.
+    if made.from.finishes != volume.finishes {
+        let gone = made.set_finishes(gpu, &volume.finishes)?;
+        retire(frames, gone);
+    }
     // New edits make the columns they reach again.
     let gone = made.set_edits(gpu, &volume.edits, &volume.changes)?;
     retire(frames, gone);
@@ -1640,6 +1654,7 @@ fn upload(gpu: &Gpu, volume: &VoxelVolume, packed: &Packed, palette: &[[u8; 4]])
     let bricks = bytemuck::cast_slice::<u32, u8>(&packed.bricks);
     let mut colours: Vec<u32> = palette.iter().copied().map(palette_word).collect();
     add_kinds(&mut colours, palette);
+    finish::add_finishes(&mut colours, &finish::finish_bytes(palette.len(), &volume.finishes, false));
     let colours = bytemuck::cast_slice::<u32, u8>(&colours);
     let at = [0, align(sectors.len()), align(sectors.len()) + align(bricks.len())];
     let palette_at = at[2] + align(packed.materials.len());
@@ -1666,7 +1681,7 @@ fn upload(gpu: &Gpu, volume: &VoxelVolume, packed: &Packed, palette: &[[u8; 4]])
         sector_count: packed.sector_count,
         voxel: 1.0 / volume.voxels_per_metre.clamp(1, MOST_VOXELS_A_METRE) as f32,
         corner: [0.0; 3],
-        roughness: volume.roughness.clamp(0.0, 1.0),
+        shines: if volume.finishes.is_empty() { 0.0 } else { 1.0 },
         window_sector: [0; 3],
         windowed: 0,
         empty_sector: 0,

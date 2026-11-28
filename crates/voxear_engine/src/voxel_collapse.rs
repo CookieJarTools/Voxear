@@ -742,8 +742,7 @@ pub fn chip(world: &mut World, entity: Entity, at: Vec3, radius: f32) -> usize {
     }
     let left = kept.len() as f32 / piece.voxels.len() as f32;
     let chipped = VoxelPiece { voxels: kept, mass: piece.mass * left, ..(**piece).clone() };
-    let roughness = world.get::<VoxelVolume>(body.look).map_or(0.8, |look| look.roughness);
-    world.insert(body.look, crate::voxel_felling::piece_volume(&chipped, roughness));
+    world.insert(body.look, crate::voxel_felling::piece_volume(&chipped));
     if let Some(kept) = world.get_mut::<VoxelPieceBody>(entity) {
         kept.piece = Arc::new(chipped);
     }

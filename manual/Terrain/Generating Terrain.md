@@ -23,7 +23,7 @@ The same generator makes the same ground for every terrain that uses it, so terr
 
 ## World generators
 
-**New ▸ World Generator** in the Project panel makes one: the **Rolling Hills** preset, with seed 1. Select it there and the Inspector shows its own rows, which are all most worlds need:
+**World ▸ World Generator** in the Project panel makes one: the **Rolling Hills** preset, with seed 1. Select it there and the Inspector shows its own rows, which are all most worlds need:
 
 | Setting | What it does |
 | --- | --- |

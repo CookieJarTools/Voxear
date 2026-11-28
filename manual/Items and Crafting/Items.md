@@ -2,7 +2,7 @@
 order: 1
 ---
 
-An **Item** is something a player carries. Right-click in the Project panel, choose **New Data Asset…** and pick **Items ▸ Item**. An item is called what its file is.
+An **Item** is something a player carries. Right-click in the Project panel, choose **Scripting ▸ Data Asset…** and pick **Items ▸ Item**. An item is called what its file is.
 
 | Setting | What it does |
 | --- | --- |

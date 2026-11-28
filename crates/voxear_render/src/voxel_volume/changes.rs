@@ -41,11 +41,30 @@ pub const MOST_KINDS: usize = 255;
 const MAGIC: &[u8; 4] = b"VXRG";
 const VERSION: u32 = 3;
 
-/// A kind of voxel placed: its ground or paving, and its tint.
+/// A kind of voxel placed: its ground or paving, and its tint. Water takes
+/// no tint: its tint's first byte is how deep it lies instead
+/// ([`VoxelKind::water`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct VoxelKind {
     pub material: VoxelMaterial,
     pub tint: Option<[u8; 3]>,
+}
+
+/// How many shades water takes by how deep it lies, from shallow to deep
+/// (`WATER_SHADES` in `shaders/voxel_world.slang`).
+pub const WATER_SHADES: u8 = 8;
+
+impl VoxelKind {
+    /// Water `shade` deep, from 0 (shallow, the bed showing through) to
+    /// [`WATER_SHADES`] less one.
+    pub fn water(shade: u8) -> Self {
+        Self { material: VoxelMaterial::Water, tint: Some([shade.min(WATER_SHADES - 1), 0, 0]) }
+    }
+
+    /// How deep its water lies, as a shade: none for a ground or paving.
+    pub fn water_shade(&self) -> Option<u8> {
+        self.material.is_water().then(|| self.tint.map_or(0, |tint| tint[0].min(WATER_SHADES - 1)))
+    }
 }
 
 /// A brick's voxels set: a bit each, and each one's code, 0 for air, else
@@ -332,6 +351,46 @@ impl VoxelChanges {
             0 => VoxelHeld::Air,
             code => VoxelHeld::Fill(self.kinds[usize::from(code) - 1].material),
         })
+    }
+
+    /// Whether voxel `cell` is set to water.
+    pub fn is_water(&self, cell: IVec3) -> bool {
+        match self.code(cell) {
+            0 => false,
+            code => self.kinds[usize::from(code) - 1].material.is_water(),
+        }
+    }
+
+    /// Whether any voxel may be water: a kind of water is kept.
+    pub fn any_water(&self) -> bool {
+        self.kinds.iter().any(|kind| kind.material.is_water())
+    }
+
+    /// The voxels set to water from `low` to `high`, both kept.
+    pub fn water_in(&self, low: IVec3, high: IVec3) -> Vec<IVec3> {
+        let mut found = Vec::new();
+        if !self.any_water() {
+            return found;
+        }
+        let water: Vec<bool> = self.kinds.iter().map(|kind| kind.material.is_water()).collect();
+        let (least, most) = (low.to_array().map(|a| a.div_euclid(BRICK)), high.to_array().map(|a| a.div_euclid(BRICK)));
+        for (brick, changed) in self.bricks.range(least..=most) {
+            if (0..3).any(|a| brick[a] < least[a] || brick[a] > most[a]) {
+                continue;
+            }
+            for index in 0..512 {
+                let code = changed.codes[index];
+                if code == 0 || !changed.is_set(index) || !water[usize::from(code) - 1] {
+                    continue;
+                }
+                let local = IVec3::new(index as i32 % BRICK, index as i32 / BRICK % BRICK, index as i32 / (BRICK * BRICK));
+                let cell = IVec3::from(*brick) * BRICK + local;
+                if cell.cmpge(low).all() && cell.cmple(high).all() {
+                    found.push(cell);
+                }
+            }
+        }
+        found
     }
 
     /// The code voxel `cell` is set to, its kind's place and one, 0 for air

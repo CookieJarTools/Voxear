@@ -18,7 +18,10 @@ use serde_json::{Value as Json, json};
 use voxear_assets::AssetKind;
 use voxear_core::math::{EulerRot, Quat, Vec3};
 use voxear_ecs::Entity;
-use voxear_engine::local_link::{Answer, ErrorKind, LinkError, LinkServer, Request};
+use voxear_engine::{
+    local_link::{Answer, ErrorKind, LinkError, LinkServer, Request},
+    script_types::ScriptMenuItem,
+};
 use voxear_render::Renderer;
 use voxear_scene::{EditorOnly, Name, Parent};
 
@@ -110,6 +113,12 @@ pub(super) enum Waiting {
     /// arguments, and when it was asked.
     GameCall {
         name: String,
+        args: Json,
+        asked: Instant,
+    },
+    /// A script's menu item, waiting for the scripts to start: what it was
+    /// asked with, and when.
+    MenuRun {
         args: Json,
         asked: Instant,
     },
@@ -605,6 +614,15 @@ impl Editor {
                     .collect();
                 done(json!({ "commands": commands }))
             }
+            "menu.items" => {
+                let items: Vec<Json> = self
+                    .script_menu_items(args)?
+                    .iter()
+                    .map(|(item, _)| json!({ "path": item.path, "type": item.type_name, "method": item.method }))
+                    .collect();
+                done(json!({ "items": items }))
+            }
+            "menu.run" => self.menu_run(args, None),
             "command.run" => {
                 let id = need_text(args, "id")?;
                 let action = palette::command_list(&self.command_sources()).into_iter().find(|(key, ..)| key == id);
@@ -773,6 +791,7 @@ impl Editor {
     fn go_on_waiting(&mut self, waiting: Waiting, renderer: &mut Renderer) -> Called {
         match waiting {
             Waiting::GameCall { name, args, asked } => self.game_call(&name, &args, Some(asked)),
+            Waiting::MenuRun { args, asked } => self.menu_run(&args, Some(asked)),
             Waiting::Frames(0) => done(json!({})),
             Waiting::Frames(left) => Ok(Outcome::Later(Waiting::Frames(left - 1))),
             Waiting::Play(began) => {
@@ -2206,6 +2225,54 @@ impl Editor {
                 Err(refuse(ErrorKind::Failed, "the scripts took too long to build and start"))
             }
             None => Ok(Outcome::Later(Waiting::GameCall { name: name.to_string(), args: args.clone(), asked })),
+        }
+    }
+
+    /// The scripts' menu items for the file or Obj `args` names, each with
+    /// what it is given: the file's path, or the Obj.
+    fn script_menu_items(&self, args: &Json) -> Result<Vec<(ScriptMenuItem, Json)>, LinkError> {
+        let menus = &self.inspector.types().menu_items;
+        if let Some(asset) = args.get("asset").filter(|asset| !asset.is_null()) {
+            let (_, path, _) = link::resolve_project_asset(&self.game, asset)?;
+            let types = self.inspector.types();
+            let applies = |item: &&ScriptMenuItem| {
+                item.asset.as_deref().is_some_and(|asset| crate::fields::is_asset_of(&self.game, types, asset, &path))
+            };
+            return Ok(menus.project.iter().filter(applies).map(|item| (item.clone(), json!(path))).collect());
+        }
+        let Some(obj) = args.get("obj").filter(|obj| !obj.is_null()) else {
+            return Err(bad("give an `asset` for the Project panel's items or an `obj` for the Hierarchy's"));
+        };
+        let entity = link::resolve_obj(&self.game, obj)?;
+        let scripts = crate::hierarchy::scripts_of(&self.game.engine.world, entity);
+        let applies = |item: &&ScriptMenuItem| item.for_script.as_ref().is_none_or(|script| scripts.contains(script));
+        Ok(menus.objs.iter().filter(applies).map(|item| (item.clone(), json!(entity.to_bits()))).collect())
+    }
+
+    /// Runs a script's menu item on a file or an Obj, waiting for the
+    /// scripts to start as a game's call does.
+    fn menu_run(&mut self, args: &Json, waited: Option<Instant>) -> Called {
+        let asked = waited.unwrap_or_else(Instant::now);
+        let path = need_text(args, "path")?;
+        let items = self.script_menu_items(args)?;
+        let named = |(item, _): &(ScriptMenuItem, Json)| item.path.trim_matches('/') == path.trim_matches('/');
+        let Some((item, value)) = items.into_iter().find(named) else {
+            return Err(bad(format!("no script's menu item `{path}` is on it; `menu.items` lists them")));
+        };
+        if !self.memory.settings.tools_may_change {
+            let why = "the editor's settings let tools read the project, not change it";
+            return Err(refuse(ErrorKind::NotAllowed, why));
+        }
+        if waited.is_none() {
+            tracing::info!("[Tools] menu.run {path}");
+        }
+        match self.run_game_call(&item.type_name, &item.method, &item.arguments(value)) {
+            Some(Ok(_)) => done(json!({})),
+            Some(Err(error)) => Err(refuse(ErrorKind::Failed, format!("{error:#}"))),
+            None if asked.elapsed() > GAME_CALL_PATIENCE => {
+                Err(refuse(ErrorKind::Failed, "the scripts took too long to build and start"))
+            }
+            None => Ok(Outcome::Later(Waiting::MenuRun { args: args.clone(), asked })),
         }
     }
 

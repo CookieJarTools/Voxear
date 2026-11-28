@@ -113,7 +113,7 @@ use voxear_core::math::{EulerRot, Quat, Vec3};
 use voxear_ecs::{Entity, World};
 use voxear_assets::AssetGuid;
 use voxear_render::{
-    VoxelArea, VoxelAreaRules, VoxelBiomes, VoxelChanges, VoxelCover, VoxelCoverKind, VoxelEdit, VoxelGenerator,
+    VoxelArea, VoxelAreaRules, VoxelBiomes, VoxelChanges, VoxelCover, VoxelCoverKind, VoxelEdit, VoxelFinish, VoxelGenerator,
     VoxelCut, VoxelFelled, VoxelFelling, VoxelGround, VoxelKind, VoxelMaterial, VoxelRayMeets, VoxelStamp, VoxelTrees, VoxelVolume,
     VoxelWaterLook,
 };
@@ -127,7 +127,10 @@ pub struct VoxelVolumeData {
     /// How large it is, in metres along X, Y and Z, from the Obj's place.
     pub size: [f32; 3],
     pub voxels_per_metre: u32,
-    pub roughness: f32,
+    /// How its kinds of ground and paving shine, where any does: matte
+    /// unless written.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub finishes: Vec<VoxelFinish>,
     /// Whether it has its own ground, and the ground it has.
     pub ground_on: bool,
     pub ground: VoxelGround,
@@ -551,7 +554,7 @@ impl Default for VoxelVolumeData {
         Self {
             size: made.size.to_array(),
             voxels_per_metre: made.voxels_per_metre,
-            roughness: made.roughness,
+            finishes: made.finishes.clone(),
             ground_on: made.ground.is_some(),
             ground: made.ground.unwrap_or_default(),
             stamps: Vec::new(),
@@ -656,7 +659,7 @@ pub fn made(content: &mut Content, data: &VoxelVolumeData) -> VoxelVolume {
     VoxelVolume {
         size: Vec3::from(data.size),
         voxels_per_metre: data.voxels_per_metre,
-        roughness: data.roughness,
+        finishes: data.finishes.clone(),
         ground: data.ground_on.then_some(data.ground),
         stamps,
         endless: data.endless,
@@ -668,7 +671,14 @@ pub fn made(content: &mut Content, data: &VoxelVolumeData) -> VoxelVolume {
         trees,
         cover: data.cover.iter().map(VoxelCoverData::made).collect(),
         areas: Arc::default(),
-        edits: Arc::new(data.edits.iter().filter_map(|edit| edit.made(content)).collect()),
+        // Water is kept as the voxels it filled when it was poured, never as an edit.
+        edits: Arc::new(
+            data.edits
+                .iter()
+                .filter(|edit| edit.print.is_some() || !edit.fill.is_some_and(VoxelMaterial::is_water))
+                .filter_map(|edit| edit.made(content))
+                .collect(),
+        ),
         changes: Arc::new(read_changes(content, data)),
         sea: data.sea,
         water: data.water,
@@ -775,14 +785,25 @@ pub fn set_voxels(world: &mut World, points: &[Vec3], to: Option<VoxelKind>, onl
     let mut set = 0;
     for (entity, corner, per, tall) in volumes {
         let Some(volume) = world.get_mut::<VoxelVolume>(entity) else { continue };
+        let cells: Vec<voxear_core::math::IVec3> = points
+            .iter()
+            .map(|point| *point - corner)
+            .filter(|local| local.y >= 0.0 && local.y < tall)
+            .map(|local| (local * per).floor().as_ivec3())
+            .collect();
+        // Water is poured where it is placed: it fills only what is open, falls to what holds it, and fills the
+        // hollow there as high as the hollow holds.
+        if to.is_some_and(|kind| kind.material.is_water()) {
+            set += voxear_render::voxel_pour(volume, &cells, None).voxels;
+            continue;
+        }
         let changes = Arc::make_mut(&mut volume.changes);
-        for point in points {
-            let local = *point - corner;
-            if local.y < 0.0 || local.y >= tall {
-                continue;
-            }
-            let cell = (local * per).floor().as_ivec3();
+        for &cell in &cells {
             set += usize::from(changes.set(cell, to));
+        }
+        // A hollow dug beside water fills from it.
+        if to.is_none() {
+            voxear_render::voxel_water_after_dig(volume, &cells);
         }
     }
     set
@@ -936,6 +957,14 @@ pub(crate) fn register() {
             set_water_look(world, look, None);
         }
         water_look(world).map(|look| look as i32)
+    });
+    voxear_scripting::set_voxel_finish(|world, material, given| {
+        let material = usize::try_from(material).ok().and_then(|at| VoxelMaterial::ALL.get(at).copied())?;
+        if let Some([roughness, reflectivity]) = given {
+            set_finish(world, VoxelFinish { material, roughness, reflectivity }, None);
+        }
+        let first = world.query_ref::<&VoxelVolume>().into_iter().next().map(|volume| finish_of(volume, material))?;
+        Some([first.roughness, first.reflectivity])
     });
     voxear_scripting::set_voxel_raycast(|world, origin, direction, reach| {
         raycast(world, Vec3::from(origin), Vec3::from(direction), reach, None)
@@ -1165,6 +1194,47 @@ pub fn set_water_look(world: &mut World, look: VoxelWaterLook, only: Option<Enti
     reached.len()
 }
 
+/// The finish `volume` gives `material`: its own, else matte.
+pub fn finish_of(volume: &VoxelVolume, material: VoxelMaterial) -> VoxelFinish {
+    let own = volume.finishes.iter().rev().find(|finish| finish.material == material);
+    own.copied().unwrap_or(VoxelFinish::matte(material))
+}
+
+/// Gives every Voxel Volume `finish` for its material, or `only` alone, and
+/// its scene writes it; one reflecting nothing is matte, as unwritten: how
+/// many it reached. Water keeps its own shine.
+pub fn set_finish(world: &mut World, finish: VoxelFinish, only: Option<Entity>) -> usize {
+    if finish.material.is_water() {
+        return 0;
+    }
+    let finish = VoxelFinish {
+        roughness: finish.roughness.clamp(0.0, 1.0),
+        reflectivity: finish.reflectivity.clamp(0.0, 1.0),
+        ..finish
+    };
+    let set = |finishes: &mut Vec<VoxelFinish>| {
+        finishes.retain(|other| other.material != finish.material);
+        if finish.reflectivity > 0.0 {
+            finishes.push(finish);
+        }
+    };
+    let reached: Vec<Entity> = world
+        .query_ref::<(Entity, &VoxelVolume)>()
+        .into_iter()
+        .filter(|(entity, _)| only.is_none_or(|o| o == *entity))
+        .map(|(entity, _)| entity)
+        .collect();
+    for &entity in &reached {
+        if let Some(volume) = world.get_mut::<VoxelVolume>(entity) {
+            set(&mut volume.finishes);
+        }
+        if let Some(source) = world.get_mut::<VoxelVolumeSource>(entity) {
+            set(&mut source.0.finishes);
+        }
+    }
+    reached.len()
+}
+
 /// Sets what every endless Voxel Volume's felled trees become at rest, or
 /// `only`'s alone, and its scene writes it: how many it reached.
 pub fn set_felled(world: &mut World, felled: VoxelFelled, only: Option<Entity>) -> usize {
@@ -1353,6 +1423,13 @@ pub fn shape_edit(world: &mut World, data: &VoxelEditData, only: Option<Entity>)
     let reached = reached_by(world, low, high, only);
     for &(entity, corner) in &reached {
         let local = data.moved(-corner);
+        // Water is poured into the shape, kept as the voxels it fills, not as an edit.
+        if data.fill.is_some_and(VoxelMaterial::is_water) {
+            if let Some(volume) = world.get_mut::<VoxelVolume>(entity) {
+                voxear_render::voxel_water_fill(volume, &local.shaped());
+            }
+            continue;
+        }
         keep(world, entity, local.shaped(), local);
     }
     reached.len()
@@ -1385,7 +1462,9 @@ pub(crate) fn keep_edit(world: &mut World, entity: Entity, edit: VoxelEdit, data
 /// and `data` in what its scene writes.
 fn keep(world: &mut World, entity: Entity, edit: VoxelEdit, data: VoxelEditData) {
     if let Some(volume) = world.get_mut::<VoxelVolume>(entity) {
-        Arc::make_mut(&mut volume.edits).push(edit);
+        Arc::make_mut(&mut volume.edits).push(edit.clone());
+        // The water it reaches is taken away, and a hollow it dug beside water fills from it.
+        voxear_render::voxel_water_after_edit(volume, &edit);
     }
     if let Some(source) = world.get_mut::<VoxelVolumeSource>(entity) {
         source.0.edits.push(data);

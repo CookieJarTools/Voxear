@@ -3139,10 +3139,10 @@ fn a_biome_in_the_inspector_is_saved_as_it_is_edited_and_every_world_listing_it_
     let cool = cool.expect("the Project panel shows the Biomes folder");
     context_click(&mut editor.ui, cool);
     frame(&mut editor, &mut renderer);
-    // The menu has more to make than a small window has room for: scrolled to, as the wheel does.
-    let new = menu_item(&editor.ui, "New Biome").expect("the menu makes biomes");
-    scroll_to(&mut editor, &mut renderer, new);
-    let new = menu_item(&editor.ui, "New Biome").expect("the menu makes biomes");
+    let world = menu_item(&editor.ui, "World").expect("a submenu of what it makes");
+    click(&mut editor.ui, world);
+    frame(&mut editor, &mut renderer);
+    let new = menu_item(&editor.ui, "Biome").expect("the menu makes biomes");
     click(&mut editor.ui, new);
     frame(&mut editor, &mut renderer);
     frame(&mut editor, &mut renderer);

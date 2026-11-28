@@ -579,26 +579,6 @@ pub fn asset_choices(game: &Game, types: &ScriptTypes, kind: &FieldKind) -> Vec<
         return data_assets(game, types, asset);
     }
     let wanted = match asset.rsplit('.').next() {
-        Some("Prefab") => Some(AssetKind::Prefab),
-        Some("Material" | "MaterialAsset") => Some(AssetKind::Material),
-        Some("UiDocumentAsset") => Some(AssetKind::Ui),
-        Some("Texture") => Some(AssetKind::Texture),
-        Some("Model" | "ModelAsset") => Some(AssetKind::Model),
-        Some("Scene" | "SceneAsset") => Some(AssetKind::Scene),
-        Some("Level" | "LevelAsset") => Some(AssetKind::Level),
-        Some("Dimension") => Some(AssetKind::Dimension),
-        Some("Sound") => Some(AssetKind::Sound),
-        Some("LightProfile") => Some(AssetKind::LightProfile),
-        Some("LightingSettings") => Some(AssetKind::Lighting),
-        Some("LookPack") => Some(AssetKind::LookPack),
-        Some("TexturePack") => Some(AssetKind::TexturePack),
-        Some("ShaderPack") => Some(AssetKind::ShaderPack),
-        Some("MotionSet") => Some(AssetKind::MotionSet),
-        Some("Block") => Some(AssetKind::Block),
-        Some("Biome") => Some(AssetKind::Biome),
-        Some("Structure") => Some(AssetKind::Structure),
-        Some("Plant") => Some(AssetKind::Plant),
-        Some("VoxelPrint") => Some(AssetKind::VoxelPrint),
         Some("MotionSetState") => return set_parts(game, STATE_PART),
         Some("MotionAction") => return set_parts(game, ACTION_PART),
         Some("MotionMark") => return set_parts(game, MARK_PART),
@@ -621,9 +601,54 @@ pub fn asset_choices(game: &Game, types: &ScriptTypes, kind: &FieldKind) -> Vec<
             return found;
         }
         Some("GunHandlingAction") => return handling_actions(game),
-        _ => None,
+        _ => built_in_kind(asset),
     };
     assets_of(game, wanted)
+}
+
+/// The kind of file the C# asset type `asset` names, by its name, for the
+/// types that are one kind of file each.
+fn built_in_kind(asset: &str) -> Option<AssetKind> {
+    match asset.rsplit('.').next() {
+        Some("Prefab") => Some(AssetKind::Prefab),
+        Some("Material" | "MaterialAsset") => Some(AssetKind::Material),
+        Some("UiDocumentAsset") => Some(AssetKind::Ui),
+        Some("Texture") => Some(AssetKind::Texture),
+        Some("Model" | "ModelAsset") => Some(AssetKind::Model),
+        Some("Scene" | "SceneAsset") => Some(AssetKind::Scene),
+        Some("Level" | "LevelAsset") => Some(AssetKind::Level),
+        Some("Dimension") => Some(AssetKind::Dimension),
+        Some("Sound") => Some(AssetKind::Sound),
+        Some("LightProfile") => Some(AssetKind::LightProfile),
+        Some("LightingSettings") => Some(AssetKind::Lighting),
+        Some("LookPack") => Some(AssetKind::LookPack),
+        Some("TexturePack") => Some(AssetKind::TexturePack),
+        Some("ShaderPack") => Some(AssetKind::ShaderPack),
+        Some("MotionSet") => Some(AssetKind::MotionSet),
+        Some("Block") => Some(AssetKind::Block),
+        Some("Biome") => Some(AssetKind::Biome),
+        Some("Structure") => Some(AssetKind::Structure),
+        Some("Plant") => Some(AssetKind::Plant),
+        Some("VoxelPrint") => Some(AssetKind::VoxelPrint),
+        _ => None,
+    }
+}
+
+/// Whether the project's file at `path` is an asset of the C# type `asset`
+/// names, as a `Ref<T>` of it takes: a file of the built-in kind its name
+/// says, or a data asset holding that Definition.
+pub(crate) fn is_asset_of(game: &Game, types: &ScriptTypes, asset: &str, path: &str) -> bool {
+    let db = game.content.db();
+    let Some(entry) = db.guid_of(path).and_then(|guid| db.get(guid)) else { return false };
+    if types.definition(asset).is_some() {
+        return entry.kind == AssetKind::Data && holds(game, types, entry.guid, asset);
+    }
+    let kind = match asset.rsplit('.').next() {
+        Some("ParticleEffect") => Some(AssetKind::Particles),
+        Some("GunHandling") => Some(AssetKind::GunHandling),
+        _ => built_in_kind(asset),
+    };
+    kind == Some(entry.kind)
 }
 
 /// The project's data assets that hold `definition`, or a Definition

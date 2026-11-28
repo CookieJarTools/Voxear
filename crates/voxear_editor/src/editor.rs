@@ -1379,6 +1379,9 @@ impl Editor {
             ProjectEvent::Selected(item) => self.inspect_asset(&item),
             ProjectEvent::Open(item) => self.open_item(&item, renderer),
             ProjectEvent::OpenAdditively(item) => self.open_scene_alongside(&item.path, renderer),
+            ProjectEvent::RunMenuItem(item, path) => {
+                self.run_menu_item(&item.type_name, &item.method, item.arguments(serde_json::json!(path)))
+            }
             ProjectEvent::Changed { select, rename } => {
                 if let Err(error) = self.game.content.rescan() {
                     tracing::warn!("could not look at the project's files again: {error:#}");
@@ -2155,6 +2158,23 @@ impl Editor {
         }
     }
 
+    /// Runs a script's Hierarchy menu item (`[ObjMenuItem]`, by its place
+    /// among the scripts') on the Obj it was picked on, or, when that Obj
+    /// is selected, on each selected Obj it applies to.
+    fn run_obj_menu_item(&mut self, item: usize, obj: Entity) {
+        let Some(item) = self.inspector.types().menu_items.objs.get(item).cloned() else { return };
+        let selected = self.selected_objs();
+        let objs = if selected.contains(&obj) { selected } else { vec![obj] };
+        let world = &self.game.engine.world;
+        let has = |obj: &Entity| {
+            item.for_script.as_ref().is_none_or(|script| crate::hierarchy::scripts_of(world, *obj).contains(script))
+        };
+        let objs: Vec<Entity> = objs.into_iter().filter(has).collect();
+        for obj in objs {
+            self.run_menu_item(&item.type_name, &item.method, item.arguments(serde_json::json!(obj.to_bits())));
+        }
+    }
+
     /// Lets go of a handle; the drag is one step to undo.
     fn end_drag(&mut self) {
         if self.end_prefab_brush() {
@@ -2221,6 +2241,7 @@ impl Editor {
             }
             ObjAction::AddToLevel(scene) => return self.add_scene_to_level(scene, renderer),
             ObjAction::CloseScene(scene) => return self.close_scene(scene),
+            ObjAction::RunMenuItem { item, obj } => return self.run_obj_menu_item(item, obj),
             _ => {}
         }
         let position = match action {
@@ -2265,7 +2286,8 @@ impl Editor {
             | ObjAction::UnpackModel(_)
             | ObjAction::Frame(_)
             | ObjAction::AddToLevel(_)
-            | ObjAction::CloseScene(_) => return,
+            | ObjAction::CloseScene(_)
+            | ObjAction::RunMenuItem { .. } => return,
         };
         if !self.is_playing() {
             self.history.record_step(edit);

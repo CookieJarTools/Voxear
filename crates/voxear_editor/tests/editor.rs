@@ -2229,14 +2229,21 @@ fn project_folders_take_colours_and_favourites_list_what_was_added() {
     let scenes = project_entry(&editor.ui, "Scenes").expect("the Scenes folder shows");
     context_click(&mut editor.ui, scenes);
     frame(&mut editor, &mut renderer);
-    let item = menu_item(&editor.ui, "Folder Colour…").expect("a folder can be coloured");
+    let item = menu_item(&editor.ui, "Folder Colour").expect("a folder can be coloured");
     click(&mut editor.ui, item);
     frame(&mut editor, &mut renderer);
+    // The colours open beside the menu, which stays open behind them.
+    assert!(menu_item(&editor.ui, "Add to Favourites").is_some(), "the menu stays open");
     let item = menu_item(&editor.ui, "Green").expect("the colours offered");
+    assert!(editor.ui.rect(item)[0] > editor.ui.rect(menu_item(&editor.ui, "Folder Colour").unwrap())[0]);
+    shot(&mut renderer, "project-colour-submenu.png");
     click(&mut editor.ui, item);
     frame(&mut editor, &mut renderer);
+    assert!(menu_item(&editor.ui, "Add to Favourites").is_none(), "a choice closes both");
     let scenes = project_entry(&editor.ui, "Scenes").unwrap();
-    assert!(first_with(&editor.ui, scenes, "folder-green").is_some(), "its icon is green");
+    let icon = first_with(&editor.ui, scenes, "folder-green").expect("its icon is green");
+    let green = voxear_ui::Color::rgb(0x4c, 0xb7, 0x82);
+    assert_eq!(editor.ui.text_style(icon).map(|t| t.color), Some(green), "drawn green on its tile too");
     context_click(&mut editor.ui, scenes);
     frame(&mut editor, &mut renderer);
     let item = menu_item(&editor.ui, "Add to Favourites").unwrap();
@@ -2681,10 +2688,11 @@ fn the_project_panel_shows_assets_and_makes_renames_and_deletes_files() {
     // A new material from the menu, named in the rename bar.
     context_click(&mut editor.ui, day);
     frame(&mut editor, &mut renderer);
-    // A long menu in a small window: scrolled to, as the wheel does.
-    let new = menu_item(&editor.ui, "New Material").expect("the menu makes materials");
-    scroll_to(&mut editor, &mut renderer, new);
-    let new = menu_item(&editor.ui, "New Material").expect("the menu makes materials");
+    // What it makes is in submenus by kind, short enough to show whole.
+    let look = menu_item(&editor.ui, "Look").expect("a submenu of what it makes");
+    click(&mut editor.ui, look);
+    frame(&mut editor, &mut renderer);
+    let new = menu_item(&editor.ui, "Material").expect("the menu makes materials");
     click(&mut editor.ui, new);
     frame(&mut editor, &mut renderer);
     frame(&mut editor, &mut renderer);
@@ -7828,10 +7836,11 @@ fn a_material_picks_a_built_in_shader_and_one_is_copied_into_the_project() {
     let paint = tile(&editor.ui, "Paint.material").unwrap();
     context_click(&mut editor.ui, paint);
     frame(&mut editor, &mut renderer);
-    assert!(menu_item(&editor.ui, "New Unlit Shader").is_none(), "one item for shaders");
-    let item = menu_item(&editor.ui, "New Shader…").expect("the menu makes shaders");
-    // The menu is longer than it is tall, and scrolls down to the item.
-    scroll_to(&mut editor, &mut renderer, item);
+    let look = menu_item(&editor.ui, "Look").expect("a submenu of what it makes");
+    click(&mut editor.ui, look);
+    frame(&mut editor, &mut renderer);
+    assert!(menu_item(&editor.ui, "Unlit Shader").is_none(), "one item for shaders");
+    let item = menu_item(&editor.ui, "Shader…").expect("the menu makes shaders");
     click(&mut editor.ui, item);
     for _ in 0..3 {
         frame(&mut editor, &mut renderer);
@@ -7872,7 +7881,10 @@ fn a_data_asset_made_from_the_create_menu_is_edited_in_the_inspector_into_its_fi
     let files = editor.ui.find(editor.ui.root(), "project-files").unwrap();
     context_click(&mut editor.ui, files);
     frame(&mut editor, &mut renderer);
-    let item = menu_item(&editor.ui, "New Data Asset…").expect("the menu makes data assets");
+    let scripting = menu_item(&editor.ui, "Scripting").expect("a submenu of what it makes");
+    click(&mut editor.ui, scripting);
+    frame(&mut editor, &mut renderer);
+    let item = menu_item(&editor.ui, "Data Asset…").expect("the menu makes data assets");
     click(&mut editor.ui, item);
     for _ in 0..3 {
         frame(&mut editor, &mut renderer);

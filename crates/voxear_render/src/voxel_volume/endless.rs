@@ -30,7 +30,7 @@
 use std::sync::Arc;
 
 use anyhow::Result;
-use voxear_core::math::Vec3;
+use voxear_core::math::{IVec3, Vec3};
 use voxear_rhi::{Bindless, Buffer, Gpu, MemoryLocation, vk};
 use voxear_terrain::generate::{BETWEEN_ROW, GpuProgram, GpuVolume, WorldGen};
 
@@ -428,6 +428,35 @@ fn table_slot(x: i32, z: i32, mask: u32) -> u32 {
 /// The trees felled as the trees pass looks them up (`felledCut`): how many
 /// slots less one, a power of two, then three words a slot, a foot's voxel
 /// column and how high its stump stands and one, 0 in an empty slot.
+/// The smooth water over the water placed in column `column` of a volume
+/// whose corner is at `corner` and whose voxels are `voxel` across: a
+/// square over each eight by eight voxel columns with water, at its top,
+/// a quarter of a voxel under the ground beside it so the banks hide what
+/// reaches past it, as the rivers' squares reach into their banks.
+fn placed_water_squares(changes: &VoxelChanges, column: [i32; 2], corner: Vec3, voxel: f32) -> Vec<GpuVoxelWater> {
+    let low = IVec3::new(column[0] * 64, i32::MIN / 2, column[1] * 64);
+    let high = IVec3::new(column[0] * 64 + 63, i32::MAX / 2, column[1] * 64 + 63);
+    let mut tops: std::collections::HashMap<[i32; 2], i32> = std::collections::HashMap::new();
+    for cell in changes.water_in(low, high) {
+        let top = tops.entry([cell.x.div_euclid(8), cell.z.div_euclid(8)]).or_insert(cell.y);
+        *top = (*top).max(cell.y);
+    }
+    tops.into_iter()
+        .map(|([x, z], top)| {
+            let height = corner.y + (top as f32 + 0.75) * voxel;
+            GpuVoxelWater {
+                corner: [corner.x + (x * 8) as f32 * voxel, corner.z + (z * 8) as f32 * voxel],
+                size: 8.0 * voxel,
+                wet: 15,
+                heights: [height; 4],
+                flow: [0.0, 0.0],
+                churn: 0,
+                along: 0,
+            }
+        })
+        .collect()
+}
+
 fn felled_table(changes: &VoxelChanges) -> Vec<u32> {
     let felled: Vec<_> = changes.all_felled().collect();
     let slots = (felled.len() * 2).next_power_of_two().max(2) as u32;
@@ -722,9 +751,10 @@ fn room_of(program: Option<&GpuProgram>, trees: &[VoxelTrees], slots: u32, grow:
 /// A palette's colours in a buffer the GPU reads: each colour's sRGB, and
 /// over it, for a colour of a bank, the shared place nearest it, which a
 /// voxel of it takes in a brick of another bank.
-fn palette_buffer(gpu: &Gpu, colours: &[[u8; 4]]) -> Result<Buffer> {
+fn palette_buffer(gpu: &Gpu, colours: &[[u8; 4]], finishes: &[super::VoxelFinish]) -> Result<Buffer> {
     let mut words = palette_words(colours);
     super::add_kinds(&mut words, colours);
+    super::finish::add_finishes(&mut words, &super::finish::finish_bytes(colours.len(), finishes, true));
     let usage = vk::BufferUsageFlags::STORAGE_BUFFER
         | vk::BufferUsageFlags::TRANSFER_DST
         | vk::BufferUsageFlags::SHADER_DEVICE_ADDRESS;
@@ -1073,7 +1103,7 @@ impl Endless {
         let jobs = MAX_JOBS as u64;
         let table = make("table", slots_in * u64::from(layers_of(tall)) * ENTRY_WORDS * 4, none)?;
         let (colours, forest, made, biomes) = forest_buffers(gpu, volume, true)?;
-        let palette = palette_buffer(gpu, &colours)?;
+        let palette = palette_buffer(gpu, &colours, &volume.finishes)?;
         let growth = growth_buffer(gpu, volume)?;
         let trees = make("trees", jobs * MAX_TREES * TREE_WORDS * 4, none)?;
         let tree_carried = make("tree carried", jobs * 64 * MOST_CARRIED as u64 * 4, none)?;
@@ -1350,7 +1380,11 @@ impl Endless {
         let kinds: Vec<(u32, Option<Tinted>)> = changes
             .kinds()
             .iter()
-            .map(|kind| (kind.material as u32 + 1, kind.tint.map(|tint| Tinted::Fill(kind.material, tint))))
+            .map(|kind| match kind.water_shade() {
+                // Water: how deep it lies as a shade, over its fill, and no colour table.
+                Some(shade) => (kind.material as u32 + 1 | u32::from(shade) << 8, None),
+                None => (kind.material as u32 + 1, kind.tint.map(|tint| Tinted::Fill(kind.material, tint))),
+            })
             .collect();
         words.extend(std::iter::repeat_n(0, kinds.len() * 2));
         for (k, (fill, tinted)) in kinds.into_iter().enumerate() {
@@ -1398,7 +1432,7 @@ impl Endless {
             words.extend(cuts_table(&changes));
         }
         if self.colours.len() != colours_before {
-            gone.push(std::mem::replace(&mut self.palette, palette_buffer(gpu, &self.colours)?));
+            gone.push(std::mem::replace(&mut self.palette, palette_buffer(gpu, &self.colours, &self.from.finishes)?));
         }
         let bytes = (words.len() as u64 * 4).max(16);
         if self.edit_buffer.as_ref().is_none_or(|buffer| buffer.size < bytes) {
@@ -1552,6 +1586,13 @@ impl Endless {
         Ok(self.print_buffer.replace(buffer).into_iter().collect())
     }
 
+    /// Its palette made again with `finishes`, its voxels as they are:
+    /// gives back the palette let go.
+    pub fn set_finishes(&mut self, gpu: &Gpu, finishes: &[super::VoxelFinish]) -> Result<Vec<Buffer>> {
+        self.from.finishes = finishes.to_vec();
+        Ok(vec![std::mem::replace(&mut self.palette, palette_buffer(gpu, &self.colours, finishes)?)])
+    }
+
     /// Makes `volume`'s ground in the buffers it has, where they fit it: its
     /// generator's program's buffers made again and every column made over,
     /// each slot showing what it held until then. Gives back the buffers let
@@ -1581,7 +1622,7 @@ impl Endless {
         self.tables.clear();
         let edits = self.edits.clone();
         let mut gone_edits = self.write_edits(gpu, &edits)?;
-        let palette = palette_buffer(gpu, &self.colours)?;
+        let palette = palette_buffer(gpu, &self.colours, &volume.finishes)?;
         let mut gone: Vec<Buffer> =
             std::mem::replace(&mut self.program, program).map(|(buffer, _)| buffer).into_iter().collect();
         gone.append(&mut gone_edits);
@@ -1795,6 +1836,11 @@ impl Endless {
             }
             _ => ColumnWater::default(),
         };
+        let mut quads = quads;
+        if !ring && self.from.water == VoxelWaterLook::Smooth && self.changes.any_water() {
+            let voxel = 1.0 / self.from.voxels_per_metre.clamp(1, MOST_VOXELS_A_METRE) as f32;
+            quads.squares.extend(placed_water_squares(&self.changes, column, self.corner, voxel));
+        }
         let kept = &mut self.water[slot as usize];
         if !(kept.is_empty() && quads.is_empty()) {
             *kept = quads;
@@ -1882,7 +1928,7 @@ impl Endless {
             sector_count: [w, self.top() as i32, w],
             voxel,
             corner: [0.0; 3],
-            roughness: self.from.roughness.clamp(0.0, 1.0),
+            shines: if self.from.finishes.is_empty() { 0.0 } else { 1.0 },
             window_sector: self.window_sector,
             windowed: 1,
             empty_sector: self.empty.address,

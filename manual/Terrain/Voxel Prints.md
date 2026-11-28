@@ -27,7 +27,7 @@ A print's file is small: its palette and how it was made, then each brick of eig
 
 ## Printing one
 
-With an endless volume selected, set its **Brush** to **Print**, pick the print in **Brush Print** and how far it is turned in **Brush Turn**: its box shows where the ground under the pointer is, and a click prints it there, its model's origin on the ground. Each print is one step to undo.
+With an endless volume selected, pick **Print** in its brush's tools, pick the print in **Print** and how far it is turned in **Turn**: its box shows where the ground under the pointer is, and a click prints it there, its model's origin on the ground. Each print is one step to undo.
 
 From a script, a `VoxelPrint` field is picked in the Inspector like any asset, and printed into every endless volume its box reaches:
 
@@ -51,7 +51,7 @@ A print placed on a slope stands on the ground at its origin: on the low side it
 Voxels.Print(House, plot, new Vector3(0f, 15f, 0f), fit: true, footing: VoxelMaterial.Ashlar);
 ```
 
-In the brush, tick **Brush Fit** and pick **Brush Footing**; with `vox editor call voxels.print`, give `"fit": true` and `"footing": "ashlar"`.
+In the brush, tick **Fit** and pick **Footing**; with `vox editor call voxels.print`, give `"fit": true` and `"footing": "ashlar"`.
 
 ### Tinted
 

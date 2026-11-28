@@ -514,6 +514,20 @@ Dropdown:focus-visible {
     color: var(--vx-muted);
 }
 
+.menu-arrow {
+    width: 12px;
+    height: 12px;
+    margin-left: auto;
+    margin-right: -6px;
+    flex-shrink: 0;
+    color: var(--vx-muted);
+}
+
+/* An item's name keeps clear of its arrow. */
+.menu-item > .menu-arrow {
+    min-width: 12px;
+}
+
 .menu-separator {
     height: 1px;
     margin: 4px 2px;

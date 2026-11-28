@@ -34,7 +34,17 @@ public static unsafe partial class Voxels
 	/// Places one voxel of <paramref name="material"/> at <paramref name="point"/>, in <paramref name="tint"/> where
 	/// given, in every endless Voxel Volume it falls in, over everything its edits make. A volume keeps up to 255
 	/// kinds of placed voxel, a ground or paving and a tint each. Gives how many voxels were placed.
+	/// <see cref="VoxelMaterial.Water"/> is poured there instead: it falls to what holds it and fills the hollow
+	/// there as high as the hollow holds, never over ground already there, and gives how many voxels of water it
+	/// filled, 0 on open ground, where it runs away.
 	/// </summary>
+	/// <example>
+	/// <code>
+	/// // Fill the pit the player dug with water.
+	/// if (Voxels.Raycast(camera.Position, camera.Forward, out var hit, 8f))
+	/// 	Voxels.Place(hit.Point + hit.Normal * 0.05f, VoxelMaterial.Water);
+	/// </code>
+	/// </example>
 	public static int Place(Vector3 point, VoxelMaterial material, Color? tint = null)
 	{
 		return SetVoxels([point], (int)material, tint);

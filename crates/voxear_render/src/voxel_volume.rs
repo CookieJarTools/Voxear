@@ -1362,6 +1362,7 @@ pub(crate) fn gather(
     size: [u32; 2],
     offset: Vec3,
     light: Option<light::LightView>,
+    clip: Option<[f32; 4]>,
 ) -> Option<ViewVoxels> {
     if drawn.is_empty() {
         return None;
@@ -1381,7 +1382,8 @@ pub(crate) fn gather(
     volumes.glass_on = u32::from(seen.is_some());
     volumes.glass = seen.map_or(0, |seen| seen.address + pixels * 16);
     // The sun map after them.
-    volumes.sun_map_on = u32::from(seen.is_some());
+    // Through a Portal there is no sun map (see `record_shadows`).
+    volumes.sun_map_on = u32::from(seen.is_some() && clip.is_none());
     volumes.sun_map = seen.map_or(0, |seen| seen.address + pixels * 32);
     // How far off what is opaque behind each pixel's glass is, after the sun map.
     volumes.behind = seen.map_or(0, |seen| seen.address + pixels * 32 + SUN_MAP_BYTES);
@@ -1401,7 +1403,7 @@ pub(crate) fn gather(
         coarse: None,
         seen: None,
         pools: Vec::new(),
-        clip: None,
+        clip,
         shadow: None,
         light,
     })
@@ -1673,6 +1675,18 @@ mod tests {
     use voxear_core::math::IVec3;
 
     #[test]
+    fn a_view_through_a_portal_walks_the_coarse_rays_of_its_opening_and_one_round_it() {
+        let size = [1920 / COARSE_STEP + 2, 1080 / COARSE_STEP + 2];
+        assert_eq!(coarse_cells(size, None), ([0, 0], size));
+        // The middle quarter of the picture each way.
+        let (low, high) = coarse_cells(size, Some([-0.25, -0.25, 0.25, 0.25]));
+        assert_eq!((low, high), ([179, 100], [302, 171]));
+        // An opening off the picture's edge keeps within it.
+        let (low, high) = coarse_cells(size, Some([0.9, -1.0, 1.0, 1.0]));
+        assert_eq!((low, high), ([455, 0], size));
+    }
+
+    #[test]
     fn the_gpu_records_are_laid_out_as_the_shaders_read_them() {
         assert_eq!(size_of::<GpuVoxelVolume>(), 192);
         assert_eq!(size_of::<GpuVoxelVolumes>(), 128 + 192 * MAX_VOXEL_VOLUMES);
@@ -1771,13 +1785,31 @@ use crate::{
 /// bricks, which the voxel passes start their own rays from.
 pub(crate) fn record_coarse(fg: &mut FrameGraph<'_>, (pipelines, push): (Pipelines, Push), view: &ViewVoxels) {
     let Some(coarse) = view.coarse.filter(|_| view.coarse_on) else { return };
-    let size = view.coarse_size;
+    // Through a Portal, only the coarse rays of its opening and a ray round it: nothing else of the view is walked.
+    let (low, high) = coarse_cells(view.coarse_size, view.clip);
+    let count = [high[0] - low[0], high[1] - low[1]];
+    if count.contains(&0) {
+        return;
+    }
+    let push = Push { size: low, ..push };
     let mut access = vec![(coarse, BufferAccess::ComputeWrite)];
     access.extend(view.pools.iter().map(|&pool| (pool, BufferAccess::ShaderRead)));
     fg.add_pass("Voxel coarse rays", &[], &access, move |ctx| {
         bind(ctx, pipelines.voxel_coarse, vk::PipelineBindPoint::COMPUTE, &push);
-        unsafe { ctx.gpu.device.cmd_dispatch(ctx.cmd, size[0].div_ceil(8), size[1].div_ceil(8), 1) };
+        unsafe { ctx.gpu.device.cmd_dispatch(ctx.cmd, count[0].div_ceil(8), count[1].div_ceil(8), 1) };
     });
+}
+
+/// The coarse rays a view walks, from the least to past the most, of the
+/// `size` it keeps: all of them, or those over `clip` (from -1 to 1 each way)
+/// and one more round it.
+fn coarse_cells(size: [u32; 2], clip: Option<[f32; 4]>) -> ([u32; 2], [u32; 2]) {
+    let Some([x0, y0, x1, y1]) = clip else { return ([0, 0], size) };
+    // The rays are COARSE_STEP pixels apart over a picture of (size - 2) of them.
+    let cell = |v: f32, n: u32| (v * 0.5 + 0.5).clamp(0.0, 1.0) * (n.saturating_sub(2)) as f32;
+    let low = [cell(x0, size[0]).floor() as u32, cell(y0, size[1]).floor() as u32].map(|c| c.saturating_sub(1));
+    let high = [(cell(x1, size[0]).ceil() as u32 + 2).min(size[0]), (cell(y1, size[1]).ceil() as u32 + 2).min(size[1])];
+    (low, [high[0].max(low[0]), high[1].max(low[1])])
 }
 
 fn coarse_reads(view: &ViewVoxels, buffers: &[(BufferId, BufferAccess)]) -> Vec<(BufferId, BufferAccess)> {
@@ -1839,8 +1871,9 @@ pub(crate) fn record_shadows(
         });
     }
     // The sun's shadows of the voxels round the camera from above, for fog, particles and water, kept after what
-    // the depth pass met.
-    let Some(seen) = view.seen else { return };
+    // the depth pass met. A view through a Portal has none: it draws no lit fog, and its water and particles are
+    // lit as in the open.
+    let Some(seen) = view.seen.filter(|_| view.clip.is_none()) else { return };
     let mut access: Vec<_> = view.pools.iter().map(|&pool| (pool, BufferAccess::ShaderRead)).collect();
     access.push((seen, BufferAccess::ComputeWrite));
     let groups = SUN_MAP.div_ceil(8);

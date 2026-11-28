@@ -3895,12 +3895,12 @@ impl View {
                 let [list, coarse] = buffers.voxels.as_ref().expect("made above");
                 let seen = buffers.voxels_seen.as_ref().expect("made above");
                 let light = setup.voxel_light.filter(|(_, lit)| *lit == extracted.dimension).map(|(light, _)| light);
-                voxel_volume::gather(&seen_voxels, (list, coarse, Some(seen)), size, offset, light).map(|view| {
+                let clip = portal.map(|pass| pass.rect);
+                voxel_volume::gather(&seen_voxels, (list, coarse, Some(seen)), size, offset, light, clip).map(|view| {
                     voxel_volume::ViewVoxels {
                         coarse: Some(fg.import_buffer(coarse)),
                         seen: Some(fg.import_buffer(seen)),
                         pools: setup.voxel_pools.clone(),
-                        clip: portal.map(|pass| pass.rect),
                         ..view
                     }
                 })

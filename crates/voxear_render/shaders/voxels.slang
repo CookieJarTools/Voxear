@@ -973,6 +973,8 @@ void voxelCoarse(uint3 id: SV_DispatchThreadID)
 {
     Frame* frame = push.frame;
     VoxelVolumes* volumes = voxelVolumes();
+    // From the first ray asked for: a view through a Portal walks only those over its opening (push.size).
+    id.xy += push.size;
     if (id.x >= volumes->coarseSize.x || id.y >= volumes->coarseSize.y)
     {
         return;

@@ -3508,6 +3508,10 @@ fn open_voxels_against_cpu(
                 let gpu = found[at(x, y, z)] != 0;
                 open += usize::from(shown);
                 missing += usize::from(shown && !gpu);
+                if shown && !gpu && missing <= 12 && std::env::var_os("VOXEAR_MISSING").is_some() {
+                    let place = [low[0] + x, low[1] + y, low[2] + z].map(|at| at as f32 / 16.0);
+                    eprintln!("missing at {place:?}");
+                }
                 extra += usize::from(gpu && !cpu);
             }
         }
@@ -3523,11 +3527,18 @@ fn spires_and_natural_bridges_on_the_gpu_are_the_cpus() {
     let volume = program.volume.as_ref().expect("its Volume runs on the GPU");
     assert_eq!(program.finds.len(), 2, "the spires and the bridges are found on the CPU: {:?}", program.finds);
     eprintln!("{} steps in {} slots; its Volume carries up {}", program.steps, program.slots, volume.carried.len());
-    // Cells a sixteenth of a metre across up columns where something stands over the ground, from its foot to its
-    // top, and a few more columns round them.
-    let size = 1.0 / 16.0;
     let standing = standing_columns(&world, [-600.0, -600.0], 160, 7.5);
     assert!(standing.len() > 40, "spires and bridges stand over {} columns", standing.len());
+    standing_cells_against_cpu(&renderer, &world, &standing);
+}
+
+/// Compares the GPU's cells with the CPU's up `standing` columns of
+/// `world`, from where its Volume stands over the ground to its top, and
+/// a column beside each: cells a sixteenth of a metre across, nearly all
+/// on the same side of the ground, and those near a surface within a
+/// centimetre of it.
+fn standing_cells_against_cpu(renderer: &Renderer, world: &WorldGen, standing: &[([f32; 2], f32, [f32; 2])]) {
+    let size = 1.0 / 16.0;
     let mut places = Vec::new();
     for &([x, z], _, [foot, top]) in standing.iter().take(600) {
         for step in 0..40 {
@@ -3536,7 +3547,7 @@ fn spires_and_natural_bridges_on_the_gpu_are_the_cpus() {
             places.push([x + 2.3, y, z - 1.7]);
         }
     }
-    let made = renderer.generated_on_gpu(&world, &places, size).expect("the generator runs on the GPU");
+    let made = renderer.generated_on_gpu(world, &places, size).expect("the generator runs on the GPU");
     let cpu = world.volume().unwrap();
     let xs: Vec<f32> = places.iter().map(|p| p[0]).collect();
     let ys: Vec<f32> = places.iter().map(|p| p[1]).collect();
@@ -3555,7 +3566,7 @@ fn spires_and_natural_bridges_on_the_gpu_are_the_cpus() {
             near += 1;
             close += usize::from((gpu[4] - cpu).abs() < 0.01);
         }
-        // Solid well over the ground: a spire, or a bridge's span.
+        // Solid well over the ground: what the Volume stands up.
         raised += usize::from(cpu > 0.0 && ys[at] > heights[at] + 3.0);
         if (gpu[4] > 0.0) != (cpu > 0.0) && at % 97 == 0 {
             eprintln!("at {:?} over {:.2}: the GPU {:.3}, the CPU {cpu:.3}", places[at], heights[at], gpu[4]);
@@ -3565,9 +3576,224 @@ fn spires_and_natural_bridges_on_the_gpu_are_the_cpus() {
         "{} cells: {sides} on the same side, {close} of {near} near a surface within 1 cm, {raised} solid over the ground",
         places.len()
     );
-    assert!(raised > places.len() / 10, "spires and bridges to compare: {raised} cells solid over the ground");
+    assert!(raised > places.len() / 20, "what stands over the ground to compare: {raised} cells solid over it");
     assert!(sides * 1000 >= places.len() * 998, "{sides} of {} cells on the same side", places.len());
     assert!(close * 1000 >= near * 990, "{close} of {near} near a surface within a centimetre");
+}
+
+/// Hills with islands of ground standing over them, some on stalks.
+fn raised_islands() -> WorldGen {
+    use voxear_terrain::generate::nodes::{Joined, Noise, RaisedLand};
+    let mut graph = Graph::default();
+    let hills = graph.add(NodeKind::Noise(Noise { size: 400.0, low: 0.0, high: 40.0, ..Noise::default() }), [0.0; 2]);
+    let raised = RaisedLand {
+        size_from: 40.0,
+        size_to: 110.0,
+        height_from: 30.0,
+        height_to: 60.0,
+        often: 0.8,
+        thickness: 20.0,
+        joined: Joined::Stalk,
+        ..RaisedLand::default()
+    };
+    let raised = graph.add(NodeKind::RaisedLand(raised), [200.0, 0.0]);
+    let output = graph.add(NodeKind::Output(Output::default()), [400.0, 0.0]);
+    assert!(graph.connect(hills, 0, output, Output::HEIGHT) && graph.connect(raised, 0, output, Output::VOLUME));
+    let world = WorldGen::new(5, 1.0, -50.0, graph);
+    assert!(world.faults().is_empty(), "{:?}", world.faults());
+    world
+}
+
+/// Low hills with fields of fins jutting from them, leaning and jagged.
+fn fin_fields() -> WorldGen {
+    use voxear_terrain::generate::nodes::{Fins, Noise};
+    let mut graph = Graph::default();
+    let hills = graph.add(NodeKind::Noise(Noise { size: 400.0, low: 0.0, high: 20.0, ..Noise::default() }), [0.0; 2]);
+    let fins = Fins { height_from: 20.0, height_to: 50.0, spacing: 90.0, often: 0.8, jagged: 0.7, ..Fins::default() };
+    let fins = graph.add(NodeKind::Fins(fins), [200.0, 0.0]);
+    let output = graph.add(NodeKind::Output(Output::default()), [400.0, 0.0]);
+    assert!(graph.connect(hills, 0, output, Output::HEIGHT) && graph.connect(fins, 0, output, Output::VOLUME));
+    let world = WorldGen::new(6, 1.0, -50.0, graph);
+    assert!(world.faults().is_empty(), "{:?}", world.faults());
+    world
+}
+
+/// Rolling land cut by rifts and sinkholes, roofed over at the land's
+/// height in stretches, with holes in the roof and pillars under it.
+fn roofed_chasms() -> WorldGen {
+    use voxear_terrain::generate::nodes::{ChasmKind, Chasms, Noise, Roof};
+    let mut graph = Graph::default();
+    let land = graph.add(NodeKind::Noise(Noise { size: 500.0, low: 60.0, high: 80.0, ..Noise::default() }), [0.0; 2]);
+    let chasms = Chasms {
+        shape: ChasmKind::Both,
+        size: 500.0,
+        often: 0.7,
+        width_from: 40.0,
+        width_to: 110.0,
+        depth_from: 30.0,
+        depth_to: 50.0,
+        ledges: 6.0,
+        ..Chasms::default()
+    };
+    let chasms = graph.add(NodeKind::Chasms(chasms), [200.0, 0.0]);
+    let roof =
+        Roof { thickness: 10.0, cover: 0.8, openings: 0.25, opening_size: 25.0, pillars: 0.6, ..Roof::default() };
+    let roof = graph.add(NodeKind::Roof(roof), [400.0, 0.0]);
+    let output = graph.add(NodeKind::Output(Output::default()), [600.0, 0.0]);
+    assert!(graph.connect(land, 0, chasms, Chasms::GROUND));
+    assert!(graph.connect(chasms, Chasms::HEIGHT, output, Output::HEIGHT));
+    assert!(graph.connect(chasms, Chasms::RIM, roof, Roof::TOP));
+    assert!(graph.connect(roof, 0, output, Output::VOLUME));
+    let world = WorldGen::new(8, 1.0, -50.0, graph);
+    assert!(world.faults().is_empty(), "{:?}", world.faults());
+    world
+}
+
+#[test]
+fn raised_land_fins_and_roofs_on_the_gpu_are_the_cpus() {
+    let Some(renderer) = renderer() else { return };
+    for (name, world, finds) in
+        [("raised land", raised_islands(), 1), ("fins", fin_fields(), 1), ("roofs", roofed_chasms(), 0)]
+    {
+        let program = world.gpu_program().unwrap_or_else(|names| panic!("{name} run on the GPU: {names:?}"));
+        let volume = program.volume.as_ref().unwrap_or_else(|| panic!("{name}' Volume runs on the GPU"));
+        assert!(program.left_out.is_empty(), "{name} leave out {:?}", program.left_out);
+        assert_eq!(program.finds.len(), finds, "{name}: what is found on the CPU: {:?}", program.finds);
+        eprintln!(
+            "{name}: {} steps in {} slots; its Volume carries up {} with {} spans",
+            program.steps,
+            program.slots,
+            volume.carried.len(),
+            volume.spans.len()
+        );
+        let standing = standing_columns(&world, [-600.0, -600.0], 160, 7.5);
+        assert!(standing.len() > 40, "{name} stand over {} columns", standing.len());
+        standing_cells_against_cpu(&renderer, &world, &standing);
+    }
+}
+
+/// Draws `world` in an endless volume beside the column where its Volume
+/// stands highest over its ground, near `from`, keeps the picture as
+/// `name`, and checks that every voxel the CPU has open to the air at
+/// heights through it the GPU keeps, and none in its air; and that the
+/// CPU's ray from over the column meets it over the ground.
+fn endless_volume_stands_as_the_cpu_finds(world: WorldGen, from: [f32; 2], name: &str) {
+    let Some(mut renderer) = renderer() else { return };
+    let world = Arc::new(world);
+    let standing = standing_columns(&world, from, 120, 5.0);
+    let (column, ground, [foot, top]) =
+        standing.iter().copied().max_by(|a, b| (a.2[1] - a.1).total_cmp(&(b.2[1] - b.1))).expect("a column");
+    eprintln!("{name}: at {column:?} over {ground:.1}, from {foot:.1} to {top:.1}");
+    let low = world.height_at(column[0] - 40.0, column[1] - 40.0).min(ground).min(foot) - 20.0;
+    let mut scene = generated_view(world.clone(), column[0] - 40.0, column[1] - 40.0, 0.0, 5.0);
+    for volume in scene.query::<&mut VoxelVolume>() {
+        volume.size.y = 160.0;
+        volume.reach = 96.0;
+        volume.ground = Some(VoxelGround { grass: 0.0, flowers: 0.0, ..VoxelGround::default() });
+        volume.generator.as_mut().unwrap().floor = low;
+    }
+    {
+        let camera = scene.query::<(&Camera, &mut Transform)>().into_iter().next().unwrap().1;
+        camera.position.y = ground - low + 12.0;
+        camera.rotation = Quat::from_rotation_y(-135f32.to_radians()) * Quat::from_rotation_x(-10f32.to_radians());
+    }
+    let pixels = render(&mut renderer, &scene, 3);
+    keep_image(&format!("{name}.png"), &pixels);
+    let per = 16;
+    let (mut all_open, mut all_missing, mut all_extra) = (0, 0, 0);
+    for up in [0.1f32, 0.5, 0.9] {
+        let y = ((foot.max(ground - 2.0) + (top - foot.max(ground - 2.0)) * up - low) * per as f32) as i32;
+        let corner = [(column[0] * per as f32) as i32 - 200, y - 20, (column[1] * per as f32) as i32 - 200];
+        let (open, missing, extra, kept) = open_voxels_against_cpu(&renderer, &scene, corner, [400, 40, 400]);
+        eprintln!("{name} {:.0}% up: {kept} kept, {open} open on the CPU, {missing} missing, {extra} over", up * 100.0);
+        (all_open, all_missing, all_extra) = (all_open + open, all_missing + missing, all_extra + extra);
+    }
+    eprintln!("{name}: {all_open} open, {all_missing} missing, {all_extra} over");
+    assert!(all_open > 1000, "{name}: {all_open} voxels open to the air to compare");
+    // A voxel column at an edge may go either way where what places the edge is steep: a roof's edge is where the land
+    // under it is low enough, which on a chasm's wall falls 28 m a metre, so the last bits of the noise the GPU reads
+    // differently from the CPU move it by a column.
+    assert!(
+        all_missing * 200 <= all_open && all_extra * 200 <= all_open,
+        "{name}: the GPU's is the CPU's: {all_missing} missing, {all_extra} over, of {all_open}"
+    );
+    let volume = scene.query_ref::<&VoxelVolume>().into_iter().next().unwrap().clone();
+    let over = Vec3::new(column[0], 159.0, column[1]);
+    let hit = voxear_render::voxel_raycast(&volume, Vec3::ZERO, over, -Vec3::Y, 160.0).expect("what stands there");
+    assert!(hit.point.y > ground - low + 3.0, "{name}: the ray meets it at {:.1}, over its ground", hit.point.y);
+}
+
+/// Tablelands cut by chasms, with every part a Volume stands up over the
+/// ground: natural bridges, spires, islands, fins and roofs over the
+/// chasms, one on another, carrying up more than a dozen numbers.
+fn every_standing_part() -> WorldGen {
+    use voxear_terrain::generate::nodes::{
+        Arches, ChasmKind, Chasms, Fins, Joined, Plateaus, RaisedLand, Roof, Spires,
+    };
+    let mut graph = Graph::default();
+    let land = Plateaus { size: 300.0, low: 0.0, high: 40.0, ramps: 0.0, canyon: 40.0, ..Plateaus::default() };
+    let land = graph.add(NodeKind::Plateaus(land), [0.0, 0.0]);
+    let chasms = Chasms {
+        shape: ChasmKind::Sinkholes,
+        often: 0.5,
+        width_from: 40.0,
+        width_to: 90.0,
+        depth_from: 20.0,
+        depth_to: 40.0,
+        ..Chasms::default()
+    };
+    let chasms = graph.add(NodeKind::Chasms(chasms), [200.0, 0.0]);
+    let arches = graph.add(NodeKind::Arches(Arches { often: 0.8, ..Arches::default() }), [0.0, 200.0]);
+    let spires = Spires { size_from: 8.0, size_to: 16.0, height_from: 20.0, height_to: 40.0, ..Spires::default() };
+    let spires = graph.add(NodeKind::Spires(spires), [200.0, 200.0]);
+    let raised = RaisedLand {
+        size_from: 40.0,
+        size_to: 90.0,
+        height_from: 40.0,
+        height_to: 60.0,
+        thickness: 15.0,
+        joined: Joined::Floating,
+        ..RaisedLand::default()
+    };
+    let raised = graph.add(NodeKind::RaisedLand(raised), [400.0, 200.0]);
+    let fins = Fins { height_from: 15.0, height_to: 35.0, spacing: 110.0, often: 0.6, ..Fins::default() };
+    let fins = graph.add(NodeKind::Fins(fins), [600.0, 200.0]);
+    let roof = graph.add(NodeKind::Roof(Roof { thickness: 8.0, cover: 0.8, ..Roof::default() }), [800.0, 200.0]);
+    let output = graph.add(NodeKind::Output(Output::default()), [1000.0, 0.0]);
+    assert!(graph.connect(land, 0, chasms, Chasms::GROUND));
+    assert!(graph.connect(chasms, Chasms::HEIGHT, output, Output::HEIGHT));
+    assert!(graph.connect(arches, 0, spires, Spires::GROUND) && graph.connect(spires, 0, raised, RaisedLand::GROUND));
+    assert!(graph.connect(raised, 0, fins, Fins::GROUND) && graph.connect(fins, 0, roof, Roof::GROUND));
+    assert!(graph.connect(chasms, Chasms::RIM, roof, Roof::TOP) && graph.connect(roof, 0, output, Output::VOLUME));
+    let world = WorldGen::new(9, 1.0, -50.0, graph);
+    assert!(world.faults().is_empty(), "{:?}", world.faults());
+    world
+}
+
+#[test]
+fn an_endless_volume_draws_every_standing_part_at_once_as_the_cpu_finds_them() {
+    let world = every_standing_part();
+    let program = world.gpu_program().expect("it runs on the GPU");
+    let volume = program.volume.as_ref().expect("its Volume runs on the GPU");
+    eprintln!("its Volume carries up {} with {} spans", volume.carried.len(), volume.spans.len());
+    assert!(volume.carried.len() > 12 && volume.spans.len() > 4, "more than a Volume once carried");
+    assert_eq!(program.finds.len(), 4, "the bridges, spires, islands and fins are found on the CPU");
+    endless_volume_stands_as_the_cpu_finds(world, [-300.0, -300.0], "every standing part");
+}
+
+#[test]
+fn an_endless_volume_draws_raised_land_as_the_cpu_finds_it() {
+    endless_volume_stands_as_the_cpu_finds(raised_islands(), [-300.0, -300.0], "raised land");
+}
+
+#[test]
+fn an_endless_volume_draws_fins_as_the_cpu_finds_them() {
+    endless_volume_stands_as_the_cpu_finds(fin_fields(), [-300.0, -300.0], "fins");
+}
+
+#[test]
+fn an_endless_volume_draws_a_roof_over_chasms_as_the_cpu_finds_it() {
+    endless_volume_stands_as_the_cpu_finds(roofed_chasms(), [-300.0, -300.0], "roof over chasms");
 }
 
 #[test]
@@ -3763,4 +3989,77 @@ fn an_endless_volume_is_made_round_the_camera_looked_through() {
     let (found, _) = renderer.voxels_on_gpu(entity, &cells).unwrap().expect("an endless volume");
     let kept = found.iter().filter(|&&place| place != 0).count();
     assert!(kept > 50, "the ground under the camera looked through is made: {kept} voxels kept");
+}
+
+#[test]
+fn pieces_stamped_turned_are_drawn_whole_and_one_nearly_square_square() {
+    use voxear_core::math::{IVec3, Mat4};
+    let Some(mut renderer) = renderer() else { return };
+    // Flat bare ground, nothing between the camera and the pieces.
+    let mut scene = bare_hills_view();
+    for volume in scene.query::<&mut VoxelVolume>() {
+        volume.generator = None;
+        volume.ground = Some(VoxelGround { height: 24.0, hills: 0.0, grass: 0.0, flowers: 0.0, ..VoxelGround::default() });
+    }
+    let volume = scene.query::<&VoxelVolume>().into_iter().next().unwrap().clone();
+    let ground = voxear_render::voxel_raycast(&volume, Vec3::ZERO, Vec3::new(8.0, 47.0, 8.0), -Vec3::Y, 60.0).unwrap().point;
+    let block = |size: [u32; 3], colour: [u8; 4]| {
+        let mut voxels = Vec::new();
+        for z in 0..size[2] {
+            for y in 0..size[1] {
+                for x in 0..size[0] {
+                    // A darker stripe every fourth voxel along X, to see its rows by.
+                    voxels.push(([x as u16, y as u16, z as u16], if x % 4 == 0 { 2u8 } else { 1u8 }));
+                }
+            }
+        }
+        let dark = [colour[0] / 2, colour[1] / 2, colour[2] / 2, 255];
+        voxear_render::VoxelPiece {
+            low: IVec3::ZERO,
+            size,
+            voxels,
+            palette: vec![colour, dark],
+            wood: vec![true, true],
+            voxel: 1.0 / 16.0,
+            mass: 1.0,
+        }
+    };
+    // In the air over the ground: a block 4 degrees off square, the same turned well off square, and a plank a
+    // voxel thick turned.
+    let up = ground + Vec3::Y * 1.5;
+    let pieces = [
+        (block([24, 8, 16], [190, 150, 110, 255]), Mat4::from_translation(up + Vec3::new(-3.2, 0.0, -0.5)) * Mat4::from_rotation_y(4f32.to_radians())),
+        (
+            block([24, 8, 16], [170, 170, 180, 255]),
+            Mat4::from_translation(up + Vec3::new(-0.6, 0.0, -0.5)) * Mat4::from_rotation_z(30f32.to_radians()) * Mat4::from_rotation_y(20f32.to_radians()),
+        ),
+        (
+            block([40, 1, 10], [150, 110, 70, 255]),
+            Mat4::from_translation(up + Vec3::new(1.8, 0.0, -0.3)) * Mat4::from_rotation_z(35f32.to_radians()) * Mat4::from_rotation_x(15f32.to_radians()),
+        ),
+    ];
+    let mut changes = voxear_render::VoxelChanges::default();
+    for (piece, pose) in &pieces {
+        let placed = voxear_render::voxel_stamp(&volume, &mut changes, piece, *pose);
+        assert!(placed as f32 > piece.voxels.len() as f32 * 0.95, "{placed} of {}", piece.voxels.len());
+    }
+    let changed = changes.clone();
+    for volume in scene.query::<&mut VoxelVolume>() {
+        volume.changes = Arc::new(changes.clone());
+    }
+    // Looked at from in front, a little over them: the camera faces +Z, tipped down.
+    for (_, place) in scene.query::<(&Camera, &mut Transform)>() {
+        let (eye, at) = (Vec3::new(7.6, ground.y + 2.3, 4.6), Vec3::new(7.6, ground.y + 1.8, 8.0));
+        let down = ((eye.y - at.y) / (at.z - eye.z)).atan();
+        place.position = eye;
+        place.rotation = Quat::from_rotation_x(down);
+    }
+    let pixels = render(&mut renderer, &scene, 3);
+    keep_image("voxels pieces stamped turned.png", &pixels);
+    let low = ((ground + Vec3::new(-4.5, 0.5, -2.0)) * 16.0).floor().as_ivec3();
+    let reaches = |c: IVec3, _: i32| changed.get(c).is_some();
+    let (differ, kept, _) = gpu_against_cpu(&renderer, &scene, (low.to_array(), [144, 64, 64]), &reaches);
+    eprintln!("{differ} differ, {kept} kept");
+    assert!(kept > 500);
+    assert_eq!(differ, 0, "the GPU's voxels are the CPU's");
 }

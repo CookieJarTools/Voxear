@@ -663,9 +663,9 @@ pub(crate) struct NativeApi {
     pub voxel_water_look: unsafe extern "C" fn(look: i32) -> i32,
     /// `Voxels.Cut` and `Voxels.Slice`: grass cut and trees felled at points (`shape` 0), in a ball (1) or a
     /// blade's slice (2), what comes loose falling `toward` across, or away from the cut where null, or taken away
-    /// (`pieces` 1), and at rest as `rest` says (-1 its volume's Felled, 0 a body, 1 stamped, 2 taken away); the
-    /// columns, voxels and pieces cut in `done`, the first `room` pieces in `found` and `objs`, and how many volumes it
-    /// reached, or -1.
+    /// (`pieces` 1; with 2 added, worked out before it gives back), and at rest as `rest` says (-1 its volume's
+    /// Felled, 0 a body, 1 stamped, 2 taken away); the columns, voxels and pieces cut in `done`, the first `room`
+    /// pieces in `found` and `objs`, and how many volumes it reached, or -1.
     pub voxel_cut: unsafe extern "C" fn(
         shape: i32,
         numbers: *const f32,

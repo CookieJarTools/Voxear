@@ -32,6 +32,7 @@ use super::{
 use crate::{
     generate::{
         compile::{Cells, Compiler, Kernel, Key, Places, V},
+        gpu::{GpuOp, GpuStep},
         graph::NodeId,
     },
     noise::{gradient, gradient3},
@@ -157,6 +158,19 @@ struct Lid {
 }
 
 impl Lid {
+    /// Its numbers on the GPU (`roofOver` and `roofed` in
+    /// `voxear_render/shaders/generator.slang`).
+    fn step(&self, op: GpuOp) -> GpuStep {
+        let set = &self.set;
+        GpuStep::new(op)
+            .number(set.thickness)
+            .number(set.cover)
+            .number(set.openings)
+            .number(set.opening_size)
+            .number(set.pillars)
+            .whole(self.seed)
+    }
+
     fn new(set: &Roof, seed: u32) -> Self {
         let mut set = set.clone();
         set.thickness = set.thickness.clamp(2.0, 500.0);
@@ -282,6 +296,10 @@ impl Kernel for Over {
             };
         }
     }
+
+    fn gpu(&self) -> Option<GpuStep> {
+        Some(self.lid.step(GpuOp::RoofOver).whole(self.what))
+    }
 }
 
 /// The ground with its roof, from rows of how far into the ground each
@@ -322,6 +340,10 @@ impl Kernel for Roofed {
                 *out = inside;
             }
         }
+    }
+
+    fn gpu(&self) -> Option<GpuStep> {
+        Some(self.lid.step(GpuOp::Roofed))
     }
 }
 

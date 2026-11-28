@@ -4687,6 +4687,13 @@ horizon, editable a voxel at a time. Research, measurements and the plan:
   trees by the same. Since (2026-11-26): ground tens of kilometres from the volume's Obj is drawn as near it, each
   pixel's ray worked out from the camera's own place, not from two places of the world a few centimetres apart.
   Since: volumes up to 1,024 m tall (below).
+- **Islands, fins, roofs and chasms on the GPU (2026-11-28).** A generator's Raised Land, Fins, Roof and Chasms
+  run on the GPU, so a Volume holding any of them is drawn whole in an endless volume: islands and fins are found on
+  the CPU a region or cell at a time as spires are, and shaped on the GPU as the CPU shapes them (48,000 of 48,000
+  cells on the same side for each). A Volume may carry 24 numbers and 12 spans up a column, not 12 and 4: the
+  Realm's carries 9 and 4, and 11 to 15 with one of these added. Collision, rays and navigation meet the rock
+  drawn; a roof's edge on a chasm's wall may differ by a voxel column (1 voxel in 200). On the Realm, the window is
+  made in as long as without them, and the frame costs 0.4–3.4 ms more where they fill the view.
 - **The Realm's spires, bridges and rock (2026-11-27).** A generator's Spires and Arches run on the GPU: each node
   finds its spires and bridges on the CPU a cell at a time (72 m and 166 m in the Realm, 0.04 and 0.5 ms each),
   the renderer keeps them in a table round each ring's window, and the GPU shapes them from it as the CPU does
@@ -4833,7 +4840,10 @@ horizon, editable a voxel at a time. Research, measurements and the plan:
   - A felled tree is kept as its foot and stump height; GPU, collision and rays agree to the voxel.
   - All of it from C#: `Voxels.Felled`, `Voxels.Regrow`, `Voxels.Felling` (push, rest, leaves pressed, wood density,
     clippings), `VoxelCutDone.MownAt`.
-  - Not yet: felling off the main thread (0.14 s a tree), bodies kept by a save.
+  - What comes loose of a tree is worked out on a thread of its own: the kerf at once, the tree falling a few frames
+    later, the frame never held up; each player's machine works out the server's cut the same way (`wait: true`
+    for a cut whose pieces are wanted at once).
+  - Not yet: bodies kept by a save.
 - **Buildings that come loose and give way (2026-11-26).**
   - What is built (filled, printed, placed) holds by touching the ground, or earth with the volume's Anchor. A dig,
     carve or `Voxels.Blast` lets what it cuts off fall: checked from the voxels dug, by half-metre bricks, then voxels.
@@ -4849,6 +4859,9 @@ horizon, editable a voxel at a time. Research, measurements and the plan:
     was built, which hangs and swings once nothing else holds it, and snap when pulled too hard or cut. A piece
     hangs from every rope whose point is in it, each bearing its share of the weight, and an Obj may have more
     joints than one (`MoreJoints`).
+  - What each join bore at rest, and which are cracked, is saved in the region files and sent with the deltas, so a
+    house loaded again or reached by a late joiner gives way as it would have (2026-11-28). Pieces lying nearly
+    square are stamped back square; turned ones are stamped whole, without holes or stepped faces.
 - **Ways over voxel ground (2026-11-26).** Nav Agents and Block Mobs on an endless Voxel Volume find their way round
   walls, trunks and pits, up banks and through shallow water, with nothing baked. The voxels are gathered into
   cells a quarter of a metre a side, solid where collision finds anything within a quarter of a metre, and walked
@@ -4857,7 +4870,8 @@ horizon, editable a voxel at a time. Research, measurements and the plan:
   go where nothing walks. `Navigation.FindPath` and `vox editor call navigation.path` find them too. Agents that swim
   cross deep water, Nav Links and Portals within the dimension are taken by the layers they let along, Nav Areas,
   Obstacles and agent types' costs count, and cells are made as deep as each agent stands and where it goes, so ways
-  run through caves. Not yet: the Navigation gizmo, agents as wide as they are.
+  run through caves. Agents wider than half a metre are routed at their width (`Walker::uneven`: a wide walker's
+  footprint may step as much as it steps up), and Gizmos ▸ Navigation shows the cells round the Scene view's camera.
 - **Shared over the network (2026-11-27).** What a game changes in an endless volume reaches every player, the
   same to the voxel for drawing, collision, rays and ways (`voxel_sync`, `net/voxels.rs`).
   - The server's volume counts: a client's `Voxels` calls are requests the server checks and makes.
@@ -4871,7 +4885,7 @@ horizon, editable a voxel at a time. Research, measurements and the plan:
   - Since (2026-11-27): a player's own digging, building and grass cutting shows at once and is let go of as the
     server's answer comes with what it made; Voxel Ropes are shared, tied and cut from any machine; requests are
     checked by rules or a typed C# check (`VoxelRequests`); `vox editor call net.voxels` shows what each player
-    costs, what waits and what was refused.
+    costs, what waits and what was refused. A script's rule refusing digs is checked in a running game.
   - Not yet: volumes in other dimensions, a player's own prints and blasts shown before the server's answer.
 - **An abyss: a second dimension of small voxels (2026-11-27).** The first game's other world, entered through a
   Portal from the Realm: a dead plain of ash and broken ledges under a sky of smoke lit orange from behind, jagged

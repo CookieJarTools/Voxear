@@ -52,6 +52,14 @@ static const uint OP_SPIRE_OVER = 38;
 static const uint OP_TOWERED = 39;
 static const uint OP_ARCH_OVER = 40;
 static const uint OP_BRIDGED = 41;
+static const uint OP_ISLAND_OVER = 42;
+static const uint OP_RAISED = 43;
+static const uint OP_FIN_OVER = 44;
+static const uint OP_BLADED = 45;
+static const uint OP_ROOF_OVER = 46;
+static const uint OP_ROOFED = 47;
+static const uint OP_CHASM = 48;
+static const uint OP_CHASM_PART = 49;
 
 // noise.rs: a lattice point's hash, the gradient noise and its fractal kinds.
 
@@ -1601,6 +1609,525 @@ float archBridged(uint* program, uint p, uint* finds, float ground, float x, flo
     return value;
 }
 
+// nodes/raised_land.rs: a region's record, its island (whether it has one, its middle, half how far across it is,
+// its top, the ground under its middle, how deep it is, whether it stands on a stalk, and its seed). Where island `s`
+// is over the column at (x, z) (Island::over): its underside and top there, how far inside its rim the column is and
+// how far inside its stalk; false where none of it reaches.
+bool islandAt(uint* s, float x, float z, out float4 over)
+{
+    over = float4(0.0, 0.0, 0.0, 0.0);
+    float radius = asfloat(s[3]);
+    float dx = x - asfloat(s[1]);
+    float dz = z - asfloat(s[2]);
+    float reach = radius * 1.05;
+    if (dx > reach || dx < -reach || dz > reach || dz < -reach)
+    {
+        return false;
+    }
+    uint seed = s[8];
+    float away = sqrt(dx * dx + dz * dz);
+    float lobes = radius * 0.7;
+    float rim = radius * (0.8 + 0.2 * gradientNoise(x / lobes, z / lobes, seed));
+    if (away >= rim)
+    {
+        return false;
+    }
+    float outward = away / rim;
+    float top = asfloat(s[4]) + 1.5 * gradientNoise(x / 40.0, z / 40.0, seed + 1u);
+    float rough = 0.75 + 0.25 * gradientNoise(x / 22.0, z / 22.0, seed + 2u);
+    float thick = asfloat(s[6]);
+    float deep = 3.0 + (thick - 3.0) * (1.0 - outward * outward) * rough;
+    float stalk = s[7] != 0u ? radius * 0.1 + 3.0 - away : LEAST_NUMBER;
+    over = float4(top - deep, top, rim - away, stalk);
+    return true;
+}
+
+// A Raised Land node's islands over the column at (x, z) (nodes/raised_land.rs, Over), its numbers from `p`: the
+// finder, how wide its regions are and whether it gives the islands' top (1) or their underside (0).
+float islandOver(uint* program, uint p, uint* finds, float x, float z)
+{
+    uint finder = program[p];
+    float region = asfloat(program[p + 1]);
+    bool wantTop = program[p + 2] != 0u;
+    int2 cell = int2(int(floor(x / region)), int(floor(z / region)));
+    float foot = 0.0;
+    float top = -1.0;
+    for (int dz = -1; dz <= 1; dz++)
+    {
+        for (int dx = -1; dx <= 1; dx++)
+        {
+            uint* s = findAt(finds, finder, cell + int2(dx, dz));
+            float4 over;
+            if (s == nullptr || s[0] == 0u || !islandAt(s, x, z, over))
+            {
+                continue;
+            }
+            // A stalk, and a little round it, is read from the ground it stands on.
+            float under = over.w > -2.0 ? asfloat(s[5]) - asfloat(s[6]) : over.x;
+            bool none = top < foot;
+            foot = (none || under < foot) ? under : foot;
+            top = (none || over.y > top) ? over.y : top;
+        }
+    }
+    return wantTop ? top : foot;
+}
+
+// The ground with a Raised Land node's islands (nodes/raised_land.rs, Raised): `ground` how far into the ground the
+// place (x, y, z) is, and its column's islands' underside and top.
+float islandRaised(uint* program, uint p, uint* finds, float ground, float x, float y, float z, float foot, float top)
+{
+    if (top <= foot || y < foot - 2.0 || y > top + 2.0)
+    {
+        return ground;
+    }
+    uint finder = program[p];
+    float region = asfloat(program[p + 1]);
+    int2 cell = int2(int(floor(x / region)), int(floor(z / region)));
+    float value = ground;
+    for (int dz = -1; dz <= 1; dz++)
+    {
+        for (int dx = -1; dx <= 1; dx++)
+        {
+            uint* s = findAt(finds, finder, cell + int2(dx, dz));
+            float4 over;
+            if (s == nullptr || s[0] == 0u || !islandAt(s, x, z, over))
+            {
+                continue;
+            }
+            float down = over.y - y;
+            float up = y - over.x;
+            float inside = down < up ? down : up;
+            inside = inside < over.z ? inside : over.z;
+            // Its stalk runs from the ground up into it.
+            if (y < over.x + 1.0 && over.w > inside)
+            {
+                inside = over.w;
+            }
+            if (inside > value)
+            {
+                value = inside;
+            }
+        }
+    }
+    return value;
+}
+
+// nodes/fins.rs: a cell's record, how many fins its group has, then each fin's words: its middle, the way it runs, half
+// how long it is, its foot, how high it stands, half how thick it is, its lean and its seed.
+static const uint FIN_WORDS = 10;
+
+// Where the place (x, z) is from fin `f`'s middle: how far along it, and how far across it (Fin::local).
+float2 finLocal(uint* f, float x, float z)
+{
+    float dx = x - asfloat(f[0]);
+    float dz = z - asfloat(f[1]);
+    float ax = asfloat(f[2]);
+    float az = asfloat(f[3]);
+    return float2(dx * ax + dz * az, dz * ax - dx * az);
+}
+
+// How high fin `f`'s top stands over its foot, `along` metres along it (Fin::crest).
+float finCrest(uint* f, float along, float jagged)
+{
+    float halfWide = asfloat(f[4]);
+    float end = 1.0 - abs(along / halfWide);
+    if (end <= 0.0)
+    {
+        return 0.0;
+    }
+    uint seed = f[9];
+    float tooth = halfWide * 0.18;
+    float teeth = gradientNoise(along / tooth, 0.5, seed) * 0.6 + gradientNoise(along / (tooth * 0.4), 3.5, seed) * 0.4;
+    return asfloat(f[6]) * sqrt(end) * max(1.0 + jagged * 0.35 * teeth, 0.1);
+}
+
+// How far inside fin `f` the place (x, y, z) is, in metres, less than nothing outside it (Fin::inside).
+float finInside(uint* f, float x, float y, float z, float jagged)
+{
+    float2 local = finLocal(f, x, z);
+    float up = y - asfloat(f[5]);
+    float crest = finCrest(f, local.x, jagged);
+    if (crest <= 0.0 || up >= crest)
+    {
+        return -max(abs(up - crest), 1.0);
+    }
+    float thick = asfloat(f[7]);
+    float halfWide = 0.6 + (thick - 0.6) * sqrt(max(1.0 - up / crest, 0.0));
+    float off = local.y - asfloat(f[8]) * up;
+    float rough = 0.6 * gradientNoise3(x / 7.0, y / 7.0, z / 7.0, f[9] + 1u);
+    float sides = halfWide - abs(off) + rough;
+    float ends = (asfloat(f[4]) - abs(local.x)) * 2.0;
+    return min(min(sides, crest - up), ends);
+}
+
+// How far from fin `f`'s middle any of it may reach along the ground (Fin::reach).
+float finReach(uint* f)
+{
+    return asfloat(f[4]) + asfloat(f[7]) + abs(asfloat(f[8])) * asfloat(f[6]) + 2.0;
+}
+
+// A Fins node's fins over the column at (x, z) (nodes/fins.rs, Over), its numbers from `p`: the finder, how far apart
+// its cells are, how many either side it reads, how jagged, and what it gives: the lowest foot of a fin reaching the
+// column (0), the highest it may reach (1), the top (2) and foot (3) of where the column runs well inside one fin, or
+// whether any reaches it (4).
+float finOver(uint* program, uint p, uint* finds, float x, float z)
+{
+    uint finder = program[p];
+    float spacing = asfloat(program[p + 1]);
+    int reach = int(program[p + 2]);
+    float jagged = asfloat(program[p + 3]);
+    uint what = program[p + 4];
+    int2 cell = int2(int(floor(x / spacing)), int(floor(z / spacing)));
+    float foot = 0.0;
+    float top = -1.0;
+    float2 core = float2(0.0, -1.0);
+    for (int dz = -reach; dz <= reach; dz++)
+    {
+        for (int dx = -reach; dx <= reach; dx++)
+        {
+            uint* s = findAt(finds, finder, cell + int2(dx, dz));
+            if (s == nullptr)
+            {
+                continue;
+            }
+            for (uint k = 0; k < s[0]; k++)
+            {
+                uint* f = s + 1 + k * FIN_WORDS;
+                float far = finReach(f);
+                if (abs(x - asfloat(f[0])) > far || abs(z - asfloat(f[1])) > far)
+                {
+                    continue;
+                }
+                float2 local = finLocal(f, x, z);
+                float crest = finCrest(f, local.x, jagged);
+                if (crest <= 0.0)
+                {
+                    continue;
+                }
+                float fFoot = asfloat(f[5]);
+                float thick = asfloat(f[7]);
+                float lean = asfloat(f[8]);
+                float reached = LEAST_NUMBER;
+                float2 solid = float2(3.40282347e+38, LEAST_NUMBER);
+                float up = 0.0;
+                while (up <= crest * (1.0 + jagged * 0.35) + 1.0)
+                {
+                    float halfWide = 0.6 + (thick - 0.6) * sqrt(max(1.0 - up / crest, 0.0));
+                    float off = abs(local.y - lean * up);
+                    if (off <= halfWide + 1.5)
+                    {
+                        reached = fFoot + up;
+                    }
+                    bool within = up < crest - 1.0 && off <= halfWide - 1.0;
+                    bool ended = solid.y > solid.x && solid.y < fFoot + up - 1.0;
+                    if (within && !ended)
+                    {
+                        solid = float2(min(solid.x, fFoot + up), fFoot + up);
+                    }
+                    up += 1.0;
+                }
+                if (reached == LEAST_NUMBER)
+                {
+                    continue;
+                }
+                bool none = top < foot;
+                foot = (none || fFoot < foot) ? fFoot : foot;
+                top = (none || reached + 2.0 > top) ? reached + 2.0 : top;
+                if (solid.y > solid.x && solid.y - solid.x > core.y - core.x)
+                {
+                    core = solid;
+                }
+            }
+        }
+    }
+    if (what == 0u)
+    {
+        return foot;
+    }
+    if (what == 1u)
+    {
+        return top;
+    }
+    if (what == 2u)
+    {
+        return core.y;
+    }
+    if (what == 3u)
+    {
+        return core.x;
+    }
+    return top > foot ? 1.0 : 0.0;
+}
+
+// The ground with a Fins node's fins (nodes/fins.rs, Bladed): `ground` how far into the ground the place (x, y, z) is,
+// and the heights its column's fins reach between.
+float finBladed(uint* program, uint p, uint* finds, float ground, float x, float y, float z, float foot, float top)
+{
+    if (top <= foot || y < foot - 2.0 || y > top + 2.0)
+    {
+        return ground;
+    }
+    uint finder = program[p];
+    float spacing = asfloat(program[p + 1]);
+    int reach = int(program[p + 2]);
+    float jagged = asfloat(program[p + 3]);
+    int2 cell = int2(int(floor(x / spacing)), int(floor(z / spacing)));
+    float value = ground;
+    for (int dz = -reach; dz <= reach; dz++)
+    {
+        for (int dx = -reach; dx <= reach; dx++)
+        {
+            uint* s = findAt(finds, finder, cell + int2(dx, dz));
+            if (s == nullptr)
+            {
+                continue;
+            }
+            for (uint k = 0; k < s[0]; k++)
+            {
+                uint* f = s + 1 + k * FIN_WORDS;
+                float far = finReach(f);
+                if (abs(x - asfloat(f[0])) > far || abs(z - asfloat(f[1])) > far || y < asfloat(f[5]) - 2.0)
+                {
+                    continue;
+                }
+                float inside = finInside(f, x, y, z, jagged);
+                if (inside > value)
+                {
+                    value = inside;
+                }
+            }
+        }
+    }
+    return value;
+}
+
+// nodes/roof.rs: a Roof node's numbers from `p`, its thickness, cover, openings, opening size, pillars and seed. How
+// far inside the roof's edges the column at (x, z) is, where its top is `top` and the ground under it `floorAt`
+// (Lid::within).
+float roofWithin(uint* program, uint p, float x, float z, float top, float floorAt, float mask)
+{
+    if (mask < 0.5)
+    {
+        return -1.0;
+    }
+    float thickness = asfloat(program[p]);
+    float cover = asfloat(program[p + 1]);
+    float openings = asfloat(program[p + 2]);
+    float size = asfloat(program[p + 3]);
+    uint seed = program[p + 5];
+    float under = top - floorAt - thickness - 4.0;
+    float broad = size * 12.0;
+    float stretch = 0.5 + 0.5 * gradientNoise(x / broad, z / broad, seed + 1u);
+    float covered = (cover - stretch) * broad * 0.3;
+    float hole = 0.5 + 0.5 * gradientNoise(x / size, z / size, seed + 2u);
+    hole = hole + 0.06 * gradientNoise(x / 6.0, z / 6.0, seed + 3u);
+    float solid = (1.0 - openings * 1.15 - hole) * size * 0.8;
+    return min(min(under, covered), solid);
+}
+
+// How thick the roof is at the column at (x, z), before what hangs from its underside (Lid::thick).
+float roofThick(uint* program, uint p, float x, float z)
+{
+    return asfloat(program[p]) * (0.8 + 0.2 * gradientNoise(x / 50.0, z / 50.0, program[p + 5] + 4u));
+}
+
+// How far inside the pillar near the column at (x, z) it is, `up` how high over the floor as a share of the way to the
+// roof's underside (Lid::pillar).
+float roofPillar(uint* program, uint p, float x, float z, float up)
+{
+    float pillars = asfloat(program[p + 4]);
+    if (pillars <= 0.0)
+    {
+        return -1.0;
+    }
+    float spacing = asfloat(program[p + 3]) * 2.0;
+    uint seed = program[p + 5];
+    int2 cell = int2(int(floor(x / spacing)), int(floor(z / spacing)));
+    float best = LEAST_NUMBER;
+    for (int dz = -1; dz <= 1; dz++)
+    {
+        for (int dx = -1; dx <= 1; dx++)
+        {
+            int2 c = cell + int2(dx, dz);
+            if (shareOf(mixOf(seed, c.x, c.y, 0)) >= pillars)
+            {
+                continue;
+            }
+            float ax = (float(c.x) + 0.2 + 0.6 * shareOf(mixOf(seed, c.x, c.y, 1))) * spacing;
+            float az = (float(c.y) + 0.2 + 0.6 * shareOf(mixOf(seed, c.x, c.y, 2))) * spacing;
+            float radius = 3.0 + 7.0 * shareOf(mixOf(seed, c.x, c.y, 3));
+            float waist = (up - 0.5) * 2.0;
+            float width = radius * (0.7 + 0.6 * waist * waist);
+            float ox = x - ax;
+            float oz = z - az;
+            best = max(best, width - sqrt(ox * ox + oz * oz));
+        }
+    }
+    return best;
+}
+
+// A Roof node's roof over the column at (x, z) (nodes/roof.rs, Over), from its top there, the ground under it and the
+// mask: the lowest (0) and highest (1) any of it may reach, the foot (2) and top (3) of where it is surely solid, or
+// how far inside its edges the column is (4).
+float roofOver(uint* program, uint p, float x, float z, float top, float floorAt, float mask)
+{
+    uint what = program[p + 6];
+    float within = roofWithin(program, p, x, z, top, floorAt, mask);
+    if (what == 4u)
+    {
+        return within;
+    }
+    float thick = roofThick(program, p, x, z);
+    bool pillar = within > -asfloat(program[p + 3]) && roofPillar(program, p, x, z, 0.0) > -1.0;
+    float4 made = float4(0.0, -1.0, 0.0, -1.0);
+    if (within > -2.0 && pillar)
+    {
+        made = float4(floorAt - 2.0, top + 1.0, floorAt - 1.0, top - 1.0);
+    }
+    else if (within > -2.0)
+    {
+        float2 core = within > 0.0 ? float2(top - thick + 1.0, top - 1.0) : float2(0.0, -1.0);
+        made = float4(top - thick * 1.4 - 2.0, top + 1.0, core.x, core.y);
+    }
+    return what == 0u ? made.x : (what == 1u ? made.y : (what == 2u ? made.z : made.w));
+}
+
+// The ground with a Roof node's roof (nodes/roof.rs, Roofed): `ground` how far into the ground the place (x, y, z)
+// is, the heights its column's roof reaches between, how far inside its edges the column is and the ground under it.
+float roofed(uint* program, uint p, float ground, float x, float y, float z, float foot, float top, float within, float floorAt)
+{
+    if (top <= foot || y < foot - 1.0 || y > top + 1.0)
+    {
+        return ground;
+    }
+    float roofTop = top - 1.0;
+    float thick = roofThick(program, p, x, z);
+    float knob = gradientNoise3(x / 9.0, y / 14.0, z / 9.0, program[p + 5] + 5u);
+    float underside = roofTop - thick - asfloat(program[p]) * 0.35 * max(knob, 0.0);
+    float inside = min(min(roofTop - y, y - underside), within);
+    if (floorAt < roofTop - thick && y < roofTop - thick * 0.5)
+    {
+        float up = clamp((y - floorAt) / (roofTop - thick - floorAt), 0.0, 1.0);
+        inside = max(inside, roofPillar(program, p, x, z, up));
+    }
+    return inside > ground ? inside : ground;
+}
+
+// nodes/chasms.rs: a Chasms node's numbers from `p`, what it cuts (rifts 0, sinkholes 1, both 2), its size, its
+// widths and depths from and to, how often, its wall, ledges, floor and seed. How far inside a rift's rim the place
+// (x, z) is (Cut::rift).
+float chasmRift(uint* program, uint p, float x, float z)
+{
+    float size = asfloat(program[p + 1]);
+    float often = asfloat(program[p + 6]);
+    uint seed = program[p + 10];
+    float fine = size * 0.23;
+    float here = gradientNoise(x / size, z / size, seed + 0x21u) + 0.25 * gradientNoise(x / fine, z / fine, seed + 0x22u);
+    float east = gradientNoise((x + 2.0) / size, z / size, seed + 0x21u) + 0.25 * gradientNoise((x + 2.0) / fine, z / fine, seed + 0x22u);
+    float south = gradientNoise(x / size, (z + 2.0) / size, seed + 0x21u) + 0.25 * gradientNoise(x / fine, (z + 2.0) / fine, seed + 0x22u);
+    float dx = (east - here) / 2.0;
+    float dz = (south - here) / 2.0;
+    float climb = max(sqrt(dx * dx + dz * dz), 0.2 / size);
+    float away = (here < 0.0 ? -here : here) / climb;
+    float stretch = gradientNoise(x / (size * 1.9), z / (size * 1.9), seed + 0x23u);
+    float open = (stretch + 1.0) * 0.5 - (1.0 - often);
+    float taper = smoothOf(open / 0.12);
+    if (taper <= 0.0)
+    {
+        return -away;
+    }
+    float wide = 0.5 + 0.5 * gradientNoise(x / (size * 0.45), z / (size * 0.45), seed + 0x24u);
+    float w0 = asfloat(program[p + 2]);
+    float w1 = asfloat(program[p + 3]);
+    float halfWide = (w0 + (w1 - w0) * clamp(wide, 0.0, 1.0)) * 0.5 * taper;
+    float ragged = halfWide * 0.12 * gradientNoise(x / 9.0, z / 9.0, seed + 0x25u);
+    return halfWide + ragged - away;
+}
+
+// How far inside a sinkhole's rim the place (x, z) is (Cut::sinkhole).
+float chasmSinkhole(uint* program, uint p, float x, float z)
+{
+    float w0 = asfloat(program[p + 2]);
+    float w1 = asfloat(program[p + 3]);
+    float often = asfloat(program[p + 6]);
+    uint seed = program[p + 10];
+    float size = max(asfloat(program[p + 1]) * 0.25, w1 * 2.5);
+    int2 cell = int2(int(floor(x / size)), int(floor(z / size)));
+    float best = LEAST_NUMBER;
+    for (int dz = -1; dz <= 1; dz++)
+    {
+        for (int dx = -1; dx <= 1; dx++)
+        {
+            int2 c = cell + int2(dx, dz);
+            if (shareOf(mixOf(seed, c.x, c.y, 0)) >= often)
+            {
+                continue;
+            }
+            float radius = (w0 + (w1 - w0) * shareOf(mixOf(seed, c.x, c.y, 1))) * 0.5;
+            float free = max(size - radius * 2.2, 0.0);
+            float ax = (float(c.x) + 0.5) * size + (shareOf(mixOf(seed, c.x, c.y, 2)) - 0.5) * free;
+            float az = (float(c.y) + 0.5) * size + (shareOf(mixOf(seed, c.x, c.y, 3)) - 0.5) * free;
+            float ox = x - ax;
+            float oz = z - az;
+            float away = sqrt(ox * ox + oz * oz);
+            float lobe = radius * 0.6;
+            float rim = radius * (1.0 + 0.18 * gradientNoise(x / lobe, z / lobe, mixOf(seed, c.x, c.y, 4)));
+            best = max(best, rim - away);
+        }
+    }
+    return best;
+}
+
+// How far down the wall has come `inside` metres in from the rim (Cut::wall_at).
+float chasmWall(uint* program, uint p, float inside)
+{
+    if (inside <= 0.0)
+    {
+        return 0.0;
+    }
+    float wall = asfloat(program[p + 7]);
+    float ledges = asfloat(program[p + 8]);
+    if (ledges <= 0.0)
+    {
+        return inside * wall;
+    }
+    float drop = ledges / wall;
+    float shelf = ledges * 0.4;
+    float period = drop + shelf;
+    float steps = floor(inside / period);
+    float into = inside - steps * period;
+    return steps * ledges + min(into * wall, ledges);
+}
+
+// A Chasms node at the place (x, z) (nodes/chasms.rs, Sunk), with its mask: how far down the ground is cut (what 0),
+// or how far down its floor lies there (1).
+float chasmSunk(uint* program, uint p, float x, float z, float mask)
+{
+    float often = asfloat(program[p + 6]);
+    float kept = smoothOf((mask - 0.3) / 0.4);
+    if (kept <= 0.0 || often <= 0.0)
+    {
+        return 0.0;
+    }
+    float size = asfloat(program[p + 1]);
+    float d0 = asfloat(program[p + 4]);
+    float d1 = asfloat(program[p + 5]);
+    float floorHills = asfloat(program[p + 9]);
+    uint seed = program[p + 10];
+    float deep = 0.5 + 0.5 * gradientNoise(x / (size * 0.6), z / (size * 0.6), seed + 0x26u);
+    float depth = d0 + (d1 - d0) * clamp(deep, 0.0, 1.0);
+    float hills = floorHills * (0.5 + 0.5 * gradientNoise(x / 60.0, z / 60.0, seed + 0x27u));
+    depth = max(depth - hills, 1.0) * kept;
+    if (program[p + 11] == 1u)
+    {
+        return depth;
+    }
+    uint kind = program[p];
+    float inside = kind == 0u ? chasmRift(program, p, x, z)
+        : (kind == 1u ? chasmSinkhole(program, p, x, z) : max(chasmRift(program, p, x, z), chasmSinkhole(program, p, x, z)));
+    return min(chasmWall(program, p, inside), depth);
+}
+
 struct Generated
 {
     float height;
@@ -1941,6 +2468,34 @@ void runSteps(uint* program, uint words, float x, float y, float z, float size, 
         case OP_BRIDGED:
             value = archBridged(program, p, finds, a[0], a[1], a[2], a[3], float4(a[4], a[5], a[6], a[7]));
             break;
+        case OP_ISLAND_OVER:
+            value = islandOver(program, p, finds, a[0], a[1]);
+            break;
+        case OP_RAISED:
+            value = islandRaised(program, p, finds, a[0], a[1], a[2], a[3], a[4], a[5]);
+            break;
+        case OP_FIN_OVER:
+            value = finOver(program, p, finds, a[0], a[1]);
+            break;
+        case OP_BLADED:
+            value = finBladed(program, p, finds, a[0], a[1], a[2], a[3], a[4], a[5]);
+            break;
+        case OP_ROOF_OVER:
+            value = roofOver(program, p, a[0], a[1], a[2], a[3], a[4]);
+            break;
+        case OP_ROOFED:
+            value = roofed(program, p, a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7]);
+            break;
+        case OP_CHASM:
+            value = chasmSunk(program, p, a[0], a[1], a[2]);
+            break;
+        case OP_CHASM_PART:
+        {
+            bool onFloor = a[0] > 0.5 && a[0] >= a[1] - 0.5;
+            bool wanted = program[p] != 0u ? onFloor : (a[0] > 0.5 && !onFloor);
+            value = wanted ? 1.0 : 0.0;
+            break;
+        }
         default:
             break;
         }

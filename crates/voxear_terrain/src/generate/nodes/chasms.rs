@@ -31,6 +31,7 @@ use super::{
 use crate::{
     generate::{
         compile::{Compiler, Kernel, Key, Places, V},
+        gpu::{GpuOp, GpuStep},
         graph::NodeId,
     },
     noise::gradient,
@@ -359,6 +360,16 @@ impl Kernel for Sunk {
             *out = cut.wall_at(inside).min(depth);
         }
     }
+
+    /// Its numbers on the GPU (`chasmSunk` in
+    /// `voxear_render/shaders/generator.slang`).
+    fn gpu(&self) -> Option<GpuStep> {
+        let cut = &self.cut;
+        let step = GpuStep::new(GpuOp::Chasm).whole(cut.kind as u32).number(cut.size);
+        let step = step.number(cut.width[0]).number(cut.width[1]).number(cut.depth[0]).number(cut.depth[1]);
+        let step = step.number(cut.often).number(cut.wall).number(cut.ledges).number(cut.floor);
+        Some(step.whole(cut.seed).whole(self.what))
+    }
 }
 
 /// The ground, from rows of it and how far down it is cut.
@@ -374,6 +385,11 @@ impl Kernel for Lowered {
         for (at, out) in out.iter_mut().enumerate() {
             *out = inputs[0][at] - inputs[1][at];
         }
+    }
+
+    /// A Math node's subtraction.
+    fn gpu(&self) -> Option<GpuStep> {
+        Some(GpuStep::new(GpuOp::Math).whole(1))
     }
 }
 
@@ -398,6 +414,10 @@ impl Kernel for Part {
                 false => f32::from(u8::from(sunk > 0.5 && !on_floor)),
             };
         }
+    }
+
+    fn gpu(&self) -> Option<GpuStep> {
+        Some(GpuStep::new(GpuOp::ChasmPart).whole(u32::from(self.floor)))
     }
 }
 

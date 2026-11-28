@@ -547,10 +547,12 @@ impl VoxelTools {
         let ui = ui(&game.engine.world);
         if ui.mode == VoxelBrushMode::Cut {
             use voxear_engine::voxel_felling::{CutOptions, CutPieces, cut};
-            // In the editor nothing falls: what comes loose is taken away.
-            let pieces = if game.engine.is_edit_mode() { CutPieces::Gone } else { CutPieces::Fall };
+            // In the editor nothing falls: what comes loose is taken away, at once, for the stroke to be undone whole.
+            let editing = game.engine.is_edit_mode();
+            let pieces = if editing { CutPieces::Gone } else { CutPieces::Fall };
             let ball = voxear_render::VoxelCut::Ball { at, radius: ui.size };
-            cut(&mut game.engine.world, &ball, CutOptions { pieces, ..CutOptions::default() }, Some(stroke.entity));
+            let options = CutOptions { pieces, wait: editing, ..CutOptions::default() };
+            cut(&mut game.engine.world, &ball, options, Some(stroke.entity));
             stroke.last = at;
             return;
         }

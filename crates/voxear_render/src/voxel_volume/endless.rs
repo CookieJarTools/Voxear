@@ -76,8 +76,10 @@ const AVERAGE_VOLUME_MATERIALS: f64 = 8_000.0;
 const AVERAGE_MATERIALS_A_TREE: f64 = 50.0;
 const ROOM_SPARE: f64 = 1.25;
 /// The most numbers a Volume carries up a column, and the most spans.
-const MOST_CARRIED: usize = 12;
-const MOST_SPANS: usize = 4;
+const MOST_CARRIED: usize = 24;
+const MOST_SPANS: usize = 12;
+/// How many numbers the spread program may make (`MOST_SPREAD`).
+const MOST_SPREAD: usize = 12;
 const ENTRY_WORDS: u64 = 53;
 const BRICK_BYTES: u64 = 80;
 /// How many voxel columns a column's heights and its tops are kept for a
@@ -264,7 +266,7 @@ struct GpuWorldMake {
     /// the slots it leaves them in (`spreadWords` and on).
     spread_words: u32,
     spread_count: u32,
-    spread_slots: [u32; MOST_CARRIED],
+    spread_slots: [u32; MOST_SPREAD],
     jobs: [GpuWorldJob; MAX_JOBS],
 }
 
@@ -522,7 +524,7 @@ fn volume_fields(make: &mut GpuWorldMake, cells: &GpuVolume, voxel: f32, ring: b
     make.depth = voxels(cells.depth);
     if let Some(spread) = &cells.spread {
         make.spread_words = spread.words.len() as u32;
-        make.spread_count = spread.slots.len().min(MOST_CARRIED) as u32;
+        make.spread_count = spread.slots.len().min(MOST_SPREAD) as u32;
         for (slot, &made) in make.spread_slots.iter_mut().zip(&spread.slots) {
             *slot = made;
         }
@@ -1936,7 +1938,7 @@ impl Endless {
             spread_grid: self.spread.as_ref().map_or(0, |grid| grid.address),
             spread_words: 0,
             spread_count: 0,
-            spread_slots: [0; MOST_CARRIED],
+            spread_slots: [0; MOST_SPREAD],
             volume_words: 0,
             density_slot: 0,
             carried_count: 0,

@@ -63,33 +63,70 @@ fn fell_one(game: &mut Game) -> (Vec3, Vec<Entity>) {
     };
     let mut order: Vec<Vec3> = trunks.clone();
     order.sort_by(|a, b| room(b).total_cmp(&room(a)));
+    let bodies = |game: &Game| -> Vec<Entity> {
+        game.engine.world.query_ref::<(Entity, &VoxelPieceBody)>().into_iter().map(|(entity, _)| entity).collect()
+    };
+    // The longest of a few frames before, to set the frames while it is worked out against.
+    let mut usual = std::time::Duration::ZERO;
+    for _ in 0..20 {
+        let started = std::time::Instant::now();
+        game.tick(1.0 / 60.0, None);
+        usual = usual.max(started.elapsed());
+    }
     // The first of them a cut takes loose: one grown into another stays up.
     for trunk in order {
-        // An axe's cut: a slice across the trunk a metre up.
+        let had = bodies(game);
+        // An axe's cut: a slice across the trunk a metre up, what comes loose worked out on a thread of its own.
         let cut = VoxelCut::Slice { at: trunk + Vec3::Y, across: Vec3::new(0.2, 1.0, 0.0), radius: 0.9 };
         let started = std::time::Instant::now();
         let options = CutOptions { toward: Some(Vec3::X), ..CutOptions::default() };
         let done = voxear_engine::voxel_felling::cut(&mut game.engine.world, &cut, options, None);
-        if done.pieces.is_empty() {
+        let cutting = started.elapsed();
+        if done.working == 0 {
+            continue;
+        }
+        assert!(done.pieces.is_empty(), "the pieces come once worked out");
+        // Frames go on while it is worked out; the pieces come in one of them, and settle into their collision after.
+        let (mut worst, mut frames) = (cutting, 0);
+        while voxear_engine::voxel_felling::working(&game.engine.world) > 0 || frames < 5 {
+            let frame = std::time::Instant::now();
+            game.tick(1.0 / 60.0, None);
+            worst = worst.max(frame.elapsed());
+            frames += 1;
+            assert!(started.elapsed().as_secs() < 30, "never worked out");
+        }
+        let pieces: Vec<Entity> = bodies(game).into_iter().filter(|body| !had.contains(body)).collect();
+        if pieces.is_empty() {
             continue;
         }
         let regions: usize = crate::volume(game).changes.regions().iter().map(|(_, bytes)| bytes.len()).sum();
         eprintln!(
-            "felled in {:?}: {} voxels cut, {} columns, kept in {regions} bytes of region files",
+            "felled: the cut in {cutting:?}, the pieces {frames} frames and {:?} after; the worst frame {worst:?}, \
+             {usual:?} before; {} voxels cut, {} columns, kept in {regions} bytes of region files",
             started.elapsed(),
             done.voxels,
             done.columns
         );
-        return (trunk, done.pieces.iter().filter_map(|piece| piece.obj).collect());
+        return (trunk, pieces);
     }
     panic!("no tree comes loose");
+}
+
+/// A frame of play. While a piece waits for the ground's collision, made on threads of their own, the clock is let
+/// catch up, as frames come far quicker here than in a game.
+fn frame(game: &mut Game) {
+    let waiting = game.engine.world.query_ref::<&VoxelPieceBody>().into_iter().any(|b| b.fall == PieceFall::Waiting);
+    if waiting {
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    game.tick(1.0 / 60.0, None);
 }
 
 /// Plays until every piece has come to rest, or is gone, `most` seconds at most: how long it took.
 fn play_until_rested(game: &mut Game, most: f32) -> f32 {
     let mut time = 0.0;
     while time < most {
-        game.tick(1.0 / 60.0, None);
+        frame(game);
         time += 1.0 / 60.0;
         let falling =
             game.engine.world.query_ref::<&VoxelPieceBody>().into_iter().any(|body| body.fall != PieceFall::Resting);
@@ -109,7 +146,7 @@ fn a_tree_cut_through_its_trunk_falls_the_way_it_was_cut_and_comes_to_rest_on_th
     // It tips over its stump the way it was cut, never back over it.
     let (mut took, mut behind) = (0.0, f32::MAX);
     while took < 60.0 {
-        game.tick(1.0 / 60.0, None);
+        frame(&mut game);
         took += 1.0 / 60.0;
         let place = game.engine.world.get::<Transform>(piece).unwrap().position;
         behind = behind.min(place.x - start.x);
@@ -161,7 +198,7 @@ fn a_felled_tree_stamped_back_where_it_rests_is_the_volumes_voxels_again() {
     assert!(placed * 2 > voxels, "its voxels placed in the volume: {placed} of {voxels}");
     // Its own volume is drawn a moment longer, while the ground's is made again, then let go.
     for _ in 0..90 {
-        game.tick(1.0 / 60.0, None);
+        frame(&mut game);
     }
     assert!(game.engine.world.get::<VoxelVolume>(body.look).is_none(), "its own voxels let go");
 }
@@ -176,6 +213,8 @@ fn a_cut_takes_its_pieces_away_or_says_what_they_become_at_rest_and_a_game_stamp
             .iter()
             .map(|trunk| {
                 let cut = VoxelCut::Slice { at: *trunk + Vec3::Y, across: Vec3::Y, radius: 0.9 };
+                // Worked out before it gives back, its pieces in what it did.
+                let options = CutOptions { wait: true, ..options };
                 voxear_engine::voxel_felling::cut(&mut game.engine.world, &cut, options, None)
             })
             .find(|done| !done.pieces.is_empty())

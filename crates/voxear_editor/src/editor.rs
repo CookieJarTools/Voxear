@@ -547,6 +547,8 @@ pub struct Editor {
     status: (u32, f32),
     average_fps: f32,
     shown_fps: f32,
+    /// The stats panels' numbers as last measured, for a panel opened between measures.
+    shown_stats: Option<crate::view_stats::Numbers>,
     /// The scripts' description being made from a new build, and when the
     /// last was started and when the sources were last looked at.
     describing: Option<Receiver<Result<ScriptTypes>>>,
@@ -887,6 +889,7 @@ impl Editor {
             source_opener: None,
             average_fps: 0.0,
             shown_fps: 0.0,
+            shown_stats: None,
             describing: None,
             described_from: None,
             scripts_checked: None,
@@ -3552,7 +3555,17 @@ impl Editor {
         }
         self.status.0 += 1;
         self.status.1 += delta;
-        if self.status.1 < STATUS_INTERVAL && self.status.0 > 1 {
+        // Each second once something is shown; the first frame's at once, so the bar is never empty.
+        if self.status.1 < STATUS_INTERVAL && self.average_fps > 0.0 {
+            // A panel opened since shows the last numbers at once, rather than nothing until the next.
+            if let Some(numbers) = self.shown_stats.clone() {
+                let panels: Vec<NodeId> = self.all_scene_views().map(|view| view.stats).collect();
+                for panel in panels.into_iter().chain([self.nodes.game_stats]) {
+                    if self.ui.is_visible(panel) && self.ui.children(panel).is_empty() {
+                        crate::view_stats::show(&mut self.ui, panel, &numbers);
+                    }
+                }
+            }
             return;
         }
         let second = self.status.0 as f32 / self.status.1.max(1e-3);
@@ -3575,6 +3588,7 @@ impl Editor {
                 crate::view_stats::show(&mut self.ui, panel, &numbers);
             }
         }
+        self.shown_stats = Some(numbers);
     }
 }
 

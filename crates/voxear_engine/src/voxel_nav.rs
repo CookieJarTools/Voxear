@@ -270,13 +270,15 @@ impl Ground {
     }
 }
 
-/// The walker something `height` metres tall is, on cells `size` metres a
-/// side: stepping up and dropping as people do. It is a cell wide, however
-/// wide it is: a walker of more stands only where every column under it is
-/// within half a cell of the others, which ground of small voxels sloping
-/// at all seldom is. What is solid is made [`CLEAR`] wider instead.
-fn walker_of(height: f32, step: f32, size: f32) -> Walker {
-    Walker::of(height, step, DROP, size)
+/// The walker something `height` metres tall and `radius` round is, on
+/// cells `size` metres a side, stepping up `step` and dropping as people
+/// do. What is solid is [`CLEAR`] wider already, so one up to about that
+/// round is a cell wide; one wider is as many cells wide as the rest of it
+/// takes, up to 2 m, standing on ground as uneven as its step, as ground of
+/// small voxels sloping at all is.
+fn walker_of(height: f32, radius: f32, step: f32, size: f32) -> Walker {
+    let width = (2.0 * (radius - CLEAR) / size).ceil().clamp(1.0, 8.0) as u8;
+    Walker::of(height, step, DROP, size).wide(width).on_uneven(true)
 }
 
 /// The walkers a volume's cells `size` metres a side gather their places
@@ -285,10 +287,12 @@ fn walker_of(height: f32, step: f32, size: f32) -> Walker {
 fn walkers(world: &World, size: f32) -> Vec<Walker> {
     let mut walkers: Vec<Walker> = (0..crate::navigation::AGENT_TYPES)
         .map(|slot| crate::navigation::agent_type(world, slot as u8))
-        .map(|kind| walker_of(kind.height, kind.step, size).class())
+        .map(|kind| walker_of(kind.height, kind.radius, kind.step, size).class())
         .collect();
     let step = crate::navigation::agent_type(world, 0).step;
-    walkers.extend([1.8, 1.0, 2.5].map(|height| walker_of(height, step, size).class()));
+    walkers.extend(
+        [(1.8, 0.35), (1.0, 0.3), (2.5, 1.0)].map(|(height, radius)| walker_of(height, radius, step, size).class()),
+    );
     let mut kept: Vec<Walker> = Vec::new();
     for walker in walkers {
         if !kept.contains(&walker) {
@@ -394,11 +398,17 @@ fn cells_of(
     (chunks, start)
 }
 
-/// Every endless volume's navigation, by its Obj.
+/// Every endless volume's navigation, by its Obj; and where it was last
+/// asked to be shown round, as the Navigation gizmo asks, and when.
 #[derive(Default)]
 struct Grounds {
     grounds: HashMap<Entity, Ground>,
+    shown: Option<(Vec3, DimensionId, Instant)>,
 }
+
+/// How long a place asked to be shown round is made round after it was last
+/// asked.
+const SHOWN_FOR: Duration = Duration::from_secs(2);
 
 /// The finder of ways over voxel ground that [`update`] keeps.
 struct Finder(Arc<Mutex<Grounds>>);
@@ -423,7 +433,7 @@ impl VoxelWays for Finder {
             let ground = grounds.grounds.values_mut().find(|ground| ground.dimension == dimension)?;
             let (corner, size) = (ground.corner, ground.size);
             let jump = if walking.jumps { voxear_nav::blocks::walking::MOST_JUMP } else { 0 };
-            let walker = walker_of(walking.height, kind.step.max(0.05), size)
+            let walker = walker_of(walking.height, walking.radius, kind.step.max(0.05), size)
                 .with(walking.swims, false, jump)
                 .climbing(walking.climbs);
             // Its Nav Links, Portals within the dimension among them, and the ground they lead to, made from now
@@ -499,6 +509,18 @@ impl VoxelNavigation {
         grounds.grounds.get(&entity).map(|ground| (ground.builder.nav().clone(), ground.corner, ground.size))
     }
 
+    /// Each volume's navigation in dimension `dimension` as last made: what
+    /// the Navigation gizmo shows.
+    pub fn navs_in(&self, dimension: DimensionId) -> Vec<(Arc<BlockNav>, Vec3, f32)> {
+        let Ok(grounds) = self.0.lock() else { return Vec::new() };
+        grounds
+            .grounds
+            .values()
+            .filter(|ground| ground.dimension == dimension)
+            .map(|ground| (ground.builder.nav().clone(), ground.corner, ground.size))
+            .collect()
+    }
+
     /// Whether every column wanted is made and in the navigation.
     pub fn is_settled(&self) -> bool {
         self.0.lock().is_ok_and(|grounds| {
@@ -529,6 +551,16 @@ pub fn ensure(world: &mut World) -> VoxelNavigation {
     kept
 }
 
+/// Makes the cells round `at` in dimension `dimension` as round an agent,
+/// for a while after each call: for the Navigation gizmo, which shows them
+/// round the Scene view's camera.
+pub fn show_round(world: &mut World, at: Vec3, dimension: DimensionId) {
+    let navigation = ensure(world);
+    if let Ok(mut grounds) = navigation.0.lock() {
+        grounds.shown = Some((at, dimension, Instant::now()));
+    }
+}
+
 /// Where something that walks stands, in the world.
 fn place_of(world: &World, entity: Entity) -> Option<Vec3> {
     let placed = world.get::<WorldTransform>(entity);
@@ -555,6 +587,14 @@ pub fn update(world: &mut World) {
         None if walking.is_empty() => return,
         None => ensure(world),
     };
+    // And where the Navigation gizmo shows them, a while after it last asked.
+    let mut walking = walking;
+    if let Ok(grounds) = navigation.0.lock()
+        && let Some((at, dimension, asked)) = grounds.shown
+        && asked.elapsed() < SHOWN_FOR
+    {
+        walking.push((at, dimension));
+    }
     voxear_core::profile_scope!("Voxel navigation");
     let volumes: Vec<(Entity, Arc<dyn VoxelSolids>, Vec3)> = world
         .query_ref::<(Entity, &crate::physics::VoxelCollider, &Transform, Option<&WorldTransform>)>()
@@ -872,6 +912,50 @@ mod tests {
         let end = |way: &VoxelWay| *way.corners.last().unwrap();
         assert!(swims.complete && (end(&swims) - out).length() < 2.5, "out over the sea: {swims:?}");
         assert!(!walks.complete && (end(&walks) - out).length() > 5.0, "stops at the shore: {walks:?}");
+    }
+
+    #[test]
+    fn a_gap_a_person_walks_through_is_too_narrow_for_something_two_metres_wide() {
+        // A wall 200 m long across the way with a gap 1.2 m wide in it.
+        let corner = Vec3::ZERO;
+        let (mut world, obj) = walled(corner);
+        let wall = |z: f32, long: f32| {
+            VoxelEdit::boxed(
+                Vec3::new(8.0, 2.9, z),
+                Vec3::new(0.5, 3.6, long),
+                Quat::IDENTITY,
+                Some(VoxelMaterial::Rock),
+            )
+        };
+        let mut volume = world.get::<VoxelVolume>(obj).unwrap().clone();
+        volume.edits = Arc::new(vec![wall(-50.0, 100.0), wall(50.0 + 1.2, 100.0)]);
+        world.insert(obj, volume);
+        let (from, to) = (top(&world, obj, corner, 4.0, 0.6), top(&world, obj, corner, 12.0, 0.6));
+        walker_at(&mut world, from);
+        let person = way_for(&mut world, from, to, &VoxelWalker::of_size(1.8, 0.35));
+        assert!(person.complete, "a person through the gap: {person:?}");
+        let ogre = way_for(&mut world, from, to, &VoxelWalker::of_size(2.8, 1.0));
+        assert!(!ogre.complete, "too wide for the gap: {ogre:?}");
+    }
+
+    #[test]
+    fn something_wide_crosses_hills_whose_small_voxels_step_under_it() {
+        let mut world = World::new();
+        voxear_scene::register_obj_components(&mut world);
+        let ground = VoxelGround { height: 4.0, hills: 3.0, ..VoxelGround::default() };
+        let volume = VoxelVolume {
+            endless: true,
+            size: Vec3::new(16.0, 24.0, 16.0),
+            ground: Some(ground),
+            ..VoxelVolume::default()
+        };
+        let obj = world.spawn((Transform::default(),));
+        world.insert(obj, volume);
+        let (from, to) = (top(&world, obj, Vec3::ZERO, 2.0, 2.0), top(&world, obj, Vec3::ZERO, 18.0, 14.0));
+        walker_at(&mut world, from);
+        let ogre = way_for(&mut world, from, to, &VoxelWalker::of_size(2.8, 1.0));
+        assert!(ogre.complete, "over the hills: {ogre:?}");
+        assert!((*ogre.corners.last().unwrap() - to).length() < 2.5, "to where it was sent: {ogre:?}");
     }
 
     /// What a column of cells costs to make, and a way across a few of them

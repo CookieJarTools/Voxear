@@ -21,7 +21,7 @@ Every part of it is under **Add Component ▸ Navigation**.
 
 ## Seeing it in the Scene view
 
-Choose **Gizmos ▸ Navigation** in the Scene view's header. Every place something can stand near the camera shows as a square on its floor: green on ground, light blue in shallow water, deep blue on water that is swum, orange in a shut door, and light green on a vine or ladder held on to. Each Nav Agent's and Block Mob's way shows as a yellow line from corner to corner, while editing and while playing, and each Nav Obstacle as a red box, brighter while it is cut out of the nav. Where there is no square, nothing walks.
+Choose **Gizmos ▸ Navigation** in the Scene view's header. Every place something can stand near the camera shows as a square on its floor: green on ground, light blue in shallow water, deep blue on water that is swum, orange in a shut door, and light green on a vine or ladder held on to. Each Nav Agent's and Block Mob's way shows as a yellow line from corner to corner, while editing and while playing, and each Nav Obstacle as a red box, brighter while it is cut out of the nav. Where there is no square, nothing walks. On an endless [[Voxel Volumes|Voxel Volume]] the squares are its cells', a quarter of a metre across, made round the camera while the gizmo is on.
 
 ## From a terminal or an AI assistant
 

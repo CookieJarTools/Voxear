@@ -74,7 +74,7 @@ impl Open {
     fn of(volume: &VoxelVolume) -> Option<Self> {
         let solids = VoxelSolids::of(volume)?;
         let per = volume.voxels_per_metre.clamp(1, MOST_VOXELS_A_METRE);
-        let rivers = volume.generator.as_ref().and_then(|generator| rivers::layer_of(generator, per));
+        let rivers = volume.generator.as_ref().and_then(|generator| rivers::layer_of(generator, volume.voxel_metres()));
         let floor = volume.generator.as_ref().map_or(0.0, |generator| generator.floor);
         let tall = (volume.size.y * per as f32).floor() as i32;
         Some(Self { solids, chunks: HashMap::new(), rivers, floor, tops: HashMap::new(), tall })

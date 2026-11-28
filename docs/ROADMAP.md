@@ -4787,7 +4787,20 @@ horizon, editable a voxel at a time. Research, measurements and the plan:
   ring inside it has made, and fewer columns a frame; rivers' beds are cut in every ring, and water of voxels fills
   them. Measured with 100 trees a hectare at reach 64 m, 1080p: 122 MB and 4.7 ms for today's view, 500 MB and 12.7
   ms to 1 km, 618 MB and 12.9 ms to 2 km; without trees 433 MB to 2 km. The lit pass keeps a plain walk of its own,
-  as carrying the rings' edges made it 0.5–1.3 ms slower for every volume. Next: far rings kept on disk.
+  as carrying the rings' edges made it 0.5–1.3 ms slower for every volume.
+- **Rings seamless and tens of kilometres long (2026-11-28).** Where two rings meet, each pixel takes the one or
+  the other across a band a column of the coarser ring wide, more of them the coarser further out, and the
+  anti-aliasing blends them: no line. A
+  ring's ground lies at the nearest of its voxels to the finest ring's (it stood half a voxel over it); its blades
+  are rounded up or down by chance, so a meadow thins out ring by ring; in the bands, screen-space occlusion and
+  contact shadows are left out and a shadow ray skips the finer ring's grass over the same ground. Rings go on past a metre in voxels of 2, 4, 8 m
+  and on (`VoxelVolume::larger`), each about a pixel where it begins; trees are left out past a metre. **Distance**
+  is 3 km unless set; **Ring Size** (1–4) makes each ring reach further. Rings of 4 m voxels and larger are made in
+  play, not while a level loads. A walk's footprint now grows by a share of the pixel's own each step, so near
+  voxels reached after many steps stay whole. Measured (RTX 3070, 1080p, least of 60 frames): flat grass to 3 km
+  1,859 MB and 5.3/12.2 ms (2 km before: 1,781 MB, 4.2/11.3 ms), to 24 km 2,119 MB and 8.1 ms; the Realm to 3 km
+  3,214 MB, made in 15.5 s, 7.8/13.2 ms (2 km before: 3,069 MB, 14.5 s, 8.5/13.2 ms), to 24 km 3,864 MB and
+  12.4 ms. Next: trees in rings past a metre; far rings kept on disk.
 - **Stage 6 begun (2026-11-26): shadows, light indoors and glass.**
   - **Voxels shadow everything.** After the depth passes, **Voxel shadows** traces a ray towards the sun from each
     pixel, through the voxels, whatever is drawn there. Models, blocks, terrain and grass take it with the contact

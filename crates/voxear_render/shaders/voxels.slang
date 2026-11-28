@@ -706,15 +706,15 @@ float3 voxelColour(VoxelVolume volume, VoxelHit hit)
 {
     uint* bits = volume.bricks + uint(hit.brick) * VOXEL_BRICK_WORDS;
     uint packed;
-    if (hit.level > 1)
+    bool leafGroup = hit.level == 1 && (bits[19] & VOXEL_LEAFY) != 0u;
+    if (hit.level > 1 || (hit.level == 1 && !leafGroup))
     {
         packed = bits[19];
     }
     else
     {
-        // A voxel's own colour; a group takes its first voxel's, the upper four first, as the ring round it is made of
-        // voxels its size each of its ground's top, its blades' or its leaves' own shade: the colour goes on as it was
-        // where the walk takes groups, and over the ring's edge.
+        // A voxel's own colour; a group of leaves takes its first voxel's, the upper four first, so leaves keep their
+        // shades far off.
         int3 l = hit.cell & 7;
         if (hit.level == 1)
         {

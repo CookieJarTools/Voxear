@@ -31,7 +31,16 @@ An endless volume's **Distance** carries its ground on past its reach, as far as
 - Where one ring meets the next is a square round the camera that moves on with it, so nothing pops as you go. Along its edge is a band where the two blend: each pixel shows the one or the other, more of them the coarser further out, and the anti-aliasing evens them into a gradient, with no line where they meet.
 - **Ring Size**, from 1 to 4, makes every ring reach that many times as far: each level of detail covers that much more ground, the near ground keeps its full look further out, and the rings take about as many times the memory squared.
 
-DISTANCE_TABLE
+Measured on an RTX 3070 at 1080p, each frame the least of 60, the GPU's memory the whole renderer's:
+
+| Ground | Distance | On the GPU | Made before the frames | A frame |
+|---|---|---|---|---|
+| Flat grass, 16 voxels a metre, reach 64 m | 3 km | 1,859 MB | 0.2 s | 5.3 ms from 80 m up, 12.2 ms from eye height |
+| The same | 24 km | 2,119 MB | 0.2 s | 8.1 ms from 80 m up |
+| A world generator's mountains and coasts, reach 128 m | 3 km | 3,214 MB | 15.5 s | 7.8 ms over the land, 13.2 ms by a spire |
+| The same | 24 km | 3,864 MB | as for 3 km, the rest in play | 12.4 ms over the land |
+
+What a view costs goes with how much ground it shows: rings to 3 km over thick grass cost about 8 ms more than none.
 
 `vox editor call field.set` sets them as the Inspector does: `{"obj": "Ground", "component": "voxel_volume", "field": "distance", "value": 24576}`, and `ring_size` likewise. In the scene:
 

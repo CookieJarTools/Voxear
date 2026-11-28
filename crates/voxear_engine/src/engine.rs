@@ -616,7 +616,8 @@ impl Engine {
         }
         // Endless Voxel Volumes' trees and crops keep to the World Areas as they are now.
         crate::voxel_volumes::sync_areas(&mut self.world);
-        // Their cut grass, cover and crops fade away, and grow back.
+        // Their trees felled come loose once worked out, and their cut grass, cover and crops fade away and grow back.
+        crate::voxel_felling::finish_cuts(&mut self.world);
         crate::voxel_felling::tend_cuts(&mut self.world, self.time.delta);
         // Characters push through the plants they walk among.
         crate::walkers::update(&mut self.world);

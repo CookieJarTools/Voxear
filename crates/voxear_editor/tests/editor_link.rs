@@ -984,6 +984,20 @@ fn a_tool_blasts_a_bridges_pier_and_its_span_is_taken_away_one_step_to_undo() {
 }
 
 #[test]
+fn a_tool_reads_what_the_voxel_volumes_cost_over_the_network_and_there_is_nothing_outside_a_session() {
+    let dir = hello_copy();
+    let Some((mut renderer, mut editor)) = open(dir.path()) else { return };
+    let net = done(&mut editor, &mut renderer, "net.voxels", json!({}));
+    assert!(net["role"].is_null(), "no session: {net}");
+    assert_eq!(net["players"], json!([]), "{net}");
+    assert_eq!(net["refusals"], json!([]), "{net}");
+    assert_eq!(net["predicted"], 0, "{net}");
+    let allowed = net["rules"]["allowed"].as_array().unwrap();
+    assert_eq!(allowed.len(), 10, "every kind allowed unless set: {net}");
+    assert_eq!(net["rules"]["largest"], 24.0, "{net}");
+}
+
+#[test]
 fn a_tool_ties_a_rope_to_what_was_built_which_the_inspector_sets_and_the_scene_saves() {
     let dir = hello_copy();
     let Some((mut renderer, mut editor)) = open(dir.path()) else { return };

@@ -175,6 +175,68 @@ pub struct VoxelStrainMemory {
     pub cracked: HashSet<JoinKey>,
 }
 
+impl VoxelStrainMemory {
+    /// What `changes` keep of what was built's joins at rest.
+    pub fn of(changes: &super::VoxelChanges) -> Self {
+        let mut memory = Self::default();
+        for (brick, joins) in changes.strain() {
+            let brick = IVec3::from(*brick);
+            for join in joins.iter() {
+                let key = (brick, join.way, join.tag);
+                if let Some(rest) = join.rest {
+                    let n = rest.map(from_half);
+                    memory
+                        .rest
+                        .insert(key, JoinLoad { pull: n[0], shear: [n[1], n[2], n[3]], moment: [n[4], n[5], n[6]] });
+                }
+                if join.cracked {
+                    memory.cracked.insert(key);
+                }
+            }
+        }
+        memory
+    }
+
+    /// Keeps these in `changes`, in place of what they kept: saved with the
+    /// region files and sent over the network with the rest of what
+    /// changed, each load to about 0.4%.
+    pub fn keep_in(&self, changes: &mut super::VoxelChanges) {
+        use super::changes::KeptJoin;
+        let mut by: std::collections::BTreeMap<[i32; 3], HashMap<(u8, u16), KeptJoin>> =
+            std::collections::BTreeMap::new();
+        let blank = |key: &JoinKey| KeptJoin { way: key.1, tag: key.2, rest: None, cracked: false };
+        for (key, load) in &self.rest {
+            let n = [
+                load.pull,
+                load.shear[0],
+                load.shear[1],
+                load.shear[2],
+                load.moment[0],
+                load.moment[1],
+                load.moment[2],
+            ];
+            let join = by.entry(key.0.to_array()).or_default().entry((key.1, key.2)).or_insert_with(|| blank(key));
+            join.rest = Some(n.map(to_half));
+        }
+        for key in &self.cracked {
+            let join = by.entry(key.0.to_array()).or_default().entry((key.1, key.2)).or_insert_with(|| blank(key));
+            join.cracked = true;
+        }
+        changes.set_strain(by.into_iter().map(|(brick, joins)| (brick, joins.into_values().collect())).collect());
+    }
+}
+
+/// The upper half of `f`'s bits, rounded to the nearest: its range, to
+/// about 0.4%.
+fn to_half(f: f32) -> u16 {
+    let bits = f.to_bits();
+    ((bits + 0x7FFF + ((bits >> 16) & 1)) >> 16) as u16
+}
+
+fn from_half(h: u16) -> f32 {
+    f32::from_bits(u32::from(h) << 16)
+}
+
 /// What came loose in a round of breaks: the voxels to dig out, the
 /// pieces and the crumbs.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -203,6 +265,10 @@ pub struct VoxelHinge {
     pub holds: f32,
     pub bears: f32,
 }
+
+/// How far a join's load may be from what it bore at rest, against what it
+/// bears, for that to be let go of: worked out again the same once loaded.
+const KEEP_AFTER: f64 = 0.05;
 
 /// What a join of timber broken by bending still holds bent, splintered and
 /// nailed, in pascals over its section modulus: much more than what broke
@@ -1063,6 +1129,7 @@ pub(super) fn strain(
     // How near each join came to breaking, at the last loads found; which broke last, and which of those by bending.
     let mut strained = vec![0.0; graph.joins.len()];
     let mut broke_last = vec![false; graph.joins.len()];
+    let mut last_loads: Option<Vec<JoinLoad>> = None;
     let mut bent = vec![false; graph.joins.len()];
     for _ in 0..MOST_ROUNDS {
         done.rounds += 1;
@@ -1133,6 +1200,7 @@ pub(super) fn strain(
         let solving = std::time::Instant::now();
         let stale = solver.as_ref().map_or(0, |solver| solver.stale);
         let loads = loads_by(strain, &graph, &mut solver);
+        last_loads = Some(loads.clone());
         done.solving += solving.elapsed().as_secs_f32();
         if let Some(solver) = &solver {
             done.rows = solver.matrix.first.len();
@@ -1180,6 +1248,25 @@ pub(super) fn strain(
     let gone: HashSet<IVec3> = graph.nodes.iter().filter(|n| n.gone).map(|n| n.brick).collect();
     memory.cracked.retain(|key| !gone.contains(&key.0));
     memory.rest.retain(|key, _| !gone.contains(&key.0));
+    // What a join bears as it did at rest is let go: a world loaded again finds it at rest as it is, the same. Only
+    // what was loaded, or unloaded, by what changed is kept, which is what goes into its region files and over the
+    // network.
+    if let Some(loads) = &last_loads {
+        let settled: Vec<JoinKey> = graph
+            .joins
+            .iter()
+            .enumerate()
+            .filter(|(_, join)| !join.broken)
+            .filter(|(j, join)| {
+                let rest = memory.rest.get(&join.key).copied().unwrap_or_default();
+                graph.over_each(*j, loads[*j], rest).iter().all(|part| part.abs() < KEEP_AFTER)
+            })
+            .map(|(_, join)| join.key)
+            .collect();
+        for key in settled {
+            memory.rest.remove(&key);
+        }
+    }
     done.seconds = started.elapsed().as_secs_f32();
     done
 }
@@ -1969,6 +2056,70 @@ mod tests {
         // Stone snaps clean.
         let done = floor_on_a_post(1.5, crate::VoxelMaterial::Flagstones);
         assert!(done.loose.iter().all(|round| round.hinges.is_empty()) && !done.loose.is_empty());
+    }
+
+    #[test]
+    fn what_joins_bore_at_rest_is_kept_with_the_changes_through_region_files_and_deltas() {
+        let mut memory = VoxelStrainMemory::default();
+        let load = JoinLoad { pull: -12_345.6, shear: [1.5, -2.25, 1.0e6], moment: [0.0, 77.7, -3.3e-3] };
+        memory.rest.insert((IVec3::new(3, 5, -7), 2, 9), load);
+        memory.rest.insert((IVec3::new(-300, 2, 40), HELD, 0), JoinLoad { pull: 5.0, ..JoinLoad::default() });
+        memory.cracked.insert((IVec3::new(3, 5, -7), 4, 9));
+        let mut changes = crate::VoxelChanges::default();
+        memory.keep_in(&mut changes);
+        // Through region files.
+        let regions = changes.regions();
+        let back = crate::VoxelChanges::from_regions(regions.iter().map(|(_, bytes)| bytes.as_slice())).unwrap();
+        assert_eq!(back, changes);
+        let read = VoxelStrainMemory::of(&back);
+        assert_eq!(read.cracked, memory.cracked);
+        assert_eq!(read.rest.len(), 2);
+        let kept = read.rest[&(IVec3::new(3, 5, -7), 2, 9)];
+        let near = |a: f32, b: f32| (a - b).abs() <= b.abs() * 0.004 + 1e-6;
+        let numbers = |l: JoinLoad| [l.pull, l.shear[0], l.shear[1], l.shear[2], l.moment[0], l.moment[1], l.moment[2]];
+        assert!(numbers(kept).iter().zip(numbers(load)).all(|(a, b)| near(*a, b)), "{kept:?} against {load:?}");
+        // Through a delta, as the network sends it: another machine's changes become these.
+        let mut theirs = crate::VoxelChanges::default();
+        let delta = changes.delta_from(&theirs);
+        assert!(!delta.is_empty());
+        let sent = crate::VoxelDelta::from_bytes(&delta.to_bytes()).unwrap();
+        theirs.apply_delta(&sent);
+        assert_eq!(theirs, changes);
+        let bytes: usize = regions.iter().map(|(_, b)| b.len()).sum();
+        eprintln!("three joins kept in {bytes} bytes of region files, {} of delta", delta.to_bytes().len());
+    }
+
+    #[test]
+    fn a_house_loaded_again_between_two_blasts_gives_way_as_one_never_saved() {
+        let mut volume = flat();
+        house(&mut volume, Vec3::new(4.0, 1.0, 4.0), 5.0, 4.0, 2.5);
+        let first = super::super::collapse::VoxelBlast { at: Vec3::new(4.0, 2.0, 4.0), radius: 1.3 };
+        let second = super::super::collapse::VoxelBlast { at: Vec3::new(5.6, 3.2, 4.0), radius: 0.9 };
+        // As the engine does: what the joins bore at rest read from the changes and kept back in them.
+        let blast = |volume: &VoxelVolume, blast| {
+            let mut memory = VoxelStrainMemory::of(&volume.changes);
+            let (mut changes, done) = super::super::collapse::blast(volume, blast, &mut memory);
+            for round in &done.settled.strain.loose {
+                round.dig.iter().for_each(|c| drop(changes.set(*c, None)));
+            }
+            memory.keep_in(&mut changes);
+            let loose: usize = done.settled.strain.loose.iter().map(|round| round.dig.len()).sum();
+            (VoxelVolume { changes: std::sync::Arc::new(changes), ..volume.clone() }, loose)
+        };
+        let (damaged, _) = blast(&volume, first);
+        assert!(damaged.changes.strain().count() > 50, "what its joins bore at rest is kept");
+        let (_, kept) = blast(&damaged, second);
+        // Saved and loaded again between them.
+        let regions = damaged.changes.regions();
+        let loaded = crate::VoxelChanges::from_regions(regions.iter().map(|(_, b)| b.as_slice())).unwrap();
+        let reloaded = VoxelVolume { changes: std::sync::Arc::new(loaded), ..damaged.clone() };
+        let (_, again) = blast(&reloaded, second);
+        // Forgotten, as before it was kept: the damaged house taken as at rest.
+        let mut forgot = (*damaged.changes).clone();
+        VoxelStrainMemory::default().keep_in(&mut forgot);
+        let (_, forgotten) = blast(&VoxelVolume { changes: std::sync::Arc::new(forgot), ..damaged.clone() }, second);
+        eprintln!("the second blast lets {kept} voxels go, loaded again {again}, its rest forgotten {forgotten}");
+        assert_eq!(kept, again, "loaded again, it gives way as it would have");
     }
 
     #[test]

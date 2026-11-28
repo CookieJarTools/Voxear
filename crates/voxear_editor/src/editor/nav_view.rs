@@ -1,5 +1,5 @@
-//! The Navigation gizmo: where things can walk in each Block World near the
-//! first Scene view's camera, a square on each place's floor coloured by
+//! The Navigation gizmo: where things can walk in each Block World and on
+//! each endless Voxel Volume's ground near the first Scene view's camera, a square on each place's floor coloured by
 //! what it is (ground, a ford, water swum, a shut door, a vine held on to), and the way each
 //! Nav Agent and Block Mob is walking, drawn while editing and playing; and
 //! each Nav Obstacle's box, brighter while it is cut out of the nav, and
@@ -51,50 +51,25 @@ impl Editor {
             .collect();
         voxear_engine::navigation::update(world);
         let style = debug_draw::LineStyle { gizmo: true, ..debug_draw::LineStyle::default() };
-        for (entity, corner, size) in worlds {
-            let Some(nav) = voxear_engine::navigation::nav_of(world, entity) else { continue };
-            let size = size.max(0.01);
-            let (seen, reach) = ((eye - corner) / size, REACH / size);
-            let side = CHUNK as f32;
-            // Each place within reach, nearest first, up to the most drawn.
-            let mut near: Vec<(f32, Vec3, PlaceKind)> = Vec::new();
-            for (_, slot) in nav.slots() {
-                let low = Vec3::new(slot.key[0] as f32, slot.key[1] as f32, slot.key[2] as f32) * side;
-                let nearest = seen.clamp(low, low + Vec3::splat(side));
-                if (nearest - seen).length() > reach {
-                    continue;
-                }
-                for z in 0..CHUNK {
-                    for x in 0..CHUNK {
-                        for place in slot.chunk.column(x, z) {
-                            let at = Vec3::new(
-                                low.x + x as f32 + 0.5,
-                                place.feet(slot.key[1]) as f32 / 16.0,
-                                low.z + z as f32 + 0.5,
-                            );
-                            let far = (at - seen).length();
-                            if far <= reach {
-                                near.push((far, at, place.kind));
-                            }
-                        }
-                    }
-                }
+        let mut navs: Vec<(std::sync::Arc<voxear_nav::BlockNav>, Vec3, f32)> = worlds
+            .into_iter()
+            .filter_map(|(entity, corner, size)| Some((voxear_engine::navigation::nav_of(world, entity)?, corner, size)))
+            .collect();
+        // Endless Voxel Volumes' ground, its cells made round the camera while the gizmo shows them.
+        let voxels = world.query_ref::<(Entity, &voxear_render::VoxelVolume)>().into_iter().any(|(entity, volume)| {
+            volume.endless && voxear_scene::dimension_of(world, entity) == here
+        });
+        if voxels {
+            // While editing nothing steps physics, which gives volumes the voxels the cells are made from.
+            voxear_engine::voxel_volumes::sync_colliders(world);
+            voxear_engine::voxel_nav::show_round(world, eye, here);
+            voxear_engine::voxel_nav::update(world);
+            if let Some(navigation) = world.resource::<voxear_engine::voxel_nav::VoxelNavigation>() {
+                navs.extend(navigation.navs_in(here));
             }
-            near.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
-            near.truncate(MOST);
-            let half = 0.42 * size;
-            let mut squares: [Vec<[Vec3; 3]>; 5] = Default::default();
-            for (_, at, kind) in near {
-                let middle = corner + at * size + Vec3::Y * 0.03 * size;
-                let [a, b, c, d] = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)]
-                    .map(|(x, z)| middle + Vec3::new(x * half, 0.0, z * half));
-                // Wound to face up: debug draw shows a triangle's front only.
-                squares[kind as usize].extend([[a, c, b], [a, d, c]]);
-            }
-            for (kind, triangles) in squares.into_iter().enumerate() {
-                let color = [STAND, WADE, SWIM, DOOR, CLIMB][kind];
-                debug_draw::solid(triangles, color, 0.0, style);
-            }
+        }
+        for (nav, corner, size) in navs {
+            draw_places(&nav, corner, size, eye, style);
         }
         // The level's baked nav mesh: each polygon near the camera, a little over its floor.
         if let Some((mesh, offset)) = voxear_engine::navigation::level_nav(world) {
@@ -167,5 +142,54 @@ impl Editor {
                 debug_draw::line(pair[0] + lift, pair[1] + lift, WAY, 0.0, style);
             }
         }
+    }
+}
+
+/// Draws a square on the floor of each place of `nav` within reach of
+/// `eye`, the nearest first, coloured by what it is: a world of blocks', or
+/// an endless volume's cells', its corner at `corner` and its blocks `size`
+/// metres a side.
+fn draw_places(nav: &voxear_nav::BlockNav, corner: Vec3, size: f32, eye: Vec3, style: debug_draw::LineStyle) {
+    let size = size.max(0.01);
+    let (seen, reach) = ((eye - corner) / size, REACH / size);
+    let side = CHUNK as f32;
+    // Each place within reach, nearest first, up to the most drawn.
+    let mut near: Vec<(f32, Vec3, PlaceKind)> = Vec::new();
+    for (_, slot) in nav.slots() {
+        let low = Vec3::new(slot.key[0] as f32, slot.key[1] as f32, slot.key[2] as f32) * side;
+        let nearest = seen.clamp(low, low + Vec3::splat(side));
+        if (nearest - seen).length() > reach {
+            continue;
+        }
+        for z in 0..CHUNK {
+            for x in 0..CHUNK {
+                for place in slot.chunk.column(x, z) {
+                    let at = Vec3::new(
+                        low.x + x as f32 + 0.5,
+                        place.feet(slot.key[1]) as f32 / 16.0,
+                        low.z + z as f32 + 0.5,
+                    );
+                    let far = (at - seen).length();
+                    if far <= reach {
+                        near.push((far, at, place.kind));
+                    }
+                }
+            }
+        }
+    }
+    near.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+    near.truncate(MOST);
+    let half = 0.42 * size;
+    let mut squares: [Vec<[Vec3; 3]>; 5] = Default::default();
+    for (_, at, kind) in near {
+        let middle = corner + at * size + Vec3::Y * 0.03 * size;
+        let [a, b, c, d] = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)]
+            .map(|(x, z)| middle + Vec3::new(x * half, 0.0, z * half));
+        // Wound to face up: debug draw shows a triangle's front only.
+        squares[kind as usize].extend([[a, c, b], [a, d, c]]);
+    }
+    for (kind, triangles) in squares.into_iter().enumerate() {
+        let color = [STAND, WADE, SWIM, DOOR, CLIMB][kind];
+        debug_draw::solid(triangles, color, 0.0, style);
     }
 }

@@ -466,8 +466,9 @@ pub(crate) fn climb_step<G: Ground>(
 
 /// Whether a walker wider than a block standing at `at`, place `place` of
 /// chunk `cy` up, has a floor under all of it: in each column it stands
-/// on, a place no more than half a block over or under, it may be in, with
-/// room for it over the highest. Always for one a block wide.
+/// on, a place no more than half a block over or under (its step, for one
+/// on uneven ground), it may be in, with room for it over the highest.
+/// Always for one a block wide.
 pub(crate) fn fits<G: Ground>(ground: &G, at: PlaceRef, place: Place, cy: i32, walker: Walker) -> bool {
     let width = i32::from(walker.width);
     if width <= 1 {
@@ -475,8 +476,9 @@ pub(crate) fn fits<G: Ground>(ground: &G, at: PlaceRef, place: Place, cy: i32, w
     }
     let side = CHUNK as i32;
     let feet = place.feet(cy);
-    let low = (feet - 8).div_euclid(16).div_euclid(side) - cy;
-    let high = ((feet + 8).div_euclid(16) + 1).div_euclid(side) - cy;
+    let apart = if walker.uneven { i32::from(walker.step).max(8) } else { 8 };
+    let low = (feet - apart).div_euclid(16).div_euclid(side) - cy;
+    let high = ((feet + apart).div_euclid(16) + 1).div_euclid(side) - cy;
     (0..width).all(|dz| {
         (0..width).all(|dx| {
             if dx == 0 && dz == 0 {
@@ -489,7 +491,7 @@ pub(crate) fn fits<G: Ground>(ground: &G, at: PlaceRef, place: Place, cy: i32, w
                 ground.column(at.slot, [ox, oy, oz], x, z).is_some_and(|column| {
                     column.places.iter().any(|beside| {
                         let beside_feet = beside.feet(column.cy);
-                        (beside_feet - feet).abs() <= 8
+                        (beside_feet - feet).abs() <= apart
                             && beside.kind != PlaceKind::Climb
                             && walker_may(walker, beside.kind)
                             && beside.top(column.cy) >= feet.max(beside_feet) + i32::from(walker.height)

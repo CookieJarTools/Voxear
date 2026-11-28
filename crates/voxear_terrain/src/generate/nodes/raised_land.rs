@@ -30,6 +30,7 @@ use crate::{
     generate::{
         compile::{Cells, Compiler, Kernel, Key, Places, V},
         eval::{Givens, Program},
+        gpu::{GpuFinds, GpuOp, GpuStep},
         graph::NodeId,
     },
     noise::gradient,
@@ -309,6 +310,46 @@ impl Finder {
     }
 }
 
+/// The words of a region's record for the GPU: whether it has an island,
+/// then its middle along x and z, half how far across it is, its top, the
+/// ground under its middle, how deep it is, whether it stands on a stalk,
+/// and its seed.
+const RECORD_WORDS: usize = 9;
+
+impl GpuFinds for Finder {
+    fn id(&self) -> u64 {
+        self.id
+    }
+
+    fn cell(&self) -> f32 {
+        self.region
+    }
+
+    fn reach(&self) -> i32 {
+        1
+    }
+
+    fn words(&self) -> usize {
+        RECORD_WORDS
+    }
+
+    fn record(&self, region: [i32; 2]) -> Vec<u32> {
+        match self.found(region) {
+            Some(i) => {
+                let numbers = [i.at[0], i.at[1], i.radius, i.top, i.ground, i.thick];
+                [1].into_iter().chain(numbers.map(f32::to_bits)).chain([u32::from(i.stalk), i.seed]).collect()
+            }
+            None => vec![0; RECORD_WORDS],
+        }
+    }
+}
+
+/// A raised land step's numbers on the GPU (`islandOver` and `islandRaised`
+/// in `voxear_render/shaders/generator.slang`): how wide its regions are.
+fn island_step(op: GpuOp, finder: &Arc<Finder>) -> GpuStep {
+    GpuStep::new(op).finding(finder.clone()).number(finder.region)
+}
+
 impl std::fmt::Debug for Finder {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "Finder({:#x})", self.id)
@@ -353,6 +394,10 @@ impl Kernel for Over {
             held = Some((region, near));
         }
     }
+
+    fn gpu(&self) -> Option<GpuStep> {
+        Some(island_step(GpuOp::IslandOver, &self.finder).whole(u32::from(self.top)))
+    }
 }
 
 /// The ground with its islands, from rows of how far into the ground each
@@ -395,6 +440,10 @@ impl Kernel for Raised {
             }
             held = Some((region, near));
         }
+    }
+
+    fn gpu(&self) -> Option<GpuStep> {
+        Some(island_step(GpuOp::Raised, &self.finder))
     }
 }
 

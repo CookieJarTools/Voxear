@@ -13,12 +13,18 @@
 //! pressed against the ground: it stays a body, which can be pushed, or is
 //! stamped back into the volume where it lies, as the cut or the volume's
 //! `felled` says.
+//!
+//! What comes loose of a tree may take a good part of a second to work out,
+//! so it is worked out on a thread of its own while the game goes on: the
+//! grass is cut and the kerf dug at once, and the pieces fall a few frames
+//! later, once it is done ([`finish_cuts`]). A cut made of a volume while
+//! one before it is still being worked out waits for it.
 
 use std::sync::Arc;
 
 use voxear_core::math::{Quat, Vec3};
 use voxear_ecs::{Component, Entity, World};
-use voxear_render::{VoxelCut, VoxelFelled, VoxelPiece, VoxelVolume};
+use voxear_render::{VoxelChanges, VoxelCut, VoxelFelled, VoxelPiece, VoxelTreesLoose, VoxelVolume};
 use voxear_scene::Transform;
 
 use crate::physics::{Acoustic, Collider, ColliderBoxes, PhysicsScene, Rigidbody};
@@ -55,13 +61,16 @@ pub enum PieceRest {
 }
 
 /// How a cut is made: which way across what comes loose falls (none for
-/// away from the cut), whether it falls or is taken away at once, and what
-/// becomes of it at rest (none for what its volume's Felled says).
+/// away from the cut), whether it falls or is taken away at once, what
+/// becomes of it at rest (none for what its volume's Felled says), and
+/// whether what comes loose is worked out before [`cut`] gives back, its
+/// pieces in [`CutDone::pieces`], rather than on a thread of its own.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct CutOptions {
     pub toward: Option<Vec3>,
     pub pieces: CutPieces,
     pub rest: Option<PieceRest>,
+    pub wait: bool,
 }
 
 /// A piece of tree a cut took loose: its Obj while it is a body (none once
@@ -146,13 +155,16 @@ pub struct VoxelPieceBody {
 impl Component for VoxelPieceBody {}
 
 /// What a cut did: how many volumes it reached, how many columns' grass
-/// and how many voxels of logs and leaves it cut, and the pieces' Objs.
+/// and how many voxels of logs and leaves it cut, the pieces' Objs, and how
+/// many trees it cut through are still being worked out, their pieces to
+/// fall once they are (and cuts waiting for one before them).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct CutDone {
     pub reached: usize,
     pub columns: usize,
     pub voxels: usize,
     pub pieces: Vec<FelledPiece>,
+    pub working: usize,
     /// Where grass was cut, in the world, a place in each half metre or so.
     pub mown: Vec<Vec3>,
 }
@@ -179,44 +191,217 @@ pub fn cut(world: &mut World, cut: &VoxelCut, options: CutOptions, only: Option<
                 VoxelCut::Slice { at: *at - corner, across: *across, radius: *radius }
             }
         };
-        let Some(volume) = world.get::<VoxelVolume>(entity).cloned() else { continue };
-        let (changes, made) = voxear_render::voxel_cut(&volume, &local);
-        if made.columns == 0 && made.voxels == 0 {
+        // After the one before it, still being worked out.
+        if let Some(fellings) = world.resource_mut::<Fellings>()
+            && fellings.working.iter().any(|working| working.volume == entity)
+        {
+            fellings.waiting.push((entity, local, options));
+            done.working += 1;
             continue;
         }
-        let changes = Arc::new(changes);
-        if let Some(kept) = world.get_mut::<VoxelVolume>(entity) {
-            kept.changes = changes.clone();
-        }
-        done.reached += 1;
-        done.columns += made.columns;
-        done.voxels += made.voxels;
-        // Clippings fly up where grass was cut, unless the volume says not, as for a game that plays its own.
-        let clippings = world.get::<VoxelVolume>(entity).is_some_and(|volume| volume.felling.clippings);
-        done.mown.extend(made.mown.iter().map(|at| corner + *at));
-        for at in made.mown.iter().filter(|_| clippings) {
-            let effect = voxear_render::EffectRef::Builtin(voxear_render::Starter::Clippings);
-            crate::particles::play(world, effect, (corner + *at, Quat::IDENTITY), None, None);
-        }
-        let middle_of_cut = match &local {
-            VoxelCut::Points(points) => points.iter().fold(Vec3::ZERO, |sum, p| sum + *p) / points.len().max(1) as f32,
-            VoxelCut::Ball { at, .. } | VoxelCut::Slice { at, .. } => *at,
-        };
-        let mut spawned = Vec::new();
-        for piece in made.pieces {
-            let place = corner + piece.low.as_vec3() * piece.voxel + piece.middle();
-            let obj = match options.pieces {
-                CutPieces::Gone => None,
-                CutPieces::Fall => Some(spawn(world, entity, corner, piece.clone(), middle_of_cut + corner, options)),
-            };
-            spawned.push(obj);
-            done.pieces.push(FelledPiece::of(obj, place, &piece, false));
-        }
-        // Every machine cuts the same, its pieces as these.
-        let what = crate::voxel_sync::HintWhat::Cut { cut: local, pieces: spawned };
-        crate::voxel_sync::hint_change(world, entity, &volume, &changes, what);
+        cut_volume(world, entity, corner, local, options, &mut done);
     }
     done
+}
+
+/// A cut of a volume whose trees are being worked out on a thread of their
+/// own: the volume's changes before the cut, after its kerf and how many
+/// edits it had, with how it was made.
+struct Felling {
+    volume: Entity,
+    cut: VoxelCut,
+    options: CutOptions,
+    before: Arc<VoxelChanges>,
+    begun: Arc<VoxelChanges>,
+    edits: usize,
+    work: std::thread::JoinHandle<(VoxelTreesLoose, Vec<(VoxelPiece, Option<PieceParts>)>)>,
+}
+
+/// The cuts being worked out, and those waiting for one of the same
+/// volume, in the order they were made.
+#[derive(Default)]
+struct Fellings {
+    working: Vec<Felling>,
+    waiting: Vec<(Entity, VoxelCut, CutOptions)>,
+}
+
+/// How many cuts' trees are still being worked out, or waiting for one
+/// before them, their pieces to fall once they are.
+pub fn working(world: &World) -> usize {
+    world.resource::<Fellings>().map_or(0, |fellings| fellings.working.len() + fellings.waiting.len())
+}
+
+/// Whether `volume`'s trees are being worked out for a cut: its changes
+/// are not sent to players till they are, for its pieces to go with the
+/// cut.
+pub(crate) fn is_working(world: &World, volume: Entity) -> bool {
+    world.resource::<Fellings>().is_some_and(|fellings| fellings.working.iter().any(|f| f.volume == volume))
+}
+
+/// Cuts `entity`'s volume, its corner at `corner`, where `local` goes.
+fn cut_volume(
+    world: &mut World,
+    entity: Entity,
+    corner: Vec3,
+    local: VoxelCut,
+    options: CutOptions,
+    done: &mut CutDone,
+) {
+    let Some(volume) = world.get::<VoxelVolume>(entity).cloned() else { return };
+    let (mut changes, made, trees) = voxear_render::voxel_cut_begun(&volume, &local);
+    if made.columns == 0 && made.voxels == 0 {
+        return;
+    }
+    done.reached += 1;
+    done.columns += made.columns;
+    done.voxels += made.voxels;
+    // Clippings fly up where grass was cut, unless the volume says not, as for a game that plays its own.
+    let clippings = volume.felling.clippings;
+    done.mown.extend(made.mown.iter().map(|at| corner + *at));
+    for at in made.mown.iter().filter(|_| clippings) {
+        let effect = voxear_render::EffectRef::Builtin(voxear_render::Starter::Clippings);
+        crate::particles::play(world, effect, (corner + *at, Quat::IDENTITY), None, None);
+    }
+    let loose = match trees {
+        None => VoxelTreesLoose::default(),
+        Some(trees) if options.wait => trees.work(),
+        // What comes loose on a thread of its own; the kerf shown at once.
+        Some(trees) => {
+            let begun = Arc::new(changes);
+            if let Some(kept) = world.get_mut::<VoxelVolume>(entity) {
+                kept.changes = begun.clone();
+            }
+            done.working += trees.trees();
+            // The pieces' bodies' parts made there too, for those that fall.
+            let (falls, roughness) = (options.pieces == CutPieces::Fall, volume.roughness);
+            let work = std::thread::Builder::new()
+                .name("Felling".into())
+                .spawn(move || {
+                    let mut loose = trees.work();
+                    let pieces = std::mem::take(&mut loose.pieces);
+                    let parts = pieces
+                        .into_iter()
+                        .map(|piece| {
+                            let parts = falls.then(|| PieceParts::of(&piece, roughness));
+                            (piece, parts)
+                        })
+                        .collect();
+                    (loose, parts)
+                })
+                .expect("a thread to work out a felling");
+            let felling = Felling {
+                volume: entity,
+                cut: local,
+                options,
+                before: volume.changes.clone(),
+                begun,
+                edits: volume.edits.len(),
+                work,
+            };
+            if world.resource::<Fellings>().is_none() {
+                world.insert_resource(Fellings::default());
+            }
+            if let Some(fellings) = world.resource_mut::<Fellings>() {
+                fellings.working.push(felling);
+            }
+            return;
+        }
+    };
+    loose.apply(&mut changes);
+    let changes = Arc::new(changes);
+    if let Some(kept) = world.get_mut::<VoxelVolume>(entity) {
+        kept.changes = changes.clone();
+    }
+    let pieces = loose.pieces.into_iter().map(|piece| (piece, None)).collect();
+    let spawned = spawn_loose(world, entity, corner, &local, options, pieces, done);
+    // Every machine cuts the same, its pieces as these.
+    let what = crate::voxel_sync::HintWhat::Cut { cut: local, pieces: spawned };
+    crate::voxel_sync::hint_change(world, entity, &volume, &changes, what);
+}
+
+/// The pieces a cut of `entity`'s volume let loose, falling or taken away
+/// as `options` say; noted in `done`, and given as their Objs.
+fn spawn_loose(
+    world: &mut World,
+    entity: Entity,
+    corner: Vec3,
+    local: &VoxelCut,
+    options: CutOptions,
+    pieces: Vec<(VoxelPiece, Option<PieceParts>)>,
+    done: &mut CutDone,
+) -> Vec<Option<Entity>> {
+    let middle_of_cut = match local {
+        VoxelCut::Points(points) => points.iter().fold(Vec3::ZERO, |sum, p| sum + *p) / points.len().max(1) as f32,
+        VoxelCut::Ball { at, .. } | VoxelCut::Slice { at, .. } => *at,
+    };
+    let mut spawned = Vec::new();
+    for (piece, parts) in pieces {
+        let place = corner + piece.low.as_vec3() * piece.voxel + piece.middle();
+        let obj = match options.pieces {
+            CutPieces::Gone => None,
+            CutPieces::Fall => {
+                Some(spawn(world, entity, corner, piece.clone(), parts, middle_of_cut + corner, options))
+            }
+        };
+        spawned.push(obj);
+        done.pieces.push(FelledPiece::of(obj, place, &piece, false));
+    }
+    spawned
+}
+
+/// Each frame: the cuts whose trees have been worked out take out of their
+/// volumes what came loose, and let its pieces fall; then the cuts that
+/// waited for them are made. Gives what they did.
+pub fn finish_cuts(world: &mut World) -> CutDone {
+    let mut done = CutDone::default();
+    let Some(fellings) = world.resource_mut::<Fellings>() else { return done };
+    let finished: Vec<Felling> = {
+        let (finished, working): (Vec<Felling>, Vec<Felling>) =
+            std::mem::take(&mut fellings.working).into_iter().partition(|f| f.work.is_finished());
+        fellings.working = working;
+        finished
+    };
+    for felling in finished {
+        let Felling { volume: entity, cut, options, before, begun, edits, work } = felling;
+        let Ok((loose, pieces)) = work.join() else {
+            tracing::warn!("working out what a cut let loose of a volume's trees failed");
+            continue;
+        };
+        let Some(corner) = corner_of(world, entity) else { continue };
+        let Some(volume) = world.get_mut::<VoxelVolume>(entity) else { continue };
+        // Nothing else changed the volume since: every machine cuts the same, its pieces as these.
+        let alone = Arc::ptr_eq(&volume.changes, &begun);
+        loose.apply(Arc::make_mut(&mut volume.changes));
+        let after = volume.changes.clone();
+        let spawned = spawn_loose(world, entity, corner, &cut, options, pieces, &mut done);
+        if alone {
+            let what = crate::voxel_sync::HintWhat::Cut { cut, pieces: spawned };
+            crate::voxel_sync::hint(
+                world,
+                crate::voxel_sync::Hint::Changed { volume: entity, what, before, after, edits },
+            );
+        }
+    }
+    // The cuts that waited, in order, for volumes no longer being worked out.
+    loop {
+        let Some(fellings) = world.resource_mut::<Fellings>() else { break };
+        let Some(at) =
+            fellings.waiting.iter().position(|(entity, ..)| fellings.working.iter().all(|f| f.volume != *entity))
+        else {
+            break;
+        };
+        let (entity, local, options) = fellings.waiting.remove(at);
+        let Some(corner) = corner_of(world, entity) else { continue };
+        cut_volume(world, entity, corner, local, options, &mut done);
+    }
+    done
+}
+
+/// Where `entity`'s volume's corner is in the world.
+fn corner_of(world: &World, entity: Entity) -> Option<Vec3> {
+    let local = world.get::<Transform>(entity)?;
+    let placed = world.get::<voxear_scene::WorldTransform>(entity);
+    Some(placed.map_or(local.position, |placed| placed.0.w_axis.truncate()))
 }
 
 /// A piece's Obj, held where it was cut from the volume `volume` whose
@@ -226,6 +411,7 @@ fn spawn(
     volume: Entity,
     corner: Vec3,
     piece: VoxelPiece,
+    parts: Option<PieceParts>,
     cut_at: Vec3,
     options: CutOptions,
 ) -> Entity {
@@ -247,7 +433,11 @@ fn spawn(
     let toward = toward.normalize();
     let pivot = (corner + piece.low.as_vec3() * piece.voxel + stump_edge(&piece, toward), Vec3::Y.cross(toward));
     let made = PieceMade { push: PiecePush::Tip, rest: options.rest, built: false, mass: Some(mass) };
-    let entity = spawn_body(world, volume, corner, piece, made, "Felled tree", Acoustic::Wood);
+    let (name, acoustic) = ("Felled tree", Acoustic::Wood);
+    let entity = match parts {
+        Some(parts) => spawn_body_of(world, volume, corner, piece, parts, made, name, acoustic),
+        None => spawn_body(world, volume, corner, piece, made, name, acoustic),
+    };
     if let Some(body) = world.get_mut::<VoxelPieceBody>(entity) {
         (body.toward, body.pivot) = (toward, pivot);
     }
@@ -277,22 +467,53 @@ pub(crate) fn spawn_body(
     name: &str,
     acoustic: Acoustic,
 ) -> Entity {
+    let roughness = world.get::<VoxelVolume>(volume).map_or(0.8, |volume| volume.roughness);
+    let parts = PieceParts::of(&piece, roughness);
+    spawn_body_of(world, volume, corner, piece, parts, made, name, acoustic)
+}
+
+/// What a piece's body is made of besides the piece: its logs' boxes, from
+/// the least corner of its box, and its voxels as a volume of their own.
+/// Made on the thread that works out a felling, as they take a few
+/// milliseconds.
+pub(crate) struct PieceParts {
+    boxes: Vec<(Vec3, Vec3)>,
+    look: VoxelVolume,
+}
+
+impl PieceParts {
+    pub(crate) fn of(piece: &VoxelPiece, roughness: f32) -> Self {
+        Self { boxes: piece.boxes(MOST_BOXES), look: piece_volume(piece, roughness) }
+    }
+}
+
+/// [`spawn_body`] with the piece's parts made before.
+#[allow(clippy::too_many_arguments)]
+fn spawn_body_of(
+    world: &mut World,
+    volume: Entity,
+    corner: Vec3,
+    piece: VoxelPiece,
+    parts: PieceParts,
+    made: PieceMade,
+    name: &str,
+    acoustic: Acoustic,
+) -> Entity {
     let middle = piece.middle();
     let place = corner + piece.low.as_vec3() * piece.voxel + middle;
-    let boxes: Vec<(Vec3, Vec3)> = piece.boxes(MOST_BOXES).into_iter().map(|(at, half)| (at - middle, half)).collect();
+    let boxes: Vec<(Vec3, Vec3)> = parts.boxes.into_iter().map(|(at, half)| (at - middle, half)).collect();
     let mass = made.mass.unwrap_or(piece.mass).max(1.0);
     let key =
         place.to_array().iter().fold(piece.voxels.len() as u64, |key, a| key.rotate_left(17) ^ u64::from(a.to_bits()));
     let collider = Collider { friction: 0.8, acoustic, ..Collider::default() };
     let rigidbody = Rigidbody { mass, kinematic: true, angular_drag: 0.3, ..Rigidbody::default() };
     let reach = boxes.iter().map(|(at, half)| at.length() + half.length()).fold(0.0, f32::max);
-    let roughness = world.get::<VoxelVolume>(volume).map_or(0.8, |volume| volume.roughness);
     let piece = Arc::new(piece);
     let entity = world.spawn((Transform::from_position(place), voxear_scene::Name(name.into())));
     // Its voxels, as a volume of their own as large as its box, its corner the box's, turned with the body.
     let look = world.spawn((Transform::from_position(-middle), voxear_scene::Name(format!("{name} voxels"))));
     world.insert(look, voxear_scene::Parent(entity));
-    world.insert(look, piece_volume(&piece, roughness));
+    world.insert(look, parts.look);
     let body = VoxelPieceBody {
         volume,
         piece,

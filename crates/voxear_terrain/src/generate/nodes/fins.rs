@@ -34,6 +34,7 @@ use crate::{
     generate::{
         compile::{Cells, Compiler, Kernel, Key, Places, V},
         eval::{Givens, Program},
+        gpu::{GpuFinds, GpuOp, GpuStep},
         graph::NodeId,
     },
     noise::{gradient, gradient3},
@@ -368,6 +369,55 @@ impl Finder {
     }
 }
 
+/// The words a fin takes in a cell's record for the GPU: its middle along x
+/// and z, the way it runs along x and z, half how long it is, its foot, how
+/// high it stands, half how thick it is, its lean and its seed.
+const FIN_WORDS: usize = 10;
+
+impl GpuFinds for Finder {
+    fn id(&self) -> u64 {
+        self.id
+    }
+
+    fn cell(&self) -> f32 {
+        self.set.spacing
+    }
+
+    fn reach(&self) -> i32 {
+        Finder::reach(self)
+    }
+
+    /// How many fins the cell's group has, then each fin.
+    fn words(&self) -> usize {
+        1 + self.set.rows as usize * FIN_WORDS
+    }
+
+    fn record(&self, cell: [i32; 2]) -> Vec<u32> {
+        let mut fins = Vec::new();
+        self.found(cell, &mut fins);
+        let mut record = vec![0; self.words()];
+        record[0] = fins.len() as u32;
+        for (at, f) in fins.iter().enumerate() {
+            let numbers = [f.at[0], f.at[1], f.along[0], f.along[1], f.half, f.foot, f.tall, f.thick, f.lean];
+            let words = &mut record[1 + at * FIN_WORDS..1 + (at + 1) * FIN_WORDS];
+            words[..9].copy_from_slice(&numbers.map(f32::to_bits));
+            words[9] = f.seed;
+        }
+        record
+    }
+}
+
+/// A fins step's numbers on the GPU (`finOver` and `finBladed` in
+/// `voxear_render/shaders/generator.slang`): how far apart its cells are,
+/// how many either side of a column's own it reads, and how jagged.
+fn fin_step(op: GpuOp, finder: &Arc<Finder>) -> GpuStep {
+    GpuStep::new(op)
+        .finding(finder.clone())
+        .number(finder.set.spacing)
+        .whole(finder.reach() as u32)
+        .number(finder.set.jagged)
+}
+
 impl std::fmt::Debug for Finder {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "Finder({:#x})", self.id)
@@ -444,6 +494,10 @@ impl Kernel for Over {
             };
         }
     }
+
+    fn gpu(&self) -> Option<GpuStep> {
+        Some(fin_step(GpuOp::FinOver, &self.finder).whole(self.what))
+    }
 }
 
 /// The ground with its fins, from rows of how far into the ground each
@@ -481,6 +535,10 @@ impl Kernel for Bladed {
                 }
             }
         }
+    }
+
+    fn gpu(&self) -> Option<GpuStep> {
+        Some(fin_step(GpuOp::Bladed, &self.finder))
     }
 }
 

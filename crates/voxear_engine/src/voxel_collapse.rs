@@ -96,7 +96,6 @@ struct Job {
 /// loose and when, and what the volume's joins bore at rest.
 #[derive(Default)]
 pub struct VoxelCollapse {
-    memory: Option<VoxelStrainMemory>,
     running: Option<(Job, JoinHandle<(VoxelSettled, VoxelStrainMemory)>)>,
     waiting: Vec<Job>,
     rounds: VecDeque<(f32, VoxelRound, Job)>,
@@ -230,7 +229,8 @@ fn queue(world: &mut World, entity: Entity, job: Job) {
         collapse.waiting.push(job);
         return;
     }
-    let mut memory = collapse.memory.take().unwrap_or_default();
+    // What its joins bore at rest is kept with its changes: saved, and sent to every player.
+    let mut memory = VoxelStrainMemory::of(&after.changes);
     let (before, dug) = (job.before.clone(), job.dug.clone());
     let handle = std::thread::Builder::new()
         .name("Voxel settling".into())
@@ -242,6 +242,18 @@ fn queue(world: &mut World, entity: Entity, job: Job) {
     collapse.running = Some((job, handle));
 }
 
+/// Keeps what `entity`'s volume's joins bore at rest, as a settle left it,
+/// with its changes.
+fn keep_strain(world: &mut World, entity: Entity, memory: &VoxelStrainMemory) {
+    if let Some(volume) = world.get_mut::<VoxelVolume>(entity) {
+        let mut changes = (*volume.changes).clone();
+        memory.keep_in(&mut changes);
+        if changes != *volume.changes {
+            volume.changes = Arc::new(changes);
+        }
+    }
+}
+
 /// Settles `entity`'s volume after `job` here and now, every round of what
 /// gives way coming loose at once: the pieces, how many joins broke and in
 /// how many rounds.
@@ -250,11 +262,9 @@ fn settle_now(world: &mut World, entity: Entity, job: Job) -> (Vec<FelledPiece>,
     if world.get::<VoxelCollapse>(entity).is_none() {
         world.insert(entity, VoxelCollapse::default());
     }
-    let mut memory = world.get_mut::<VoxelCollapse>(entity).and_then(|c| c.memory.take()).unwrap_or_default();
+    let mut memory = VoxelStrainMemory::of(&after.changes);
     let (_, settled) = voxear_render::voxel_settle(&job.before, &after, &job.dug, &mut memory);
-    if let Some(collapse) = world.get_mut::<VoxelCollapse>(entity) {
-        collapse.memory = Some(memory);
-    }
+    keep_strain(world, entity, &memory);
     let mut pieces = loosen(
         world,
         entity,
@@ -604,10 +614,10 @@ pub fn step(world: &mut World, dt: f32, events: &[PhysicsEvent]) {
         let finished = collapse.running.as_ref().is_some_and(|(_, handle)| handle.is_finished());
         if finished && let Some((job, handle)) = collapse.running.take() {
             if let Ok((settled, memory)) = handle.join() {
-                collapse.memory = Some(memory);
                 for (k, round) in settled.strain.loose.into_iter().enumerate() {
                     collapse.rounds.push_back((clock + ROUND_GAP * (k + 1) as f32, round, job.clone()));
                 }
+                keep_strain(world, entity, &memory);
                 let loose = settled.loosened;
                 loosen(world, entity, &loose.dig, loose.pieces, &loose.crumbs, &[], &job, true);
             }
@@ -648,7 +658,9 @@ fn hits(world: &mut World, dt: f32, events: &[PhysicsEvent]) {
         .into_iter()
         .filter(|(_, body, _)| body.built && body.fall == PieceFall::Falling)
         .map(|(e, body, t)| (e, body.clone(), t.position))
-        .filter(|(e, ..)| world.get::<crate::physics::Joint>(*e).is_none() && world.get::<crate::physics::MoreJoints>(*e).is_none())
+        .filter(|(e, ..)| {
+            world.get::<crate::physics::Joint>(*e).is_none() && world.get::<crate::physics::MoreJoints>(*e).is_none()
+        })
         .collect();
     let mut blasts: Vec<(Entity, Vec3, f32)> = Vec::new();
     let mut speeds: Vec<(Entity, Vec3)> = Vec::new();

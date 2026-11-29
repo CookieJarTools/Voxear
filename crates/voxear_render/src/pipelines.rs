@@ -1,4 +1,12 @@
-use std::{cell::RefCell, ffi::CStr};
+use std::{
+    cell::RefCell,
+    collections::HashMap,
+    ffi::CStr,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
+};
 
 use anyhow::{Context, Result, ensure};
 use voxear_rhi::{Bindless, Blend, Gpu, GraphicsPipelineDesc, PipelineJob, ShaderModule, make_pipelines, vk};
@@ -62,6 +70,12 @@ pub struct Pipelines {
     /// The depth passes write each pixel's surface id beside its normal
     /// (`SURFACE_ID_FORMAT`), as a worn shader pack that reads them wants.
     pub surface_ids: bool,
+    /// Whether the endless Voxel Volumes' pipelines (`voxel_world_*`) are
+    /// made. A window's renderer starts without them where the driver has
+    /// not compiled them before, as they take it minutes, and makes them
+    /// while it draws (see [`PipelinesBuild`]); until then those volumes'
+    /// columns wait.
+    pub voxel_world_made: bool,
     pub clusters: vk::Pipeline,
     pub cull: vk::Pipeline,
     /// Turns each instance draw into draws of its meshlets that survive culling.
@@ -409,21 +423,51 @@ impl Pipelines {
     /// Pipelines that draw the picture into `output_format`, and fit a
     /// display image to windows in `window_format` or an HDR format.
     pub fn new(gpu: &Gpu, bindless: &Bindless, formats: (vk::Format, vk::Format), shaders: &ShaderSet) -> Result<Self> {
-        Self::new_showing(gpu, bindless, formats, shaders, &mut |_, _| {})
+        Self::new_showing(gpu, bindless, formats, shaders, &mut |_, _| true)
     }
 
     /// As [`new`](Self::new), telling `progress` now and then how many of
     /// the pipelines are made, of how many, while they are made: compiling
-    /// them all takes the driver a while the first time.
+    /// them all takes the driver a while the first time. Stops when
+    /// `progress` answers false, with an error.
     pub fn new_showing(
         gpu: &Gpu,
         bindless: &Bindless,
         formats: (vk::Format, vk::Format),
         shaders: &ShaderSet,
-        progress: &mut dyn FnMut(usize, usize),
+        progress: &mut dyn FnMut(usize, usize) -> bool,
     ) -> Result<Self> {
-        let layout = bindless.pipeline_layout;
-        let module = |name: &str| ShaderModule::new(gpu, &format!("{name}.slang"), shaders.get(name)?);
+        Self::new_leaving(gpu, bindless.pipeline_layout, formats, shaders, (false, progress))
+    }
+
+    /// As [`new_showing`](Self::new_showing), but without the endless Voxel
+    /// Volumes' pipelines where the driver has not compiled them before:
+    /// they take it minutes, and most scenes have no such volume. See
+    /// [`voxel_world_made`](Self::voxel_world_made).
+    pub fn new_leaving_voxel_world(
+        gpu: &Gpu,
+        bindless: &Bindless,
+        formats: (vk::Format, vk::Format),
+        shaders: &ShaderSet,
+        progress: &mut dyn FnMut(usize, usize) -> bool,
+    ) -> Result<Self> {
+        Self::new_leaving(gpu, bindless.pipeline_layout, formats, shaders, (true, progress))
+    }
+
+    fn new_leaving(
+        gpu: &Gpu,
+        layout: vk::PipelineLayout,
+        formats: (vk::Format, vk::Format),
+        shaders: &ShaderSet,
+        (leave_voxel_world, progress): (bool, &mut dyn FnMut(usize, usize) -> bool),
+    ) -> Result<Self> {
+        let mut sizes = HashMap::new();
+        let mut module = |name: &str| {
+            let spirv = shaders.get(name)?;
+            let module = ShaderModule::new(gpu, &format!("{name}.slang"), spirv)?;
+            sizes.insert(module.handle, spirv.len());
+            Ok::<_, anyhow::Error>(module)
+        };
         let modules = [
             module("cull")?,
             module("pyramid")?,
@@ -468,7 +512,14 @@ impl Pipelines {
             Some(_) => Some(module("ddgi")?),
             None => None,
         };
-        let made = Self::make_all(gpu, layout, (&modules, &meshlets, &ddgi), (formats, shaders.surface_ids), progress);
+        let later = leave_voxel_world.then_some(modules[31].handle);
+        let made = Self::make_all(
+            gpu,
+            layout,
+            (&modules, &meshlets, &ddgi),
+            (formats, shaders.surface_ids),
+            (&sizes, later, progress),
+        );
         for module in modules.into_iter().chain(meshlets.into_iter().flatten()).chain(ddgi) {
             module.destroy(gpu);
         }
@@ -478,17 +529,51 @@ impl Pipelines {
     /// Every pipeline noted down first, then all of them made at once on as
     /// many threads as there are, as each takes the driver a while to
     /// compile, and then handed back in the order they were asked for.
+    /// Those of the largest modules are begun first, as they take longest.
+    /// Those of the module `later` are made only where the pipeline cache
+    /// holds them, and are otherwise left null.
     fn make_all(
         gpu: &Gpu,
         layout: vk::PipelineLayout,
         modules: Modules,
         (formats, surface_ids): ((vk::Format, vk::Format), bool),
-        progress: &mut dyn FnMut(usize, usize),
+        (sizes, later, progress): (
+            &HashMap<vk::ShaderModule, usize>,
+            Option<vk::ShaderModule>,
+            &mut dyn FnMut(usize, usize) -> bool,
+        ),
     ) -> Result<Self> {
         let noting = Maker::Noting(layout, RefCell::new(Vec::new()));
         Self::make(&noting, modules, formats, surface_ids)?;
         let Maker::Noting(_, jobs) = noting else { unreachable!("made noting") };
         let jobs = jobs.into_inner();
+        let maker = gpu.pipeline_maker();
+        // Left for later unless the driver has them already, which it says at once, though each reads its whole
+        // module: so all at once.
+        let mut kept: Vec<Option<Option<vk::Pipeline>>> = vec![None; jobs.len()];
+        let asked: Vec<usize> = (0..jobs.len()).filter(|&at| Some(jobs[at].module()) == later).collect();
+        let answers: Vec<Result<Option<vk::Pipeline>>> = std::thread::scope(|scope| {
+            let (jobs, maker) = (&jobs, &maker);
+            let asking: Vec<_> = asked.iter().map(|&at| scope.spawn(move || jobs[at].make_if_kept(maker))).collect();
+            let answer = |asking: std::thread::ScopedJoinHandle<'_, _>| {
+                asking.join().unwrap_or_else(|_| Err(anyhow::anyhow!("asking for a kept pipeline panicked")))
+            };
+            asking.into_iter().map(answer).collect()
+        });
+        let mut failed = None;
+        for (at, answer) in asked.into_iter().zip(answers) {
+            match answer {
+                Ok(pipeline) => kept[at] = Some(pipeline),
+                Err(error) => failed = failed.or(Some(error)),
+            }
+        }
+        if let Some(error) = failed {
+            kept.iter().flatten().flatten().for_each(|&pipeline| maker.destroy(pipeline));
+            return Err(error);
+        }
+        let mut now: Vec<usize> = (0..jobs.len()).filter(|&at| kept[at].is_none()).collect();
+        now.sort_by_key(|&at| std::cmp::Reverse(sizes.get(&jobs[at].module()).copied().unwrap_or(0)));
+        let asked: Vec<&PipelineJob> = now.iter().map(|&at| &jobs[at]).collect();
         let threads = pipeline_threads();
         let started = std::time::Instant::now();
         let (made, fsr3) = std::thread::scope(|scope| {
@@ -496,26 +581,34 @@ impl Pipelines {
                 true => crate::fsr3::Fsr3Pipelines::new(gpu).map(Some),
                 false => Ok(None),
             });
-            let made = make_pipelines(gpu, &jobs, threads, progress);
+            let made = make_pipelines(&maker, &asked, threads, progress);
             (made, fsr3.join().unwrap_or_else(|_| Err(anyhow::anyhow!("making FSR's pipelines panicked"))))
         });
         let (made, fsr3) = match (made, fsr3) {
             (Ok(made), Ok(fsr3)) => (made, fsr3),
             (made, fsr3) => {
-                made.iter().flatten().for_each(|&pipeline| unsafe { gpu.device.destroy_pipeline(pipeline, None) });
+                made.iter().flatten().for_each(|&pipeline| maker.destroy(pipeline));
+                kept.iter().flatten().flatten().for_each(|&pipeline| maker.destroy(pipeline));
                 fsr3.iter().flatten().for_each(|fsr3| fsr3.destroy(gpu));
                 return Err(made.err().or(fsr3.err()).expect("one of them failed"));
             }
         };
         let took = started.elapsed().as_secs_f32();
-        tracing::info!("made {} pipelines in {took:.1} s on {threads} threads", jobs.len());
+        let left = kept.iter().filter(|kept| **kept == Some(None)).count();
+        let made_now = jobs.len() - left;
+        tracing::info!("made {made_now} pipelines in {took:.1} s on {threads} threads, {left} left for later");
+        let mut all: Vec<vk::Pipeline> = kept.iter().map(|kept| kept.flatten().unwrap_or_default()).collect();
+        for (at, pipeline) in now.into_iter().zip(made) {
+            all[at] = pipeline;
+        }
         let names = jobs.iter().map(|job| job.name().to_string());
-        let handing = Maker::Handing(RefCell::new(names.zip(made).collect::<Vec<_>>().into_iter()));
+        let handing = Maker::Handing(RefCell::new(names.zip(all).collect::<Vec<_>>().into_iter()));
         let mut pipelines = Self::make(&handing, modules, formats, surface_ids)?;
         if let Maker::Handing(left) = &handing {
             ensure!(left.borrow().len() == 0, "fewer pipelines were asked for than were made");
         }
         pipelines.fsr3 = fsr3;
+        pipelines.voxel_world_made = left == 0;
         Ok(pipelines)
     }
 
@@ -601,6 +694,7 @@ impl Pipelines {
 
         Ok(Self {
             surface_ids,
+            voxel_world_made: true,
             clusters: maker.compute("Light clusters", clusters, c"clusterMain")?,
             cull: maker.compute("Cull", cull, c"cullMain")?,
             meshlet_cull: maker.compute("Meshlets", cull, c"meshletMain")?,
@@ -1816,4 +1910,160 @@ impl Maker {
 fn pipeline_threads() -> usize {
     let set = std::env::var("VOXEAR_PIPELINE_THREADS").ok().and_then(|threads| threads.parse().ok());
     set.unwrap_or_else(|| std::thread::available_parallelism().map_or(4, |threads| threads.get())).max(1)
+}
+
+/// A whole set of pipelines being made on a thread of its own, while the
+/// renderer draws with those it has: the rest of them after a window's
+/// start, or all of them again with a project's custom shaders or a pack's
+/// surface programs, which would otherwise hold up a frame for as long as
+/// the driver takes to compile what changed. Dropped before it is done, it
+/// stops making them and the thread lets go of what it made.
+pub(crate) struct PipelinesBuild {
+    shared: Arc<Building>,
+    gpu: Arc<Gpu>,
+}
+
+#[derive(Default)]
+struct Building {
+    state: Mutex<Built>,
+    stop: AtomicBool,
+}
+
+#[derive(Default)]
+enum Built {
+    #[default]
+    Making,
+    Made(Result<Pipelines>),
+    Taken,
+    Abandoned,
+}
+
+impl PipelinesBuild {
+    /// Begins making every pipeline with `shaders`; once made, they are
+    /// kept in `cache` for the next start.
+    pub fn start(
+        gpu: &Arc<Gpu>,
+        bindless: &Bindless,
+        formats: (vk::Format, vk::Format),
+        shaders: ShaderSet,
+        cache: Option<crate::pipeline_cache::SharedCacheFile>,
+    ) -> Result<Self> {
+        let shared = Arc::new(Building::default());
+        let (theirs, gpu_there) = (shared.clone(), gpu.clone());
+        // Its own, as the renderer may be dropped, and its bindless with it, before the thread is done.
+        let layout = bindless.pipeline_layout_copy(gpu)?;
+        let spawned = std::thread::Builder::new().name("pipelines".into()).spawn(move || {
+            let _making = crate::starting::Making::begin();
+            let gpu = gpu_there;
+            let mut go_on = |_, _| !theirs.stop.load(Ordering::Relaxed);
+            let made = Pipelines::new_leaving(&gpu, layout, formats, &shaders, (false, &mut go_on));
+            unsafe { gpu.device.destroy_pipeline_layout(layout, None) };
+            if let (Ok(_), Some(cache)) = (&made, &cache) {
+                cache.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).save(&gpu);
+            }
+            let mut state = theirs.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            match *state {
+                Built::Abandoned => {
+                    if let Ok(pipelines) = made {
+                        pipelines.destroy(&gpu);
+                    }
+                }
+                _ => *state = Built::Made(made),
+            }
+        });
+        if let Err(error) = spawned {
+            unsafe { gpu.device.destroy_pipeline_layout(layout, None) };
+            return Err(error.into());
+        }
+        Ok(Self { shared, gpu: gpu.clone() })
+    }
+
+    /// The pipelines once they are made, or why they could not be; `None`
+    /// until then. Gives them once.
+    pub fn take(&mut self) -> Option<Result<Pipelines>> {
+        let mut state = self.shared.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        match std::mem::replace(&mut *state, Built::Taken) {
+            Built::Made(made) => Some(made),
+            other => {
+                *state = other;
+                None
+            }
+        }
+    }
+
+    /// Waits until they are made, or `limit` has passed.
+    pub fn wait(&self, limit: std::time::Duration) {
+        let until = std::time::Instant::now() + limit;
+        while std::time::Instant::now() < until {
+            if !matches!(*self.shared.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner()), Built::Making) {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
+}
+
+impl Drop for PipelinesBuild {
+    fn drop(&mut self) {
+        self.shared.stop.store(true, Ordering::Relaxed);
+        let mut state = self.shared.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        match std::mem::replace(&mut *state, Built::Abandoned) {
+            Built::Made(Ok(pipelines)) => pipelines.destroy(&self.gpu),
+            Built::Made(Err(_)) | Built::Taken | Built::Abandoned | Built::Making => {}
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A GPU of its own, with nothing in its pipeline cache; `None` (with a
+    /// note) on machines without one.
+    fn gpu() -> Option<(Arc<Gpu>, Bindless)> {
+        let gpu = match Gpu::new_headless() {
+            Ok(gpu) => Arc::new(gpu),
+            Err(error) => {
+                eprintln!("skipping: no usable GPU ({error:#})");
+                return None;
+            }
+        };
+        let bindless = Bindless::new(&gpu).ok()?;
+        Some((gpu, bindless))
+    }
+
+    const FORMATS: (vk::Format, vk::Format) = (vk::Format::B8G8R8A8_SRGB, vk::Format::B8G8R8A8_SRGB);
+
+    #[test]
+    fn a_start_leaves_out_the_voxel_worlds_pipelines_unless_kept_and_a_build_stops_when_dropped() {
+        let Some((gpu, mut bindless)) = gpu() else { return };
+        let shaders = ShaderSet::embedded();
+        let pipelines =
+            Pipelines::new_leaving_voxel_world(&gpu, &bindless, FORMATS, &shaders, &mut |_, _| true).unwrap();
+        let world = [pipelines.voxel_world_spread, pipelines.voxel_world_trees, pipelines.voxel_world_places];
+        // The driver's own cache may hold them, from an earlier run: then they are made at once.
+        let made = world.iter().all(|&pipeline| pipeline != vk::Pipeline::null());
+        assert_eq!(pipelines.voxel_world_made, made, "said made exactly when they are");
+        assert!(made || world.iter().all(|&pipeline| pipeline == vk::Pipeline::null()), "all left, or none");
+        assert!(pipelines.forward != vk::Pipeline::null() && pipelines.voxel_forward != vk::Pipeline::null());
+        // Let go of at once: the thread stops after what it began, and destroys what it made.
+        let build = PipelinesBuild::start(&gpu, &bindless, FORMATS, shaders.clone(), None).unwrap();
+        drop(build);
+        crate::starting::wait_until_none_making();
+        pipelines.destroy(&gpu);
+        bindless.destroy(&gpu);
+    }
+
+    #[test]
+    fn making_stops_when_progress_says_so() {
+        let Some((gpu, mut bindless)) = gpu() else { return };
+        let mut heard = 0;
+        let made = Pipelines::new_showing(&gpu, &bindless, FORMATS, &ShaderSet::embedded(), &mut |_, _| {
+            heard += 1;
+            false
+        });
+        assert!(made.is_err(), "stopped, with an error");
+        assert!(heard >= 1);
+        bindless.destroy(&gpu);
+    }
 }

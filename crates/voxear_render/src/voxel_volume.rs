@@ -886,6 +886,9 @@ pub(crate) struct VoxelVolumes {
     /// Whether they are being made outside the frames, as a game loads, so
     /// rings make as many columns at a time as the finest.
     pub loading: bool,
+    /// Whether the endless volumes' columns wait, as the pipelines that make
+    /// them are still being made (see `Pipelines::voxel_world_made`).
+    pub held: bool,
     /// The light kept round the camera, where the camera is, and how many
     /// times a volume has been made over, which lights it afresh.
     light: Option<light::LightGrid>,
@@ -991,7 +994,9 @@ impl VoxelVolumes {
                     if fit(gpu, frames, &mut made[k], ring, volume.voxels_per_metre)? {
                         self.made_over += 1;
                     }
-                    made[k].follow(corner, follow, inner, self.loading);
+                    if !self.held {
+                        made[k].follow(corner, follow, inner, self.loading);
+                    }
                     // Alone, with no ring round it, it draws all it has made.
                     if !ringed {
                         made[k].unbounded();
@@ -1197,9 +1202,11 @@ impl VoxelVolumes {
     fn record_making(&self, fg: &mut FrameGraph<'_>, pipelines: Pipelines, slot: usize) -> Vec<BufferId> {
         let mut pools = Vec::new();
         let (mut writes, mut rings) = (Vec::new(), Vec::new());
+        // Their columns wait while a window's renderer still makes the pipelines that make them.
+        let ready = pipelines.voxel_world_made;
         for made in self.endless.values().flatten() {
             let ids: Vec<BufferId> = made.pools().iter().map(|buffer| fg.import_buffer(buffer)).collect();
-            if let Some(make) = made.write(slot) {
+            if let Some(make) = made.write(slot).filter(|_| ready) {
                 writes.extend(ids.iter().map(|&id| (id, BufferAccess::ComputeWrite)));
                 rings.push((made.recording(), make));
             }
@@ -1218,6 +1225,9 @@ impl VoxelVolumes {
     /// now, outside the frames, as a game's loading does: every ring's
     /// columns in one submission. Gives whether any were made.
     pub fn make_endless_now(&self, gpu: &Gpu, (pipelines, bindless): (&Pipelines, &Bindless)) -> Result<bool> {
+        if !pipelines.voxel_world_made {
+            return Ok(false);
+        }
         let mut rings = Vec::new();
         for made in self.endless.values().flatten() {
             if let Some(make) = made.write(voxear_rhi::FRAMES_IN_FLIGHT) {

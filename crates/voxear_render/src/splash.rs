@@ -119,6 +119,13 @@ impl Splash {
         Ok(())
     }
 
+    /// Shows again after the window went out of date, once it has been made
+    /// again at its new size.
+    pub fn resume(&mut self) {
+        self.stopped = false;
+        self.shown = None;
+    }
+
     /// Lets go of its buffers once no frame in flight uses them.
     pub fn retire(self, frames: &mut Frames) {
         for buffer in self.staging.into_iter().flatten() {

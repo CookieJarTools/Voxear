@@ -4,7 +4,7 @@ use anyhow::{Context, Result};
 use raw_window_handle::{HasDisplayHandle, HasWindowHandle};
 use voxear_render::{
     DEBUG_VIEW_AMBIENT_OCCLUSION, DEBUG_VIEW_CASCADES, DEBUG_VIEW_LIGHT_COMPLEXITY, DEBUG_VIEW_LOD,
-    DEBUG_VIEW_MESHLETS, DEBUG_VIEW_NONE, DEBUG_VIEW_NORMALS, Renderer, RendererSettings, ViewOptions,
+    DEBUG_VIEW_MESHLETS, DEBUG_VIEW_NONE, DEBUG_VIEW_NORMALS, Renderer, RendererSettings, RendererStart, ViewOptions,
 };
 use voxear_rhi::{RenderDoc, WindowHandles};
 use voxear_scripting::CursorLock;
@@ -12,7 +12,7 @@ use winit::{
     application::ApplicationHandler,
     dpi::{LogicalSize, PhysicalSize},
     event::{DeviceEvent, DeviceId, ElementState, MouseButton, MouseScrollDelta, WindowEvent},
-    event_loop::{ActiveEventLoop, EventLoop},
+    event_loop::{ActiveEventLoop, ControlFlow, EventLoop},
     keyboard::{Key, KeyCode, NamedKey, PhysicalKey},
     window::{CursorGrabMode, Fullscreen, Window, WindowId},
 };
@@ -95,16 +95,18 @@ pub fn run_windowed(game: Game, options: WindowOptions, settings: RendererSettin
         overlay: StatsOverlay::new(options.stats),
         options,
         setup: Some(setup),
+        starting: None,
         renderer: None,
         window: None,
         last: None,
         error: None,
     };
     event_loop.run_app(&mut app)?;
-    match app.error {
-        Some(error) => Err(error),
-        None => Ok(()),
-    }
+    let ended = app.error.take();
+    // The window and renderer closed first: what ends the program at once needs them gone.
+    drop(app);
+    voxear_render::exit_while_making(ended.as_ref());
+    ended.map_or(Ok(()), Err)
 }
 
 /// Whether the right mouse button flies the tools' camera from the start:
@@ -142,7 +144,10 @@ struct App {
     free: bool,
     options: WindowOptions,
     setup: Option<Setup>,
-    // Declared before the window so it is dropped first: the surface borrows the window.
+    // Declared before the window so they are dropped first: the surface borrows the window.
+    /// The renderer being made on a thread of its own, while the window goes
+    /// on answering the desktop (see `RendererStart`).
+    starting: Option<RendererStart>,
     renderer: Option<Renderer>,
     window: Option<Arc<Window>>,
     last: Option<Instant>,
@@ -164,7 +169,24 @@ impl App {
         // The project's `[graphics]`: vsync and the GPU's features, unless the environment says otherwise.
         let graphics = self.game.project.file.graphics;
         graphics.put();
-        let mut renderer = unsafe { Renderer::new(handles, size.width, size.height, &self.settings)? };
+        self.starting = Some(unsafe { RendererStart::begin(handles, size.width, size.height, &self.settings)? });
+        self.window = Some(window);
+        Ok(())
+    }
+
+    /// Loads the game once the renderer is made. Until then the window is
+    /// looked at again a few times a second, answering the desktop.
+    fn finish_starting(&mut self, event_loop: &ActiveEventLoop) -> Result<()> {
+        let Some(start) = self.starting.as_mut() else { return Ok(()) };
+        let Some(made) = start.take() else {
+            let soon = Instant::now() + std::time::Duration::from_millis(30);
+            event_loop.set_control_flow(ControlFlow::WaitUntil(soon));
+            return Ok(());
+        };
+        self.starting = None;
+        event_loop.set_control_flow(ControlFlow::Wait);
+        let mut renderer = made?;
+        let graphics = self.game.project.file.graphics;
         // HDR output to start with before a game's options set it: the project's, or to try a display with,
         // `VOXEAR_HDR=on`, `hdr10` or `scrgb`.
         let asked = std::env::var("VOXEAR_HDR").ok().and_then(|asked| hdr_choice(&asked));
@@ -178,7 +200,6 @@ impl App {
             setup(&mut self.game, &mut renderer)?;
         }
         self.renderer = Some(renderer);
-        self.window = Some(window);
         if self.options.tools {
             self.say_camera();
             tracing::info!("F1 shows frame stats, and the key left of 1 opens the console");
@@ -433,10 +454,15 @@ impl ApplicationHandler for App {
             self.game.input.handle(&event);
         }
         match event {
+            // Nothing is loaded yet to save or close, and the pipelines being made would be waited for.
+            WindowEvent::CloseRequested if self.starting.is_some() => RendererStart::quit(),
             WindowEvent::CloseRequested => event_loop.exit(),
             WindowEvent::Resized(size) => {
                 if let Some(renderer) = self.renderer.as_mut() {
                     renderer.resize(size.width, size.height);
+                }
+                if let Some(start) = self.starting.as_mut() {
+                    start.resize(size.width, size.height);
                 }
             }
             WindowEvent::KeyboardInput { event, .. } => {
@@ -461,6 +487,8 @@ impl ApplicationHandler for App {
                 self.fly.scroll(notches);
             }
             WindowEvent::Focused(false) => self.set_flying(false),
+            // The game waits for the renderer, and its scenes, before its first frame.
+            WindowEvent::RedrawRequested if self.starting.is_some() => {}
             WindowEvent::RedrawRequested => {
                 if let Err(error) = self.frame(event_loop) {
                     self.fail(event_loop, error);
@@ -483,13 +511,22 @@ impl ApplicationHandler for App {
         }
     }
 
-    fn about_to_wait(&mut self, _: &ActiveEventLoop) {
+    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        if self.starting.is_some() {
+            if let Err(error) = self.finish_starting(event_loop) {
+                self.fail(event_loop, error);
+            }
+            if self.starting.is_some() {
+                return;
+            }
+        }
         if let Some(window) = &self.window {
             window.request_redraw();
         }
     }
 
     fn exiting(&mut self, _: &ActiveEventLoop) {
+        self.starting = None;
         self.renderer = None;
     }
 }

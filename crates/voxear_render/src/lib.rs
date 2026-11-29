@@ -76,6 +76,8 @@ pub use erosion::MOST_STEPS as MOST_EROSION_STEPS;
 mod tracks;
 mod payload;
 mod pipeline_cache;
+mod starting;
+pub use starting::{RendererStart, exit_while_making};
 mod pipelines;
 pub mod portal_light;
 pub mod portals;
@@ -105,7 +107,7 @@ pub mod weather;
 pub mod weather_maps;
 mod wind;
 
-use std::{collections::HashMap, mem::ManuallyDrop, path::PathBuf};
+use std::{collections::HashMap, mem::ManuallyDrop, path::PathBuf, sync::Arc};
 
 use anyhow::{Result, ensure};
 use voxear_core::{profile_marker, profile_scope};
@@ -715,7 +717,8 @@ pub struct Renderer {
     /// ray tracing, which it lacks or the settings turn off.
     software_rays: bool,
     show_capture: bool,
-    gpu: Gpu,
+    /// Shared with the threads that make pipelines while it draws (see `PipelinesBuild`).
+    gpu: Arc<Gpu>,
     /// What it draws into, the one it was made with first.
     outputs: Vec<Output>,
     next_output: u32,
@@ -800,9 +803,26 @@ pub struct Renderer {
     /// The level's bake's lightmaps, on the GPU.
     baked_textures: lightmaps::BakedTextures,
     /// Where the pipelines made are kept for the next start.
-    pipeline_cache: Option<pipeline_cache::PipelineCacheFile>,
+    pipeline_cache: Option<pipeline_cache::SharedCacheFile>,
+    /// A whole set of pipelines being made on a thread of its own while the
+    /// frames are drawn with these, and what changes once they are drawn
+    /// with. Only a window's renderer makes them so; one that draws into
+    /// images, for tests and tools, makes them before going on.
+    building: Option<(pipelines::PipelinesBuild, Rebuilt)>,
+    windowed: bool,
     /// What the window shows until the first frame.
     splash: Option<splash::Splash>,
+}
+
+/// What a set of pipelines being made on a thread of its own is for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Rebuilt {
+    /// What a window's renderer left out at its start.
+    Rest,
+    /// A project's custom shaders, which are drawn with once they are made.
+    Custom,
+    /// A worn shader pack's surface programs.
+    Pack,
 }
 
 impl Renderer {
@@ -811,11 +831,22 @@ impl Renderer {
     /// # Safety
     /// The window must outlive the renderer.
     pub unsafe fn new(window: WindowHandles, width: u32, height: u32, settings: &RendererSettings) -> Result<Self> {
+        unsafe { Self::new_starting(window, (width, height), settings, None) }
+    }
+
+    /// As [`new`](Self::new), for a [`RendererStart`] on a thread of its
+    /// own: the window's new sizes and whether to stop come from `start`.
+    unsafe fn new_starting(
+        window: WindowHandles,
+        (width, height): (u32, u32),
+        settings: &RendererSettings,
+        start: Option<&starting::Asked>,
+    ) -> Result<Self> {
         let renderdoc = attach_renderdoc(settings);
         let (gpu, surface) = unsafe { Gpu::new(window)? };
         let vsync = voxear_rhi::wanted("VOXEAR_VSYNC", voxear_rhi::gpu_choices().vsync);
         let swapchain = Swapchain::new(&gpu, surface, width, height, vsync)?;
-        Self::build(gpu, Target::Window(swapchain), renderdoc, settings)
+        Self::build(gpu, Target::Window(swapchain), renderdoc, settings, start)
     }
 
     /// Renders into an image with no window, for screenshots, tests and tools.
@@ -826,7 +857,7 @@ impl Renderer {
         let image = gpu.create_image("output", ImageDesc::new(width, height, OFFSCREEN_FORMAT, usage))?;
         let encoding = display::Encoding::Sdr;
         let output = Target::Offscreen { image: ManuallyDrop::new(image), last: ImageAccess::Undefined, encoding };
-        Self::build(gpu, output, renderdoc, settings)
+        Self::build(gpu, output, renderdoc, settings, None)
     }
 
     /// Renders into an image shown as `encoding`, as an HDR window's would
@@ -849,29 +880,42 @@ impl Renderer {
         };
         let image = gpu.create_image("output", ImageDesc::new(width, height, format, usage))?;
         let output = Target::Offscreen { image: ManuallyDrop::new(image), last: ImageAccess::Undefined, encoding };
-        let mut renderer = Self::build(gpu, output, renderdoc, settings)?;
+        let mut renderer = Self::build(gpu, output, renderdoc, settings, None)?;
         renderer.display = display.held();
         Ok(renderer)
     }
 
-    fn build(mut gpu: Gpu, target: Target, renderdoc: Option<RenderDoc>, settings: &RendererSettings) -> Result<Self> {
+    fn build(
+        mut gpu: Gpu,
+        mut target: Target,
+        renderdoc: Option<RenderDoc>,
+        settings: &RendererSettings,
+        start: Option<&starting::Asked>,
+    ) -> Result<Self> {
         let hot_reload = settings.hot_reload;
         let shaders = ShaderSet::embedded();
-        // The pipelines an earlier start made with these shaders, so they need not be compiled again.
-        let mut pipeline_cache = pipeline_cache::PipelineCacheFile::open(&mut gpu, &shaders);
         let mut frames = Frames::new(&gpu)?;
         let mut splash = match &target {
             Target::Window(_) if settings.splash => Some(splash::Splash::new()),
             _ => None,
         };
-        let mut show = |gpu: &Gpu, frames: &mut Frames, status: &str, count: Option<(usize, usize)>| {
-            if let (Some(splash), Target::Window(swapchain)) = (&mut splash, &target)
-                && let Err(error) = splash.show((gpu, frames, swapchain), status, count)
-            {
+        let mut show = |gpu: &Gpu, frames: &mut Frames, target: &mut Target, status: &str, count| {
+            let (Some(splash), Target::Window(swapchain)) = (&mut splash, target) else { return };
+            // The window resized while the renderer starts on a thread of its own.
+            if let Some((width, height)) = start.and_then(starting::Asked::new_size) {
+                match swapchain.recreate(gpu, width, height) {
+                    Ok(()) => splash.resume(),
+                    Err(error) => tracing::warn!("could not fit the splash to the window: {error:#}"),
+                }
+            }
+            if let Err(error) = splash.show((gpu, frames, swapchain), status, count) {
                 tracing::warn!("could not show the splash: {error:#}");
             }
         };
-        show(&gpu, &mut frames, "Starting", None);
+        show(&gpu, &mut frames, &mut target, "Starting", None);
+        // The pipelines an earlier start made with these shaders, so they need not be compiled again.
+        let mut pipeline_cache = pipeline_cache::PipelineCacheFile::open(&mut gpu, &shaders);
+        let gpu = Arc::new(gpu);
         let mut bindless = Bindless::new(&gpu)?;
         let graph = RenderGraph::new(&gpu, FRAMES_IN_FLIGHT)?;
         // Without ray tracing, the GI's rays walk hierarchies of the meshes' triangles in a compute shader.
@@ -885,12 +929,27 @@ impl Renderer {
         };
         let output_format = if encoding.is_hdr() { display::DISPLAY_FORMAT } else { window_format };
         let formats = (output_format, window_format);
-        let mut progress = |done, total| show(&gpu, &mut frames, "Preparing shaders", Some((done, total)));
-        let pipelines = Pipelines::new_showing(&gpu, &bindless, formats, &shaders, &mut progress)?;
+        let windowed = matches!(target, Target::Window(_));
+        let mut progress = |done, total| {
+            show(&gpu, &mut frames, &mut target, "Preparing shaders", Some((done, total)));
+            !start.is_some_and(starting::Asked::stopped)
+        };
+        // A window's renderer leaves out what takes the driver minutes and few scenes use, and makes it after.
+        let pipelines = match windowed {
+            true => Pipelines::new_leaving_voxel_world(&gpu, &bindless, formats, &shaders, &mut progress)?,
+            false => Pipelines::new_showing(&gpu, &bindless, formats, &shaders, &mut progress)?,
+        };
         if let Some(cache) = &mut pipeline_cache {
             cache.save(&gpu);
         }
-        show(&gpu, &mut frames, "Opening", None);
+        let pipeline_cache = pipeline_cache.map(|cache| Arc::new(std::sync::Mutex::new(cache)));
+        let mut building = None;
+        if !pipelines.voxel_world_made {
+            let rest = shaders.clone().with_surface_ids(pipelines.surface_ids);
+            let build = pipelines::PipelinesBuild::start(&gpu, &bindless, formats, rest, pipeline_cache.clone());
+            building = Some((build?, Rebuilt::Rest));
+        }
+        show(&gpu, &mut frames, &mut target, "Opening", None);
         let first = View::new(&gpu, 0)?;
         let ui_buffers = (0..FRAMES_IN_FLIGHT).map(|slot| create_ui_buffers(&gpu, slot)).collect::<Result<_>>()?;
         let main =
@@ -955,6 +1014,8 @@ impl Renderer {
             bake_recorded: 0,
             baked_textures: Default::default(),
             pipeline_cache,
+            building,
+            windowed,
             splash,
         })
     }
@@ -1137,7 +1198,16 @@ impl Renderer {
     /// all made in time.
     pub fn make_voxel_volumes(&mut self, world: &World, limit: std::time::Duration) -> Result<bool> {
         let started = std::time::Instant::now();
+        // A window's renderer may still be making the endless volumes' pipelines.
+        while !self.pipelines.voxel_world_made && self.building.is_some() && started.elapsed() < limit {
+            if let Some((build, _)) = &self.building {
+                build.wait(std::time::Duration::from_millis(100));
+            }
+            self.finish_building();
+            self.show_splash("Preparing shaders");
+        }
         self.voxels.loading = true;
+        self.voxels.held = !self.pipelines.voxel_world_made;
         let made = loop {
             let time = particles::time_of(world, 0.0);
             self.voxels.prepare(&self.gpu, &mut self.frames, world, self.views[0].options.camera, time)?;
@@ -1962,11 +2032,8 @@ impl Renderer {
             return;
         }
         let shaders = self.shaders.replaced(&wanted).with_surface_ids(ids);
-        self.gpu.wait_idle();
-        match Pipelines::new(&self.gpu, &self.bindless, (self.output_format, self.window_format), &shaders) {
-            Ok(pipelines) => {
-                self.pipelines.destroy(&self.gpu);
-                self.pipelines = pipelines;
+        match self.remake_pipelines(shaders, Rebuilt::Pack) {
+            Ok(_) => {
                 self.pack_modules = wanted;
                 self.pack_surface_ids = ids;
             }
@@ -2004,16 +2071,15 @@ impl Renderer {
             self.pack_modules.clear();
         }
         let reloaded = result.and_then(|shaders| {
-            self.gpu.wait_idle();
-            let pipelines = Pipelines::new(&self.gpu, &self.bindless, (self.output_format, self.window_format), &shaders)?;
+            let pipelines = self.pipelines_now(&shaders)?;
             Ok((pipelines, shaders))
         });
         match reloaded {
             Ok((pipelines, shaders)) => {
-                self.pipelines.destroy(&self.gpu);
-                self.pipelines = pipelines;
-                // Compiled with the project's custom shaders, which are part of them now.
+                // Compiled with the project's custom shaders, which are part of them now; what is left out of these
+                // is made from them.
                 self.shaders = shaders;
+                self.draw_with(pipelines);
                 tracing::info!("shaders reloaded in {:.0} ms", started.elapsed().as_secs_f32() * 1000.0);
             }
             Err(error) => tracing::error!("shader reload failed, keeping the previous shaders: {error:#}"),
@@ -2049,13 +2115,11 @@ impl Renderer {
     /// as a built game does, without compiling anything.
     pub fn use_custom_modules(&mut self, modules: &[(String, Vec<u8>)]) -> Result<()> {
         let shaders = self.shaders.replaced(modules);
-        self.gpu.wait_idle();
         let drawn = shaders.replaced(&self.pack_modules).with_surface_ids(self.pack_surface_ids);
-        let pipelines = Pipelines::new(&self.gpu, &self.bindless, (self.output_format, self.window_format), &drawn)?;
-        self.pipelines.destroy(&self.gpu);
-        self.pipelines = pipelines;
+        let pipelines = self.pipelines_now(&drawn)?;
         // Kept, so pipelines made again, as for a shader pack, are made with them.
         self.shaders = shaders;
+        self.draw_with(pipelines);
         self.custom.state = CustomShaderState::Ready;
         Ok(())
     }
@@ -2066,6 +2130,95 @@ impl Renderer {
         &self.custom.state
     }
 
+    /// Every pipeline made again with `drawn`: on a thread of their own for
+    /// a window, drawn with once made (see `finish_building`), or now for
+    /// images. Gives whether they are drawn with already.
+    fn remake_pipelines(&mut self, drawn: ShaderSet, rebuilt: Rebuilt) -> Result<bool> {
+        let formats = (self.output_format, self.window_format);
+        if !self.windowed {
+            let pipelines = Pipelines::new(&self.gpu, &self.bindless, formats, &drawn)?;
+            self.draw_with(pipelines);
+            return Ok(true);
+        }
+        // Begun from what is wanted now, so whatever was being made before is let go: a project's custom shaders
+        // being made are among these too.
+        let rebuilt = match self.building.take() {
+            Some((_, Rebuilt::Custom)) => Rebuilt::Custom,
+            _ => rebuilt,
+        };
+        let cache = self.pipeline_cache.clone();
+        let build = pipelines::PipelinesBuild::start(&self.gpu, &self.bindless, formats, drawn, cache)?;
+        self.building = Some((build, rebuilt));
+        Ok(false)
+    }
+
+    /// Pipelines with `drawn`, made now: for a window without the endless
+    /// Voxel Volumes' where the driver has not compiled them, which are made
+    /// after (see `make_the_rest`).
+    fn pipelines_now(&mut self, drawn: &ShaderSet) -> Result<Pipelines> {
+        let formats = (self.output_format, self.window_format);
+        match self.windowed {
+            true => Pipelines::new_leaving_voxel_world(&self.gpu, &self.bindless, formats, drawn, &mut |_, _| true),
+            false => Pipelines::new(&self.gpu, &self.bindless, formats, drawn),
+        }
+    }
+
+    /// Draws with `pipelines` from the next frame, in place of those it had.
+    /// What was being made with older shaders is let go.
+    fn draw_with(&mut self, pipelines: Pipelines) {
+        self.gpu.wait_idle();
+        self.pipelines.destroy(&self.gpu);
+        self.pipelines = pipelines;
+        // These are made with the shaders as they are now, a project's custom shaders being made among them.
+        if let Some((_, Rebuilt::Custom)) = self.building.take() {
+            self.custom.state = CustomShaderState::Ready;
+        }
+        self.make_the_rest();
+    }
+
+    /// Begins making every pipeline when some were left out.
+    fn make_the_rest(&mut self) {
+        if self.pipelines.voxel_world_made || self.building.is_some() {
+            return;
+        }
+        let drawn = self.shaders.replaced(&self.pack_modules).with_surface_ids(self.pack_surface_ids);
+        let (formats, cache) = ((self.output_format, self.window_format), self.pipeline_cache.clone());
+        match pipelines::PipelinesBuild::start(&self.gpu, &self.bindless, formats, drawn, cache) {
+            Ok(build) => self.building = Some((build, Rebuilt::Rest)),
+            Err(error) => tracing::error!("could not begin making the rest of the pipelines: {error:#}"),
+        }
+    }
+
+    /// Draws with the pipelines made on their own thread, once they are.
+    fn finish_building(&mut self) {
+        let Some((build, rebuilt)) = &mut self.building else { return };
+        let Some(made) = build.take() else { return };
+        let rebuilt = *rebuilt;
+        self.building = None;
+        match (made, rebuilt) {
+            (Ok(pipelines), _) => {
+                self.gpu.wait_idle();
+                self.pipelines.destroy(&self.gpu);
+                self.pipelines = pipelines;
+                if rebuilt == Rebuilt::Custom {
+                    self.custom.state = CustomShaderState::Ready;
+                    tracing::info!("custom shaders compiled");
+                }
+            }
+            (Err(error), Rebuilt::Custom) => {
+                tracing::error!("custom shaders did not compile: {error:#}");
+                self.custom.state = CustomShaderState::Failed(format!("{error:#}"));
+            }
+            (Err(error), _) => tracing::error!("the pipelines could not be made again: {error:#}"),
+        }
+    }
+
+    /// Whether pipelines are being made on a thread of their own, as after
+    /// a window's start until the endless Voxel Volumes' are made.
+    pub fn making_pipelines(&self) -> bool {
+        self.building.is_some()
+    }
+
     /// Swaps in a project's custom shaders once they compiled.
     fn finish_custom_shaders(&mut self) {
         if !self.custom.compiling.as_mut().is_some_and(CustomCompile::finished) {
@@ -2074,17 +2227,17 @@ impl Renderer {
         let compiled = self.custom.compiling.take().expect("checked").take();
         let made = compiled.and_then(|modules| {
             let shaders = self.shaders.replaced(&modules);
-            self.gpu.wait_idle();
             let drawn = shaders.replaced(&self.pack_modules).with_surface_ids(self.pack_surface_ids);
-            Ok((Pipelines::new(&self.gpu, &self.bindless, (self.output_format, self.window_format), &drawn)?, shaders))
+            Ok((self.remake_pipelines(drawn, Rebuilt::Custom)?, shaders))
         });
         match made {
-            Ok((pipelines, shaders)) => {
-                self.pipelines.destroy(&self.gpu);
-                self.pipelines = pipelines;
+            Ok((drawn, shaders)) => {
+                // Pipelines made again after this start from these, whether or not they are drawn with yet.
                 self.shaders = shaders;
-                self.custom.state = CustomShaderState::Ready;
-                tracing::info!("custom shaders compiled");
+                if drawn {
+                    self.custom.state = CustomShaderState::Ready;
+                    tracing::info!("custom shaders compiled");
+                }
             }
             Err(error) => {
                 tracing::error!("custom shaders did not compile: {error:#}");
@@ -2104,6 +2257,7 @@ impl Renderer {
         }
         self.reload_shaders();
         self.finish_custom_shaders();
+        self.finish_building();
         self.wear_shader_pack(world);
         for output in &mut self.outputs {
             if let (Some((width, height)), Target::Window(swapchain)) = (output.pending_size.take(), &mut output.target)
@@ -2178,7 +2332,7 @@ impl Renderer {
         // The views through Portals no longer seen for a while let what they hold go.
         for (index, view) in self.views.iter_mut().enumerate() {
             let root = if index == 0 { String::new() } else { format!("view {index} ") };
-            let services = (&self.gpu, &mut self.graph, &mut self.bindless, &mut self.frames);
+            let services = (&*self.gpu, &mut self.graph, &mut self.bindless, &mut self.frames);
             free_portal_views(&mut view.portals, services, (&root, &root), frame_index);
         }
         // Every terrain's tiles that changed, staged to copy in before any view draws them.
@@ -2188,6 +2342,7 @@ impl Renderer {
         let camera = self.views.first().and_then(|view| view.prev_camera).map(|(at, _)| at);
         self.blocks.prepare(&self.gpu, assets, &mut self.frames, world, (frame_index, camera))?;
         // Voxel Volumes made again where they changed, on threads of their own, and brought up once made.
+        self.voxels.held = !self.pipelines.voxel_world_made;
         self.voxels.prepare(&self.gpu, &mut self.frames, world, self.views[0].options.camera, particles::time_of(world, time))?;
         // Every simulated particle's step, for all the views.
         let stepping = (particles::time_of(world, time), (frame_index, frame.slot));
@@ -2678,9 +2833,11 @@ impl Renderer {
 impl Drop for Renderer {
     fn drop(&mut self) {
         self.gpu.wait_idle();
-        // With what was made since it started, as a project's own shaders' pipelines.
-        if let Some(cache) = &mut self.pipeline_cache {
-            cache.save(&self.gpu);
+        // With what was made since it started, as a project's own shaders' pipelines. What is still being made
+        // is let go: the thread making it stops once those begun are made.
+        self.building = None;
+        if let Some(cache) = &self.pipeline_cache {
+            cache.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).save(&self.gpu);
         }
         if let Some(splash) = self.splash.take() {
             splash.retire(&mut self.frames);

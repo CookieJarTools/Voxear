@@ -130,74 +130,7 @@ pub fn create_graphics_pipeline(
     layout: vk::PipelineLayout,
     desc: &GraphicsPipelineDesc,
 ) -> Result<vk::Pipeline> {
-    let stage =
-        |stage, name| vk::PipelineShaderStageCreateInfo::default().stage(stage).module(desc.module.handle).name(name);
-    let mut stages = match desc.mesh_entry {
-        Some(mesh) => {
-            let task =
-                desc.task.map(|(module, task)| stage(vk::ShaderStageFlags::TASK_EXT, task).module(module.handle));
-            task.into_iter().chain([stage(vk::ShaderStageFlags::MESH_EXT, mesh)]).collect()
-        }
-        None => vec![stage(vk::ShaderStageFlags::VERTEX, desc.vertex_entry)],
-    };
-    if let Some(fragment) = desc.fragment_entry {
-        stages.push(
-            vk::PipelineShaderStageCreateInfo::default()
-                .stage(vk::ShaderStageFlags::FRAGMENT)
-                .module(desc.module.handle)
-                .name(fragment),
-        );
-    }
-    let vertex_input = vk::PipelineVertexInputStateCreateInfo::default();
-    let assembly = vk::PipelineInputAssemblyStateCreateInfo::default().topology(vk::PrimitiveTopology::TRIANGLE_LIST);
-    let viewport = vk::PipelineViewportStateCreateInfo::default().viewport_count(1).scissor_count(1);
-    let (bias_constant, bias_slope) = desc.depth_bias.unwrap_or_default();
-    let raster = vk::PipelineRasterizationStateCreateInfo::default()
-        .polygon_mode(desc.polygon_mode)
-        .cull_mode(desc.cull)
-        .front_face(desc.front_face)
-        .depth_clamp_enable(desc.depth_clamp)
-        .depth_bias_enable(desc.depth_bias.is_some())
-        .depth_bias_constant_factor(bias_constant)
-        .depth_bias_slope_factor(bias_slope)
-        .line_width(1.0);
-    let multisample =
-        vk::PipelineMultisampleStateCreateInfo::default().rasterization_samples(vk::SampleCountFlags::TYPE_1);
-    let depth = vk::PipelineDepthStencilStateCreateInfo::default()
-        .depth_test_enable(desc.depth_format.is_some())
-        .depth_write_enable(desc.depth_write)
-        .depth_compare_op(desc.depth_compare);
-    let attachment = blend_state(desc.blend);
-    let mut attachments = vec![attachment; desc.color_formats.len()];
-    if desc.blend == Blend::Filter {
-        attachments.iter_mut().skip(1).for_each(|rest| *rest = blend_state(Blend::Opaque));
-    }
-    let blend = vk::PipelineColorBlendStateCreateInfo::default().attachments(&attachments);
-    let dynamic_states = [vk::DynamicState::VIEWPORT, vk::DynamicState::SCISSOR];
-    let dynamic = vk::PipelineDynamicStateCreateInfo::default().dynamic_states(&dynamic_states);
-    let mut rendering = vk::PipelineRenderingCreateInfo::default()
-        .color_attachment_formats(desc.color_formats)
-        .depth_attachment_format(desc.depth_format.unwrap_or(vk::Format::UNDEFINED));
-
-    let mut info = vk::GraphicsPipelineCreateInfo::default()
-        .stages(&stages)
-        .viewport_state(&viewport)
-        .rasterization_state(&raster)
-        .multisample_state(&multisample)
-        .depth_stencil_state(&depth)
-        .color_blend_state(&blend)
-        .dynamic_state(&dynamic)
-        .layout(layout)
-        .push_next(&mut rendering);
-    // Mesh shaders make their own geometry, with no vertex input to describe.
-    if desc.mesh_entry.is_none() {
-        info = info.vertex_input_state(&vertex_input).input_assembly_state(&assembly);
-    }
-    let pipeline = unsafe { gpu.device.create_graphics_pipelines(gpu.pipeline_cache, &[info], None) }
-        .map_err(|(_, error)| error)
-        .with_context(|| format!("creating pipeline {}", desc.name))?[0];
-    gpu.set_name(pipeline, desc.name);
-    Ok(pipeline)
+    gpu.pipeline_maker().graphics(layout, desc)
 }
 
 pub fn create_compute_pipeline(
@@ -207,16 +140,162 @@ pub fn create_compute_pipeline(
     module: &ShaderModule,
     entry: &CStr,
 ) -> Result<vk::Pipeline> {
-    let stage = vk::PipelineShaderStageCreateInfo::default()
-        .stage(vk::ShaderStageFlags::COMPUTE)
-        .module(module.handle)
-        .name(entry);
-    let info = vk::ComputePipelineCreateInfo::default().stage(stage).layout(layout);
-    let pipeline = unsafe { gpu.device.create_compute_pipelines(gpu.pipeline_cache, &[info], None) }
-        .map_err(|(_, error)| error)
-        .with_context(|| format!("creating compute pipeline {name}"))?[0];
-    gpu.set_name(pipeline, name);
-    Ok(pipeline)
+    gpu.pipeline_maker().compute(layout, name, module, entry)
+}
+
+/// What makes pipelines into a [`Gpu`]'s pipeline cache, and keeps nothing
+/// borrowed: for a thread that makes them while the renderer goes on.
+/// The `Gpu` must outlive it, and its pipeline cache stay the one it was.
+#[derive(Clone)]
+pub struct PipelineMaker {
+    device: ash::Device,
+    cache: vk::PipelineCache,
+    names: Option<ash::ext::debug_utils::Device>,
+}
+
+impl Gpu {
+    pub fn pipeline_maker(&self) -> PipelineMaker {
+        PipelineMaker { device: self.device.clone(), cache: self.pipeline_cache, names: self.debug_utils.clone() }
+    }
+}
+
+impl PipelineMaker {
+    fn set_name(&self, pipeline: vk::Pipeline, name: &str) {
+        let Some(debug) = &self.names else { return };
+        let Ok(name) = CString::new(name) else { return };
+        let info = vk::DebugUtilsObjectNameInfoEXT::default().object_handle(pipeline).object_name(&name);
+        unsafe {
+            let _ = debug.set_debug_utils_object_name(&info);
+        }
+    }
+
+    pub fn destroy(&self, pipeline: vk::Pipeline) {
+        unsafe { self.device.destroy_pipeline(pipeline, None) };
+    }
+
+    pub fn graphics(&self, layout: vk::PipelineLayout, desc: &GraphicsPipelineDesc) -> Result<vk::Pipeline> {
+        self.graphics_with(layout, desc, vk::PipelineCreateFlags::empty())?.context("the driver made no pipeline")
+    }
+
+    pub fn compute(
+        &self,
+        layout: vk::PipelineLayout,
+        name: &str,
+        module: &ShaderModule,
+        entry: &CStr,
+    ) -> Result<vk::Pipeline> {
+        self.compute_with(layout, (name, module, entry), vk::PipelineCreateFlags::empty())?
+            .context("the driver made no pipeline")
+    }
+
+    /// Made with `flags`: `None` where they asked for no compiling and the
+    /// pipeline cache did not hold it.
+    fn graphics_with(
+        &self,
+        layout: vk::PipelineLayout,
+        desc: &GraphicsPipelineDesc,
+        flags: vk::PipelineCreateFlags,
+    ) -> Result<Option<vk::Pipeline>> {
+        let stage = |stage, name| {
+            vk::PipelineShaderStageCreateInfo::default().stage(stage).module(desc.module.handle).name(name)
+        };
+        let mut stages = match desc.mesh_entry {
+            Some(mesh) => {
+                let task =
+                    desc.task.map(|(module, task)| stage(vk::ShaderStageFlags::TASK_EXT, task).module(module.handle));
+                task.into_iter().chain([stage(vk::ShaderStageFlags::MESH_EXT, mesh)]).collect()
+            }
+            None => vec![stage(vk::ShaderStageFlags::VERTEX, desc.vertex_entry)],
+        };
+        if let Some(fragment) = desc.fragment_entry {
+            stages.push(
+                vk::PipelineShaderStageCreateInfo::default()
+                    .stage(vk::ShaderStageFlags::FRAGMENT)
+                    .module(desc.module.handle)
+                    .name(fragment),
+            );
+        }
+        let vertex_input = vk::PipelineVertexInputStateCreateInfo::default();
+        let assembly =
+            vk::PipelineInputAssemblyStateCreateInfo::default().topology(vk::PrimitiveTopology::TRIANGLE_LIST);
+        let viewport = vk::PipelineViewportStateCreateInfo::default().viewport_count(1).scissor_count(1);
+        let (bias_constant, bias_slope) = desc.depth_bias.unwrap_or_default();
+        let raster = vk::PipelineRasterizationStateCreateInfo::default()
+            .polygon_mode(desc.polygon_mode)
+            .cull_mode(desc.cull)
+            .front_face(desc.front_face)
+            .depth_clamp_enable(desc.depth_clamp)
+            .depth_bias_enable(desc.depth_bias.is_some())
+            .depth_bias_constant_factor(bias_constant)
+            .depth_bias_slope_factor(bias_slope)
+            .line_width(1.0);
+        let multisample =
+            vk::PipelineMultisampleStateCreateInfo::default().rasterization_samples(vk::SampleCountFlags::TYPE_1);
+        let depth = vk::PipelineDepthStencilStateCreateInfo::default()
+            .depth_test_enable(desc.depth_format.is_some())
+            .depth_write_enable(desc.depth_write)
+            .depth_compare_op(desc.depth_compare);
+        let attachment = blend_state(desc.blend);
+        let mut attachments = vec![attachment; desc.color_formats.len()];
+        if desc.blend == Blend::Filter {
+            attachments.iter_mut().skip(1).for_each(|rest| *rest = blend_state(Blend::Opaque));
+        }
+        let blend = vk::PipelineColorBlendStateCreateInfo::default().attachments(&attachments);
+        let dynamic_states = [vk::DynamicState::VIEWPORT, vk::DynamicState::SCISSOR];
+        let dynamic = vk::PipelineDynamicStateCreateInfo::default().dynamic_states(&dynamic_states);
+        let mut rendering = vk::PipelineRenderingCreateInfo::default()
+            .color_attachment_formats(desc.color_formats)
+            .depth_attachment_format(desc.depth_format.unwrap_or(vk::Format::UNDEFINED));
+
+        let mut info = vk::GraphicsPipelineCreateInfo::default()
+            .flags(flags)
+            .stages(&stages)
+            .viewport_state(&viewport)
+            .rasterization_state(&raster)
+            .multisample_state(&multisample)
+            .depth_stencil_state(&depth)
+            .color_blend_state(&blend)
+            .dynamic_state(&dynamic)
+            .layout(layout)
+            .push_next(&mut rendering);
+        // Mesh shaders make their own geometry, with no vertex input to describe.
+        if desc.mesh_entry.is_none() {
+            info = info.vertex_input_state(&vertex_input).input_assembly_state(&assembly);
+        }
+        let made = unsafe { self.device.create_graphics_pipelines(self.cache, &[info], None) };
+        self.named(made, desc.name).with_context(|| format!("creating pipeline {}", desc.name))
+    }
+
+    fn compute_with(
+        &self,
+        layout: vk::PipelineLayout,
+        (name, module, entry): (&str, &ShaderModule, &CStr),
+        flags: vk::PipelineCreateFlags,
+    ) -> Result<Option<vk::Pipeline>> {
+        let stage = vk::PipelineShaderStageCreateInfo::default()
+            .stage(vk::ShaderStageFlags::COMPUTE)
+            .module(module.handle)
+            .name(entry);
+        let info = vk::ComputePipelineCreateInfo::default().flags(flags).stage(stage).layout(layout);
+        let made = unsafe { self.device.create_compute_pipelines(self.cache, &[info], None) };
+        self.named(made, name).with_context(|| format!("creating compute pipeline {name}"))
+    }
+
+    /// The pipeline the driver made, named; `None` where it needed
+    /// compiling and was asked not to.
+    fn named(
+        &self,
+        made: std::result::Result<Vec<vk::Pipeline>, (Vec<vk::Pipeline>, vk::Result)>,
+        name: &str,
+    ) -> Result<Option<vk::Pipeline>> {
+        let pipeline = match made {
+            Ok(made) => made[0],
+            Err((_, vk::Result::PIPELINE_COMPILE_REQUIRED)) => return Ok(None),
+            Err((_, error)) => return Err(error.into()),
+        };
+        self.set_name(pipeline, name);
+        Ok(Some(pipeline))
+    }
 }
 
 fn blend_state(blend: Blend) -> vk::PipelineColorBlendAttachmentState {
@@ -378,8 +457,27 @@ impl PipelineJob {
         }
     }
 
+    /// The module its stages are in (the mesh or vertex shader's, for a
+    /// graphics pipeline).
+    pub fn module(&self) -> vk::ShaderModule {
+        match self {
+            Self::Graphics { desc, .. } => desc.module.handle,
+            Self::Compute { module, .. } => module.handle,
+        }
+    }
+
     /// Makes it, now, on this thread.
-    pub fn make(&self, gpu: &Gpu) -> Result<vk::Pipeline> {
+    pub fn make(&self, maker: &PipelineMaker) -> Result<vk::Pipeline> {
+        self.make_with(maker, vk::PipelineCreateFlags::empty())?.context("the driver made no pipeline")
+    }
+
+    /// Makes it only if the pipeline cache holds it, as a driver gives it
+    /// back at once: `None` where it would have to be compiled.
+    pub fn make_if_kept(&self, maker: &PipelineMaker) -> Result<Option<vk::Pipeline>> {
+        self.make_with(maker, vk::PipelineCreateFlags::FAIL_ON_PIPELINE_COMPILE_REQUIRED)
+    }
+
+    fn make_with(&self, maker: &PipelineMaker, flags: vk::PipelineCreateFlags) -> Result<Option<vk::Pipeline>> {
         match self {
             Self::Graphics { layout, desc: kept } => {
                 let desc = GraphicsPipelineDesc {
@@ -400,9 +498,9 @@ impl PipelineJob {
                     depth_bias: kept.depth_bias,
                     depth_clamp: kept.depth_clamp,
                 };
-                create_graphics_pipeline(gpu, *layout, &desc)
+                maker.graphics_with(*layout, &desc, flags)
             }
-            Self::Compute { layout, name, module, entry } => create_compute_pipeline(gpu, *layout, name, module, entry),
+            Self::Compute { layout, name, module, entry } => maker.compute_with(*layout, (name, module, entry), flags),
         }
     }
 }
@@ -410,38 +508,48 @@ impl PipelineJob {
 /// Makes `jobs` on up to `threads` threads at once, as compiling each takes
 /// the driver a while, and gives them back in the order asked for.
 /// `progress` hears how many are made, of how many, now and then while
-/// they are made, on the calling thread. On an error the pipelines made are
-/// destroyed and the first error is returned.
+/// they are made, on the calling thread, and answers whether to go on: once
+/// it says no, no more are begun, and those being made are waited for. On
+/// an error, or when stopped, the pipelines made are destroyed and the first
+/// error is returned.
 pub fn make_pipelines(
-    gpu: &Gpu,
-    jobs: &[PipelineJob],
+    maker: &PipelineMaker,
+    jobs: &[&PipelineJob],
     threads: usize,
-    progress: &mut dyn FnMut(usize, usize),
+    progress: &mut dyn FnMut(usize, usize) -> bool,
 ) -> Result<Vec<vk::Pipeline>> {
     use std::sync::{
         Mutex,
-        atomic::{AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     };
-    let (next, made) = (AtomicUsize::new(0), AtomicUsize::new(0));
+    if !progress(0, jobs.len()) {
+        anyhow::bail!("stopped before the pipelines were made");
+    }
+    let (next, made, stopped) = (AtomicUsize::new(0), AtomicUsize::new(0), AtomicBool::new(false));
+    let threads = threads.clamp(1, jobs.len().max(1));
+    let working = AtomicUsize::new(threads);
     let results: Vec<Mutex<Option<Result<(vk::Pipeline, std::time::Duration)>>>> =
         jobs.iter().map(|_| Mutex::new(None)).collect();
     std::thread::scope(|scope| {
-        for _ in 0..threads.clamp(1, jobs.len().max(1)) {
+        for _ in 0..threads {
             scope.spawn(|| {
                 loop {
                     let at = next.fetch_add(1, Ordering::Relaxed);
-                    let Some(job) = jobs.get(at) else { break };
+                    let Some(job) = jobs.get(at).filter(|_| !stopped.load(Ordering::Relaxed)) else { break };
                     let started = std::time::Instant::now();
-                    let result = job.make(gpu).map(|pipeline| (pipeline, started.elapsed()));
+                    let result = job.make(maker).map(|pipeline| (pipeline, started.elapsed()));
                     *results[at].lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(result);
                     made.fetch_add(1, Ordering::Release);
                 }
+                working.fetch_sub(1, Ordering::Release);
             });
         }
         loop {
             let done = made.load(Ordering::Acquire);
-            progress(done, jobs.len());
-            if done >= jobs.len() {
+            if !progress(done, jobs.len()) {
+                stopped.store(true, Ordering::Relaxed);
+            }
+            if done >= jobs.len() || working.load(Ordering::Acquire) == 0 {
                 break;
             }
             std::thread::sleep(std::time::Duration::from_millis(40));
@@ -449,11 +557,14 @@ pub fn make_pipelines(
     });
     let results: Vec<Result<(vk::Pipeline, std::time::Duration)>> = results
         .into_iter()
-        .map(|slot| slot.into_inner().unwrap_or_else(|poisoned| poisoned.into_inner()).expect("every job was made"))
+        .map(|slot| {
+            let made = slot.into_inner().unwrap_or_else(|poisoned| poisoned.into_inner());
+            made.unwrap_or_else(|| Err(anyhow::anyhow!("stopped before the pipelines were all made")))
+        })
         .collect();
     if results.iter().any(Result::is_err) {
         for (pipeline, _) in results.iter().filter_map(|result| result.as_ref().ok()) {
-            unsafe { gpu.device.destroy_pipeline(*pipeline, None) };
+            maker.destroy(*pipeline);
         }
         return Err(results.into_iter().find_map(Result::err).expect("one failed"));
     }
@@ -464,5 +575,8 @@ pub fn make_pipelines(
     slowest.sort_by(|a, b| b.1.total_cmp(&a.1));
     let slowest: Vec<String> = slowest.iter().take(4).map(|(name, took)| format!("{name} {took:.1} s")).collect();
     tracing::debug!("slowest pipelines to make: {}", slowest.join(", "));
+    for (job, (_, took)) in jobs.iter().zip(&made) {
+        tracing::trace!("pipeline {} made in {:.2} s", job.name(), took.as_secs_f32());
+    }
     Ok(made.into_iter().map(|(pipeline, _)| pipeline).collect())
 }

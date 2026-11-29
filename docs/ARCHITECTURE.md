@@ -1127,12 +1127,39 @@ decompression, background loading, unloading)*.
 - **Made at once.** `Pipelines::new` asks for every pipeline twice, through a `Maker`:
   - The first time it only notes each down (`PipelineJob`, which keeps its own names and formats).
   - `make_pipelines` then compiles them all at once, one job per thread on as many threads as the machine has
-    (`VOXEAR_PIPELINE_THREADS`), while FSR's are made on a thread of their own.
+    (`VOXEAR_PIPELINE_THREADS`), those of the largest modules first, as they take longest, while FSR's are made on
+    a thread of their own. It hears now and then whether to go on, and stops beginning more when told.
   - The second time hands each back in the order asked for, checking its name.
+  - A thread makes pipelines through a `PipelineMaker`, the device and its pipeline cache, which borrows nothing.
+- **A window's start off its thread.** The editor and the player open their window, then make the renderer on a
+  thread of its own (`RendererStart`) and look at it a few times a second, so the window goes on answering the
+  desktop. A desktop shows a window whose events go unanswered for a few seconds as not responding, which a first
+  start did for minutes.
+  - The splash is drawn from that thread, and fitted to the window again when it is resized.
+  - Closing the window while it starts ends the program at once (`RendererStart::quit`).
+  - Once the renderer is made, the editor opens the project and the player loads the game, as before.
+- **What waits.** The endless Voxel Volumes' pipelines (`shaders/voxel_world.slang`) take the driver minutes to
+  compile: one module of 15 MB, whose trees pipeline alone took 330–420 s on the RTX 3070. Few scenes have such a
+  volume, so a window's renderer makes them only if the pipeline cache holds them, which the driver says at once
+  (`PipelineJob::make_if_kept`, with `VK_PIPELINE_CREATE_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT`).
+  - Otherwise it starts without them (`Pipelines::voxel_world_made`), and makes every pipeline again on a thread of
+    its own (`PipelinesBuild`), from the cache for all but those, while it draws. Once made, the frames are drawn
+    with them, and the file is written again.
+  - Until then the volumes' columns wait (`VoxelVolumes::held`): none is laid out, so none is left half made.
+    `make_voxel_volumes`, as `vox render` uses, waits for the pipelines first.
+  - A renderer that draws into images, for tests and tools, makes them all before it goes on.
+- **Made again without a stall.** A window's renderer makes its pipelines again on a thread of its own when a
+  project's custom shaders compile, or a worn shader pack's surface programs, drawing with those it has until then:
+  the modules that changed are compiled afresh, which took the frame that waited for them seconds and more. Shaders
+  reloaded while working on the engine, and the modules a built game reads, are made at once, without the
+  volumes' pipelines where the cache lacks them.
+- **Ending while they are made.** The driver's own clean-up, which the C library runs as the program ends, crashes
+  under a thread still compiling, after a minute's wait. When pipelines are still being made as the window closes,
+  the program ends without it (`exit_while_making`), once what it wrote is flushed.
 - **Kept on disk.** Every pipeline goes through the device's pipeline cache (`Gpu::pipeline_cache`).
   - The renderer fills it at start from a file named by its shaders' fingerprint, the GPU and its driver
-    (`pipeline_cache`). It writes the file again when it holds more: once the pipelines are made, and when the
-    renderer drops.
+    (`pipeline_cache`). It writes the file again when it holds more: once the pipelines are made, once those made
+    after are, and when the renderer drops.
   - An installed engine keeps the files in the user's cache folder (`~/.cache/voxear/pipelines`,
     `%LOCALAPPDATA%\Voxear\Pipelines`). A build from source keeps them in `target/pipelines`, shared by every
     build folder under the checkout's `target`, so engine builds made while working never push out an installed
@@ -1142,9 +1169,27 @@ decompression, background loading, unloading)*.
     together compile them once, not once each.
   - A folder keeps the four files used last (twelve in `target/pipelines`), and none unused for a month.
     `VOXEAR_PIPELINE_CACHE` turns it off (`0`) or names the folder.
-  - The driver's own cache is shared with every program and build, which fill it and push out what it held. When
-    it was all there was, every start of an engine whose pipelines had been pushed out compiled them all again,
-    one at a time, for a minute and more.
+  - Each version's shaders differ, so an installed nightly's first start makes its pipelines afresh, and every
+    start after reads them: the launcher's log shows 378 s for the first start of one, then 1.7 s and 0.4 s. The
+    file holds about 430 MB with every pipeline; reading it and handing it to the driver takes about 2 s.
+  - The driver's own cache is kept for each program, so it is shared with no other build or version, and it is
+    full at 10 GB, pushing out what it held. With this file read it is not asked; it matters only for a first
+    start. When it was all there was, every start of an engine whose pipelines had been pushed out compiled them
+    all again, one at a time, for a minute and more.
+- **Measured** on the RTX 3070 and a Ryzen 9 5900X (24 threads; a development build, Vulkan validation off, the
+  driver's cache off, the Hello sample), in seconds: for the game, from starting `vox run --frames 60` to its end;
+  for the editor, from starting `vox editor` to the project open.
+
+  | Start | Before | After |
+  | --- | --- | --- |
+  | Game, nothing kept | 429 | 42, the Voxel world's pipelines made over the next 7 minutes behind the frames |
+  | Game, from the file | 2.9 | 2.8 |
+  | Editor, nothing kept | 375 | 52 |
+  | Editor, from the file | 2.7 | 2.7 |
+
+  Before, the window was shown as not responding 8–9 s into a start with nothing kept, until it opened; after, it
+  never was, through a resize and a move of the window as it started. Closing it as it starts ends the program in
+  a third of a second.
 - **The splash.** Until its first frame, a window shows a splash drawn on the CPU and copied into the swapchain
   image (`splash`): the engine's name, what it is doing, and how many of the pipelines are made.
   - Its text comes from `voxear_ui::TextRaster`, the UI's fonts laid out and rasterised without a GPU.

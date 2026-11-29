@@ -1138,10 +1138,26 @@ decompression, background loading, unloading)*.
   - The splash is drawn from that thread, and fitted to the window again when it is resized.
   - Closing the window while it starts ends the program at once (`RendererStart::quit`).
   - Once the renderer is made, the editor opens the project and the player loads the game, as before.
-- **What waits.** The endless Voxel Volumes' pipelines (`shaders/voxel_world.slang`) take the driver minutes to
-  compile: one module of 15 MB, whose trees pipeline alone took 330–420 s on the RTX 3070. Few scenes have such a
-  volume, so a window's renderer makes them only if the pipeline cache holds them, which the driver says at once
-  (`PipelineJob::make_if_kept`, with `VK_PIPELINE_CREATE_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT`).
+- **One run of the generator a pass.** The generator's programs run on the GPU through `runSteps`
+  (`shaders/generator.slang`), a large switch over their steps, and every place a pass runs it from is a copy of it
+  once compiled. The endless Voxel Volumes' trees pass ran it from six places, tops from five, places from three,
+  and the driver took minutes over each: 612 s for trees. Now `runProgram` (`shaders/voxel_world.slang`) runs any of
+  the programs (the ground's, the spread, a ring's ground and what its columns carry up, the Volume's cells), and
+  each pass calls it from one place in a loop over the runs it needs, carrying what each made to the next: the
+  tops pass's search for a column's surface, one look into the Volume a round; the trees pass's ground round a
+  foot, then the spread round it, then the foot's two looks into the Volume. The columns pass keeps two runs, each
+  of a program known where it is run, as it runs for every column.
+  - The programs' slots go to functions by reference (`inout`), or as the one number wanted: an array passed as a
+    value is copied whole at each call, which slowed the passes that look into every voxel by half again.
+  - On the RTX 3070, the 17 pipelines with nothing kept, each on a thread of its own: 612 s before, 41 s after
+    (trees 612 → 38 s, tops 226 → 24 s, places 75 → 24 s, columns 44 → 41 s). The module went from 15.6 MB to
+    7.7 MB, and `slangc` compiles it in 4–5 minutes, which took 20. What is made, and how long making it takes, are
+    as they were: the same pictures to the pixel, and the CubeGame realm's Volumes made in 6.6 s either way.
+  - `voxel_world_pipelines_timed`, an ignored test in `pipelines.rs`, times them.
+- **What waits.** The endless Voxel Volumes' pipelines (`shaders/voxel_world.slang`) take the driver longest to
+  compile. Few scenes have such a volume, so a window's renderer makes them only if the pipeline cache holds them,
+  which the driver says at once (`PipelineJob::make_if_kept`, with
+  `VK_PIPELINE_CREATE_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT`).
   - Otherwise it starts without them (`Pipelines::voxel_world_made`), and makes every pipeline again on a thread of
     its own (`PipelinesBuild`), from the cache for all but those, while it draws. Once made, the frames are drawn
     with them, and the file is written again.
@@ -1182,7 +1198,7 @@ decompression, background loading, unloading)*.
 
   | Start | Before | After |
   | --- | --- | --- |
-  | Game, nothing kept | 429 | 42, the Voxel world's pipelines made over the next 7 minutes behind the frames |
+  | Game, nothing kept | 429 | 42, and the Voxel world's pipelines in about 40 s more, behind the frames |
   | Game, from the file | 2.9 | 2.8 |
   | Editor, nothing kept | 375 | 52 |
   | Editor, from the file | 2.7 | 2.7 |

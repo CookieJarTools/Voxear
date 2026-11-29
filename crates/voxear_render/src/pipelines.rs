@@ -461,6 +461,30 @@ impl Pipelines {
         shaders: &ShaderSet,
         (leave_voxel_world, progress): (bool, &mut dyn FnMut(usize, usize) -> bool),
     ) -> Result<Self> {
+        let (modules, meshlets, ddgi, sizes) = Self::modules(gpu, shaders)?;
+        let later = leave_voxel_world.then_some(modules[31].handle);
+        let made = Self::make_all(
+            gpu,
+            layout,
+            (&modules, &meshlets, &ddgi),
+            (formats, shaders.surface_ids),
+            (&sizes, later, progress),
+        );
+        for module in modules.into_iter().chain(meshlets.into_iter().flatten()).chain(ddgi) {
+            module.destroy(gpu);
+        }
+        made
+    }
+
+    /// The shader modules the pipelines are made from, and how large each
+    /// one's SPIR-V is: those of mesh shaders and ray queries only where the
+    /// GPU has them.
+    #[allow(clippy::type_complexity)]
+    fn modules(
+        gpu: &Gpu,
+        shaders: &ShaderSet,
+    ) -> Result<([ShaderModule; 32], Option<[ShaderModule; 3]>, Option<ShaderModule>, HashMap<vk::ShaderModule, usize>)>
+    {
         let mut sizes = HashMap::new();
         let mut module = |name: &str| {
             let spirv = shaders.get(name)?;
@@ -512,18 +536,7 @@ impl Pipelines {
             Some(_) => Some(module("ddgi")?),
             None => None,
         };
-        let later = leave_voxel_world.then_some(modules[31].handle);
-        let made = Self::make_all(
-            gpu,
-            layout,
-            (&modules, &meshlets, &ddgi),
-            (formats, shaders.surface_ids),
-            (&sizes, later, progress),
-        );
-        for module in modules.into_iter().chain(meshlets.into_iter().flatten()).chain(ddgi) {
-            module.destroy(gpu);
-        }
-        made
+        Ok((modules, meshlets, ddgi, sizes))
     }
 
     /// Every pipeline noted down first, then all of them made at once on as
@@ -2051,6 +2064,46 @@ mod tests {
         drop(build);
         crate::starting::wait_until_none_making();
         pipelines.destroy(&gpu);
+        bindless.destroy(&gpu);
+    }
+
+    /// Times making each of the endless Voxel Volumes' pipelines on a thread
+    /// of its own, nothing kept: run with the driver's cache off,
+    /// `__GL_SHADER_DISK_CACHE=0 cargo test -p voxear_render --lib -- --ignored --nocapture voxel_world_pipelines`.
+    #[test]
+    #[ignore = "takes the driver minutes; for timing changes to shaders/voxel_world.slang"]
+    fn voxel_world_pipelines_timed() {
+        let Some((gpu, mut bindless)) = gpu() else { return };
+        let (modules, meshlets, ddgi, _) = Pipelines::modules(&gpu, &ShaderSet::embedded()).unwrap();
+        let noting = Maker::Noting(bindless.pipeline_layout, RefCell::new(Vec::new()));
+        Pipelines::make(&noting, (&modules, &meshlets, &ddgi), FORMATS, false).unwrap();
+        let Maker::Noting(_, jobs) = noting else { unreachable!("made noting") };
+        let jobs: Vec<PipelineJob> =
+            jobs.into_inner().into_iter().filter(|job| job.module() == modules[31].handle).collect();
+        let maker = gpu.pipeline_maker();
+        let started = std::time::Instant::now();
+        let took: Vec<(String, f32)> = std::thread::scope(|scope| {
+            let making: Vec<_> = jobs
+                .iter()
+                .map(|job| {
+                    let maker = &maker;
+                    scope.spawn(move || {
+                        let began = std::time::Instant::now();
+                        let pipeline = job.make(maker).unwrap();
+                        maker.destroy(pipeline);
+                        (job.name().to_string(), began.elapsed().as_secs_f32())
+                    })
+                })
+                .collect();
+            making.into_iter().map(|making| making.join().unwrap()).collect()
+        });
+        for (name, took) in &took {
+            eprintln!("{name}: {took:.1} s");
+        }
+        eprintln!("all {} at once: {:.1} s", took.len(), started.elapsed().as_secs_f32());
+        for module in modules.into_iter().chain(meshlets.into_iter().flatten()).chain(ddgi) {
+            module.destroy(&gpu);
+        }
         bindless.destroy(&gpu);
     }
 

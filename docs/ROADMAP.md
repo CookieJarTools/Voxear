@@ -416,6 +416,10 @@ Done so far:
   seven minutes, are made behind the first frames unless already kept, and a project's custom shaders and a pack's
   surface programs are made again without holding up a frame. The Hello sample's first start went from 429 s to
   42 s for a game and from 375 s to 52 s for the editor; later starts stay under 3 s.
+- **The Voxel world's pipelines in 40 s:** each of the endless Voxel Volumes' passes runs the generator's programs
+  from one place, in a loop over the runs it needs, where the trees pass ran them from six: the driver compiles
+  their 17 pipelines in 40 s, which took 10 minutes, and `slangc` the shader in 4–5 minutes, which took 20. What
+  they make, and how fast, is as it was.
 
 Next in M3:
 - UI core:

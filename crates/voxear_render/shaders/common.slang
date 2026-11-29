@@ -230,6 +230,9 @@ static const uint MATERIAL_FOLIAGE = 2;
 static const uint MATERIAL_GLASS = 4;
 // Leaves that stay as made through the seasons (seasons.slang).
 static const uint MATERIAL_LEAVES_STAY = 16;
+// Its emissive texture's alpha picks a group of colours that glow alike, each group's motion and speed in its
+// properties (glow.slang's materialEmission), as a box model's glowing colours are.
+static const uint MATERIAL_GLOW_GROUPS = 8;
 // How its glow moves, in two bits: 0 steady, 1 pulse, 2 breathe, 3 flicker (glow.slang).
 static const uint MATERIAL_GLOW_SHIFT = 5;
 // A plant's impostor, its base colour and normal textures its atlas (impostor.slang).
@@ -299,7 +302,8 @@ struct Instance
     float4 lodScreen0;
     float4 lodScreen1;
     // From how far from the camera it fades out, by dithering, and how far it is gone; y 0 for never.
-    // z: a plant's tint, RGBA8 in its bits, 0 for none.
+    // z: a plant's tint, RGBA8 in its bits, 0 for none. w: one less than how much its Obj turns its glow up, 0 as
+    // made (glow.slang's instanceGlow).
     float4 fade;
     // A skinned instance's posed vertices, this frame's and last frame's starts plus one; 0 for a rigid one.
     uint posed;

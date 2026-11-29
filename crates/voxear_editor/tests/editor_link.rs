@@ -564,7 +564,7 @@ fn a_scene_a_tool_writes_is_read_again_unless_edits_wait() {
 }
 
 #[test]
-fn a_box_models_sheet_goes_out_as_a_picture_and_comes_back_painted() {
+fn a_box_models_sheet_goes_out_as_a_picture_and_comes_back_painted_and_a_colour_of_it_glows() {
     let dir = hello_copy();
     let Some((mut renderer, mut editor)) = open(dir.path()) else { return };
     let made = done(&mut editor, &mut renderer, "asset.create", json!({ "kind": "Box Model", "folder": "Mobs" }));
@@ -588,6 +588,18 @@ fn a_box_models_sheet_goes_out_as_a_picture_and_comes_back_painted() {
     assert_eq!(voxear_render::BoxModel::parse(&text).unwrap().sheet, painted, "saved with the picture's pixels");
     let refused = ask(&mut editor, &mut renderer, "box_model.sheet_load", json!({ "asset": saved, "picture": saved }));
     assert!(refused.is_err(), "a picture is no box model");
+
+    // A colour made to glow, breathing, and kept in the file; a strength of 0 puts it out.
+    let args = json!({ "asset": model, "color": [255, 0, 0], "strength": 4.0, "glow": "breathe", "speed": 0.5 });
+    let glowing = done(&mut editor, &mut renderer, "box_model.glow", args);
+    assert_eq!(glowing["glows"], json!([{ "color": [255, 0, 0], "strength": 4.0, "glow": "breathe", "speed": 0.5 }]));
+    let text = std::fs::read_to_string(dir.path().join(&path)).unwrap();
+    let glow = voxear_render::BoxModel::parse(&text).unwrap().glow_of([255, 0, 0, 255]).unwrap();
+    assert_eq!((glow.strength, glow.glow), (4.0, voxear_render::Glow::Breathe));
+    let args = json!({ "asset": model, "color": [255, 0, 0], "strength": 0.0 });
+    assert_eq!(done(&mut editor, &mut renderer, "box_model.glow", args)["glows"], json!([]));
+    let wrong = json!({ "asset": model, "color": [255, 0, 0], "strength": 1.0, "glow": "blink" });
+    assert!(ask(&mut editor, &mut renderer, "box_model.glow", wrong).is_err(), "no such motion");
 }
 
 #[test]

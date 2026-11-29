@@ -166,6 +166,10 @@ The large square beside the tools is the colour you paint with. Click it to open
 
 **Tint**, **Tint 2**, **Tint 3** and **Own** say which of an Obj's tints the colour painted with takes, for every pixel and cube of that colour. Every colour takes the first until told otherwise; **Own** keeps it as painted, as a buckle on a coat dyed any colour. See [[Tints and Parts]]. Sculpting has the same choice for the cubes' colours.
 
+**Glow** makes the colour painted with glow, every pixel and cube of it, with no material to make: a gun's magazine, its muzzle, a lantern's flame or a creature's eyes. Type how bright: 1 is as bright as the colour itself, 4 four times as bright, 0 not at all. Bright glow spills **bloom** round it, as a glowing material's does. Beside it, **Steady**, **Pulse**, **Breathe** or **Flicker** makes the glow move, and the number after it is how many times a second it goes round (see [[Materials#Making a material glow]]). A glowing colour keeps its own colour under an Obj's tints, as **Own** does, unless you pick a tint for it, and then its glow takes the tint too. Sculpting has the same choice for the cubes' colours.
+
+A glowing colour lights nothing round it. For a muzzle flash that lights the walls, put a **Point Light** on a bone such as `Muzzle` (see [[Bone Attachments]] and [[Lights]]). From far off the glow stays: where cubes are drawn larger, a larger cube with any glowing cube in it glows.
+
 **Symmetry** makes a stroke on the model paint the other side of the body as well, so a face or a pattern stays even.
 
 **Lay Out** gives every box room of its own on the sheet and moves its pixels with it. Use it after you have made boxes bigger or added boxes where the sheet was full, when two boxes show the same pixels by mistake. Boxes that share their pixels on purpose, such as a mirrored arm, still share them. The sheet doubles in size when it is too small.
@@ -206,6 +210,10 @@ Each bone with keys has a row on the timeline, and each key is a dot on it. Drag
 | Remove Key | Takes away the picked bone's key at the moment shown. The Delete key does the same |
 | Loop | The clip goes on from its last key round to its first, so a walk needs no key at its end to match its start |
 | Delete Clip | Takes the clip shown out of the model |
+| Glow | How brightly the model glows at the moment shown: 1 as made, 0 dark, 3 three times as bright. Typing a number keys it there; the glow keys are orange dots along the strip of times |
+| Remove Glow Key | Takes away the glow key at the moment shown |
+
+A clip's glow keys turn the whole model's glow up and down, its glowing colours and any glowing material alike: a muzzle that flashes as the gun fires, eyes that open and close. Between two glow keys it goes from one to the other. A clip with no glow keys leaves the glow be.
 
 With a bone picked, the Inspector has a **Key** section. It shows the bone at the moment shown, and typing in a row keys the bone there:
 
@@ -380,6 +388,24 @@ voxels = "…"
 | `tints` | Which tint each colour of the model's pixels and cubes takes, where it is not the first: `"second"`, `"third"`, or `"none"` to keep its own colour (see [[Tints and Parts]]) |
 | `voxels` | The box's cubes, one for each pixel of its `size`, packed as text. Each side is from 1 to 256 |
 
+### Glowing colours
+
+The `[glow]` table names the colours that glow, as `[tints]` does. A number alone is a steady glow of that strength, 1 as bright as the colour itself, up to 64. A table says how it moves too:
+
+```toml
+[glow]
+ff8c1a = 4.0
+ffb347 = { strength = 6.0, glow = "breathe", speed = 0.5 }
+```
+
+| Setting | What it does |
+| --- | --- |
+| `strength` | How brightly the colour glows. 1 is as bright as the colour itself |
+| `glow` | How it moves: `steady`, `pulse`, `breathe` or `flicker`. Left out, steady |
+| `speed` | How many times a second it goes round, when it moves. Left out, 1 |
+
+A glowing colour keeps its own colour under an Obj's tints. Name it in `[tints]` as `"first"`, `"second"` or `"third"` to have it take one.
+
 ### Clips
 
 Each `[[clips]]` table is one clip, and each `[[clips.bones]]` table under it holds one bone's keys:
@@ -408,9 +434,28 @@ rotation = [[0.0, 0.0, 0.0], [0.0, 0.0, -120.0]]
 | `scale` | For each key, how large the bone is. Left out when every key leaves it at 1 |
 | `ease` | For each key, how the bone goes on to the next: `linear`, `smooth` or `step`. Left out when every key is `linear` |
 
+A clip's glow keys are a `[clips.glow]` table under it, with `times`, a `glow` for each, and an `ease` for each where any is not `linear`:
+
+```toml
+[clips.glow]
+times = [0.0, 0.05, 0.3]
+glow = [1.0, 4.0, 1.0]
+```
+
 ## Colours for each Obj
 
 Every Obj drawing a box model can tint it a colour of its own, which multiplies its pixels and its cubes alike and keeps them sharp, near and far. Build a part grey, and one model does for every skin, hair or dye colour. See [[Tints and Parts]].
+
+## Glow from scripts
+
+An Obj's Model Renderer has a **Glow**, 1 as made, which multiplies everything its model gives off: a box model's glowing colours and any glowing material. Set it in the Inspector, or from a script, so a gun dims when it runs dry or flashes when it fires:
+
+```csharp
+var gun = Obj.Model;
+gun.Glow = rounds == 0 ? 0.2f : 1f;
+```
+
+A clip the Obj plays may key the glow too, which multiplies this. The same Glow is the `glow` field of the Model Renderer for `vox editor call obj.set` and `vox mcp`, and `box_model.glow` has a colour of a box model glow, so a tool can do everything the window does.
 
 ## Bones and animation
 

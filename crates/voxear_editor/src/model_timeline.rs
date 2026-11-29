@@ -1,7 +1,9 @@
 //! The Model window's timeline: a box model's clips, and the keys of the
 //! one picked, laid out along its length. Over it are the clip's own
 //! things: which clip, its name, how long it is and whether it loops, Play,
-//! and Key and Remove Key for the bone picked at the moment shown.
+//! Key and Remove Key for the bone picked at the moment shown, and how
+//! brightly the model glows there, which a number typed keys; its glow keys
+//! are dots along the strip of times.
 //!
 //! Under them each bone the clip moves has a row, and the bone picked has
 //! one whether it has keys yet or not, each key a dot at its moment. A
@@ -12,7 +14,7 @@
 //! The view changes nothing itself: what was asked of it comes back as
 //! [`TimelineEvent`]s for the window to make steps to undo of.
 
-use voxear_render::{BoxModel, KEY_STEP, LONGEST_CLIP, on_step};
+use voxear_render::{BoxModel, KEY_STEP, LONGEST_CLIP, MOST_CLIP_GLOW, on_step};
 use voxear_ui::{Color, NodeId, Shape, Style, Ui};
 
 use crate::inspector::{read_numbers, write_numbers};
@@ -34,6 +36,7 @@ const KEY: Color = Color::rgb(176, 182, 194);
 const LIT_KEY: Color = Color::rgb(255, 196, 64);
 const MOMENT: Color = Color::rgb(86, 156, 255);
 const RIM: Color = Color::rgb(20, 22, 26);
+const GLOW_KEY: Color = Color::rgb(255, 140, 26);
 
 /// What the timeline asks of the window.
 #[derive(Clone, Debug, PartialEq)]
@@ -50,6 +53,10 @@ pub enum TimelineEvent {
     /// Key the bone picked at the moment shown, or take its key there away.
     AddKey,
     RemoveKey,
+    /// Key the model's glow at the moment shown, 1 as made, or take its
+    /// glow key there away.
+    GlowKey(f32),
+    RemoveGlowKey,
     /// Show this moment of the clip.
     Scrub(f32),
     PickBone(usize),
@@ -85,6 +92,8 @@ pub struct TimelineView {
     moment: NodeId,
     add_key: NodeId,
     remove_key: NodeId,
+    glow: NodeId,
+    remove_glow: NodeId,
     /// The bones' names down the left, one a row, and which they show.
     names: NodeId,
     rows: Vec<(usize, String, bool)>,
@@ -132,6 +141,17 @@ impl TimelineView {
         ui.add_class(moment, "model-timeline-moment");
         let add_key = button(ui, "Key", "Keys the bone picked as it stands at the moment shown");
         let remove_key = button(ui, "Remove Key", "Takes away the key the bone picked has at the moment shown");
+        label(ui, "Glow");
+        let glow = ui.text_field(bar, "");
+        ui.add_class(glow, "value-input");
+        ui.add_class(glow, "number-input");
+        ui.add_class(glow, "model-timeline-length");
+        ui.set_tooltip(
+            glow,
+            "How brightly the model glows at the moment shown, 1 as made; a number typed keys it",
+            None,
+        );
+        let remove_glow = button(ui, "Remove Glow Key", "Takes away the glow key at the moment shown");
 
         let body = ui.panel(frame, Style::row());
         ui.add_class(body, "model-timeline-body");
@@ -156,6 +176,8 @@ impl TimelineView {
             moment,
             add_key,
             remove_key,
+            glow,
+            remove_glow,
             names,
             rows: Vec::new(),
             lane,
@@ -305,6 +327,11 @@ impl TimelineView {
                 shapes.push(Shape::Circle { center: [x_of(key.time), y], radius: 4.5, fill, border: Some((1.0, RIM)) });
             }
         }
+        // The glow keys, along the foot of the strip of times.
+        for key in shown.map(|clip| clip.glow.as_slice()).unwrap_or_default() {
+            let center = [x_of(key.time), RULER - 4.0];
+            shapes.push(Shape::Circle { center, radius: 3.5, fill: GLOW_KEY, border: Some((1.0, RIM)) });
+        }
         let x = x_of(time.clamp(0.0, length));
         shapes.push(Shape::Line { from: [x, 0.0], to: [x, bottom], width: 1.5, color: MOMENT });
         shapes.push(Shape::Rect { rect: [x - 4.0, 0.0, 8.0, 4.0], radius: 1.5, fill: MOMENT });
@@ -351,6 +378,7 @@ impl TimelineView {
             (self.play, shown.is_some()),
             (self.add_key, picked.is_some()),
             (self.remove_key, keyed == Some(true)),
+            (self.remove_glow, shown.is_some_and(|clip| clip.glow_key(time).is_some())),
         ] {
             if ui.is_enabled(button) != enabled {
                 ui.set_enabled(button, enabled);
@@ -364,7 +392,7 @@ impl TimelineView {
             ui.set_text(self.moment, &moment);
         }
         let Some(shown) = shown else {
-            for field in [self.name, self.length] {
+            for field in [self.name, self.length, self.glow] {
                 if ui.focused() != Some(field) && !ui.text(field).is_empty() {
                     ui.set_text(field, "");
                 }
@@ -399,6 +427,16 @@ impl TimelineView {
             events.push(TimelineEvent::Length(read.clamp(KEY_STEP, LONGEST_CLIP)));
         } else {
             write_numbers(ui, &[self.length], &[shown.length]);
+        }
+        let glow = shown.glow_at(time).unwrap_or(1.0);
+        let read = read_numbers(ui, &[self.glow], &[glow])[0];
+        if read != glow && read.is_finite() {
+            events.push(TimelineEvent::GlowKey(read.clamp(0.0, MOST_CLIP_GLOW)));
+        } else {
+            write_numbers(ui, &[self.glow], &[glow]);
+        }
+        if ui.clicked(self.remove_glow) && shown.glow_key(time).is_some() {
+            events.push(TimelineEvent::RemoveGlowKey);
         }
     }
 
@@ -446,6 +484,10 @@ impl TimelineView {
 
     pub fn length_field(&self) -> NodeId {
         self.length
+    }
+
+    pub fn glow_field(&self) -> NodeId {
+        self.glow
     }
 
     /// The bones that have rows, from the top.

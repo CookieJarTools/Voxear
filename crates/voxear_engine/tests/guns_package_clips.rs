@@ -856,7 +856,12 @@ fn clip_of_hold(world: &World, own: &Player) -> (Arc<ModelAnimation>, [Vec3; 2])
     let mut frame = PoseEdit::new(&body.skeleton, &posed).local;
     frame.push(BonePose { translation, rotation, scale });
     let frames = 61;
-    let clip = Clip { name: "Hold".into(), frames, poses: (0..frames).flat_map(|_| frame.clone()).collect() };
+    let clip = Clip {
+        name: "Hold".into(),
+        frames,
+        poses: (0..frames).flat_map(|_| frame.clone()).collect(),
+        glow: Vec::new(),
+    };
     let palms = [palm_on_gun(world, own, 0), palm_on_gun(world, own, 1)];
     (Arc::new(ModelAnimation { skeleton, skins: Vec::new(), clips: vec![clip] }), palms)
 }
@@ -874,7 +879,12 @@ fn rolled(arms: &Arc<ModelAnimation>, degrees: f32) -> (Arc<ModelAnimation>, f32
     edit.set_rotation(arm.hand, hand);
     let roll = forearm_roll(&edit, &arm);
     let frame = edit.local.clone();
-    let clip = Clip { name: "Hold".into(), frames: 61, poses: (0..61).flat_map(|_| frame.clone()).collect() };
+    let clip = Clip {
+        name: "Hold".into(),
+        frames: 61,
+        poses: (0..61).flat_map(|_| frame.clone()).collect(),
+        glow: Vec::new(),
+    };
     (Arc::new(ModelAnimation { skeleton: skeleton.clone(), skins: Vec::new(), clips: vec![clip] }), roll)
 }
 
@@ -891,7 +901,7 @@ fn lifted(arms: &Arc<ModelAnimation>, seconds: f32, up: impl Fn(f32) -> f32) -> 
             pose
         })
         .collect();
-    let clip = Clip { name: "Lifted".into(), frames, poses };
+    let clip = Clip { name: "Lifted".into(), frames, poses, glow: Vec::new() };
     Arc::new(ModelAnimation { skeleton: arms.skeleton.clone(), skins: Vec::new(), clips: vec![clip] })
 }
 
@@ -933,7 +943,7 @@ fn gun_clip(name: &str, seconds: f32, posed: impl Fn(f32, &mut [BonePose])) -> C
         posed(frame as f32 / (frames - 1) as f32, &mut pose);
         pose
     });
-    Clip { name: name.into(), frames, poses: poses.collect() }
+    Clip { name: name.into(), frames, poses: poses.collect(), glow: Vec::new() }
 }
 
 /// What the driver said of a player's gun at a frame of its own.

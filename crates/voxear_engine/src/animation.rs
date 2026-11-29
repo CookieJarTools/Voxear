@@ -137,6 +137,7 @@ pub fn animate(world: &mut World, delta: f32) {
             && world.get::<voxear_render::HiddenBones>(entity).is_none();
         if let (true, Some(clip)) = (baked, clip.as_ref()) {
             state.time += delta * animator.speed;
+            set_clip_glow(world, entity, clip.glow_at(state.time, true));
             let played = voxear_render::PlayedClip { clip: clip.clone(), time: state.time, looping: true };
             world.insert(entity, played);
             world.insert(entity, state);
@@ -174,8 +175,21 @@ pub fn animate(world: &mut World, delta: f32) {
             }
             _ => animation.skeleton.model_matrices(&state.shown).into(),
         };
+        let glow = clip.as_ref().and_then(|clip| clip.glow_at(state.time, animator.looping));
+        set_clip_glow(world, entity, glow);
         world.insert(entity, Pose { bones });
         world.insert(entity, state);
+    }
+}
+
+/// Has an Obj's Model Renderer glow as its clip keys it now, or as made
+/// where the clip keys no glow.
+fn set_clip_glow(world: &mut World, entity: Entity, glow: Option<f32>) {
+    let glow = glow.unwrap_or(1.0);
+    if let Some(drawn) = world.get_mut::<ModelRenderer>(entity)
+        && drawn.clip_glow != glow
+    {
+        drawn.clip_glow = glow;
     }
 }
 
@@ -293,10 +307,12 @@ mod tests {
         let rest = BonePose::default();
         let skeleton = Skeleton { bones: vec![Bone { name: "root".into(), parent: None, rest }] };
         let frames = 61;
-        let still = Clip { name: "Still".into(), frames, poses: vec![rest; frames] };
+        let still = Clip { name: "Still".into(), frames, poses: vec![rest; frames], glow: Vec::new() };
         let poses =
             (0..frames).map(|f| BonePose { translation: Vec3::new(0.0, 0.0, f as f32 / 60.0), ..rest }).collect();
-        let walk = Clip { name: "Walk".into(), frames, poses };
+        // Its glow keyed up from 1 to 3 over its second.
+        let glow = (0..frames).map(|f| 1.0 + 2.0 * f as f32 / 60.0).collect();
+        let walk = Clip { name: "Walk".into(), frames, poses, glow };
         ModelAnimation { skeleton, skins: Vec::new(), clips: vec![still, walk] }
     }
 
@@ -319,6 +335,26 @@ mod tests {
             step(&mut state, &animator, &animation, Some(("Still", &animation.clips[0])), dt);
         }
         assert!(state.shown[0].translation.z.abs() < 0.01, "settled into the new clip");
+    }
+
+    /// A clip that keys the glow has its Obj's Model Renderer glow as it
+    /// says, and one that keys none leaves it as made.
+    #[test]
+    fn a_clip_turns_its_objs_glow_up_and_down_as_it_keys_it() {
+        let mut world = World::new();
+        let model = Arc::new(walker());
+        world.spawn((voxear_render::Camera::default(), Transform::IDENTITY));
+        let drawn = ModelRenderer { animation: Some(model.clone()), ..ModelRenderer::new(Vec::new()) };
+        let walker = world.spawn((Animator { clip: "Walk".into(), ..Animator::default() }, drawn, Transform::IDENTITY));
+        crate::crowds::update(&mut world);
+        for _ in 0..30 {
+            animate(&mut world, 1.0 / 60.0);
+        }
+        let glow = |world: &World| world.get::<ModelRenderer>(walker).unwrap().clip_glow;
+        assert!((glow(&world) - 2.0).abs() < 0.05, "half way up: {}", glow(&world));
+        world.get_mut::<Animator>(walker).unwrap().clip = "Still".into();
+        animate(&mut world, 1.0 / 60.0);
+        assert_eq!(glow(&world), 1.0, "a clip with no glow keys leaves it as made");
     }
 
     /// Beyond the near tier, Animators playing the same clip at about the

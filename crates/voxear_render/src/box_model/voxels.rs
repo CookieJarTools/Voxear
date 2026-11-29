@@ -716,8 +716,10 @@ pub(super) fn parts(voxels: &Voxels, size: [u32; 3], on: &Onto) -> Parts {
 /// Its cubes as they are seen from far off, with half as many each way:
 /// each cube of the coarser grid filled where at least a quarter of the up
 /// to eight it stands for are, in their most common colour, so thin blades
-/// and stalks stay as thicker ones rather than going.
-pub(super) fn halved(voxels: &Voxels, size: [u32; 3]) -> (Voxels, [u32; 3]) {
+/// and stalks stay as thicker ones rather than going. Where any of them
+/// `glows`, the cube is filled in its most common glowing colour, so a lamp
+/// among plain cubes stays lit, however few it stands among.
+pub(super) fn halved(voxels: &Voxels, size: [u32; 3], glows: &dyn Fn(u8) -> bool) -> (Voxels, [u32; 3]) {
     let half = size.map(|side| side.div_ceil(2).max(1));
     let mut cells = vec![0u8; count(half)];
     for z in 0..half[2] {
@@ -744,11 +746,14 @@ pub(super) fn halved(voxels: &Voxels, size: [u32; 3]) -> (Voxels, [u32; 3]) {
                     }
                 }
                 let filled: usize = colors[..found].iter().map(|(_, times)| *times as usize).sum();
-                if filled * 4 >= present && filled > 0 {
-                    // The most common colour; of those as common, the least numbered, so it is the same every time.
+                let glowing = colors[..found].iter().any(|(color, _)| glows(*color));
+                if (filled * 4 >= present && filled > 0) || glowing {
+                    // The most common colour, glowing where any glows; of those as common, the least numbered, so it
+                    // is the same every time.
                     let (color, _) = colors[..found]
                         .iter()
                         .copied()
+                        .filter(|(color, _)| !glowing || glows(*color))
                         .max_by(|a, b| a.1.cmp(&b.1).then(b.0.cmp(&a.0)))
                         .unwrap_or((0, 0));
                     cells[cell_index(half, [x, y, z])] = color;
@@ -984,15 +989,19 @@ mod tests {
         for (at, color) in [([2, 0, 2], 3), ([3, 0, 2], 3), ([2, 0, 3], 3), ([3, 0, 3], 4)] {
             cells[cell_index(size, at)] = color;
         }
-        let (half, half_size) = halved(&Voxels::from_cells(size, &cells), size);
+        let (half, half_size) = halved(&Voxels::from_cells(size, &cells), size, &|_| false);
         assert_eq!(half_size, [2, 2, 2]);
         assert_eq!((half.get(half_size, [0, 0, 0]), half.get(half_size, [0, 1, 0])), (1, 1), "the blade");
         assert_eq!(half.get(half_size, [1, 1, 1]), 0, "a lone cube is too little of its eight");
         assert_eq!(half.get(half_size, [1, 0, 1]), 3);
         assert_eq!(half.solid(), 3);
         // An odd side rounds up, and a box one cube thick stays one thick.
-        let (_, odd) = halved(&Voxels::filled([5, 1, 3], 1), [5, 1, 3]);
+        let (_, odd) = halved(&Voxels::filled([5, 1, 3], 1), [5, 1, 3], &|_| false);
         assert_eq!(odd, [3, 1, 2]);
+        // A glowing cube stays, lit, among plain ones and alone.
+        let (lit, _) = halved(&Voxels::from_cells(size, &cells), size, &|cell| cell == 4 || cell == 2);
+        assert_eq!(lit.get(half_size, [1, 0, 1]), 4, "glowing over the commoner plain colour");
+        assert_eq!(lit.get(half_size, [1, 1, 1]), 2, "a lone glowing cube is kept");
     }
 
     #[test]

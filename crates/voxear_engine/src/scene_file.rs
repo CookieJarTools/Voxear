@@ -1870,6 +1870,10 @@ pub struct ModelData {
     pub tint2: [f32; 3],
     #[serde(default = "white", skip_serializing_if = "is_white")]
     pub tint3: [f32; 3],
+    /// How much brighter or dimmer the model glows than made, 1 as made
+    /// (see `ModelRenderer::glow`).
+    #[serde(default = "one_f32", skip_serializing_if = "is_one_f32")]
+    pub glow: f32,
     /// Posed by the skeleton of the Obj it is under, bone by bone by name,
     /// as a part worn on a body.
     #[serde(default, skip_serializing_if = "is_false")]
@@ -1913,6 +1917,7 @@ impl Default for ModelData {
             tint: white(),
             tint2: white(),
             tint3: white(),
+            glow: 1.0,
             follow_parent: false,
             sheet: None,
             parts: Vec::new(),

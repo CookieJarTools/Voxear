@@ -112,7 +112,7 @@ fn a_script_reads_a_clip_on_its_own_skeleton_and_on_a_body_without_posing_either
     poses[0].translation.y += 0.1;
     let hand = skeleton.find("hand_r").unwrap();
     poses[hand].rotation = Quat::from_rotation_x(std::f32::consts::FRAC_PI_2);
-    let clip = Clip { name: "Hold".into(), frames: 1, poses };
+    let clip = Clip { name: "Hold".into(), frames: 1, poses, glow: Vec::new() };
     let source = Arc::new(ModelAnimation { skeleton, skins: Vec::new(), clips: vec![clip] });
     let found = ClipSource { animation: source, index: 0, settings: Default::default() };
     game.engine.world.resource_mut::<Clips>().expect("the game's clips").put("Hold.glb#clip:Hold", found);

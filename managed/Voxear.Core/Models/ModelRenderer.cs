@@ -22,6 +22,7 @@ public readonly struct ModelRenderer : IEquatable<ModelRenderer>, IObjComponent
 	private const int LodBiasValue = 4;
 	private const int PartsValue = 5;
 	private const int FollowsValue = 6;
+	private const int GlowValue = 7;
 	private const int ModelText = 0;
 	private const int SetModelText = 1;
 	private const int PartNameText = 2;
@@ -81,6 +82,21 @@ public readonly struct ModelRenderer : IEquatable<ModelRenderer>, IObjComponent
 	{
 		get { return NativeComponent.Number(NativeComponent.ModelRenderer, Obj, LodBiasValue, 0f); }
 		set { NativeComponent.Set(NativeComponent.ModelRenderer, Obj, LodBiasValue, new Vector4(value, 0f, 0f, 0f)); }
+	}
+
+	/// <summary>
+	/// How brightly what it draws glows, from its materials' emission to a box model's glowing colours: 1 as made, 0
+	/// dark, 2 twice as bright, up to 64. A clip the Obj plays may key the glow too, which multiplies this. The glow
+	/// lights nothing round it; a point light on a bone such as Muzzle does that.
+	/// <code>
+	/// var gun = Obj.Model;
+	/// gun.Glow = rounds == 0 ? 0.2f : 1f;
+	/// </code>
+	/// </summary>
+	public float Glow
+	{
+		get { return NativeComponent.Number(NativeComponent.ModelRenderer, Obj, GlowValue, 1f); }
+		set { NativeComponent.Set(NativeComponent.ModelRenderer, Obj, GlowValue, new Vector4(value, 0f, 0f, 0f)); }
 	}
 
 	/// <summary>How many parts it draws.</summary>

@@ -37,7 +37,7 @@ use crate::{
 /// taller than one of its cubes, and no branch masks. 19: its faces merged
 /// at any height again, each vertex's wind word saying which part of it the
 /// vertex is of, and a plant's coarser LODs made of its cubes halved.
-pub const COOKED_VERSION: u32 = 19;
+pub const COOKED_VERSION: u32 = 20;
 const MAGIC: &[u8; 8] = b"VXMODEL\0";
 const NONE: u32 = u32::MAX;
 /// Where each part of the payload starts, a multiple of a compressed
@@ -263,6 +263,11 @@ impl CookedModel {
             w.u32(u32::from(desc.pixels));
             w.f32s(&[desc.wind_bend, desc.wind_flutter]);
             w.u32(u32::from(desc.two_sided));
+            // A box model's glowing colours that move, by their groups.
+            w.u32(u32::from(desc.glow_groups));
+            if desc.glow_groups {
+                desc.properties.iter().for_each(|group| w.f32s(group));
+            }
             let maps = [material.base_color, material.metallic_roughness, material.normal, material.emissive];
             for texture in maps.into_iter().chain([material.tint_mask]) {
                 w.option(texture.map(|t| t as u32));
@@ -384,6 +389,13 @@ fn read(path: &str, bytes: &[u8]) -> Result<CookedModel> {
         let pixels = r.u32()? != 0;
         let [wind_bend, wind_flutter] = r.f32s()?;
         let two_sided = r.u32()? != 0;
+        let glow_groups = r.u32()? != 0;
+        let mut properties = [[0.0; 4]; crate::MATERIAL_PROPERTIES];
+        if glow_groups {
+            for group in &mut properties {
+                *group = r.f32s()?;
+            }
+        }
         let desc = MaterialDesc {
             base_color: [r0, g, b, a],
             metallic,
@@ -395,6 +407,8 @@ fn read(path: &str, bytes: &[u8]) -> Result<CookedModel> {
             wind_bend,
             wind_flutter,
             two_sided,
+            glow_groups,
+            properties,
             ..MaterialDesc::default()
         };
         let mut texture = || r.option().map(|t| t.map(|t| t as usize));
@@ -550,6 +564,8 @@ impl Writer {
             self.str(&clip.name);
             self.u32(clip.frames as u32);
             clip.poses.iter().for_each(|pose| self.pose(pose));
+            self.u32(clip.glow.len() as u32);
+            clip.glow.iter().for_each(|&glow| self.f32(glow));
         }
     }
 }
@@ -634,7 +650,10 @@ impl Reader<'_> {
             let count = frames.checked_mul(bones.len()).context("a clip too long to read")?;
             ensure!(count * 40 <= self.bytes.len() - self.at, "clip {name} runs past the file's end");
             let poses = (0..count).map(|_| self.pose()).collect::<Result<_>>()?;
-            clips.push(Clip { name, frames, poses });
+            let glows = self.u32()? as usize;
+            ensure!(glows * 4 <= self.bytes.len() - self.at, "clip {name}'s glow runs past the file's end");
+            let glow = (0..glows).map(|_| self.f32()).collect::<Result<_>>()?;
+            clips.push(Clip { name, frames, poses, glow });
         }
         Ok(Some(ModelAnimation { skeleton: Skeleton { bones }, skins, clips }))
     }

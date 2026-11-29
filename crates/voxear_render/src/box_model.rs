@@ -64,14 +64,17 @@ const PLANT_LOD_PROGRESS: f32 = 0.15;
 
 mod clips;
 mod edit;
+mod glow;
 mod layer;
 mod paint;
 mod plants;
 mod rig;
 mod voxels;
 
-pub use clips::{BoxClip, BoxKey, BoxTrack, Ease, KEY_STEP, LONGEST_CLIP, on_step};
+pub use clips::{BoxClip, BoxKey, BoxTrack, Ease, GlowKey, KEY_STEP, LONGEST_CLIP, MOST_CLIP_GLOW, on_step};
 pub use edit::BoxHit;
+pub use glow::{BoxGlow, GlowLook, MOST_GLOW};
+
 pub use plants::StarterPlant;
 pub use voxels::{LARGEST_GRID, MOST_COLORS, Voxels};
 
@@ -453,7 +456,11 @@ pub struct BoxModel {
     /// Which of an Obj's tints each colour of its pixels and cubes takes,
     /// by its red, green and blue, where it is not the first: another, or
     /// none, keeping its own colour, as a belt's buckle does on a dyed coat.
+    /// A glowing colour keeps its own unless it is given one here.
     pub tints: BTreeMap<[u8; 3], Option<TintSlot>>,
+    /// The colours of its pixels and cubes that glow, by their red, green
+    /// and blue, and how (see `glow`).
+    pub glows: BTreeMap<[u8; 3], BoxGlow>,
 }
 
 impl Default for BoxModel {
@@ -466,6 +473,7 @@ impl Default for BoxModel {
             palette: Vec::new(),
             wind_bend: 0.0,
             tints: BTreeMap::new(),
+            glows: BTreeMap::new(),
         }
     }
 }
@@ -487,6 +495,8 @@ struct FileModel {
     palette: Vec<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     tints: BTreeMap<String, FileTint>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    glow: BTreeMap<String, glow::FileGlow>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     bones: Vec<FileBone>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -655,16 +665,18 @@ impl BoxModel {
             });
         }
         let wind_bend = if file.wind_bend.is_finite() { file.wind_bend.clamp(0.0, MOST_WIND_BEND) } else { 0.0 };
+        let glows = glow::read(file.glow)?;
         let mut tints = BTreeMap::new();
         for (color, tint) in file.tints {
             let [r, g, b, _] = voxels::text_color(&color).with_context(|| format!("the tint of {color}"))?;
-            if tint.slot() != Some(TintSlot::First) {
+            // The first is said only of a glowing colour, which otherwise keeps its own.
+            if tint.slot() != Some(TintSlot::First) || glows.contains_key(&[r, g, b]) {
                 tints.insert([r, g, b], tint.slot());
             }
         }
         let clips = Vec::new();
         let mut model =
-            Self { pixels_per_block: file.pixels_per_block, sheet, bones, clips, palette, wind_bend, tints };
+            Self { pixels_per_block: file.pixels_per_block, sheet, bones, clips, palette, wind_bend, tints, glows };
         model.clips = clips::read(file.clips, &model).context("reading its clips")?;
         Ok(model)
     }
@@ -682,6 +694,7 @@ impl BoxModel {
                 .iter()
                 .map(|(&[r, g, b], &tint)| (voxels::color_text([r, g, b, 255]), FileTint::of(tint)))
                 .collect(),
+            glow: glow::write(&self.glows),
             bones: self
                 .bones
                 .iter()
@@ -863,7 +876,7 @@ impl BoxModel {
                     let on = voxels::Onto { place, reach, joint, texture: [sheet.x, sheet.y] };
                     let mut fewer = (cubes.clone(), model_box.size);
                     for _ in 0..coarser {
-                        fewer = voxels::halved(&fewer.0, fewer.1);
+                        fewer = voxels::halved(&fewer.0, fewer.1, &|cell| self.cell_glows(cell));
                     }
                     match coarser {
                         0 => voxels::build(&mut data, self, model_box, cubes, &on),
@@ -1013,13 +1026,30 @@ impl BoxModel {
             source: None,
         });
         // A plant bends whole: its cubes' faces would part if each fluttered along the way it faces.
-        let desc = MaterialDesc {
+        let mut desc = MaterialDesc {
             roughness: 1.0,
             alpha_cutoff: Some(0.5),
             pixels: true,
             wind_bend: self.wind_bend.max(0.0),
             ..MaterialDesc::default()
         };
+        // Its glowing colours, each pixel and cube of them, as bright as the brightest's share says.
+        let emissive = self.glow_look().map(|look| {
+            desc.emissive = [look.brightest; 3];
+            desc.glow_groups = true;
+            desc.properties = look.properties;
+            model.textures.push(PreparedTexture {
+                name: GLOW.to_string(),
+                width: look.texture.width,
+                height: look.texture.height,
+                srgb: true,
+                format: TextureFormat::Rgba8,
+                mips: vec![look.texture.rgba],
+                compress: false,
+                source: None,
+            });
+            model.textures.len() - 1
+        });
         // Which of an Obj's tints each pixel takes, where any colour takes another than the first.
         let tint_mask = self.tint_mask().map(|mask| {
             model.textures.push(PreparedTexture {
@@ -1040,21 +1070,24 @@ impl BoxModel {
             base_color: Some(0),
             metallic_roughness: None,
             normal: None,
-            emissive: None,
+            emissive,
             tint_mask,
         });
     }
 
     /// Which of an Obj's tints a colour takes: the first unless the model
-    /// says another, or none.
+    /// says another, or none; a glowing colour none unless it says one.
     pub fn tint_of(&self, [r, g, b, _]: [u8; 4]) -> Option<TintSlot> {
-        self.tints.get(&[r, g, b]).copied().unwrap_or(Some(TintSlot::First))
+        let otherwise = if self.glows.contains_key(&[r, g, b]) { None } else { Some(TintSlot::First) };
+        self.tints.get(&[r, g, b]).copied().unwrap_or(otherwise)
     }
 
     /// Has a colour take a tint, or none.
     pub fn set_tint_of(&mut self, [r, g, b, _]: [u8; 4], tint: Option<TintSlot>) {
+        let glowing = self.glows.contains_key(&[r, g, b]);
         match tint {
-            Some(TintSlot::First) => drop(self.tints.remove(&[r, g, b])),
+            Some(TintSlot::First) if !glowing => drop(self.tints.remove(&[r, g, b])),
+            None if glowing => drop(self.tints.remove(&[r, g, b])),
             other => drop(self.tints.insert([r, g, b], other)),
         }
     }
@@ -1063,7 +1096,8 @@ impl BoxModel {
     /// first, second or third tint, black where it keeps its own colour;
     /// `None` where every colour takes the first, which needs no mask.
     pub fn tint_mask(&self) -> Option<Sheet> {
-        if self.tints.values().all(|tint| *tint == Some(TintSlot::First)) {
+        let first = |tint: &Option<TintSlot>| *tint == Some(TintSlot::First);
+        if self.tints.values().all(first) && self.glows.keys().all(|color| self.tints.get(color).is_some_and(first)) {
             return None;
         }
         let mut mask = self.texture();
@@ -1097,6 +1131,9 @@ const HEADING: &str = "# Voxear box model: boxes under bones, measured in the pi
 
 /// What the model's one texture and material are called.
 const SHEET: &str = "Sheet";
+
+/// The name of a box model's texture that says which pixels glow.
+const GLOW: &str = "Glow";
 
 /// The name of a box model's texture that says which tint each pixel takes.
 const TINT_MASK: &str = "Tint Mask";

@@ -731,6 +731,19 @@ fn a_clip_is_keyed_on_the_timeline_by_turning_a_bone_and_plays() {
     frames(&mut editor, &mut renderer, 2);
     assert!(!editor.model_window().is_playing());
 
+    // A number typed in Glow keys the model's glow at the moment shown, saved with the clip.
+    editor.model_window_mut().set_time(0.4);
+    frames(&mut editor, &mut renderer, 2);
+    let glow = editor.model_window().timeline().glow_field();
+    type_into(&mut editor.ui, glow, "3");
+    frames(&mut editor, &mut renderer, 3);
+    let clip = editor.model_window().model().unwrap().clips[0].clone();
+    assert_eq!(clip.glow.iter().map(|key| (key.time, key.glow)).collect::<Vec<_>>(), [(0.4, 3.0)]);
+    assert_eq!(saved(&dir).clips[0].glow, clip.glow);
+    press(&mut editor.ui, "Remove Glow Key");
+    frames(&mut editor, &mut renderer, 3);
+    assert!(editor.model_window().model().unwrap().clips[0].glow.is_empty());
+
     // Delete, while clips are keyed, takes the key at the moment shown and leaves the bone.
     editor.model_window_mut().set_time(0.8);
     frames(&mut editor, &mut renderer, 2);

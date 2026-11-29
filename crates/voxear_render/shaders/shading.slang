@@ -1477,8 +1477,12 @@ FragmentOut fragmentMain(VertexOut input, bool frontFacing : SV_IsFrontFace)
     seasonalSurface(frame, material, origin, shapeNormal(input, material), base.rgb, roughness);
     waterWetSurface(frame, input.worldPosition, shapeNormal(input, material), base.rgb, roughness);
     weatherSurface(frame, input.worldPosition, shapeNormal(input, material), base.rgb, roughness);
-    float3 emission =
-        material.emissive * sampleTexture(material.emissiveTexture, input.uv).rgb * glowAmount(frame, material, origin);
+    float3 emission = materialEmission(frame, material, input.material, input.uv, origin) * instanceGlow(drawnAs);
+    // A box model's glowing colour given a tint glows in it.
+    if ((material.flags & MATERIAL_GLOW_GROUPS) != 0 && tinted(drawnAs))
+    {
+        emission *= instanceTint(drawnAs, material, sampleTintMask(material, input.uv));
+    }
     float3 normal = surfaceNormal(input, material);
 #ifdef TERRAIN_SHADING
     normal = terrainSurfaced ? terrainNormal : normal;

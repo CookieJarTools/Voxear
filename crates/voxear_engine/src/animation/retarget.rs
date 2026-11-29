@@ -120,7 +120,7 @@ pub fn retarget(source: &Skeleton, clip: &Clip, target: &Skeleton) -> Clip {
             BonePose { translation, rotation: pose.rotation, scale: at_rest.scale * grown }
         }));
     }
-    Clip { name: clip.name.clone(), frames: clip.frames, poses }
+    Clip { name: clip.name.clone(), frames: clip.frames, poses, glow: clip.glow.clone() }
 }
 
 /// A bone of the target played by one of the clip's, and the next bone
@@ -244,7 +244,7 @@ fn by_parts(source: &Skeleton, clip: &Clip, target: &Skeleton, pairs: &[Pair]) -
             poses.push(local);
         }
     }
-    Clip { name: clip.name.clone(), frames: clip.frames, poses }
+    Clip { name: clip.name.clone(), frames: clip.frames, poses, glow: clip.glow.clone() }
 }
 
 /// The first bone whose name holds any of `parts`, ignoring case.
@@ -287,7 +287,7 @@ mod tests {
         frame[0].translation = Vec3::new(0.0, 0.0, 2.0);
         frame[1].translation = Vec3::new(0.0, 0.9, 0.0);
         frame[2].rotation = Quat::from_rotation_x(0.5);
-        let clip = Clip { name: "Step".into(), frames: 1, poses: frame };
+        let clip = Clip { name: "Step".into(), frames: 1, poses: frame, glow: Vec::new() };
         let fitted = retarget(&source, &clip, &target);
         let pose = fitted.frame(0);
         assert!(
@@ -308,7 +308,7 @@ mod tests {
         let mut frame = source.rest();
         frame[2].scale = Vec3::new(1.0, 0.5, 1.0);
         frame[3].scale = Vec3::splat(1.5);
-        let clip = Clip { name: "Squash".into(), frames: 1, poses: frame };
+        let clip = Clip { name: "Squash".into(), frames: 1, poses: frame, glow: Vec::new() };
         let pose = retarget(&source, &clip, &target).frame(0).to_vec();
         assert_eq!(pose[2].scale, Vec3::new(1.0, 0.5, 1.0), "squashed as the clip squashes it");
         assert_eq!(pose[3].scale, Vec3::splat(3.0), "grown from its own size as the clip grows it from the clip's");
@@ -321,7 +321,7 @@ mod tests {
         let mut target = legged(1.0, 0.5);
         let rest = BonePose { rotation: Quat::from_rotation_z(0.3), ..BonePose::default() };
         target.bones.push(Bone { name: "tail".into(), parent: Some(1), rest });
-        let clip = Clip { name: "Still".into(), frames: 1, poses: source.rest() };
+        let clip = Clip { name: "Still".into(), frames: 1, poses: source.rest(), glow: Vec::new() };
         assert_eq!(retarget(&source, &clip, &target).frame(0)[4], rest);
     }
 
@@ -369,7 +369,7 @@ mod tests {
         frame[legs[1].shin].rotation = Quat::from_rotation_x(0.8);
         frame[rig.spine[0]].rotation = Quat::from_rotation_x(0.3);
         frame[rig.hips].translation += Vec3::new(0.0, -0.1, 0.4);
-        let clip = Clip { name: "Reach".into(), frames: 1, poses: frame.clone() };
+        let clip = Clip { name: "Reach".into(), frames: 1, poses: frame.clone(), glow: Vec::new() };
         let played = retarget(&source, &clip, &target);
         let (theirs, mine) = (source.model_matrices(&frame), target.model_matrices(played.frame(0)));
         let to = Rig::find(&target).unwrap();
@@ -410,7 +410,7 @@ mod tests {
         let source = gun(Vec3::new(0.0, 0.045, 0.04));
         let mut frame = source.rest();
         frame[1].translation.z -= 0.08;
-        let clip = Clip { name: "Cycle".into(), frames: 1, poses: frame };
+        let clip = Clip { name: "Cycle".into(), frames: 1, poses: frame, glow: Vec::new() };
         let pose = retarget(&source, &clip, &gun(Vec3::new(0.0, 0.0453, 0.04))).frame(0).to_vec();
         assert!((pose[1].translation.z + 0.04).abs() < 1e-6, "the bolt slides back: {}", pose[1].translation);
         let pose = retarget(&source, &clip, &gun(Vec3::new(0.0, 0.06, 0.04))).frame(0).to_vec();

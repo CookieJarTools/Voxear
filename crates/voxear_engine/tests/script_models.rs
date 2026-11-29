@@ -70,6 +70,8 @@ public sealed class Dresser : SystemBase
 				Log.Info($"followed: {follower.Follows == Obj.Find("Bare")}");
 				follower.Follows = Obj.None;
 				Log.Info($"let go: {follower.Follows.IsValid}");
+				follower.Glow = 0.25f;
+				Log.Info($"glow: {follower.Glow:0.00} {Obj.Find("Bare").Model.Glow:0.00}");
 				break;
 			case 4:
 				var dressed = Obj.Find("Wearer").Model;
@@ -185,6 +187,7 @@ fn a_script_tints_an_objs_model_and_puts_another_in_its_place() {
     let has = |line: &str| assert!(lines.iter().any(|l| l == line), "{line}: {lines:#?}");
     // Named by the path it was given, so the same path is the same model.
     has("plain: False True #ffffff True");
+    has("glow: 0.25 1.00");
     // The same bones keep the pose the script gave the head.
     has("short: True 2 #c08040 2.0");
     has("tail: 3 True #c08040");

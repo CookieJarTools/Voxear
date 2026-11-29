@@ -8044,6 +8044,18 @@ fn box_figure_render(
     distance: f32,
     figure: bool,
 ) -> Option<Vec<u8>> {
+    box_figure_glowing(model, tints, lod_bias, distance, figure, 1.0)
+}
+
+/// As `box_figure_render`, its Model Renderer glowing `glow` times as made.
+fn box_figure_glowing(
+    model: &voxear_render::BoxModel,
+    tints: [[f32; 3]; 3],
+    lod_bias: f32,
+    distance: f32,
+    figure: bool,
+    glow: f32,
+) -> Option<Vec<u8>> {
     use std::sync::Arc;
     use voxear_render::{ModelPart, ModelRenderer, Pose, Sky};
     let mut renderer = renderer()?;
@@ -8074,7 +8086,7 @@ fn box_figure_render(
         let animation = imported.animation.clone().unwrap();
         let bones: Arc<[voxear_core::math::Mat4]> =
             animation.skeleton.model_matrices(&animation.skeleton.rest()).into();
-        let drawn = ModelRenderer { animation: Some(animation), tints, lod_bias, ..ModelRenderer::new(parts) };
+        let drawn = ModelRenderer { animation: Some(animation), tints, lod_bias, glow, ..ModelRenderer::new(parts) };
         world.spawn((drawn, Pose { bones }, Transform::default()));
     }
     let cube = renderer.primitive(Primitive::Cube).unwrap();
@@ -8187,6 +8199,60 @@ fn a_box_models_colours_take_the_second_tint_or_keep_their_own() {
         let (edge, middle) = (at(pixels, 0.00625, 0.1875), at(pixels, 0.1875, 0.1875));
         assert!((0..3).all(|c| (edge[c] - middle[c]).abs() < 12), "{view}: {edge:?} beside {middle:?}");
     }
+}
+
+/// A slab of dark red cubes a block across and two cubes deep at 8 cubes a
+/// block, standing at the middle, its back a checker and its middle four
+/// cubes across a dim orange.
+fn glow_figure() -> voxear_render::BoxModel {
+    use voxear_render::{BoxModel, Sheet, Voxels};
+    let palette = vec![[90, 30, 30, 255], [110, 60, 20, 255]];
+    let mut model =
+        BoxModel { pixels_per_block: 8.0, sheet: Sheet::filled(8, 8, [0; 4]), palette, ..BoxModel::default() };
+    let mut cubes = Voxels::filled([8, 8, 2], 1);
+    // A checker of cubes behind, so halving them saves triangles and it has coarser LODs.
+    for (x, y) in (0..8).flat_map(|x| (0..8).map(move |y| (x, y))).filter(|(x, y)| (x + y) % 2 == 0) {
+        cubes.set([8, 8, 2], [x, y, 0], 0);
+    }
+    for (x, y, z) in (3..5).flat_map(|x| (3..5).flat_map(move |y| (0..2).map(move |z| (x, y, z)))) {
+        cubes.set([8, 8, 2], [x, y, z], 2);
+    }
+    let body = model.add_bone("Body", None, Vec3::ZERO);
+    model.add_box(body, Vec3::new(-4.0, 0.0, -1.0), [8, 8, 2], [0, 0]).voxels = Some(cubes);
+    model
+}
+
+#[test]
+fn a_box_models_glowing_colour_shows_brighter_than_lit_near_and_at_a_far_lod_and_its_obj_dims_it() {
+    use voxear_render::{BoxGlow, NO_TINT};
+    let plain = glow_figure();
+    let mut glowing = glow_figure();
+    glowing.set_glow_of([110, 60, 20, 255], Some(BoxGlow::steady(4.0)));
+    // Its cubes halved at coarser LODs, which a bias of 4 draws this near (see `box_model::glow`'s tests).
+    let Some(lit) = box_figure_render(&plain, [NO_TINT; 3], 0.0, 4.0, true) else { return };
+    let shining = box_figure_render(&glowing, [NO_TINT; 3], 0.0, 4.0, true).unwrap();
+    let far_lit = box_figure_render(&plain, [NO_TINT; 3], 4.0, 4.0, true).unwrap();
+    let far_shining = box_figure_render(&glowing, [NO_TINT; 3], 4.0, 4.0, true).unwrap();
+    let dimmed = box_figure_glowing(&glowing, [NO_TINT; 3], 0.0, 4.0, true, 0.0).unwrap();
+    let flashed = box_figure_glowing(&glowing, [NO_TINT; 3], 0.0, 4.0, true, 3.0).unwrap();
+    for (name, pixels) in [("glow lit.png", &lit), ("glow near.png", &shining), ("glow far.png", &far_shining)] {
+        keep_image(name, pixels);
+    }
+    let (eye, ahead) = (Vec3::new(0.0, 0.75, 4.0), Quat::from_rotation_y(std::f32::consts::PI));
+    let at = |pixels: &[u8], x: f32, y: f32| rgb_at(pixels, on_screen(eye, ahead, Vec3::new(x, y, 0.125)));
+    let sum = |[r, g, b]: [i32; 3]| r + g + b;
+    let (middle, edge) = ((0.0, 0.5), (-0.375, 0.875));
+    for (was, now, view) in [(&lit, &shining, "near"), (&far_lit, &far_shining, "at a far LOD")] {
+        let (before, after) = (at(was, middle.0, middle.1), at(now, middle.0, middle.1));
+        assert!(sum(after) > sum(before) + 60, "{view}: the orange glows above its lit value, {before:?} to {after:?}");
+        assert!(after[0] > after[2] + 40, "{view}: in its own colour, {after:?}");
+    }
+    let (before, after) = (at(&lit, edge.0, edge.1), at(&shining, edge.0, edge.1));
+    assert!((0..3).all(|c| (after[c] - before[c]).abs() < 8), "the plain red does not glow, {before:?} to {after:?}");
+    let (before, after) = (at(&lit, middle.0, middle.1), at(&dimmed, middle.0, middle.1));
+    assert!((0..3).all(|c| (after[c] - before[c]).abs() < 8), "its Obj's glow of 0 puts it out, {after:?}");
+    let (once, thrice) = (at(&shining, middle.0, middle.1), at(&flashed, middle.0, middle.1));
+    assert!(sum(thrice) > sum(once) + 20, "a glow of 3 flashes it brighter, {once:?} to {thrice:?}");
 }
 
 /// How many pixels differ from `alone` in one picture but not the other.

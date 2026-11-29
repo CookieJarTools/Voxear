@@ -45,6 +45,14 @@ pub struct ModelRenderer {
     /// Whether it draws a box model, whose sheet a picture can take the
     /// place of.
     pub box_model: bool,
+    /// How much brighter or dimmer what it draws glows than made: 1 as
+    /// made, 0 dark, 2 twice as bright, for a gun dim when empty or
+    /// flashing when fired. Its materials' emission and a box model's
+    /// glowing colours alike; it lights nothing round it.
+    pub glow: f32,
+    /// What the clip its Obj plays keys its glow to, times `glow`: 1 where
+    /// the clip keys none (see `Clip::glow_at`).
+    pub clip_glow: f32,
 }
 
 /// Which of a Model Renderer's tints: without a tint mask the first tints
@@ -76,6 +84,9 @@ impl TintSlot {
     }
 }
 
+/// The most a Model Renderer turns its glow up.
+pub const MOST_INSTANCE_GLOW: f32 = 64.0;
+
 /// How many tints a Model Renderer has.
 pub const TINTS: usize = 3;
 
@@ -93,7 +104,16 @@ impl ModelRenderer {
             tints: [NO_TINT; TINTS],
             masked: false,
             box_model: false,
+            glow: 1.0,
+            clip_glow: 1.0,
         }
+    }
+
+    /// How much it glows as drawn: its own glow times its clip's, as an
+    /// instance carries it, one less, so 0 leaves it as made.
+    pub fn gpu_glow(&self) -> f32 {
+        let glow = self.glow * self.clip_glow;
+        1.0 - if glow.is_finite() { glow.clamp(0.0, MOST_INSTANCE_GLOW) } else { 1.0 }
     }
 
     /// Its tints as an instance carries them: each sRGB RGBA8 in its bits,

@@ -586,7 +586,7 @@ fn arms_clips() -> Arc<ModelAnimation> {
             pose[carrier].translation.y += up(frame as f32 / voxear_render::CLIP_RATE);
             pose
         });
-        Clip { name: name.into(), frames, poses: poses.collect() }
+        Clip { name: name.into(), frames, poses: poses.collect(), glow: Vec::new() }
     };
     let clips = vec![
         clip("Hold", 1.0, &|_| 0.0),

@@ -24,6 +24,7 @@ const TINT: i32 = 3;
 const LOD_BIAS: i32 = 4;
 const PARTS: i32 = 5;
 const FOLLOWS: i32 = 6;
+const GLOW: i32 = 7;
 
 // What `texts` answers: the model, by GUID, and a model to draw in its place, which gives the Obj a Model Renderer
 // when it has none.
@@ -91,6 +92,17 @@ fn values(world: &mut World, entity: Entity, what: i32, written: Option<[f32; 4]
             }
             Some([bias, 0.0, 0.0, 0.0])
         }
+        (GLOW, None) => {
+            let glow = match world.get::<ModelRenderer>(entity) {
+                Some(drawn) => drawn.glow,
+                None => world.get::<ModelSource>(entity)?.0.glow,
+            };
+            Some([glow, 0.0, 0.0, 0.0])
+        }
+        (GLOW, Some([glow, ..])) if has && glow.is_finite() => {
+            let glow = set_glow(world, entity, glow);
+            Some([glow, 0.0, 0.0, 0.0])
+        }
         (PARTS, None) => {
             Some([world.get::<ModelRenderer>(entity).map_or(0, |drawn| drawn.parts.len()) as f32, 0.0, 0.0, 0.0])
         }
@@ -110,6 +122,20 @@ fn values(world: &mut World, entity: Entity, what: i32, written: Option<[f32; 4]
         }
         _ => None,
     }
+}
+
+/// Has an Obj's Model Renderer glow `glow` times as brightly as made, held
+/// within what it allows, and returns that.
+pub fn set_glow(world: &mut World, entity: Entity, glow: f32) -> f32 {
+    let glow = if glow.is_finite() { glow.clamp(0.0, voxear_render::MOST_INSTANCE_GLOW) } else { 1.0 };
+    if let Some(drawn) = world.get_mut::<ModelRenderer>(entity) {
+        drawn.glow = glow;
+    }
+    // Kept as written too, for the Obj's next model and its scene.
+    if let Some(source) = world.get_mut::<ModelSource>(entity) {
+        source.0.glow = glow;
+    }
+    glow
 }
 
 /// An Obj as a value scripts read: its id's two halves, bit for bit.
@@ -269,6 +295,7 @@ pub fn set_model(
     };
     if let Some(drawn) = world.get::<ModelRenderer>(entity) {
         data.lod_bias = drawn.lod_bias;
+        data.glow = drawn.glow;
         for (slot, tint) in drawn.tints.iter().enumerate() {
             data.set_tint(slot, *tint);
         }
@@ -316,6 +343,12 @@ mod tests {
         assert_eq!(world.get::<ModelRenderer>(drawn).unwrap().tints[0], [0.4, 0.2, 1.0]);
         assert_eq!(world.get::<ModelSource>(drawn).unwrap().0.tint, [0.4, 0.2, 1.0]);
         assert_eq!(values(&mut world, bare, TINT, Some([0.4, 0.2, 0.1, 1.0])), None, "nothing to tint");
+
+        assert_eq!(values(&mut world, drawn, GLOW, None), Some([1.0, 0.0, 0.0, 0.0]), "as made");
+        assert_eq!(values(&mut world, drawn, GLOW, Some([0.25, 0.0, 0.0, 0.0])), Some([0.25, 0.0, 0.0, 0.0]));
+        assert_eq!(world.get::<ModelRenderer>(drawn).unwrap().glow, 0.25);
+        assert_eq!(world.get::<ModelSource>(drawn).unwrap().0.glow, 0.25, "kept for its scene");
+        assert_eq!(values(&mut world, drawn, GLOW, Some([-3.0, 0.0, 0.0, 0.0])), Some([0.0; 4]), "never below dark");
 
         assert_eq!(texts(&mut world, drawn, MODEL, ""), Some("Models/Hair.boxmodel".to_string()));
         values(&mut world, drawn, REMOVE, Some([0.0; 4]));

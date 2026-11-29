@@ -214,7 +214,12 @@ mod tests {
 
     #[test]
     fn an_action_fades_in_passes_its_marks_once_and_fades_out_at_its_end() {
-        let clip = Clip { name: "Cast".into(), frames: frames(1.0), poses: vec![BonePose::default(); frames(1.0)] };
+        let clip = Clip {
+            name: "Cast".into(),
+            frames: frames(1.0),
+            poses: vec![BonePose::default(); frames(1.0)],
+            glow: Vec::new(),
+        };
         let action = MotionAction {
             blend_in: 0.2,
             blend_out: 0.2,

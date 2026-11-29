@@ -1870,8 +1870,8 @@ pub(super) mod tests {
             pose
         });
         let clips = vec![
-            Clip { name: "Still".into(), frames, poses: still },
-            Clip { name: "Lift".into(), frames, poses: lift.collect() },
+            Clip { name: "Still".into(), frames, poses: still, glow: Vec::new() },
+            Clip { name: "Lift".into(), frames, poses: lift.collect(), glow: Vec::new() },
         ];
         let animation = Arc::new(ModelAnimation { skeleton, skins: Vec::new(), clips });
         scene.world.get_mut::<ModelRenderer>(scene.body).unwrap().animation = Some(animation.clone());

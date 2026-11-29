@@ -1355,6 +1355,7 @@ pub fn model_renderer(content: &mut Content, renderer: &mut Renderer, data: &Mod
         lod_bias: data.lod_bias,
         animation,
         tints: data.tints(),
+        glow: data.glow,
         masked,
         box_model,
         ..ModelRenderer::new(parts)

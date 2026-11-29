@@ -152,6 +152,11 @@ pub struct MaterialDesc {
     /// `glow_speed` times a second, each Obj or plant at its own moment.
     pub glow: Glow,
     pub glow_speed: f32,
+    /// Its emissive texture's alpha picks which of its colours move alike,
+    /// each group's motion and speed the first two of its `properties` at
+    /// that place, the first group steady, as a box model's glowing colours
+    /// are (see `box_model::glow`).
+    pub glow_groups: bool,
     /// A plant's impostor, whose base colour and normal textures are its
     /// atlas, its normals in the plant's own space (see `impostors`).
     pub impostor: bool,
@@ -205,6 +210,7 @@ impl Default for MaterialDesc {
             leaves: Leaves::Turn,
             glow: Glow::Steady,
             glow_speed: 1.0,
+            glow_groups: false,
             impostor: false,
             shader: STANDARD_SHADER,
             properties: [[0.0; 4]; MATERIAL_PROPERTIES],
@@ -1469,6 +1475,7 @@ impl Assets {
                 | if desc.impostor { crate::gpu::MATERIAL_IMPOSTOR } else { 0 }
                 | if displaced { crate::gpu::MATERIAL_DISPLACED } else { 0 }
                 | if desc.two_sided { crate::gpu::MATERIAL_TWO_SIDED } else { 0 }
+                | if desc.glow_groups { crate::gpu::MATERIAL_GLOW_GROUPS } else { 0 }
                 | (desc.glow as u32) << crate::gpu::MATERIAL_GLOW_SHIFT,
             normal_scale: desc.normal_scale,
             alpha_cutoff: desc.alpha_cutoff.unwrap_or(0.0),

@@ -122,5 +122,6 @@ fn reversed(clip: &Clip) -> Clip {
     let bones = clip.poses.len() / clip.frames.max(1);
     let poses = (0..clip.frames).rev().flat_map(|frame| clip.frame(frame).iter().copied()).collect();
     debug_assert_eq!(bones * clip.frames, clip.poses.len());
-    Clip { name: format!("{} (backwards)", clip.name), frames: clip.frames, poses }
+    let glow = clip.glow.iter().rev().copied().collect();
+    Clip { name: format!("{} (backwards)", clip.name), frames: clip.frames, poses, glow }
 }

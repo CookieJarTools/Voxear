@@ -121,9 +121,9 @@ pub use assets::AssetUsage;
 pub use assets::{DEFAULT_LIGHTING_SHARE, MAX_LIGHTING_SHARE, MIN_LIGHTING_SHARE, MeshPoolUse};
 pub use assets::{MaterialDesc, MaterialHandle, MeshHandle, TextureSource};
 pub use box_model::{
-    BoneRole, BoxBone, BoxClip, BoxHit, BoxKey, BoxLayer, BoxModel, BoxSkin, BoxTrack, Ease, Face, FaceRect, KEY_STEP,
-    LARGEST_GRID, LONGEST_CLIP, MOST_COLORS, MOST_WIND_BEND, ModelBox, Sheet, StarterPlant, Voxels, is_box_model,
-    on_step,
+    BoneRole, BoxBone, BoxClip, BoxGlow, BoxHit, BoxKey, BoxLayer, BoxModel, BoxSkin, BoxTrack, Ease, Face, FaceRect,
+    GlowKey, GlowLook, KEY_STEP, LARGEST_GRID, LONGEST_CLIP, MOST_CLIP_GLOW, MOST_COLORS, MOST_GLOW, MOST_WIND_BEND,
+    ModelBox, Sheet, StarterPlant, Voxels, is_box_model, on_step,
 };
 pub use capture::{Capture, CapturedImage};
 pub use cooked::{COOKED_VERSION, CookedModel};
@@ -193,7 +193,7 @@ pub use tracks::TrackMaker;
 pub use water_trails::{Stir, Stirs, TrailFlow, TrailLook, TrailQuality, WaterTrails, WaterWake};
 pub use assets::Glow;
 pub use impostors::Impostor;
-pub use model_renderer::{ModelPart, ModelRenderer, NO_TINT, TINTS, TintSlot};
+pub use model_renderer::{MOST_INSTANCE_GLOW, ModelPart, ModelRenderer, NO_TINT, TINTS, TintSlot};
 pub use seasons::{Leaves, Season, SeasonLook, Seasons};
 pub use effects::{
     BuiltinTexture, EffectRef, Emitter, MAX_EMITTERS, ends_after as particles_end_after, longest_life as particles_longest_life, ParticleEffect, ParticleEffects, ParticlePictures, ParticleTexture, Starter,

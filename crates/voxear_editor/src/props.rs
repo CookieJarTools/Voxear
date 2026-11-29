@@ -1001,6 +1001,8 @@ pub enum Prop {
     /// A box model's picture in place of the sheet inside its file.
     ModelSheet,
     ModelLodBias,
+    /// How much brighter or dimmer it glows than made.
+    ModelGlow,
     ModelParts,
     FoliageFade,
     FoliageShadow,
@@ -1563,6 +1565,7 @@ impl Prop {
             | Prop::ModelFollow
             | Prop::ModelSheet
             | Prop::ModelLodBias
+            | Prop::ModelGlow
             | Prop::ModelParts => Part::Model,
             Prop::Sound
             | Prop::SoundVolume
@@ -2037,6 +2040,7 @@ impl Prop {
             Prop::ModelFollow => "follow_parent",
             Prop::ModelSheet => "sheet",
             Prop::ModelLodBias => "lod_bias",
+            Prop::ModelGlow => "glow",
             Prop::ModelParts => "parts",
             Prop::FoliageFade => "fade_distance",
             Prop::FoliageShadow => "shadow_distance",
@@ -2872,7 +2876,7 @@ pub fn props(world: &World, entity: Entity, part: &Part, types: &ScriptTypes) ->
             if world.get::<ModelRenderer>(entity).is_some_and(|drawn| drawn.box_model) {
                 props.push(Prop::ModelSheet);
             }
-            props.extend([Prop::ModelFollow, Prop::ModelLodBias, Prop::ModelParts]);
+            props.extend([Prop::ModelGlow, Prop::ModelFollow, Prop::ModelLodBias, Prop::ModelParts]);
             props
         }
         Part::Audio => {
@@ -3407,6 +3411,7 @@ pub fn label(prop: &Prop) -> String {
         Prop::ModelFollow => "Follow parent",
         Prop::ModelSheet => "Sheet",
         Prop::ModelLodBias => "LOD bias",
+        Prop::ModelGlow => "Glow",
         Prop::ModelParts => "Parts",
         Prop::FoliageFade => "Fade distance",
         Prop::FoliageShadow => "Shadow distance",
@@ -4217,6 +4222,10 @@ pub fn get(game: &Game, types: &ScriptTypes, entity: Entity, prop: &Prop) -> Opt
             Value::Asset(guid_label(game, sheet.and_then(|sheet| game.content.parse(&sheet).ok()?.guid())))
         }
         Prop::ModelLodBias => Value::Number(world.get::<ModelRenderer>(entity)?.lod_bias),
+        Prop::ModelGlow => Value::Number(match world.get::<ModelRenderer>(entity) {
+            Some(drawn) => drawn.glow,
+            None => world.get::<ModelSource>(entity)?.0.glow,
+        }),
         Prop::ModelParts => Value::Fixed(world.get::<ModelRenderer>(entity)?.parts.len().to_string()),
         Prop::LightSoftness => Value::Number(light()?.softness),
         Prop::LightShadows => Value::Toggle(light()?.shadows),
@@ -6127,6 +6136,10 @@ fn set_component(world: &mut World, entity: Entity, prop: &Prop, value: Value) -
         (Prop::WindFalloff, Value::Number(n)) => with(world, entity, |wind: &mut WindZone| wind.falloff = n.max(0.01)),
         (Prop::ModelLodBias, Value::Number(n)) => {
             with(world, entity, |model: &mut ModelRenderer| model.lod_bias = n.clamp(-4.0, 4.0))
+        }
+        (Prop::ModelGlow, Value::Number(n)) => {
+            voxear_engine::model_renderers::set_glow(world, entity, n);
+            true
         }
         (Prop::ModelTint, Value::Color(color)) => set_model_tint(world, entity, 0, color),
         (Prop::ModelTint2, Value::Color(color)) => set_model_tint(world, entity, 1, color),

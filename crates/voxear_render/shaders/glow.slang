@@ -39,16 +39,17 @@ float glowAverage(Material material)
     }
 }
 
-float glowAmount(Frame* frame, Material material, float3 origin)
+// How much of its emission a glow moving as `motion` says (0 steady, 1 pulse, 2 breathe, 3 flicker), `speed` times
+// a second, gives now, on what stands at `origin`.
+float glowMotion(Frame* frame, uint motion, float speed, float3 origin)
 {
-    uint motion = (material.flags >> MATERIAL_GLOW_SHIFT) & 3u;
     if (motion == 0)
     {
         return 1.0;
     }
     // Each thing its own phase, by where it stands from the level's middle, kept as the world's middle moves.
     float phase = glowHash(floor(levelPosition(frame, origin, 1024.0) * 7.0));
-    float t = frame->time * material.glowSpeed + phase;
+    float t = frame->time * speed + phase;
     float wave = 0.5 + 0.5 * sin(t * 2.0 * PI);
     switch (motion)
     {
@@ -62,4 +63,38 @@ float glowAmount(Frame* frame, Material material, float3 origin)
         float flame = glowNoise(t * 6.0 + phase * 31.0) * 0.6 + glowNoise(t * 17.0 + phase * 53.0) * 0.4;
         return 0.35 + 0.65 * flame;
     }
+}
+
+// How much of its emission a material gives now, on what stands at `origin`.
+float glowAmount(Frame* frame, Material material, float3 origin)
+{
+    return glowMotion(frame, (material.flags >> MATERIAL_GLOW_SHIFT) & 3u, material.glowSpeed, origin);
+}
+
+// How much an instance's Obj turns its glow up or down: its Model Renderer's glow times what its clip keys, 1 as
+// made. An instance keeps it as one less than it, so 0 leaves it as made.
+float instanceGlow(Instance instance)
+{
+    return max(1.0 - instance.fade.w, 0.0);
+}
+
+// What a material gives off at `uv` now, on what stands at `origin`, before its instance's glow. With glow groups,
+// its emissive texture's alpha says which of its colours' groups a pixel is of, read where the pixel's middle is,
+// and that group's motion and speed are among its properties, the first group steady.
+float3 materialEmission(Frame* frame, Material material, uint materialIndex, float2 uv, float3 origin)
+{
+    if ((material.flags & MATERIAL_GLOW_GROUPS) == 0)
+    {
+        return material.emissive * sampleTexture(material.emissiveTexture, uv).rgb * glowAmount(frame, material, origin);
+    }
+    Texture2D picture = textures[NonUniformResourceIndex(material.emissiveTexture)];
+    float2 middle = baseColorUv(material, uv);
+    float3 lit = picture.SampleGrad(samplers[SAMPLER_LINEAR_REPEAT], middle, ddx(uv), ddy(uv)).rgb;
+    uint group = min(uint(round(picture.SampleLevel(samplers[SAMPLER_NEAREST_CLAMP], middle, 0.0).a * 15.0)), 15u);
+    if (group == 0)
+    {
+        return material.emissive * lit;
+    }
+    float4 motion = buffers()->materialProperties[materialIndex * MATERIAL_PROPERTIES + group];
+    return material.emissive * lit * glowMotion(frame, uint(motion.x + 0.5), motion.y, origin);
 }

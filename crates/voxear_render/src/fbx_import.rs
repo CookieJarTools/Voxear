@@ -405,7 +405,7 @@ fn read_animation(scene: &ufbx::Scene, space: Mat4, size: f32) -> (Option<ModelA
             let time = stack.time_begin + frame as f64 / f64::from(CLIP_RATE);
             poses.extend(nodes.iter().map(|node| pose(&ufbx::evaluate_transform(&stack.anim, node, time))));
         }
-        Clip { name: clip_name(&stack.element.name), frames, poses }
+        Clip { name: clip_name(&stack.element.name), frames, poses, glow: Vec::new() }
     });
     let clips = clips.collect();
     (Some(ModelAnimation { skeleton, skins, clips }), skin_of)

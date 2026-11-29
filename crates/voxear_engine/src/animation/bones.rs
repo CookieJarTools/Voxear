@@ -252,7 +252,8 @@ mod tests {
         assert_eq!(texts(&mut world, none, 1 << 8 | CLIP_NAME, reference), None, "not found yet");
 
         let animation = world.get::<ModelRenderer>(arm).unwrap().animation.clone().unwrap();
-        let clip = voxear_render::Clip { name: "Wave".into(), frames: 1, poses: animation.skeleton.rest() };
+        let clip =
+            voxear_render::Clip { name: "Wave".into(), frames: 1, poses: animation.skeleton.rest(), glow: Vec::new() };
         let source = Arc::new(ModelAnimation { clips: vec![clip], ..(*animation).clone() });
         let mut clips = super::super::clips::Clips::default();
         clips.put(reference, super::super::clips::ClipSource { animation: source, index: 0, settings: Default::default() });

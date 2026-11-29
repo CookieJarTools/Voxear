@@ -43,6 +43,8 @@ The choice belongs to the colour, so every pixel and cube of it follows, and pai
 d8d8d8 = "second"   # the lining takes the second tint
 ```
 
+A colour that glows (see [[Box Models#Glowing colours]]) keeps its own colour unless it is named here, `"first"` included, and then its glow takes the tint as well.
+
 Any other model says it with a **tint mask**, a picture laid over its material as its colour map is: red where the first tint falls, green the second, blue the third, and black where it keeps its own colour. Pick it as the material's **Tint Mask** (see [[Materials]]). Shades between mix the tints, so a mask can fade one into another.
 
 In a scene or prefab file the other tints are written beside the first:

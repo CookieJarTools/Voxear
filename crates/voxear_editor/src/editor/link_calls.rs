@@ -667,6 +667,7 @@ impl Editor {
             "asset.create" => self.asset_create(args, renderer),
             "asset.rename" | "asset.move" | "asset.duplicate" | "asset.delete" => self.asset_file(call, args, renderer),
             "box_model.sheet_save" | "box_model.sheet_load" => self.box_model_sheet(call, args, renderer),
+            "box_model.glow" => self.box_model_glow(args, renderer),
             "play" => {
                 if self.is_playing() {
                     return done(json!({ "playing": true }));
@@ -1928,6 +1929,43 @@ impl Editor {
         // The Model window, open on it, shows it as saved.
         self.model_file_changed(&path);
         done(json!({ "asset": link::asset_ref(&self.game, &path), "sheet": size }))
+    }
+
+    /// Has a colour of a box model glow, or stop glowing, and saves it.
+    fn box_model_glow(&mut self, args: &Json, renderer: &mut Renderer) -> Called {
+        let (_, path, _) = link::resolve_project_asset(&self.game, need(args, "asset")?)?;
+        if !voxear_render::is_box_model(&path) {
+            return Err(bad(format!("{path} is not a box model")));
+        }
+        let color = link::opt_vector(args, "color")?.ok_or_else(|| bad("`color` is missing"))?;
+        if color.iter().any(|part| !(0.0..=255.0).contains(part)) {
+            return Err(bad("`color` is [r, g, b], each from 0 to 255"));
+        }
+        let [r, g, b] = color.map(|part| part.round() as u8);
+        let strength = need(args, "strength")?.as_f64().ok_or_else(|| bad("`strength` is a number"))? as f32;
+        let motion = match link::opt_text(args, "glow") {
+            None => voxear_render::Glow::Steady,
+            Some(name) => voxear_render::Glow::ALL
+                .into_iter()
+                .find(|glow| glow.name().eq_ignore_ascii_case(name))
+                .ok_or_else(|| bad(format!("`{name}` is not one of {}", link::GLOW_MOTIONS.join(", "))))?,
+        };
+        let speed = args.get("speed").and_then(Json::as_f64).map_or(1.0, |speed| speed as f32);
+        let text = std::fs::read_to_string(self.game.project.root.join(&path)).map_err(|error| failed(error.into()))?;
+        let mut model = voxear_render::BoxModel::parse(&text).map_err(failed)?;
+        let glow = voxear_render::BoxGlow { strength, glow: motion, speed };
+        model.set_glow_of([r, g, b, 255], Some(glow));
+        self.save_box_model(&path, &model, renderer);
+        self.model_file_changed(&path);
+        let glows: Vec<Json> = model
+            .glows
+            .iter()
+            .map(|(color, glow)| {
+                let motion = glow.glow.name().to_lowercase();
+                json!({ "color": color, "strength": glow.strength, "glow": motion, "speed": glow.speed })
+            })
+            .collect();
+        done(json!({ "asset": link::asset_ref(&self.game, &path), "glows": glows }))
     }
 
     fn asset_file(&mut self, call: &str, args: &Json, renderer: &mut Renderer) -> Called {

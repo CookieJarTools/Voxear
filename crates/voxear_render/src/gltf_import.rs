@@ -1060,7 +1060,7 @@ fn read_clip(
             }
         }
     }
-    Ok(Clip { name, frames, poses })
+    Ok(Clip { name, frames, poses, glow: Vec::new() })
 }
 
 /// A track's value at `time`: between the keys either side, or the earlier

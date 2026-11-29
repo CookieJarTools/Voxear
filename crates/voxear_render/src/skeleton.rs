@@ -131,6 +131,9 @@ pub struct Clip {
     pub frames: usize,
     /// `frames` × the skeleton's bones.
     pub poses: Vec<BonePose>,
+    /// How much the Obj playing it glows at each frame, 1 as made: one a
+    /// frame, or none for a clip that leaves the glow be.
+    pub glow: Vec<f32>,
 }
 
 impl Clip {
@@ -144,6 +147,25 @@ impl Clip {
         let bones = self.poses.len() / self.frames.max(1);
         let frame = frame.min(self.frames.saturating_sub(1));
         &self.poses[frame * bones..(frame + 1) * bones]
+    }
+
+    /// How much the Obj playing it glows `time` seconds in, between the
+    /// frames either side, as `sample` reads its poses; none for a clip that
+    /// keys no glow.
+    pub fn glow_at(&self, time: f32, looping: bool) -> Option<f32> {
+        if self.glow.is_empty() {
+            return None;
+        }
+        let duration = self.duration();
+        let time = match looping && duration > 0.0 {
+            true => time.rem_euclid(duration),
+            false => time.clamp(0.0, duration),
+        };
+        let at = time * CLIP_RATE;
+        let last = self.glow.len() - 1;
+        let first = (at.floor() as usize).min(last);
+        let t = at - first as f32;
+        Some(self.glow[first] + (self.glow[(first + 1).min(last)] - self.glow[first]) * t.clamp(0.0, 1.0))
     }
 
     /// Every bone's pose `time` seconds in, between the frames either side,
@@ -207,7 +229,7 @@ mod tests {
         let mut last = skeleton.rest();
         last[1].translation.x = 3.0;
         poses.extend(last);
-        let clip = Clip { name: "reach".into(), frames: 2, poses };
+        let clip = Clip { name: "reach".into(), frames: 2, poses, glow: Vec::new() };
         let mut out = skeleton.rest();
         clip.sample(0.5 / CLIP_RATE, false, &mut out);
         assert!((out[1].translation.x - 2.0).abs() < 1e-5);

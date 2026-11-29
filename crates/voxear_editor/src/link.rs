@@ -126,6 +126,8 @@ const fn maybe(name: &'static str, kind: ArgKind, about: &'static str) -> ArgInf
 
 /// The views `capture` takes.
 pub const VIEWS: &[&str] = &["scene", "game", "editor"];
+/// How a glow moves, as `Glow` names them.
+pub const GLOW_MOTIONS: &[&str] = &["steady", "pulse", "breathe", "flicker"];
 /// The levels `console.read` keeps to.
 pub const LEVELS: &[&str] = &["info", "warning", "error"];
 /// The grounds and pavings an endless Voxel Volume's edits fill with, as
@@ -1558,6 +1560,19 @@ pub const CALLS: &[CallInfo] = &[
         args: &[arg("asset", ArgKind::Asset, "The box model."), arg("picture", ArgKind::Asset, "The picture.")],
         changes: true,
         returns: "{ asset, sheet: [width, height] }",
+    },
+    CallInfo {
+        name: "box_model.glow",
+        about: "Has every pixel and cube of one colour of a box model glow, and saves the model; a strength of 0 stops it glowing. 1 is as bright as the colour itself. A glowing colour keeps its own colour under an Obj's tints unless the Model window gives it one. Answers with every colour that glows.",
+        args: &[
+            arg("asset", ArgKind::Asset, "The box model."),
+            arg("color", ArgKind::Vector, "The colour, [r, g, b], each from 0 to 255."),
+            arg("strength", ArgKind::Number, "How bright, 0 to 64; 0 for no glow."),
+            maybe("glow", ArgKind::Choice(GLOW_MOTIONS), "How it moves; steady when not given."),
+            maybe("speed", ArgKind::Number, "How many times a second it goes round, when it moves; 1 when not given."),
+        ],
+        changes: true,
+        returns: "{ asset, glows: [{ color, strength, glow, speed }] }",
     },
     CallInfo {
         name: "play",

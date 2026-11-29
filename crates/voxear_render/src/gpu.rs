@@ -77,6 +77,9 @@ pub const MATERIAL_FOLIAGE: u32 = 2;
 pub const MATERIAL_GLASS: u32 = 4;
 /// Leaves that stay as made through the seasons (see `seasons::Leaves`).
 pub const MATERIAL_LEAVES_STAY: u32 = 16;
+/// Its emissive texture's alpha picks a group of its colours that glow
+/// alike, each group's motion among its properties (see `glow_groups`).
+pub const MATERIAL_GLOW_GROUPS: u32 = 8;
 /// How its glow moves: these bits hold a `Glow` (see `glow`).
 pub const MATERIAL_GLOW_SHIFT: u32 = 5;
 /// A plant's impostor, its emission the sphere its atlas was pictured in
@@ -170,7 +173,8 @@ pub struct GpuInstance {
     pub lod_screen: [[f32; 4]; 2],
     /// From how far from the camera it starts to fade out, by dithering,
     /// and how far it is gone; both 0 for never (see `foliage`). z holds a
-    /// plant's tint, RGBA8 in its bits, 0 for none.
+    /// plant's tint, RGBA8 in its bits, 0 for none. w is one less than how
+    /// much its Obj turns its glow up, 0 as made (`ModelRenderer::gpu_glow`).
     pub fade: [f32; 4],
     /// For a skinned instance, where its posed vertices start in the vertex
     /// buffer this frame and last, each plus one; 0 for a rigid one, whose

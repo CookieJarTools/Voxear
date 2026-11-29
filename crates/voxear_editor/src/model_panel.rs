@@ -31,11 +31,15 @@ use std::{
 
 use voxear_core::math::Vec3;
 use voxear_engine::animation::{MobMotion, MobPoser, MotionInput};
-use voxear_render::{BoxHit, BoxKey, BoxModel, BoxSkin, Face, Renderer, Sheet, TintSlot, on_step};
+use voxear_render::{
+    BoxGlow, BoxHit, BoxKey, BoxModel, BoxSkin, Ease, Face, Glow, GlowKey, MOST_GLOW, Renderer, Sheet, TintSlot,
+    on_step,
+};
 use voxear_ui::{ColorPicker, DragSource, DropPlace, NodeId, PickedColor, Style, TreeItems, Ui};
 
 use crate::{
     box_part_inspector::BoxPartEdit,
+    inspector::{read_numbers, write_numbers},
     model_sheet::SheetView,
     model_timeline::{TimelineEvent, TimelineView},
     model_view::{Handle, ModelView, Picked, ViewEvent, ViewMode},
@@ -328,6 +332,12 @@ pub struct ModelPanel {
     /// and choice it last showed.
     tint_choice: NodeId,
     tint_shown: Option<([u8; 4], usize)>,
+    /// How the colour painted with glows: how brightly, 0 for not, how it
+    /// moves and how fast, and the colour and glow they last showed.
+    glow_strength: NodeId,
+    glow_motion: NodeId,
+    glow_speed: NodeId,
+    glow_shown: Option<([u8; 4], Option<BoxGlow>)>,
     symmetry: NodeId,
     on_layer: NodeId,
     lay_out: NodeId,
@@ -432,6 +442,21 @@ impl ModelPanel {
             let segment = ui.add_segment(tint_choice, label, None);
             ui.set_tooltip(segment, tip, None);
         }
+        let glow_label = ui.add_label(paint_bar, "Glow");
+        ui.add_class(glow_label, "model-timeline-label");
+        let glow_strength = ui.text_field(paint_bar, "0");
+        ui.add_class(glow_strength, "value-input");
+        ui.add_class(glow_strength, "number-input");
+        ui.add_class(glow_strength, "model-timeline-length");
+        ui.set_tooltip(glow_strength, "How brightly this colour glows: 1 as bright as itself, 0 not at all", None);
+        let motions: Vec<&str> = Glow::ALL.iter().map(|glow| glow.name()).collect();
+        let glow_motion = ui.dropdown(paint_bar, &motions, 0);
+        ui.set_tooltip(glow_motion, "How this colour's glow moves", None);
+        let glow_speed = ui.text_field(paint_bar, "1");
+        ui.add_class(glow_speed, "value-input");
+        ui.add_class(glow_speed, "number-input");
+        ui.add_class(glow_speed, "model-timeline-length");
+        ui.set_tooltip(glow_speed, "How many times a second its glow goes round", None);
         let symmetry = button(ui, paint_bar, "Symmetry", "A stroke on the model paints the other side of the body too");
         let tip = "A stroke on the model paints the layer of the box under it, in place of the box's own pixels";
         let on_layer = button(ui, paint_bar, "Layer", tip);
@@ -493,6 +518,10 @@ impl ModelPanel {
             color_shown: None,
             tint_choice,
             tint_shown: None,
+            glow_strength,
+            glow_motion,
+            glow_speed,
+            glow_shown: None,
             symmetry,
             on_layer,
             lay_out,
@@ -1157,6 +1186,7 @@ impl ModelPanel {
             self.color = *color;
         }
         self.update_tint_choice(ui);
+        self.update_glow_choice(ui);
         if self.color_shown != Some(self.color) {
             self.color_shown = Some(self.color);
             let [r, g, b, _] = self.color;
@@ -1184,6 +1214,39 @@ impl ModelPanel {
                 ui.set_segment(self.tint_choice, shown);
                 self.tint_shown = Some((self.color, shown));
             }
+        }
+    }
+
+    /// How the colour painted with glows: shown afresh when the colour or
+    /// its glow changes, and given to the model's colour when typed or
+    /// picked. A glow of 0 is none.
+    fn update_glow_choice(&mut self, ui: &mut Ui) {
+        let Some(model) = self.open.as_ref().map(|open| &open.model) else { return };
+        let glow = model.glow_of(self.color);
+        let fields = [self.glow_strength, self.glow_speed];
+        let shown = glow.unwrap_or(BoxGlow { strength: 0.0, ..BoxGlow::default() });
+        let [strength, speed] = read_numbers(ui, &fields, &[shown.strength, shown.speed])[..] else { return };
+        let picked = Glow::ALL.get(ui.selected_option(self.glow_motion)).copied().unwrap_or_default();
+        let asked = ui.changed(self.glow_motion) && picked != shown.glow;
+        if self.glow_shown == Some((self.color, glow)) && (strength != shown.strength || speed != shown.speed || asked)
+        {
+            let strength = if strength.is_finite() { strength.clamp(0.0, MOST_GLOW) } else { 0.0 };
+            // A motion picked for a colour that does not glow yet has it glow as bright as itself.
+            let strength = if asked && strength == 0.0 { 1.0 } else { strength };
+            let speed = if speed.is_finite() { speed.max(0.0) } else { 1.0 };
+            let mut model = model.clone();
+            let made = (strength > 0.0).then_some(BoxGlow { strength, glow: picked, speed });
+            model.set_glow_of(self.color, made);
+            self.glow_shown = Some((self.color, model.glow_of(self.color)));
+            // The tint it keeps may change with it.
+            self.tint_shown = None;
+            self.change(model, None);
+            return;
+        }
+        if self.glow_shown != Some((self.color, glow)) {
+            self.glow_shown = Some((self.color, glow));
+            write_numbers(ui, &fields, &[shown.strength, shown.speed]);
+            ui.set_selected_option(self.glow_motion, shown.glow as usize);
         }
     }
 
@@ -1315,6 +1378,19 @@ impl ModelPanel {
             TimelineEvent::PickBone(bone) => self.pick(Some(Picked::Bone(bone))),
             TimelineEvent::AddKey => self.add_key(),
             TimelineEvent::RemoveKey => self.remove_key(),
+            TimelineEvent::GlowKey(glow) => {
+                let Some(shown) = model.clips.get_mut(clip) else { return };
+                let time = on_step(self.time.clamp(0.0, shown.length));
+                let ease = shown.glow_key(time).map_or(Ease::Linear, |key| key.ease);
+                shown.set_glow_key(GlowKey { time, glow, ease });
+                self.change(model, None);
+            }
+            TimelineEvent::RemoveGlowKey => {
+                let time = self.time;
+                if model.clips.get_mut(clip).is_some_and(|shown| shown.remove_glow_key(time).is_some()) {
+                    self.change(model, None);
+                }
+            }
             // From how the drag found the model: a key dragged over another does not take its place until
             // it is let go there.
             TimelineEvent::MoveKey { bone, from, to } => {

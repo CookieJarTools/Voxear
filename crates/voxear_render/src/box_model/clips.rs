@@ -25,6 +25,15 @@
 //! times = [0.0, 0.5]
 //! rotation = [[0.0, 0.0, 0.0], [0.0, 0.0, -120.0]]
 //! ```
+//!
+//! A clip may key how brightly the model's glowing colours and materials
+//! glow too, 1 as made, as a gun's muzzle flashes when it fires:
+//!
+//! ```toml
+//! [clips.glow]
+//! times = [0.0, 0.05, 0.3]
+//! glow = [1.0, 4.0, 1.0]
+//! ```
 
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
@@ -165,6 +174,19 @@ fn through(a: Vec3, b: Vec3, c: Vec3, d: Vec3, t: f32) -> Vec3 {
     ((b * 2.0) + (c - a) * t + (a * 2.0 - b * 5.0 + c * 4.0 - d) * t2 + (b * 3.0 - a - c * 3.0 + d) * t3) * 0.5
 }
 
+/// How brightly a model glows at one moment of a clip: 1 as made, 0 dark.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GlowKey {
+    /// Seconds from the clip's start.
+    pub time: f32,
+    pub glow: f32,
+    /// How it goes on to the next key.
+    pub ease: Ease,
+}
+
+/// The most a clip turns a model's glow up.
+pub const MOST_CLIP_GLOW: f32 = 64.0;
+
 /// A clip: the bones it moves, each with its keys.
 #[derive(Clone, Debug, PartialEq)]
 pub struct BoxClip {
@@ -174,12 +196,56 @@ pub struct BoxClip {
     /// Whether it goes round from its end to its start.
     pub looping: bool,
     pub tracks: Vec<BoxTrack>,
+    /// How brightly the model glows through it, the earliest key first;
+    /// none for a clip that leaves the glow be.
+    pub glow: Vec<GlowKey>,
 }
 
 impl BoxClip {
     /// A clip a second long that loops, with no keys.
     pub fn new(name: &str) -> Self {
-        Self { name: name.to_string(), length: 1.0, looping: true, tracks: Vec::new() }
+        Self { name: name.to_string(), length: 1.0, looping: true, tracks: Vec::new(), glow: Vec::new() }
+    }
+
+    /// How brightly the model glows `time` seconds in, as its glow keys
+    /// either side have it, going round a loop as a bone's keys do; none
+    /// where it keys no glow.
+    pub fn glow_at(&self, time: f32) -> Option<f32> {
+        if self.glow.is_empty() {
+            return None;
+        }
+        // Each glow key as a bone's key, its glow along X, so it eases as they do.
+        let keys = self.glow.iter().map(|key| BoxKey {
+            offset: Vec3::splat(key.glow),
+            ease: key.ease,
+            ..BoxKey::at_rest(key.time)
+        });
+        let track = BoxTrack { bone: String::new(), keys: keys.collect() };
+        Some(track.at(self.within(time), self.length, self.looping).offset.x.max(0.0))
+    }
+
+    /// The glow key that stands on the moment nearest `time`.
+    pub fn glow_key(&self, time: f32) -> Option<&GlowKey> {
+        self.glow.iter().find(|key| same_moment(key.time, time))
+    }
+
+    /// Gives the clip a glow key, in place of one it has at that moment.
+    pub fn set_glow_key(&mut self, key: GlowKey) {
+        let time = on_step(key.time.clamp(0.0, self.length.max(0.0)));
+        let key = GlowKey { time, glow: key.glow.clamp(0.0, MOST_CLIP_GLOW), ..key };
+        match self.glow.iter().position(|other| same_moment(other.time, time)) {
+            Some(at) => self.glow[at] = key,
+            None => {
+                let at = self.glow.partition_point(|other| other.time < time);
+                self.glow.insert(at, key);
+            }
+        }
+    }
+
+    /// Takes the glow key at `time` away, and returns it.
+    pub fn remove_glow_key(&mut self, time: f32) -> Option<GlowKey> {
+        let at = self.glow.iter().position(|key| same_moment(key.time, time))?;
+        Some(self.glow.remove(at))
     }
 
     /// `time` as a moment of the clip: round its loop, or held at its ends.
@@ -253,6 +319,7 @@ impl BoxClip {
         for track in &mut self.tracks {
             track.keys.retain(|key| key.time <= self.length + KEY_STEP * 0.5);
         }
+        self.glow.retain(|key| key.time <= self.length + KEY_STEP * 0.5);
         self.tracks.retain(|track| !track.keys.is_empty());
     }
 }
@@ -326,13 +393,15 @@ impl BoxModel {
     pub fn baked(&self, clip: &BoxClip) -> Clip {
         let frames = (clip.length.clamp(0.0, LONGEST_CLIP) * CLIP_RATE).round() as usize + 1;
         let mut poses = Vec::with_capacity(frames * self.bones.len());
+        let mut glow = Vec::new();
         for frame in 0..frames {
             // The last frame of a loop is its first again.
             let last = frame + 1 == frames && frames > 1;
             let time = if last && clip.looping { 0.0 } else { frame as f32 / CLIP_RATE };
             poses.extend(self.clip_pose(clip, time.min(clip.length)));
+            glow.extend(clip.glow_at(time.min(clip.length)));
         }
-        Clip { name: clip.name.clone(), frames, poses }
+        Clip { name: clip.name.clone(), frames, poses, glow }
     }
 }
 
@@ -345,6 +414,18 @@ pub(super) struct FileClip {
     looping: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     bones: Vec<FileTrack>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    glow: Option<FileGlowTrack>,
+}
+
+/// A clip's glow keys as the file has them: their times, and beside those
+/// how brightly and how each goes on to the next.
+#[derive(Serialize, Deserialize)]
+struct FileGlowTrack {
+    times: Vec<f64>,
+    glow: Vec<f64>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    ease: Vec<Ease>,
 }
 
 /// A bone's keys as the file has them: their times, and beside those what
@@ -393,7 +474,15 @@ pub(super) fn write(model: &BoxModel) -> Vec<FileClip> {
             }
         });
         let length = written(clip.length);
-        FileClip { name: clip.name.clone(), length, looping: clip.looping, bones: bones.collect() }
+        let glow = (!clip.glow.is_empty()).then(|| {
+            let ease: Vec<Ease> = clip.glow.iter().map(|key| key.ease).collect();
+            FileGlowTrack {
+                times: clip.glow.iter().map(|key| written(key.time)).collect(),
+                glow: clip.glow.iter().map(|key| written(key.glow)).collect(),
+                ease: if ease.iter().all(|ease| *ease == Ease::Linear) { Vec::new() } else { ease },
+            }
+        });
+        FileClip { name: clip.name.clone(), length, looping: clip.looping, bones: bones.collect(), glow }
     });
     clips.collect()
 }
@@ -411,7 +500,21 @@ pub(super) fn read(clips: Vec<FileClip>, model: &BoxModel) -> Result<Vec<BoxClip
             clip.length
         );
         let length = clip.length as f32;
-        let mut made = BoxClip { name: clip.name, length, looping: clip.looping, tracks: Vec::new() };
+        let mut made = BoxClip { length, looping: clip.looping, ..BoxClip::new(&clip.name) };
+        if let Some(glow) = clip.glow {
+            let (name, count) = (made.name.clone(), glow.times.len());
+            ensure!(
+                glow.glow.len() == count && (glow.ease.is_empty() || glow.ease.len() == count),
+                "{name} says something of its glow keys other than once for each of the {count}"
+            );
+            for (at, (&time, &bright)) in glow.times.iter().zip(&glow.glow).enumerate() {
+                let time = time as f32;
+                ensure!((0.0..=made.length).contains(&time), "{name} has a glow key at {time} seconds, outside it");
+                ensure!(bright.is_finite(), "{name} glows {bright} at {time} seconds");
+                let ease = glow.ease.get(at).copied().unwrap_or_default();
+                made.set_glow_key(GlowKey { time, glow: bright as f32, ease });
+            }
+        }
         for track in clip.bones {
             let (name, count) = (made.name.clone(), track.times.len());
             ensure!(model.find_bone(&track.bone).is_some(), "{name} moves {}, which is not a bone", track.bone);
@@ -616,5 +719,31 @@ mod tests {
         assert!(error.contains("outside it"), "{error}");
         assert!(with(&format!("{wave}{wave}")).unwrap_err().contains("two clips named Wave"));
         assert!(with("\n[[clips]]\nname = \"Long\"\nlength = 0.0\n").unwrap_err().contains("seconds long"));
+    }
+
+    #[test]
+    fn a_clip_keys_the_glow_up_and_down_kept_in_the_file_and_baked_frame_by_frame() {
+        let mut model = armed();
+        let fire = model.add_clip("Fire");
+        let clip = &mut model.clips[fire];
+        clip.looping = false;
+        clip.set_length(0.5);
+        assert_eq!(clip.glow_at(0.2), None, "no glow keys leave the glow be");
+        clip.set_glow_key(GlowKey { time: 0.0, glow: 1.0, ease: Ease::Linear });
+        clip.set_glow_key(GlowKey { time: 0.1, glow: 5.0, ease: Ease::Linear });
+        clip.set_glow_key(GlowKey { time: 0.3, glow: 0.0, ease: Ease::Step });
+        assert!((clip.glow_at(0.05).unwrap() - 3.0).abs() < 1e-4, "halfway up");
+        assert!((clip.glow_at(0.2).unwrap() - 2.5).abs() < 1e-4, "halfway down");
+        assert_eq!(clip.glow_at(0.45), Some(0.0), "held dark after its last key");
+        let text = model.to_text();
+        assert!(text.contains("[clips.glow]") && text.contains("glow = [1.0, 5.0, 0.0]"), "{text}");
+        let read = BoxModel::parse(&text).unwrap();
+        assert_eq!(read.clips[fire].glow, model.clips[fire].glow);
+        let baked = model.baked(&model.clips[fire]);
+        assert_eq!(baked.glow.len(), baked.frames, "a glow a frame");
+        assert!((baked.glow_at(0.1, false).unwrap() - 5.0).abs() < 1e-3);
+        assert_eq!(model.baked(&BoxClip::new("Still")).glow, Vec::<f32>::new(), "none for a clip without");
+        model.clips[fire].remove_glow_key(0.1);
+        assert_eq!(model.clips[fire].glow.len(), 2);
     }
 }

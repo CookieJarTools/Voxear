@@ -275,6 +275,11 @@ Done so far:
   how it is used and only its settings; the rest in folded sections with icons (Size and Voxels, Seen Far Off,
   Ground, Water and Sea, Trees, Crops and Cover, Floating Rocks, Building, Mobs, Stamps), each showing only what
   applies. `field.set` names every brush field whichever tool is picked.
+- **Right-click menus:** a menu opens its submenus beside it; the Project panel's New items sit in submenus by
+  kind, Folder Colour is a submenu, and a folder's colour shows on its tile. Scripts add items of their own with
+  `[ProjectMenuItem]` and `[ObjMenuItem]`, to the Project panel's menu by asset type and to the Hierarchy's by
+  script; `menu.items` and `menu.run` in `vox editor call`. Trees draw one guide line per open item down to its
+  last child, with a tick at each row.
 - **Preferences:** the editor's own settings (Scene view, Play mode, Console, appearance, external tools, keys,
   tools) in the rail's drawer, laid out as Project Settings is, and in the palette, kept per project with the palette's
   recent items.
@@ -759,6 +764,7 @@ Later:
     `.inputactions`, and `hidden` actions), in the editor's Input Actions window and in games as `KeymapView`
   - [x] key map labels each with a chip of the key and a line of their own that crosses no key, label or other
     line, conflicts in a box naming both actions; the mouse seen from above and the pad drawn as their shapes
+  - [x] key maps zoomed with the wheel and moved by dragging in the Input Actions window
   - [x] a ready-made, themeable rebinding screen (`KeyBindingScreen`) with a Layout view, the device drawn, and a List
     view (`ControlsList`), a row an action with its keys and buttons, conflicts and Reset, as tabs or alone; built
     from `Input.Actions`, `InputAction.GetBindings`, `Input.ControlUses`, `ControlLabel`, `Conflicts`, `Categories`

@@ -2305,6 +2305,14 @@ The sea, lakes, rivers and lava, built in. Manual: `manual/Water`.
       Scripts, Bone Attachments, Materials, Your First Menu, Driving the Editor from a Terminal.
     - Not done: a sheet's tint mask painted pixel by pixel rather than by colour, glass tinted, and parts that
       follow another skeleton by a rig's parts rather than by name.
+  - ~~**Glowing colours:**~~ done: a box model's `[glow]` table names colours that glow, every pixel and cube of
+    them, with a strength and a Steady, Pulse, Breathe or Flicker motion as a glowing material's (`box_model/glow.rs`),
+    spilling bloom and lighting nothing round them. A glowing colour keeps its own colour under an Obj's tints
+    unless `[tints]` gives it one. Far off, a larger cube with any glowing cube in it glows. The Model window has
+    Glow for the colour painted with; a clip's glow keys (`[clips.glow]`) turn the whole model's glow up and
+    down; a Model Renderer's **Glow** (`glow` under `[obj.model]`, `Obj.Model.Glow`) multiplies it from scripts,
+    and `box_model.glow` sets a colour's glow from `vox editor call`. GPU test: a glowing colour brighter than lit,
+    near and at a far LOD, and dimmed by its Obj. Manual: Box Models, Tints and Parts.
   - ~~**Soldiers of cubes (a sample):**~~ done: `samples/Wasteland` has two chibi soldiers with gear from the world
     wars, worn down by an apocalypse, 128 cubes and 1.9 m tall: a helmeted head nearly a third of that and as wide as
     the shoulders, large eyes over a mask, a short body in a rig of straps and two rows of pouches, chunky arms with

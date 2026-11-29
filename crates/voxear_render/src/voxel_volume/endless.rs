@@ -1786,9 +1786,12 @@ impl Endless {
         let from = camera - corner;
         // While loading, nothing is drawn until every ring has made its window: a ring's outer box is then where it
         // will be once it has, so the ring round it makes nothing under it, which it would never draw.
+        // Until it has made all its window once, as it will be once it has, as while loading: with no outer box, the
+        // ring round it would draw all it holds, its coarse trees and ground over the near ones, unlit-looking blocks
+        // plainest against the sky, for as long as it takes to fill. What it has not made yet is empty meanwhile.
         let made = match loading {
             true => Some(window),
-            false => self.settled,
+            false => self.settled.or(Some(window)),
         };
         self.outer = made.and_then(|made| {
             let made = made.map(|edge| edge as f32 * metres);

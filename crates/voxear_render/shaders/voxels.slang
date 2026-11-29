@@ -31,6 +31,9 @@ static const int VOXEL_MOST_STEPS = 1024;
 // however many steps it took to reach them. Grown by a set amount a step, a ray over a heap a few metres off took the
 // heap's far top in groups.
 static const float VOXEL_STEP_COARSENING = 0.01;
+// How much sooner a brick of leaves is walked as groups than other bricks: as soon as the rest were before groups
+// waited until they were under 3/4 of a pixel (LOD_SCALE in src/voxel_volume.rs, 2 then, 0.75 now).
+static const float VOXEL_LEAVES_COARSER = 2.0 / 0.75;
 // A brick of leaves, marked over its average colour (src/voxel_volume/bricks.rs): its groups are loosely filled as its
 // voxels are, and a group of it takes the colour of a voxel of its own.
 static const uint VOXEL_LEAFY = 1u << 24;
@@ -432,6 +435,9 @@ bool voxelTrace(VoxelVolume volume, float3 o, float3 d, float tMax, float foot0,
             size = 8;
             uint* bits = volume.bricks + uint(brick) * VOXEL_BRICK_WORDS;
             float foot = (foot0 + t * footScale) * (1.0 + float(i) * VOXEL_STEP_COARSENING);
+            // Leaves are a loose shell over a hollow crown: walked voxel by voxel smaller than a pixel, a crown is seen
+            // into, dark, so their groups are taken as soon as they were before.
+            foot *= (bits[19] & VOXEL_LEAFY) != 0u ? VOXEL_LEAVES_COARSER : 1.0;
             int3 l = c & 7;
             hit.t = t;
             hit.axis = axis;
@@ -967,21 +973,6 @@ bool voxelPixelStart(Frame* frame, float2 pixel, out float3 d, out float start, 
     return start < 1e9;
 }
 
-// Whether a place on a ring's ground is in a band where it blends with the ring inside it or round it.
-bool voxelInRingBand(VoxelVolume volume, float3 world)
-{
-    float2 at = voxelInto(volume, world - volume.corner).xz / volume.voxel;
-    bool outer = volume.outer.z > volume.outer.x;
-    bool hole = volume.hole.z > volume.hole.x;
-    float2 toOuter = min(at - volume.outer.xy, volume.outer.zw - at);
-    float2 toHole = min(at - volume.hole.xy, volume.hole.zw - at);
-    bool nearOuter = outer && min(toOuter.x, toOuter.y) < VOXEL_RING_BAND + 2.0;
-    // Inside the hole within the band, past it outside it by less than a voxel or two.
-    bool nearHole = hole && max(toHole.x, toHole.y) > -2.0 && min(toHole.x, toHole.y) < 0.5 * VOXEL_RING_BAND + 2.0
-        && all(at > volume.hole.xy - 2.0) && all(at < volume.hole.zw + 2.0);
-    return nearOuter || nearHole;
-}
-
 // A pixel's place across the bands where rings blend, from 0 to 1: interleaved through the pixels so a few side by
 // side hold every share, and moved on each frame.
 float voxelRingBand(Frame* frame, float2 pixel)
@@ -1407,11 +1398,14 @@ VoxelOut voxelOpaque(VoxelVertex input)
     s.f0 = float3(0.04 * finish.y);
 
     bool facingSun = dot(normal, -frame->sunDirection) > 0.0;
-    // In the bands where two rings blend, the pixels side by side are of the one or the other, whose ground lies up to
-    // half a voxel apart: what is worked out on the screen from the depths round a pixel takes that for creases, so it
-    // is left out there.
-    bool banded = voxelInRingBand(volume, world);
-    float shadow = facingSun ? min(sunShadow(frame, world, normal), banded ? 1.0 : contactShadow(frame, pixel)) : 0.0;
+    // The occlusion worked out on the screen from the depths round a pixel goes as a voxel shrinks to a pixel:
+    // smaller, the depths round it are a voxel's here and another's there, which it takes for creases, darkest where
+    // the voxels are least; and where two rings blend, their ground lies up to half a voxel apart. Its share by how
+    // many pixels a voxel is across, from all at three to none at one. (The contact shadows carry the voxels' traced
+    // shadows, and stay.)
+    float voxelPixels = volume.voxel / max(hit.metres * voxelPixelAngle(frame, pixel), 1e-6);
+    float onScreen = saturate((voxelPixels - 1.0) * 0.5);
+    float shadow = facingSun ? min(sunShadow(frame, world, normal), contactShadow(frame, pixel)) : 0.0;
     // The voxels are in no shadow map: their shadow on themselves, and on each other, is traced through them, by the
     // voxels' shadows pass where it is drawn (read with the contact shadows), else here.
     float3 voxelTint = 1.0;
@@ -1477,11 +1471,8 @@ VoxelOut voxelOpaque(VoxelVertex input)
     ambient *= skyUnder;
     float nv = saturate(dot(s.normal, s.view));
     Occlusion occlusion = ambientOcclusion(frame, pixel, nv, s.roughness);
-    if (banded)
-    {
-        occlusion.diffuse = 1.0;
-        occlusion.specular = 1.0;
-    }
+    occlusion.diffuse = lerp(1.0, occlusion.diffuse, onScreen);
+    occlusion.specular = lerp(1.0, occlusion.specular, onScreen);
     color += ambient * s.diffuse * occlusion.diffuse;
     // What it reflects of its surroundings, where it reflects at all.
     if (reflects)

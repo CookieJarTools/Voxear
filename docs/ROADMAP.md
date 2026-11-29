@@ -4838,6 +4838,13 @@ horizon, editable a voxel at a time. Research, measurements and the plan:
   from 80 m up, the rings still differ in tone where the walk changes from voxels to groups (grass drawn as single
   sub-pixel voxels is about 0.7 as bright as drawn whole); darkening grassy groups to match was tried and made the
   eye's view worse.
+- **Near trees no longer under far rings' blocks (2026-11-29).** In the editor, which makes the ground in play rather
+  than in a load, a ring had no outer box until it had made all its window, so every ring round it drew all it held
+  over it: near trees and ground were covered in the far rings' coarse, unlit-looking blocks, plainest against the sky,
+  for as long as the full detail took to fill (longer since it reaches 156 m). Until it has made its window once, its
+  outer box is now the window it will have, as while a level loads: what it has not made yet is empty for those
+  seconds, nearest made first. (Its square made all of so far was tried: each coarser ring is still filling round
+  the camera too, so the next ring out still drew over it.)
 - **Stage 6 begun (2026-11-26): shadows, light indoors and glass.**
   - **Voxels shadow everything.** After the depth passes, **Voxel shadows** traces a ray towards the sun from each
     pixel, through the voxels, whatever is drawn there. Models, blocks, terrain and grass take it with the contact

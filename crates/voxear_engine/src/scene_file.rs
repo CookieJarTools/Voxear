@@ -4095,6 +4095,12 @@ mod tests {
         assert_eq!(toml::from_str::<SkyData>(&toml::to_string(&cloudy).unwrap()).unwrap(), cloudy);
         assert_eq!(sky_data(&sky_from_data(&cloudy)).clouds, cloudy.clouds);
         assert!(toml::from_str::<SkyData>(&format!("{colours}\n[clouds]\ncovr = 0.6")).is_err(), "a misspelt setting");
+        // White unless written, and read back as written.
+        assert_eq!(clouds.color, [1.0; 3]);
+        let tinted = format!("{colours}\n[clouds]\ncover = 0.6\ncolor = [1.0, 0.8, 0.7]");
+        let tinted: SkyData = toml::from_str(&tinted).unwrap();
+        assert_eq!(sky_from_data(&tinted).clouds.color, [1.0, 0.8, 0.7]);
+        assert!(toml::to_string(&tinted).unwrap().contains("color = [1.0, 0.8, 0.7]"));
     }
 
     #[test]

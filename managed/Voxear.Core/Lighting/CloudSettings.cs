@@ -35,6 +35,9 @@ public sealed class CloudSettings
 	/// <summary>How soft a cloud built of cubes is, from 0 for solid cubes to 1 for cubes of mist.</summary>
 	public float Softness = 0f;
 
+	/// <summary>Their own colour, which the light they give back is tinted by. White leaves them lit by the sun and sky as they are.</summary>
+	public Color Color = new(1f, 1f, 1f);
+
 	internal void Read(JsonObject from)
 	{
 		PostJson.Read(from, "cover", ref Cover);
@@ -47,6 +50,7 @@ public sealed class CloudSettings
 		PostJson.ReadChoice(from, "kind", ref Kind);
 		PostJson.Read(from, "block", ref Block);
 		PostJson.Read(from, "softness", ref Softness);
+		PostJson.Read(from, "color", ref Color);
 	}
 
 	internal void Write(JsonObject to)
@@ -61,5 +65,6 @@ public sealed class CloudSettings
 		to["kind"] = PostJson.Of(Kind);
 		to["block"] = Block;
 		to["softness"] = Softness;
+		to["color"] = PostJson.Of(Color);
 	}
 }

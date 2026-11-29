@@ -207,6 +207,13 @@ impl WeatherAmounts {
         sky
     }
 
+    /// How grey and heavy it makes the sky's clouds, from 0 to 1: a little
+    /// under a cloudy sky, much under overcast and rain, wholly in a storm.
+    /// It turns as the weather does.
+    pub fn gloom(self) -> f32 {
+        (self.darkness + 0.35 * self.cloud).min(1.0)
+    }
+
     /// How much of the sun's light is left: under the atmosphere the sky
     /// dims with it.
     pub fn sun(self) -> f32 {
@@ -669,6 +676,11 @@ mod tests {
         assert!(storm.wind(zone).strength > zone.strength * 2.0);
         // Half cloud fills half of what was open.
         assert!((WeatherKind::Cloudy.amounts().sky(sky).clouds.cover - 0.65).abs() < 1e-5);
+        // Every cloud greyer and heavier with the weather.
+        let kinds =
+            [WeatherKind::Clear, WeatherKind::Cloudy, WeatherKind::Overcast, WeatherKind::Rain, WeatherKind::Storm];
+        let gloom = kinds.map(|kind| kind.amounts().gloom());
+        assert!(gloom[0] == 0.0 && gloom.windows(2).all(|pair| pair[0] < pair[1]) && gloom[4] == 1.0, "{gloom:?}");
         for kind in WeatherKind::ALL {
             assert_eq!(WeatherKind::ALL[kind.index()], kind);
             assert!(kind.amounts().to_array().iter().all(|amount| (0.0..=1.0).contains(amount)), "{kind:?}");

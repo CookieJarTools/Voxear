@@ -697,6 +697,10 @@ struct Clouds
     uint distances;
     // How far they drifted since last frame, in metres along x and z.
     float2 step;
+    // Their own colour, linear, which the light they give back is tinted by: white leaves it the sun's and the sky's.
+    float3 color;
+    // How grey and heavy the level's own weather makes every cloud this moment, from 0 to 1, turning as it turns.
+    float gloom;
 };
 
 // Area lights' tables, the sun's cookie and the sky; mirrors GpuLighting.

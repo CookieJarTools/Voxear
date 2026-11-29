@@ -1080,6 +1080,12 @@ pub struct GpuClouds {
     /// How far they drifted since last frame, in metres along x and z, for
     /// what builds on last frame's picture of them to find them there.
     pub step: [f32; 2],
+    /// Their own colour, linear: white leaves the light they give back the
+    /// sun's and the sky's.
+    pub color: [f32; 3],
+    /// How grey and heavy the level's own weather makes every cloud this
+    /// moment, 0 to 1 (`WeatherAmounts::gloom`).
+    pub gloom: f32,
 }
 
 /// The Earth's atmosphere, in kilometres and per kilometre, as Hillaire's
@@ -1792,7 +1798,7 @@ mod tests {
         // The meshlet capacities and flags, the glass shadow's two words, and the two-sided capacity padded out.
         let meshlets = 16 + 16;
         let lighting = 16 * 4 + 16 * 6 + 16 + size_of::<GpuClouds>() + 16;
-        assert_eq!(size_of::<GpuClouds>(), 96);
+        assert_eq!(size_of::<GpuClouds>(), 112);
         let ddgi = size_of::<GpuDdgi>();
         // Four seasons' colours and looks, then the dry colour and two rows of settings.
         let seasons = 16 * 4 * 2 + 16 + 32;

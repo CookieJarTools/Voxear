@@ -178,6 +178,8 @@ const SETTINGS: &[Info] = &[
         help: "How tall the clouds are, from their undersides to their tops." },
     Info { path: &["sky", "clouds", "size"], title: "Size", group: "Clouds", kind: number(10.0, 10000.0, "m"), when: ALWAYS,
         help: "How far across one cloud is." },
+    Info { path: &["sky", "clouds", "color"], title: "Colour", group: "Clouds", kind: Kind::Color, when: ALWAYS,
+        help: "The clouds' own colour. White leaves them lit by the sun and sky as they are; grey darkens them, and a warm or cold colour tints them." },
     Info { path: &["sky", "clouds", "density"], title: "Density", group: "Clouds", kind: number(0.0, 4.0, ""), when: ALWAYS,
         help: "How thick the clouds are. Lower lets more light through them; higher makes them heavy and dark underneath." },
     Info { path: &["sky", "clouds", "drift"], title: "Drift", group: "Clouds", kind: number(0.0, 200.0, "m/s"), when: ALWAYS,

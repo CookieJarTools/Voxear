@@ -422,18 +422,71 @@ float3 atmosphereAmbient(Frame* frame, float up, float3 sunLight)
 
 // ---------------------------------------------------------------- Clouds' light, and what falls from them
 
+// How much of the sun's light reaches the clouds with the sun `up` over the horizon (its direction's height), against
+// the sun overhead, for a gradient sky, whose sun keeps the light's own colour: the air it comes through thickens
+// towards the horizon, many times over, and takes out blue first, so a low sun lights them gold, then orange and red.
+float3 cloudSunThroughAir(float up)
+{
+    float zenith = degrees(acos(clamp(up, -1.0, 1.0)));
+    float air = 1.0 / (max(up, 0.0) + 0.50572 * pow(max(96.07995 - zenith, 0.5), -1.6364));
+    return exp(-float3(0.035, 0.075, 0.17) * (air - 1.0));
+}
+
+// How much of the sun's light the Earth lets through to the clouds' layer: their undersides are lit a little after
+// the sun has set where the camera is, and none of it reaches them once it is a few degrees under.
+float cloudSunOverEarth(float up)
+{
+    return smoothstep(-0.035, 0.005, up);
+}
+
 // The sun's light on the clouds and the sky's, as the frame has them.
 void cloudLight(Frame* frame, out float3 sun, out float3 sky)
 {
+    float up = towardsSun(frame).y;
     if (frame->lighting.sky == SKY_ATMOSPHERE)
     {
-        sun = sunThroughAtmosphere(frame);
+        sun = sunThroughAtmosphere(frame) * cloudSunOverEarth(up);
         SkyLight* light = buffers()->skyLight;
         sky = light != nullptr ? light->sky.rgb : skyAroundNow(frame);
         return;
     }
-    sun = frame->sunColor;
+    sun = frame->sunColor * cloudSunOverEarth(up);
     sky = lerp(frame->skyHorizon, frame->skyZenith, 0.5);
+    if (frame->lighting.moon == 0)
+    {
+        float3 through = cloudSunThroughAir(up);
+        sun *= through;
+        // The sky's own colours stay as they are set, but its light on the clouds goes dimmer and warmer as the sun
+        // sinks, as an evening sky's does.
+        float low = 1.0 - smoothstep(0.05, 0.35, up);
+        float3 warm = through / max(dot(through, float3(0.2126, 0.7152, 0.0722)), 1e-3);
+        sky *= lerp(1.0, lerp(1.0, warm, 0.5), low) * (1.0 - 0.4 * low);
+    }
+}
+
+// The sky's light on a bit of cloud `up` of the way from the layer's underside to its top: the sky's own over their
+// tops, and under them what the ground gives back, of the sky and a little of the sun, so their undersides are darker
+// and warm when the ground is sunlit. Less of it gets into heavy cloud (`gloom`).
+float3 cloudAmbient(Frame* frame, float3 sun, float3 sky, float up, float gloom)
+{
+    float3 below = sky * 0.35 + sun * saturate(towardsSun(frame).y) * 0.08;
+    return lerp(below, sky, saturate(up)) * (1.0 - 0.45 * gloom);
+}
+
+// The light a cube of a cloud built of them gives back towards the eye looking `toward` the sun (the cosine of the
+// angle between): a solid cube's face looking along `normal`, or a soft cube's mist `up` of the way up the layer, as
+// `soft` mixes them, each with `shade` cubes' worth of cloud between it and the sun. A face is lit as much as it faces
+// the sun and every face a little by the light scattered through the cloud, so the faces away from the sun are darker;
+// the sky lights the tops more than the undersides, so each way a face can look has a shade of its own.
+float3 cloudCubeLight(Frame* frame, float3 sun, float3 sky, float3 normal, float shade, float toward, float up,
+    float soft, float gloom)
+{
+    float through = shade * 2.0;
+    float facing = saturate(dot(normal, towardsSun(frame)));
+    float3 solid = sun * (facing * exp(-through) * 0.9 + cloudSunlight(1.5 + through, toward, gloom) * 0.45)
+        + cloudAmbient(frame, sun, sky, normal.y * 0.5 + 0.5, gloom);
+    float3 mist = sun * cloudSunlight(through * 0.6, toward, gloom) + cloudAmbient(frame, sun, sky, up, gloom);
+    return lerp(solid, mist, soft) * cloudAlbedo(frame, gloom);
 }
 
 // `color`, the light of `covered` of what lies `distance` metres off along the ray seen at `screenUv`, hazed by the
@@ -468,9 +521,8 @@ float3 cloudUndersideLight(Frame* frame, float2 xz, float3 direction, float3 sun
             float3 p = low + toSun * (block * 1.2 * float(j));
             shade += cloudCubeAt(frame, p.xz, p.y / clouds.thickness);
         }
-        float3 solid = sun * (0.4 - 0.14) * 0.95 + sky * (0.7 - 0.3);
-        float3 mist = sun * (0.3 + 0.65 * exp(-0.7 * shade)) * 0.95 + sky * (0.45 + 0.55 * low.y / clouds.thickness);
-        return lerp(solid, mist, clouds.softness) * (1.0 - 0.72 * heavy);
+        return cloudCubeLight(frame, sun, sky, float3(0.0, -1.0, 0.0), shade, dot(direction, toSun),
+            low.y / clouds.thickness, clouds.softness, cloudGloom(frame, heavy));
     }
     // A little way in from the underside, where a ray from below meets the cloud; the cloud towards the sun in steps
     // that double, as each of the march's steps finds it.
@@ -485,11 +537,9 @@ float3 cloudUndersideLight(Frame* frame, float2 xz, float3 direction, float3 sun
         along += reach;
         reach *= 2.0;
     }
-    float direct = exp(-shade);
-    float scattered = 1.0 / (1.0 + 0.35 * shade);
-    float lining = min(miePhase(0.75, dot(direction, toSun)) * 4.0 * PI, 6.0);
-    float lit = (0.3 * direct + 0.7 * scattered) * 0.95 + direct * lining * 0.15;
-    return (sun * lit + sky * (0.3 + 0.7 * height)) * (1.0 - 0.5 * heavy);
+    float gloom = cloudGloom(frame, heavy);
+    return (sun * cloudSunlight(shade, dot(direction, toSun), gloom) + cloudAmbient(frame, sun, sky, height, gloom))
+        * cloudAlbedo(frame, gloom);
 }
 
 // What falls from the weather over parts of the level, seen as a curtain hanging under its cloud, uneven, and

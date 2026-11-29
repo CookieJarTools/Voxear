@@ -110,30 +110,73 @@ float2 cloudWeather(Frame* frame, float2 xz)
     return adds;
 }
 
+// Where the sky gathers its clouds over `at` in their own pattern, as wide fields that drift with them: in x, how far
+// the clouds' cover is filled in or cleared there, from -1 to 1, over a dozen clouds' width and a few, so they come in
+// fields and banks with clear sky between rather than spread evenly; in y, how big they grow there, from 0 for small
+// clouds and wisps to 1 for great masses several times the size.
+float2 cloudGathering(float2 at, float size)
+{
+    float wide = cloudPatches(at / (size * 13.0) + float2(7.3, 2.9)) * 0.62
+        + cloudPatches(at / (size * 4.7) + float2(1.7, 8.1)) * 0.38;
+    float big = cloudPatches(at / (size * 3.1) + float2(11.7, 4.3));
+    return float2(clamp((wide - 0.5) * 2.6, -1.0, 1.0), smoothstep(0.3, 0.75, big));
+}
+
+// The wide fields that shape the clouds over `at` in their own pattern: cloudGathering's two, and in zw how far the
+// noise is bent about there, over a couple of clouds' width, so no two are the same shape and its tiling never lines
+// up. They change little over a cloud's height, so the steps towards the sun from one place can share them.
+float4 cloudFields(float2 at, float size)
+{
+    float2 bend = at / (size * 1.9);
+    return float4(cloudGathering(at, size), (float2(cloudPatches(bend + 3.7), cloudPatches(bend + 23.1)) - 0.5) * 1.2);
+}
+
 // How far inside a cloud `at` is in the clouds' own pattern, which drifts over the world, `height` of the way up the
 // layer: 0 at a cloud's edge, 1 well inside, less than 0 outside. `q` is the place in the noise, and `weather` what
 // the weather over this part of the level adds there (cloudWeather).
 float cloudInside(Frame* frame, float2 at, float height, out float3 q, out float2 weather)
 {
+    return cloudInside(frame, at, height, cloudFields(at, frame->lighting.clouds.size), q, weather);
+}
+
+// As cloudInside, with the wide `fields` there (cloudFields) already worked out.
+float cloudInside(Frame* frame, float2 at, float height, float4 fields, out float3 q, out float2 weather)
+{
     Clouds clouds = frame->lighting.clouds;
-    // Below a quarter of the way up, a cloud keeps the outline it has there: the big ones all stand on the same flat
-    // underside, as clouds that formed at one height do.
-    q = float3(at.x, max(height, 0.25) * clouds.thickness, at.y) / clouds.size;
-    // Big round puffs with smaller ones on them.
-    float body = cloudNoise(frame, q).a * 0.7 + cloudNoise(frame, q * 2.3 + 3.1).a * 0.3;
-    // More cloud here and less there, over several clouds' width; none of that under a clear or an overcast sky.
-    float patches = cloudPatches(at / (clouds.size * 5.0));
-    float cover = saturate(clouds.cover + (patches - 0.5) * 0.6 * (1.0 - abs(clouds.cover * 2.0 - 1.0)));
     // Weather over this part of the level fills them in; a sky with no clouds of its own has them only there.
     weather = cloudWeather(frame, at + clouds.drift);
     float filled = weather.x;
+    q = 0.0;
     if (clouds.cover <= 0.001 && filled <= 0.0)
     {
         return -1.0;
     }
+    float2 gathering = fields.xy;
+    // The sky's cover, more here and less there: as much either way as a fair sky has room for, and none of it under
+    // an overcast one.
+    float room = min(clouds.cover, 1.0 - clouds.cover);
+    float cover = saturate(clouds.cover + gathering.x * (1.1 * room + 0.03));
     cover += (1.0 - cover) * filled;
-    // Flat undersides and rounded tops: the higher, the less of each puff is cloud.
-    float threshold = lerp(0.82, 0.22, cover) + 0.25 * height * height;
+    // Where the sky is clear, no noise need be read.
+    if (cover < 0.04)
+    {
+        return -1.0;
+    }
+    // Below a quarter of the way up, a cloud keeps the outline it has there: the big ones all stand on the same flat
+    // underside, as clouds that formed at one height do.
+    q = float3(at.x, max(height, 0.25) * clouds.thickness, at.y) / clouds.size;
+    q.xz += fields.zw;
+    // Big round puffs with smaller ones on them.
+    float body = cloudNoise(frame, q).a * 0.7 + cloudNoise(frame, q * 2.3 + 3.1).a * 0.3;
+    // Where the clouds grow big, the puffs gather into masses over twice as wide, with the puffs on them.
+    if (gathering.y > 0.0)
+    {
+        float masses = cloudNoise(frame, q * float3(0.43, 0.6, 0.43) + 5.7).a;
+        body = lerp(body, masses * 0.75 + body * 0.25 + 0.05, gathering.y);
+    }
+    // Flat undersides and rounded tops: the higher, the less of each puff is cloud. Small clouds are low and flat,
+    // great masses heap up to the layer's top.
+    float threshold = lerp(0.82, 0.22, cover) + lerp(0.4, 0.12, gathering.y) * height * height;
     return (body - threshold) / 0.25;
 }
 
@@ -171,6 +214,12 @@ float cloudCubeAt(Frame* frame, float2 at, float height)
 // their shadows and the light through them do without.
 float cloudDensityIn(Frame* frame, float2 at, float height, bool fine)
 {
+    return cloudDensityIn(frame, at, height, fine, cloudFields(at, frame->lighting.clouds.size));
+}
+
+// As cloudDensityIn, with the wide `fields` (cloudFields) taken from near by: soft clouds alone.
+float cloudDensityIn(Frame* frame, float2 at, float height, bool fine, float4 fields)
+{
     Clouds clouds = frame->lighting.clouds;
     if (clouds.kind == CLOUDS_BLOCKS)
     {
@@ -186,7 +235,7 @@ float cloudDensityIn(Frame* frame, float2 at, float height, bool fine)
     float2 weather;
     // Drawn in a little the lower it goes under a quarter of the way up, so wisps too thin to reach the underside
     // hang above it.
-    float inside = saturate(cloudInside(frame, at, height, q, weather) - max(0.25 - height, 0.0) * 1.4);
+    float inside = saturate(cloudInside(frame, at, height, fields, q, weather) - max(0.25 - height, 0.0) * 1.4);
     inside *= saturate(height / 0.06) * saturate((1.0 - height) / 0.15);
     if (inside <= 0.0)
     {
@@ -210,6 +259,72 @@ float cloudDensityIn(Frame* frame, float2 at, float height, bool fine)
 float cloudDensityAt(Frame* frame, float2 xz, float height, bool fine)
 {
     return cloudDensityIn(frame, xz - frame->lighting.clouds.drift, height, fine);
+}
+
+// As cloudDensityAt, with the wide `fields` (cloudFields) taken from near by.
+float cloudDensityAt(Frame* frame, float2 xz, float height, bool fine, float4 fields)
+{
+    return cloudDensityIn(frame, xz - frame->lighting.clouds.drift, height, fine, fields);
+}
+
+// ---------------------------------------------------------------- How they are lit
+
+// How much light a bit of cloud scatters `toward` (the cosine of the angle between the way on and the way it is
+// scattered), against an even spread's 1, for a forward lean `g` from -1 to 1.
+float cloudLean(float g, float toward)
+{
+    float g2 = g * g;
+    return (1.0 - g2) / pow(max(1.0 + g2 - 2.0 * g * toward, 1e-4), 1.5);
+}
+
+// How the clouds scatter the sun's light towards the eye looking `toward` the sun (the cosine of the angle between):
+// mostly on forwards, so a thin edge in front of the sun shines silver, and some back towards it. `spread` from 1
+// down evens it out, as light scattered again and again inside a cloud is.
+float cloudPhase(float toward, float spread)
+{
+    return lerp(cloudLean(0.6 * spread, toward), cloudLean(-0.2 * spread, toward), 0.3);
+}
+
+// How much of the sun's light a bit of cloud gives back towards the eye, against the sun's own: `shade` is how much
+// of the light the cloud between it and the sun takes out, `toward` how far the eye looks towards the sun, and
+// `gloom` how heavy the weather makes the cloud. The light comes straight through, and scattered on inside the cloud,
+// each time fainter, less taken out by the cloud in its way and less bent forwards: so a cloud's side away from the
+// sun is dark but never black, its edge against the sun bright, and heavy cloud, which takes more, gives back less and
+// spreads what it gives evenly, is a dull grey underneath with no bright edges.
+float cloudSunlight(float shade, float toward, float gloom)
+{
+    return cloudSunlight(shade, cloudPhases(toward, gloom), gloom);
+}
+
+// How each of cloudSunlight's passes of light scatters towards the eye looking `toward` the sun, for clouds as heavy
+// as `gloom`: the same all along a ray, so worked out once for it.
+float3 cloudPhases(float toward, float gloom)
+{
+    float spread = 1.0 - 0.7 * gloom;
+    return float3(cloudPhase(toward, spread), cloudPhase(toward, spread * 0.5), cloudPhase(toward, spread * 0.25));
+}
+
+// As cloudSunlight, with its passes' `phases` (cloudPhases).
+float cloudSunlight(float shade, float3 phases, float gloom)
+{
+    float on = lerp(0.55, 0.32, gloom);
+    float lit = exp(-shade) * phases.x + on * exp(-shade * 0.3) * phases.y + on * on * exp(-shade * 0.09) * phases.z;
+    return min(lit, 4.5) * 0.8;
+}
+
+// The colour the clouds give back light in, linear: their own, greyed and darkened by the weather's `gloom`.
+float3 cloudAlbedo(Frame* frame, float gloom)
+{
+    float3 own = frame->lighting.clouds.color;
+    float grey = dot(own, float3(0.2126, 0.7152, 0.0722));
+    return lerp(own, grey, 0.5 * gloom) * (1.0 - 0.3 * gloom);
+}
+
+// How heavy a cloud is, `heavy` being what the weather over its part of the level adds (cloudWeather's second): as
+// heavy as the level's own weather makes every cloud, or more.
+float cloudGloom(Frame* frame, float heavy)
+{
+    return max(frame->lighting.clouds.gloom, heavy);
 }
 
 // How much of the sun's light the clouds let through to `position`, from 0 to 1, read from the frame's map of it

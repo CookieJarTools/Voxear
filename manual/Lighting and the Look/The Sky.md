@@ -94,9 +94,11 @@ However far the view reaches, the haze goes on building with distance, so the fu
 
 ## Clouds
 
-A sky can have clouds: heaped clouds in a layer over the level, which drift with the wind. The sun lights them, bright where it reaches them and grey underneath, gold and red as it sets, and the moon lights them at night. Their shadows cross the ground, the water and everything else the sun lights, and where the level has fog with light shafts, the shafts fall between them.
+A sky can have clouds: heaped clouds in a layer over the level, which drift with the wind. They gather in fields and banks with clear sky between, from wisps and small clouds to great masses that heap up to the layer's top, so no two parts of the sky look alike. Their shadows cross the ground, the water and everything else the sun lights, and where the level has fog with light shafts, the shafts fall between them.
 
-The weather fills the clouds in and darkens them as it turns; see [[Weather]].
+The sun lights them as it is: white at noon, gold, orange and then red as it sets, with their sides away from it darker and their thin edges shining silver in front of it. Their undersides take the ground's light, darker than their tops. Once the sun is a few degrees under the horizon, only the sky lights them, and the moon at night. With a gradient sky, whose sun keeps the light's own colour, the clouds still turn gold and red as the sun sinks, as the air it shines through would make them.
+
+The weather fills the clouds in and makes them heavier, greyer and darker underneath as it turns, a little for a cloudy sky and most for a storm; see [[Weather]].
 
 Clouds are part of the sky, under `clouds`. Only `cover` is needed:
 
@@ -117,6 +119,7 @@ cover = 0.4
 | `kind = "soft"` | What the clouds are made of: `"soft"` for billowing clouds, `"blocks"` for clouds built of cubes |
 | `block = 100.0` | How wide one cube is, in metres, when `kind` is `"blocks"` |
 | `softness = 0.0` | How soft the cubes are, when `kind` is `"blocks"`: 0 for solid cubes, up to 1 for cubes of mist |
+| `color = [1, 1, 1]` | The clouds' own colour, which the light they give back is tinted by. White leaves them the colour of the sun and the sky; a grey darkens them, a warm or a cold colour tints them |
 
 Clouds work with both kinds of sky. Under the atmosphere they also grey the sky's ambient light, the more of the sky they cover, as a cloudy day's light is greyer than a clear one's.
 
@@ -132,7 +135,7 @@ density = 2.0
 
 ### Clouds built of cubes
 
-For a world of blocks, set the clouds' `kind` to `"blocks"`. The clouds keep their places, heights and drift, but each is built of cubes: flat white tops, lighter sides towards the sun and greyer ones away from it, pale undersides, and shadows on the ground with square corners.
+For a world of blocks, set the clouds' `kind` to `"blocks"`. The clouds keep their places, heights and drift, but each is built of cubes: tops lit by the sky, sides bright towards the sun and darker away from it, undersides darker still, and shadows on the ground with square corners.
 
 ```toml
 [sky.clouds]
@@ -151,6 +154,8 @@ softness = 0.7
 ```
 
 `block` is the width of one cube. Big cubes, 100 metres or more, give a few chunky clouds; smaller ones show more of each cloud's shape. For flat slabs of cloud one cube deep, set `thickness` to the same as `block`. Clouds built of cubes are drawn out to 16 kilometres, and fade into the sky before that.
+
+In the editor the clouds' settings are on the Lighting page's **Clouds** tab, **Colour** among them with a colour picker. A script changes them with `Lighting.ChangeSky(sky => sky.Clouds.Color = new Color(1f, 0.85f, 0.8f))`, and tools with `vox editor call lighting.set`, its path `sky.clouds.color` and three numbers from 0 to 1.
 
 The clouds are the same every time the level loads, and with no cover they cost nothing.
 

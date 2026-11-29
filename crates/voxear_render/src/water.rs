@@ -302,8 +302,10 @@ pub struct Water {
     /// The worlds of blocks' water in view, and where each pixel's view
     /// leaves it; none when there is none.
     blocks: Option<(crate::blocks::ViewBlocks, ImageId)>,
-    /// Its waves and caustics are another view's, worked out there.
+    /// Its waves are another view's, worked out there.
     shared: bool,
+    /// Its caustics too: a view through a Portal's are its camera's.
+    shared_caustics: bool,
     /// Whether the camera is under the top of a world of blocks' sea, whose
     /// swell is then drawn from where it is (`blockSeaInsideFragment`).
     inside: bool,
@@ -342,24 +344,32 @@ pub(crate) struct Trails {
 
 /// The waves and caustics a view worked out, for a view through a Portal
 /// to draw its water with rather than work them out again: the waves are
-/// the same anywhere, their phases set by each view's own middle.
+/// the same anywhere, their phases set by each view's own middle. Another
+/// camera's view takes only the waves, as the caustics lie round a camera.
 #[derive(Clone, Copy)]
 pub(crate) struct SharedWaves {
     displacement: [ImageId; CASCADES],
     slopes: [ImageId; CASCADES],
     previous: [ImageId; CASCADES],
-    caustics: ImageId,
+    caustics: Option<ImageId>,
+}
+
+impl SharedWaves {
+    /// The waves alone, for another camera's view, which works out caustics round its own camera.
+    pub(crate) fn without_caustics(self) -> Self {
+        Self { caustics: None, ..self }
+    }
 }
 
 impl Water {
     /// Its waves and caustics, for a view through a Portal.
     pub(crate) fn shared_waves(&self) -> SharedWaves {
-        SharedWaves { displacement: self.displacement, slopes: self.slopes, previous: self.previous, caustics: self.caustics }
-    }
-
-    /// Whether its waves are another view's, so are not worked out here.
-    pub(crate) fn shares_waves(&self) -> bool {
-        self.shared
+        SharedWaves {
+            displacement: self.displacement,
+            slopes: self.slopes,
+            previous: self.previous,
+            caustics: Some(self.caustics),
+        }
     }
 
     /// The first Ocean's sea, at `level`, its wind along `rotation`, if
@@ -431,7 +441,7 @@ impl Water {
         if !ocean.foam_trails {
             buffers.foam_origin = None;
         }
-        // Made only by a view that works its waves out: each holds a slot of the bindless set's few storage images
+        // Made only by a view that works its waves out: each holds a storage image slot of the bindless set
         // for each of its mips.
         let (displacement, previous, slopes) = match shared {
             Some(waves) => (waves.displacement, waves.previous, waves.slopes),
@@ -516,8 +526,8 @@ impl Water {
         // The caustics round the camera, on whole texels, so they do not swim as it moves.
         let mut caustic_desc = ImageDesc::new(CAUSTIC_TEXELS, CAUSTIC_TEXELS, WAVE_FORMAT, usage).with_mips();
         caustic_desc.mip_levels = CAUSTIC_MIPS;
-        let caustics = match shared {
-            Some(waves) => waves.caustics,
+        let caustics = match shared.and_then(|waves| waves.caustics) {
+            Some(caustics) => caustics,
             None => fg.create_image(gpu, bindless, "ocean caustics", caustic_desc)?,
         };
         let caustic_texel = CAUSTIC_SPAN / CAUSTIC_TEXELS as f32;
@@ -594,6 +604,7 @@ impl Water {
                 && bodies.bodies[..bodies.pools as usize].first().is_some_and(|body| in_block_sea(body, camera)),
             blocks,
             shared: shared.is_some(),
+            shared_caustics: shared.is_some_and(|waves| waves.caustics.is_some()),
             trails: None,
         })
     }
@@ -793,9 +804,20 @@ pub fn record_dry_mask(fg: &mut FrameGraph<'_>, (pipelines, push): (Pipelines, P
 /// columns, into each cascade's movement, folding and slopes, with mips;
 /// then the sunlight they focus and spread under them, round the camera,
 /// with mips, which what lies under the water is lit by.
+/// Works out the water's waves and the caustics under them, unless another
+/// view has.
 pub fn record_waves(fg: &mut FrameGraph<'_>, (pipelines, push): (Pipelines, Push), water: &Water) {
-    let Water { displacement, slopes, fft, caustics, frame, .. } = water;
-    let (displacement, slopes, fft, caustics) = (*displacement, *slopes, *fft, *caustics);
+    if !water.shared {
+        record_wave_cascades(fg, (pipelines, push), water);
+    }
+    if !water.shared_caustics {
+        record_caustics(fg, (pipelines, push), water);
+    }
+}
+
+fn record_wave_cascades(fg: &mut FrameGraph<'_>, (pipelines, push): (Pipelines, Push), water: &Water) {
+    let Water { displacement, slopes, fft, frame, .. } = water;
+    let (displacement, slopes, fft) = (*displacement, *slopes, *fft);
     let cascades = if frame.features & ocean::features::FINE_RIPPLES != 0 { CASCADES } else { CASCADES - 2 };
     let storage = |fg: &mut FrameGraph<'_>, images: &[ImageId; CASCADES]| -> Vec<Vec<StorageImageId>> {
         images.iter().map(|&image| (0..WAVE_MIPS as usize).map(|mip| fg.storage(image, mip)).collect()).collect()
@@ -842,7 +864,11 @@ pub fn record_waves(fg: &mut FrameGraph<'_>, (pipelines, push): (Pipelines, Push
             }
         }
     });
-    // How bright the sunlight is under the waves, worked out at two depths, then its mips, each from the one before.
+}
+
+/// How bright the sunlight is under the waves, worked out at two depths, then its mips, each from the one before.
+fn record_caustics(fg: &mut FrameGraph<'_>, (pipelines, push): (Pipelines, Push), water: &Water) {
+    let (slopes, caustics) = (water.slopes, water.caustics);
     let caustic_mips: Vec<StorageImageId> = (0..CAUSTIC_MIPS as usize).map(|mip| fg.storage(caustics, mip)).collect();
     let caustic_texture = fg.texture(caustics);
     let mut images: Vec<(ImageId, ImageAccess)> = slopes.iter().map(|&image| (image, ImageAccess::Sampled)).collect();

@@ -102,6 +102,50 @@ fn two_cameras_split_the_screen_by_their_viewports() {
     assert!(greenish(at(&picture, (480, 180))), "the right half the green one: {:?}", at(&picture, (480, 180)));
 }
 
+/// How many storage image slots a world over an Ocean or not takes, seen
+/// by one camera and then by four, each with a cube of its own in view, and
+/// the picture the four draw.
+fn slots_for_cameras(ocean: bool) -> Option<([u32; 2], Vec<u8>)> {
+    let mut renderer = renderer()?;
+    let mut stage = Stage::new(&mut renderer);
+    if ocean {
+        stage.world.spawn((voxear_render::Ocean::default(), Transform::from_position(Vec3::new(0.0, -1.0, 0.0))));
+    }
+    let place = |index: usize| Vec3::new(index as f32 * 100.0, 0.0, 0.0);
+    let viewport = |index: usize| [(index % 2) as f32 * 0.5, (index / 2) as f32 * 0.5, 0.5, 0.5];
+    let mut taken = [0; 2];
+    for (at, count) in [(0, 1), (1, 4)] {
+        for index in if at == 0 { 0..1 } else { 1..count } {
+            let rgb = if index % 2 == 0 { [0.9, 0.05, 0.05] } else { [0.05, 0.9, 0.05] };
+            stage.cube(&mut renderer, rgb, Transform::from_position(place(index) + Vec3::new(0.0, 0.0, 3.0)));
+            stage.camera(Camera { viewport: viewport(index), ..Camera::default() }, place(index));
+        }
+        frames(&mut renderer, &stage.world, 4);
+        taken[at] = renderer.storage_images_taken();
+    }
+    Some((taken, renderer.read_pixels().unwrap().2))
+}
+
+#[test]
+fn four_cameras_over_an_ocean_share_its_waves() {
+    let Some((plain, _)) = slots_for_cameras(false) else { return };
+    let (sea, picture) = slots_for_cameras(true).unwrap();
+    keep_image("four cameras over an ocean.png", &picture);
+    // Each camera sees its own cube. Viewports count up from the bottom.
+    for index in 0..4 {
+        let centre = ((index % 2 * 2 + 1) * WIDTH / 4, HEIGHT - (index / 2 * 2 + 1) * HEIGHT / 4);
+        let rgb = at(&picture, centre);
+        let seen = if index % 2 == 0 { reddish(rgb) } else { greenish(rgb) };
+        assert!(seen, "camera {index} sees its own cube: {rgb:?}");
+    }
+    // The first view works the sea's waves out, with a storage image for each mip of each; the three after it draw
+    // with those, and take little more than they would with no sea.
+    let (waves, more) = (sea[0] - plain[0], sea[1] - sea[0]);
+    let plain_more = plain[1] - plain[0];
+    eprintln!("storage images: {plain:?} without the sea, {sea:?} with it");
+    assert!(more < plain_more + waves / 2, "three more views over the sea took {more} slots; {plain_more} without it");
+}
+
 #[test]
 fn a_camera_stacked_over_another_covers_it_only_where_it_draws() {
     let Some(mut renderer) = renderer() else { return };

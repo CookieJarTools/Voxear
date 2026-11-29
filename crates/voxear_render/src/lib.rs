@@ -1599,6 +1599,11 @@ impl Renderer {
         (self.graph.kept_images(), self.views.iter().map(|view| count(&view.portals)).sum())
     }
 
+    /// How many of the bindless set's storage image slots are taken: for tests.
+    pub fn storage_images_taken(&self) -> u32 {
+        self.bindless.storage_images_taken()
+    }
+
     /// Forgets last frame for TAA and motion vectors. Call on camera cuts,
     /// where blending with the old view would smear.
     pub fn reset_history(&mut self) {
@@ -2485,6 +2490,7 @@ impl Renderer {
         // A view culling from another's camera draws after the view looking through it, whose depth pyramid it reads.
         let order = cull_order(views);
         let mut cull_sources: HashMap<voxear_ecs::Entity, CullSource> = HashMap::new();
+        let mut waves = None;
         for index in order {
             let view = &mut views[index];
             let Some(at) = outputs.iter().position(|o| o.id == view.output) else { continue };
@@ -2533,6 +2539,7 @@ impl Renderer {
                 bake: bake.clone(),
                 pack: pack_draw.clone(),
                 cull,
+                waves,
             };
             let recorded =
                 view.record(&mut fg, (gpu, bindless, pipelines, assets), world, &setup, output, frame.slot, None)?;
@@ -2548,6 +2555,7 @@ impl Renderer {
                 let source = CullSource { size: Some((size.width, size.height)), pyramid: recorded.pyramid };
                 cull_sources.entry(camera).or_insert(source);
             }
+            waves = waves.or(recorded.waves.map(water::SharedWaves::without_caustics));
             probe_job_done |= recorded.probe_job_done;
             sound_done |= recorded.sound_done;
             if recorded.bake_dispatches > 0 {
@@ -3130,6 +3138,10 @@ struct ViewSetup {
     /// For a view that culls from another's camera, what it reads of the
     /// view drawing through that camera (see `ViewOptions::cull_camera`).
     cull: Option<CullSource>,
+    /// The sea's waves an earlier camera's view worked out this frame, which
+    /// the views after it draw with: each would otherwise keep a set of its
+    /// own, with a storage image for each mip.
+    waves: Option<water::SharedWaves>,
 }
 
 /// What a view that culls from another view's camera reads of it: its size,
@@ -3161,6 +3173,8 @@ struct ViewRecorded {
     sees: Option<Sees>,
     /// Its depth pyramid, for a view culling from its camera to read.
     pyramid: Option<(ImageId, ImageDesc)>,
+    /// The sea's waves it drew with, for the views after it.
+    waves: Option<water::SharedWaves>,
 }
 
 impl View {
@@ -4432,10 +4446,11 @@ impl View {
                     },
                     water::dry_meshes(&extracted.water_bodies, assets),
                 ),
-                portal.and_then(|pass| pass.waves),
+                portal.and_then(|pass| pass.waves).or(setup.waves),
             )?),
             false => None,
         };
+        let shared_waves = water.as_ref().map(water::Water::shared_waves);
         if let Some(water) = &water {
             frame_data.ocean = water.frame;
         }
@@ -4789,7 +4804,7 @@ impl View {
                 cloud_drift: self.cloud_drift,
                 dimension: extracted.dimension,
                 level,
-                waves: water.as_ref().map(water::Water::shared_waves),
+                waves: shared_waves,
             }
         });
         // What the passes after the scene read as its depth: with far sides drawn, theirs where they show; and the
@@ -5074,6 +5089,7 @@ impl View {
                 sound_done,
                 bake_dispatches,
                 pyramid: None,
+                waves: shared_waves,
             });
         }
         // Drawn in pixels, the finished picture is the drawn size, enlarged into the view after; laid over what is
@@ -5163,6 +5179,7 @@ impl View {
             sound_done,
             bake_dispatches,
             pyramid,
+            waves: shared_waves,
         })
     }
 }

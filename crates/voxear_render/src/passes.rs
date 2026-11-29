@@ -639,10 +639,8 @@ pub fn record(
     let caustics = frame.water.as_ref().map(crate::water::Water::caustics);
     if let Some(water) = &frame.water {
         crate::water::record_dry_mask(fg, (pipelines, push), water, draws.index_buffer);
-        // A view through a Portal draws with the waves the camera's own view worked out.
-        if !water.shares_waves() {
-            crate::water::record_waves(fg, (pipelines, push), water);
-        }
+        // A view through a Portal, or another camera's, draws with the waves the first view worked out.
+        crate::water::record_waves(fg, (pipelines, push), water);
         // What has moved across the water lately: its trails' ripples run on.
         if let Some(trails) = water.trails.filter(|trails| trails.gpu.dispatches() > 0) {
             crate::water_trails::record(fg, (pipelines, push), (trails.images, trails.parity), &trails.gpu);

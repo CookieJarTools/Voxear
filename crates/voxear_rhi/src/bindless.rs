@@ -9,7 +9,10 @@ use ash::vk;
 use crate::device::Gpu;
 
 pub const MAX_TEXTURES: u32 = 16 * 1024;
-pub const MAX_STORAGE_IMAGES: u32 = 1024;
+/// Storage images: one for each mip of each image compute writes, in every
+/// 3D view, so a level with a few cameras needs thousands. Fewer where the
+/// GPU allows fewer.
+pub const MAX_STORAGE_IMAGES: u32 = 16 * 1024;
 pub const MAX_SAMPLERS: u32 = 16;
 pub const MAX_COMPARISON_SAMPLERS: u32 = 4;
 /// Acceleration structures: one a frame in flight for each renderer's view.
@@ -53,21 +56,38 @@ struct Slots {
     next: u32,
     free: Vec<u32>,
     capacity: u32,
+    kind: &'static str,
 }
 
 impl Slots {
-    fn new(capacity: u32) -> Self {
-        Self { next: 0, free: Vec::new(), capacity }
+    fn new(capacity: u32, kind: &'static str) -> Self {
+        Self { next: 0, free: Vec::new(), capacity, kind }
     }
 
     fn take(&mut self) -> u32 {
         if let Some(index) = self.free.pop() {
             return index;
         }
-        assert!(self.next < self.capacity, "bindless array is full ({} slots)", self.capacity);
+        assert!(self.next < self.capacity, "bindless array is full: all {} {} slots taken", self.capacity, self.kind);
         self.next += 1;
         self.next - 1
     }
+}
+
+/// How many sampled textures and storage images the set holds: as many as
+/// [`MAX_TEXTURES`] and [`MAX_STORAGE_IMAGES`], or the most the GPU takes in
+/// one update-after-bind set.
+fn array_sizes(gpu: &Gpu) -> (u32, u32) {
+    let mut indexing = vk::PhysicalDeviceDescriptorIndexingProperties::default();
+    let mut properties = vk::PhysicalDeviceProperties2::default().push_next(&mut indexing);
+    unsafe { gpu.instance.get_physical_device_properties2(gpu.physical, &mut properties) };
+    let textures = indexing
+        .max_descriptor_set_update_after_bind_sampled_images
+        .min(indexing.max_per_stage_descriptor_update_after_bind_sampled_images);
+    let storage = indexing
+        .max_descriptor_set_update_after_bind_storage_images
+        .min(indexing.max_per_stage_descriptor_update_after_bind_storage_images);
+    (MAX_TEXTURES.min(textures), MAX_STORAGE_IMAGES.min(storage))
 }
 
 /// The pipeline layout every pipeline uses: `layout`'s set plus push constants.
@@ -100,11 +120,12 @@ impl Bindless {
     pub fn new(gpu: &Gpu) -> Result<Self> {
         let device = &gpu.device;
         let ray_tracing = gpu.acceleration_structure.is_some();
+        let (max_textures, max_storage_images) = array_sizes(gpu);
         let mut bindings = vec![
             vk::DescriptorSetLayoutBinding::default()
                 .binding(BINDING_TEXTURES)
                 .descriptor_type(vk::DescriptorType::SAMPLED_IMAGE)
-                .descriptor_count(MAX_TEXTURES)
+                .descriptor_count(max_textures)
                 .stage_flags(vk::ShaderStageFlags::ALL),
             vk::DescriptorSetLayoutBinding::default()
                 .binding(BINDING_SAMPLERS)
@@ -114,7 +135,7 @@ impl Bindless {
             vk::DescriptorSetLayoutBinding::default()
                 .binding(BINDING_STORAGE_IMAGES)
                 .descriptor_type(vk::DescriptorType::STORAGE_IMAGE)
-                .descriptor_count(MAX_STORAGE_IMAGES)
+                .descriptor_count(max_storage_images)
                 .stage_flags(vk::ShaderStageFlags::ALL),
             vk::DescriptorSetLayoutBinding::default()
                 .binding(BINDING_COMPARISON_SAMPLERS)
@@ -144,12 +165,12 @@ impl Bindless {
         unsafe {
             let layout = device.create_descriptor_set_layout(&layout_info, None)?;
             let sizes = [
-                vk::DescriptorPoolSize { ty: vk::DescriptorType::SAMPLED_IMAGE, descriptor_count: MAX_TEXTURES },
+                vk::DescriptorPoolSize { ty: vk::DescriptorType::SAMPLED_IMAGE, descriptor_count: max_textures },
                 vk::DescriptorPoolSize {
                     ty: vk::DescriptorType::SAMPLER,
                     descriptor_count: MAX_SAMPLERS + MAX_COMPARISON_SAMPLERS,
                 },
-                vk::DescriptorPoolSize { ty: vk::DescriptorType::STORAGE_IMAGE, descriptor_count: MAX_STORAGE_IMAGES },
+                vk::DescriptorPoolSize { ty: vk::DescriptorType::STORAGE_IMAGE, descriptor_count: max_storage_images },
                 vk::DescriptorPoolSize {
                     ty: vk::DescriptorType::ACCELERATION_STRUCTURE_KHR,
                     descriptor_count: MAX_SCENES,
@@ -173,8 +194,8 @@ impl Bindless {
                 pipeline_layout,
                 set,
                 pool,
-                textures: Slots::new(MAX_TEXTURES),
-                storage_images: Slots::new(MAX_STORAGE_IMAGES),
+                textures: Slots::new(max_textures, "texture"),
+                storage_images: Slots::new(max_storage_images, "storage image"),
                 samplers: Vec::new(),
             };
             bindless.create_default_samplers(gpu)?;
@@ -270,6 +291,11 @@ impl Bindless {
 
     pub fn remove_storage_image(&mut self, id: StorageImageId) {
         self.storage_images.free.push(id.0);
+    }
+
+    /// How many storage image slots are taken.
+    pub fn storage_images_taken(&self) -> u32 {
+        self.storage_images.next - self.storage_images.free.len() as u32
     }
 
     /// Puts a scene's acceleration structure in slot `index` of `scenes`,

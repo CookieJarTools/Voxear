@@ -33,6 +33,9 @@ const KEPT_FROM_SOURCE: usize = 12;
 const UNUSED_FOR: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 const EXTENSION: &str = "pipelines";
 
+/// A [`PipelineCacheFile`] that threads making pipelines save to.
+pub(crate) type SharedCacheFile = std::sync::Arc<std::sync::Mutex<PipelineCacheFile>>;
+
 /// The file a renderer's pipelines are kept in, and how much of it was read.
 pub(crate) struct PipelineCacheFile {
     path: PathBuf,

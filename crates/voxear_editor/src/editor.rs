@@ -3555,6 +3555,8 @@ impl Editor {
                 .or_else(|| self.probe_bake_status())
                 .or_else(|| self.reverb_bake_status())
                 .or_else(|| self.lighting_bake_status(renderer))
+                // As after a first start, while the endless Voxel Volumes' pipelines are made.
+                .or_else(|| renderer.making_pipelines().then(|| "Preparing shaders".to_string()))
             {
                 Some(baking) => baking,
                 None if self.unsaved && !self.is_playing() => "Unsaved changes · Ctrl+S".to_string(),
@@ -3568,7 +3570,8 @@ impl Editor {
             || self.nav_bake.is_some()
             || self.probe_bake.is_some()
             || self.reverb_bake.is_some()
-            || self.lighting_bake.is_some();
+            || self.lighting_bake.is_some()
+            || renderer.making_pipelines();
         self.ui.set_class(self.nodes.status_dot, "busy", busy);
         self.ui.set_visible(self.nodes.play_building, self.play.is_building());
         self.ui.set_class(self.nodes.save, "unsaved", self.unsaved && !self.is_playing());

@@ -4289,6 +4289,7 @@ dependencies = [
  "gdeflate",
  "gltf",
  "image",
+ "libc",
  "lz4_flex",
  "meshopt",
  "png",

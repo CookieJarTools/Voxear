@@ -22,7 +22,7 @@ use anyhow::{Context, Result};
 use raw_window_handle::{HasDisplayHandle, HasWindowHandle};
 use voxear_core::logging::LogCapture;
 use voxear_engine::Project;
-use voxear_render::{OutputId, Renderer, RendererSettings};
+use voxear_render::{OutputId, Renderer, RendererSettings, RendererStart};
 use voxear_rhi::WindowHandles;
 use voxear_scripting::CursorLock;
 use voxear_ui::{DesktopWindow, DockWindow};
@@ -30,7 +30,7 @@ use winit::{
     application::ApplicationHandler,
     dpi::{LogicalSize, PhysicalPosition, PhysicalSize},
     event::{DeviceEvent, DeviceId, ElementState, MouseButton, MouseScrollDelta, WindowEvent},
-    event_loop::{ActiveEventLoop, EventLoop},
+    event_loop::{ActiveEventLoop, ControlFlow, EventLoop},
     keyboard::PhysicalKey,
     window::{CursorGrabMode, CursorIcon, Window, WindowId},
 };
@@ -55,6 +55,7 @@ pub fn run_editor(project: Project, settings: RendererSettings, log: LogCapture)
         editor: None,
         #[cfg(target_os = "linux")]
         drops: None,
+        starting: None,
         renderer: None,
         window: None,
         desktop: Vec::new(),
@@ -71,7 +72,11 @@ pub fn run_editor(project: Project, settings: RendererSettings, log: LogCapture)
         error: None,
     };
     event_loop.run_app(&mut app)?;
-    app.error.map_or(Ok(()), Err)
+    let ended = app.error.take();
+    // The window and renderer closed first: what ends the program at once needs them gone.
+    drop(app);
+    voxear_render::exit_while_making(ended.as_ref());
+    ended.map_or(Ok(()), Err)
 }
 
 struct App {
@@ -83,7 +88,10 @@ struct App {
     /// connection, so it goes before the window does.
     #[cfg(target_os = "linux")]
     drops: Option<WaylandDrops>,
-    // Declared before the windows so it is dropped first: the surfaces borrow them.
+    // Declared before the windows so they are dropped first: the surfaces borrow them.
+    /// The renderer being made on a thread of its own, while the window goes
+    /// on answering the desktop (see `RendererStart`).
+    starting: Option<RendererStart>,
     renderer: Option<Renderer>,
     window: Option<Arc<Window>>,
     /// The desktop windows of panels floated out of the main window.
@@ -140,8 +148,9 @@ impl Source {
 }
 
 impl App {
+    /// Opens the window, and begins making the renderer for it.
     fn create(&mut self, event_loop: &ActiveEventLoop) -> Result<()> {
-        let project = self.project.take().context("the editor opens once")?;
+        let project = self.project.as_ref().context("the editor opens once")?;
         let title = format!("{} — Voxear Editor", project.name());
         let attributes =
             Window::default_attributes().with_title(title).with_inner_size(LogicalSize::new(1440.0, 900.0));
@@ -149,7 +158,25 @@ impl App {
         let size = window.inner_size();
         let handles =
             WindowHandles { display: window.display_handle()?.as_raw(), window: window.window_handle()?.as_raw() };
-        let mut renderer = unsafe { Renderer::new(handles, size.width, size.height, &self.settings)? };
+        self.starting = Some(unsafe { RendererStart::begin(handles, size.width, size.height, &self.settings)? });
+        self.window = Some(window);
+        Ok(())
+    }
+
+    /// Opens the project once the renderer is made. Until then the window
+    /// is looked at again a few times a second, answering the desktop.
+    fn finish_starting(&mut self, event_loop: &ActiveEventLoop) -> Result<()> {
+        let Some(start) = self.starting.as_mut() else { return Ok(()) };
+        let Some(made) = start.take() else {
+            let soon = Instant::now() + std::time::Duration::from_millis(30);
+            event_loop.set_control_flow(ControlFlow::WaitUntil(soon));
+            return Ok(());
+        };
+        self.starting = None;
+        event_loop.set_control_flow(ControlFlow::Wait);
+        let mut renderer = made?;
+        let window = self.window.clone().context("the window opens first")?;
+        let project = self.project.take().context("the editor opens once")?;
         renderer.show_splash(&format!("Opening {}", project.name()));
         let mut editor = Editor::open(project, &mut renderer, self.log.clone())?;
         if let Err(error) = editor.serve_link(false) {
@@ -167,7 +194,6 @@ impl App {
         }
         self.editor = Some(editor);
         self.renderer = Some(renderer);
-        self.window = Some(window);
         Ok(())
     }
 
@@ -482,6 +508,8 @@ impl ApplicationHandler for App {
         let Some(from) = self.from(id) else { return };
         let flying = self.editor.as_ref().is_some_and(|e| e.fly().is_looking());
         match &event {
+            // Nothing is open yet to save or close, and the pipelines being made would be waited for.
+            WindowEvent::CloseRequested if self.starting.is_some() => voxear_render::RendererStart::quit(),
             WindowEvent::CloseRequested => match from {
                 Source::Main => return event_loop.exit(),
                 // Its panels close, and the window with them once the editor no longer wants it.
@@ -496,6 +524,9 @@ impl ApplicationHandler for App {
                 Source::Main => {
                     if let Some(renderer) = self.renderer.as_mut() {
                         renderer.resize(size.width, size.height);
+                    }
+                    if let Some(start) = self.starting.as_mut() {
+                        start.resize(size.width, size.height);
                     }
                 }
                 Source::Panel(window) => {
@@ -589,6 +620,15 @@ impl ApplicationHandler for App {
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        if self.starting.is_some() {
+            if let Err(error) = self.finish_starting(event_loop) {
+                self.error = Some(error);
+                event_loop.exit();
+            }
+            if self.starting.is_some() {
+                return;
+            }
+        }
         // A tool asked the editor to close, as `editor.quit` does.
         if self.editor.as_ref().is_some_and(Editor::wants_to_quit) {
             return event_loop.exit();
@@ -606,6 +646,7 @@ impl ApplicationHandler for App {
             self.drops = None;
         }
         self.editor = None;
+        self.starting = None;
         self.renderer = None;
         self.desktop.clear();
     }

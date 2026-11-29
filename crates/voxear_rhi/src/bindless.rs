@@ -70,6 +70,14 @@ impl Slots {
     }
 }
 
+/// The pipeline layout every pipeline uses: `layout`'s set plus push constants.
+fn pipeline_layout(gpu: &Gpu, layout: vk::DescriptorSetLayout) -> Result<vk::PipelineLayout> {
+    let ranges = [vk::PushConstantRange::default().stage_flags(vk::ShaderStageFlags::ALL).size(PUSH_CONSTANT_SIZE)];
+    let layouts = [layout];
+    let info = vk::PipelineLayoutCreateInfo::default().set_layouts(&layouts).push_constant_ranges(&ranges);
+    Ok(unsafe { gpu.device.create_pipeline_layout(&info, None)? })
+}
+
 pub struct Bindless {
     pub layout: vk::DescriptorSetLayout,
     /// The one pipeline layout every pipeline uses: this set plus push constants.
@@ -82,6 +90,13 @@ pub struct Bindless {
 }
 
 impl Bindless {
+    /// A pipeline layout of its own defined as [`pipeline_layout`](Self::pipeline_layout)
+    /// is, so pipelines made with it bind with that one: for a thread that
+    /// makes pipelines and may outlive this. Its owner destroys it.
+    pub fn pipeline_layout_copy(&self, gpu: &Gpu) -> Result<vk::PipelineLayout> {
+        pipeline_layout(gpu, self.layout)
+    }
+
     pub fn new(gpu: &Gpu) -> Result<Self> {
         let device = &gpu.device;
         let ray_tracing = gpu.acceleration_structure.is_some();
@@ -151,12 +166,7 @@ impl Bindless {
             let set = device.allocate_descriptor_sets(&alloc)?[0];
             gpu.set_name(set, "bindless");
 
-            let ranges =
-                [vk::PushConstantRange::default().stage_flags(vk::ShaderStageFlags::ALL).size(PUSH_CONSTANT_SIZE)];
-            let pipeline_layout = device.create_pipeline_layout(
-                &vk::PipelineLayoutCreateInfo::default().set_layouts(&layouts).push_constant_ranges(&ranges),
-                None,
-            )?;
+            let pipeline_layout = pipeline_layout(gpu, layout)?;
 
             let mut bindless = Self {
                 layout,

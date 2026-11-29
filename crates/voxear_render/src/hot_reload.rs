@@ -24,6 +24,7 @@ include!("../shader_build.rs");
 const POLL_INTERVAL: Duration = Duration::from_millis(500);
 
 /// Compiled SPIR-V by shader name (`cull`, `forward`, ...).
+#[derive(Clone)]
 pub struct ShaderSet {
     spirv: HashMap<String, Cow<'static, [u8]>>,
     /// The depth passes write each pixel's surface id too (`SURFACE_ID_FORMAT`), as a worn shader pack's pass that

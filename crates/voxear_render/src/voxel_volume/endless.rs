@@ -2412,6 +2412,7 @@ pub(crate) fn generated_at(
     places: &[[f32; 3]],
     size: f32,
 ) -> Result<Vec<[f32; 6]>> {
+    anyhow::ensure!(pipelines.voxel_world_made, "the endless volumes' pipelines are still being made");
     let program = world.gpu_program().map_err(|names| anyhow::anyhow!("not on the GPU: {}", names.join(", ")))?;
     let code = program_buffer(gpu, &program)?;
     let cells = program.volume.as_ref().map(|cells| GpuProgram { words: cells.words.clone(), ..GpuProgram::default() });

@@ -71,7 +71,7 @@ pub struct Gpu {
     /// (`VK_EXT_swapchain_colorspace`), which HDR output needs.
     pub color_spaces: bool,
     /// Names and labels for RenderDoc, Nsight and validation messages.
-    debug_utils: Option<ext::debug_utils::Device>,
+    pub(crate) debug_utils: Option<ext::debug_utils::Device>,
     messenger: Option<(ext::debug_utils::Instance, vk::DebugUtilsMessengerEXT)>,
     /// Uploads and builds gathered while a batch is open, done together when
     /// it closes (see [`Gpu::begin_batch`]).
@@ -499,7 +499,9 @@ impl Features<'_> {
             v13: vk::PhysicalDeviceVulkan13Features::default()
                 .dynamic_rendering(true)
                 .synchronization2(true)
-                .shader_demote_to_helper_invocation(true),
+                .shader_demote_to_helper_invocation(true)
+                // Asking whether a pipeline is kept before making it (see `PipelineJob::make_if_kept`).
+                .pipeline_creation_cache_control(true),
         }
     }
 
@@ -601,6 +603,11 @@ impl Features<'_> {
                 "demote to helper invocation",
                 on(r.v13.shader_demote_to_helper_invocation),
                 on(s.v13.shader_demote_to_helper_invocation),
+            ),
+            (
+                "pipeline cache control",
+                on(r.v13.pipeline_creation_cache_control),
+                on(s.v13.pipeline_creation_cache_control),
             ),
         ]
     }

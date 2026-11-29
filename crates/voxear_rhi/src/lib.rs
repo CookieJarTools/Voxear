@@ -24,7 +24,7 @@ pub use device::{Gpu, GpuChoices, GpuInfo, WindowHandles, choose_gpu, enumerate_
 pub use frame::{Acquire, Acquired, FRAMES_IN_FLIGHT, Frame, Frames};
 pub use gpu_allocator::MemoryLocation;
 pub use pipeline::{
-    Blend, GraphicsPipelineDesc, KeptGraphicsDesc, PipelineJob, ShaderModule, create_compute_pipeline,
+    Blend, GraphicsPipelineDesc, KeptGraphicsDesc, PipelineJob, PipelineMaker, ShaderModule, create_compute_pipeline,
     create_graphics_pipeline, make_pipelines,
 };
 pub use renderdoc::RenderDoc;

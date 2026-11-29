@@ -410,6 +410,12 @@ Done so far:
     - one at a time with nothing kept, as before: 248 s;
     - all at once: 51 s. The water pipelines, at 38 s each, are what it waits for;
     - from what the first start kept: 2.8 s. The editor opened 8 s after starting.
+- **A first start that answers:** the renderer is made on a thread of its own while the window goes on answering
+  the desktop, which no longer calls it not responding; the splash follows the window as it is resized, and closing
+  it ends the start at once. The endless Voxel Volumes' pipelines, which took the driver six of a first start's
+  seven minutes, are made behind the first frames unless already kept, and a project's custom shaders and a pack's
+  surface programs are made again without holding up a frame. The Hello sample's first start went from 429 s to
+  42 s for a game and from 375 s to 52 s for the editor; later starts stay under 3 s.
 
 Next in M3:
 - UI core:

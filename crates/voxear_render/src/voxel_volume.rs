@@ -828,8 +828,10 @@ pub(crate) const COARSE_STEP: u32 = 4;
 pub(crate) const COARSE_ROOM: u64 = (7680 / COARSE_STEP as u64 + 2) * (4320 / COARSE_STEP as u64 + 2);
 
 /// How many voxels to a pixel the walk stops at coarser levels from, as a
-/// share of the plain footprint: groups from half a pixel.
-const LOD_SCALE: f32 = 2.0;
+/// share of the plain footprint: groups once a group is under 3/4 of a
+/// pixel, so the walk never draws blocks a player can pick out (from half
+/// a pixel's voxels, groups of two pixels, they could).
+const LOD_SCALE: f32 = 0.75;
 
 /// A volume's voxels as the GPU has them.
 struct Resident {
@@ -1478,6 +1480,11 @@ impl VoxelVolumes {
 /// The most rings an endless volume is seen in, itself the first: from 1/16
 /// m voxels and a reach of 64 m, the last of 64 m voxels reaching 131 km.
 const MOST_RINGS: usize = 12;
+/// How large on screen, in pixels, a ring's voxels are at most where it
+/// begins, and how many metres a pixel is across a metre off at 1080p with
+/// a view 60° tall: the first ring begins 156 m off at 16 voxels a metre.
+const RING_START_PIXELS: f32 = 0.75;
+const PIXEL_AT_A_METRE: f32 = 0.001_069;
 /// The most times a ring's voxels are doubled past a metre.
 const MOST_LARGER: u32 = 10;
 
@@ -1491,10 +1498,17 @@ const MOST_LARGER: u32 = 10;
 /// the size or more, where a flower is under a pixel.
 pub(crate) fn rings_of(volume: &VoxelVolume) -> Vec<VoxelVolume> {
     let fine = volume.voxels_per_metre.clamp(1, MOST_VOXELS_A_METRE);
-    let mut rings = vec![volume.clone()];
-    let (mut voxels, mut larger, mut doubled) = (fine, 0, volume.reach);
+    // The full detail reaches at least as far as the first ring's voxels are under a pixel: nearer, a player standing
+    // on the ground picks them out as coarser.
+    let first = (2.0 / fine as f32) / (RING_START_PIXELS * PIXEL_AT_A_METRE);
+    let full = match volume.distance > volume.reach {
+        true => volume.reach.max(first.min(volume.distance)),
+        false => volume.reach,
+    };
+    let mut rings = vec![VoxelVolume { reach: full, ..volume.clone() }];
+    let (mut voxels, mut larger, mut doubled) = (fine, 0, full);
     let size = volume.ring_size.clamp(1.0, 4.0);
-    let mut reach = volume.reach;
+    let mut reach = full;
     while volume.distance > reach && rings.len() < MOST_RINGS && larger < MOST_LARGER {
         match voxels > 1 {
             true => voxels /= 2,
@@ -1722,17 +1736,26 @@ mod tests {
         let volume = VoxelVolume { endless: true, reach: 64.0, distance: 24576.0, ..VoxelVolume::default() };
         let rings = rings_of(&volume);
         let sizes: Vec<f32> = rings.iter().map(VoxelVolume::voxel_metres).collect();
-        assert_eq!(sizes, [0.0625, 0.125, 0.25, 0.5, 1.0, 2.0, 4.0, 8.0, 16.0, 32.0]);
-        let reaches: Vec<f32> = rings.iter().map(|ring| ring.reach).collect();
-        assert_eq!(reaches, [64.0, 128.0, 256.0, 512.0, 1024.0, 2048.0, 4096.0, 8192.0, 16384.0, 24576.0]);
-        // The default 3 km: rings of voxels up to 4 m, the last reaching 3 km.
+        assert_eq!(sizes, [0.0625, 0.125, 0.25, 0.5, 1.0, 2.0, 4.0, 8.0, 16.0]);
+        // The full detail reaches as far as the first ring's voxels are 3/4 of a pixel at 1080p, past its reach of 64 m.
+        let first = rings[0].reach;
+        assert!((first - 155.9).abs() < 0.5, "the first ring begins {first} m off");
+        for (k, ring) in rings.iter().enumerate().take(rings.len() - 1) {
+            assert!((ring.reach - first * (1 << k) as f32).abs() < 0.01, "ring {k} reaches {}", ring.reach);
+        }
+        assert_eq!(rings.last().map(|ring| ring.reach), Some(24576.0));
+        // The default 3 km: rings of voxels up to 2 m, the last reaching 3 km.
         let three = rings_of(&VoxelVolume { distance: 3072.0, ..volume.clone() });
-        assert_eq!(three.last().map(|ring| (ring.voxel_metres(), ring.reach)), Some((4.0, 3072.0)));
-        assert!(rings_of(&VoxelVolume { distance: 0.0, ..volume.clone() }).len() == 1);
+        assert_eq!(three.last().map(|ring| (ring.voxel_metres(), ring.reach)), Some((2.0, 3072.0)));
+        // No rings: the reach as set.
+        let none = rings_of(&VoxelVolume { distance: 0.0, ..volume.clone() });
+        assert_eq!(none.iter().map(|ring| ring.reach).collect::<Vec<_>>(), [64.0]);
+        // A reach past where the first ring would begin is kept.
+        assert_eq!(rings_of(&VoxelVolume { reach: 200.0, ..volume.clone() })[0].reach, 200.0);
         // Rings twice the size: each level of detail reaches twice as far, and fewer reach the distance.
         let wide = rings_of(&VoxelVolume { distance: 3072.0, ring_size: 2.0, ..volume });
-        let reaches: Vec<f32> = wide.iter().map(|ring| ring.reach).collect();
-        assert_eq!(reaches, [64.0, 256.0, 512.0, 1024.0, 2048.0, 3072.0]);
+        assert_eq!(wide.len(), 5);
+        assert!((wide[1].reach - first * 4.0).abs() < 0.01);
     }
 
     #[test]

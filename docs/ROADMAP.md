@@ -4820,6 +4820,18 @@ horizon, editable a voxel at a time. Research, measurements and the plan:
   1,859 MB and 5.3/12.2 ms (2 km before: 1,781 MB, 4.2/11.3 ms), to 24 km 2,119 MB and 8.1 ms; the Realm to 3 km
   3,214 MB, made in 15.5 s, 7.8/13.2 ms (2 km before: 3,069 MB, 14.5 s, 8.5/13.2 ms), to 24 km 3,864 MB and
   12.4 ms. Next: trees in rings past a metre; far rings kept on disk.
+- **No ring a player can pick out (2026-11-29).** Measured from a player's eye, 1.7 m over Greywater Basin: the first
+  ring began at the Reach, 64 m, where its 1/8 m voxels were 1.8 pixels, and the full detail drew 2×2 groups from
+  2 pixels. Now the full detail reaches at least as far as the first ring's voxels are 3/4 of a pixel at 1080p
+  (156 m at 16 voxels a metre, whatever the Reach), every ring begins at 3/4 of a pixel, and groups are drawn only
+  under 3/4 of a pixel (`LOD_SCALE` 2 → 0.75; leaves, a loose shell over a hollow crown, keep their groups from
+  two pixels, or crowns are seen into, dark). Screen-space occlusion fades as voxels shrink to a
+  pixel, so sub-pixel rings, whose depths read as creases, are no darker than the rest. Basin, 1080p, least of 60
+  frames: 2,074 → 2,923 MB, ground made 0.9 → 2.6–3.4 s, 10.6–12.1 ms from four eye cameras (master 12.3–14.8 ms,
+  measured earlier on a busier GPU). Seen
+  from 80 m up, the rings still differ in tone where the walk changes from voxels to groups (grass drawn as single
+  sub-pixel voxels is about 0.7 as bright as drawn whole); darkening grassy groups to match was tried and made the
+  eye's view worse.
 - **Stage 6 begun (2026-11-26): shadows, light indoors and glass.**
   - **Voxels shadow everything.** After the depth passes, **Voxel shadows** traces a ray towards the sun from each
     pixel, through the voxels, whatever is drawn there. Models, blocks, terrain and grass take it with the contact

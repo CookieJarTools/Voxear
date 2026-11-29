@@ -596,6 +596,10 @@ pub struct Clouds {
     /// cubes of mist: faint at a cloud's edges, where the sky shows through
     /// them, and lit as mist is rather than a face at a time.
     pub softness: f32,
+    /// Their own colour, sRGB as files write it: the light they give back
+    /// is tinted by it. White leaves them the colour of the sun and the
+    /// sky; a grey makes them darker, a warm or a cold colour tints them.
+    pub color: [f32; 3],
 }
 
 /// What a sky's clouds are made of.
@@ -623,6 +627,7 @@ impl Default for Clouds {
             kind: CloudKind::Soft,
             block: 100.0,
             softness: 0.0,
+            color: [1.0; 3],
         }
     }
 }
@@ -973,7 +978,7 @@ pub fn extract(
                 SkyMode::Atmosphere => SKY_ATMOSPHERE,
             },
             atmosphere: crate::atmosphere::of_sky(&sky, far_haze),
-            clouds: crate::clouds::gpu(&sky.clouds),
+            clouds: crate::gpu::GpuClouds { gloom: weathered.everywhere().gloom(), ..crate::clouds::gpu(&sky.clouds) },
             sun_cookie: NO_TEXTURE,
             transmittance: NO_TEXTURE,
             multi_scattering: NO_TEXTURE,

@@ -1312,6 +1312,20 @@ Done:
     only some of the light, less the nearer its cloud's edge, the walk goes on through them, and they are lit
     through rather than a face at a time.
   - The clouds drift along the Wind Zone's direction, and keep their place as the world's middle moves.
+  - **Lit as the sun is, and less alike:** the sun's light is scattered in three passes (`cloudSunlight`), each
+    fainter, less taken out by the cloud in its way and less bent forwards, so sides away from the sun are dark,
+    thin edges against it silver, and undersides take the ground's light (`cloudAmbient`). Cubes are lit the same
+    way a face at a time (`cloudCubeLight`). A gradient sky's sun is reddened by the air it comes through as it
+    sinks (`cloudSunThroughAir`), and its sky's light on them dims and warms; the Earth shadows the layer a few
+    degrees after sunset, where the atmosphere's light below the horizon had lit them red all night. The level's weather greys and darkens every
+    cloud as it turns (`WeatherAmounts::gloom`, `Clouds::gloom`). Clouds gather in fields and banks over a dozen
+    clouds' width with clear sky between, grow from wisps to masses twice as wide that heap up to the layer's top,
+    and are bent about so the noise never lines up (`cloudGathering`); where the sky is clear no noise is read.
+    `color` (sRGB) tints them: Lighting page, `CloudSettings.Color`, `lighting.set sky.clouds.color`.
+    Each step's wide fields are shared by its steps towards the sun, and the light's lean is worked out once a ray.
+    Cost at 1280×720 on an RTX 3070, all three cloud passes, least of 60 frames, CubeGame at noon: soft 0.46 to
+    0.66 ms, cubes 0.42 to 0.68 ms. GPU test: a low sun warms a gradient sky's clouds, `color` tints them, overcast
+    greys them and they are dark after sunset.
   - At 1080p on an RTX 3070, both passes together: 0.7 to 0.85 ms for soft clouds, 0.5 ms for solid cubes and
     0.7 ms for soft ones; nothing with no cover. GPU tests: cover fills the sky by its amount and is the same each run, clouds show in a gradient
     sky and under the moon, shadows put the ground in light and shade and move on as the clouds drift, cubes have

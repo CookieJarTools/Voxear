@@ -22,11 +22,14 @@ internal static class LightingTests
 		Check.Near(900f, now.Clouds.Size);
 		Lighting.ResetSky();
 		Check.True(Lighting.Sky.Mode == SkyMode.Gradient, "reset");
-		var read = SkySettings.FromJson("{\"mode\":\"atmosphere\",\"zenith\":[0.1,0.2,0.3],\"clouds\":{\"kind\":\"blocks\",\"cover\":0.5}}");
+		Check.True(Lighting.Sky.Clouds.Color.Equals(new Color(1f, 1f, 1f)), "white clouds");
+		var read = SkySettings.FromJson("{\"mode\":\"atmosphere\",\"zenith\":[0.1,0.2,0.3],\"clouds\":{\"kind\":\"blocks\",\"cover\":0.5,\"color\":[1,0.8,0.7]}}");
 		Check.True(read.Mode == SkyMode.Atmosphere && read.Clouds.Kind == CloudKind.Blocks, "read");
 		Check.True(read.Zenith.Equals(new Color(0.1f, 0.2f, 0.3f)), "zenith");
+		Check.True(read.Clouds.Color.Equals(new Color(1f, 0.8f, 0.7f)), "the clouds' colour");
 		var written = read.ToNode().ToJsonString();
 		Check.True(written.Contains("\"kind\":\"blocks\"") && written.Contains("\"distance_haze\":10"), written);
+		Check.True(written.Contains("\"color\":[1,0.8,0.7]"), written);
 	}
 
 	[Test]

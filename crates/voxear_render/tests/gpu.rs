@@ -8221,6 +8221,7 @@ fn looking_along(direction: Vec3) -> Quat {
 }
 
 /// A sky's worth of settings for the cloud tests: a sun `elevation` degrees up, straight ahead along +Z.
+#[derive(Clone)]
 struct CloudView {
     clouds: voxear_render::Clouds,
     elevation: f32,
@@ -8376,6 +8377,53 @@ fn clouds_show_in_a_sky_of_its_own_colours_and_under_the_moon() {
     let (without, with) = (brightness(&dark), brightness(&moonlit));
     assert!(with > without + 4, "moonlit clouds stand out from the night sky: {with} against {without}");
     assert!(with < 140, "and stay a night's: {with}");
+}
+
+#[test]
+fn clouds_take_a_low_suns_colour_their_own_and_the_weathers_grey_and_go_dark_at_night() {
+    use voxear_render::{
+        Clouds,
+        weather::{Weather, WeatherKind},
+    };
+    // The mean colour of the pixels a sky's clouds cover, against the same sky with none.
+    let tone = |view: CloudView| {
+        let clear = cloud_render(&CloudView { clouds: Clouds::default(), ..view.clone() })?.0;
+        let cloudy = cloud_render(&view)?.0;
+        let mut sum = [0.0f64; 3];
+        let mut count = 0.0f64;
+        for (a, b) in cloudy.chunks_exact(4).zip(clear.chunks_exact(4)) {
+            if (0..3).any(|c| a[c].abs_diff(b[c]) > 8) {
+                (0..3).for_each(|c| sum[c] += f64::from(a[c]));
+                count += 1.0;
+            }
+        }
+        Some((sum.map(|c| c / count.max(1.0)), count / (640.0 * 360.0), cloudy))
+    };
+    let fair = Clouds::covering(0.5);
+    let gradient = |elevation: f32, clouds: Clouds| CloudView { gradient: true, elevation, ..CloudView::of(clouds) };
+    let Some((noon, _, noon_picture)) = tone(gradient(50.0, fair)) else { return };
+    // A gradient sky's sun keeps the light's colour, but low it lights the clouds warm.
+    let (low, _, low_picture) = tone(gradient(4.0, fair)).unwrap();
+    keep_image("clouds noon gradient.png", &noon_picture);
+    keep_image("clouds low sun gradient.png", &low_picture);
+    let warmth = |c: [f64; 3]| c[0] / c[2].max(1.0);
+    assert!(warmth(low) > warmth(noon) + 0.15, "warmer as the sun sinks: {low:?} against {noon:?}");
+    // A colour of their own tints them.
+    let (pink, _, pink_picture) = tone(gradient(50.0, Clouds { color: [1.0, 0.6, 0.6], ..fair })).unwrap();
+    keep_image("clouds pink.png", &pink_picture);
+    assert!(warmth(pink) > warmth(noon) + 0.15 && pink[1] < noon[1], "tinted: {pink:?} against {noon:?}");
+    // Overcast weather makes the same full cover greyer and darker.
+    let full = Clouds::covering(1.0);
+    let overcast = Weather::of(WeatherKind::Overcast);
+    let (grey, _, grey_picture) = tone(CloudView { weather: overcast, ..gradient(50.0, full) }).unwrap();
+    let (white, _, _) = tone(gradient(50.0, full)).unwrap();
+    keep_image("clouds overcast weather.png", &grey_picture);
+    let bright = |c: [f64; 3]| c.iter().sum::<f64>();
+    assert!(bright(grey) + 30.0 < bright(white), "darker under overcast: {grey:?} against {white:?}");
+    // With the sun well under the horizon and no moon, the clouds are dark, not lit by a sun the Earth hides.
+    let (night, _, night_picture) = tone(CloudView { elevation: -15.0, ..CloudView::of(fair) }).unwrap();
+    keep_image("clouds after dark.png", &night_picture);
+    assert!(bright(night) < 60.0, "dark after sunset: {night:?}");
 }
 
 #[test]
@@ -8664,7 +8712,8 @@ fn clouds_built_of_cubes_have_flat_faces_and_square_shadows() {
     let (cubes, _) = cloud_render(&CloudView::of(Clouds::blocks(0.5))).unwrap();
     keep_image("clouds of cubes.png", &cubes);
     let share = cloud_share(&cubes, &clear);
-    assert!(share > 0.15 && share < 0.85, "half cover of cubes leaves blue between them: {share}");
+    // Clouds gather in banks with clear sky between, so one view of a half-covered sky may be mostly cloud.
+    assert!(share > 0.15 && share < 0.9, "half cover of cubes leaves blue between them: {share}");
     // A soft cloud shades from one pixel to the next all over; a cube's face is one colour, with a step at its
     // edges. So more of the neighbouring pixels within the cubes' clouds are alike.
     let flat = |pixels: &[u8]| {
@@ -8677,18 +8726,26 @@ fn clouds_built_of_cubes_have_flat_faces_and_square_shadows() {
         }
         alike / all
     };
+    // Soft clouds' broad shaded bodies are smooth too, so the cubes are only somewhat flatter than they are.
     let (in_soft, in_cubes) = (flat(&soft), flat(&cubes));
-    assert!(in_cubes > 0.62 && in_cubes > in_soft + 0.12, "flat faces: {in_cubes} of cubes' pixels, {in_soft} of soft");
-    // Soft cubes are mist the sky shows through: far more of the picture is part sky and part cloud, its colour
-    // somewhere between the two, than solid cubes' edges alone.
-    let (misty, _) = cloud_render(&CloudView::of(Clouds { softness: 1.0, ..Clouds::blocks(0.5) })).unwrap();
+    assert!(in_cubes > 0.62 && in_cubes > in_soft + 0.03, "flat faces: {in_cubes} of cubes' pixels, {in_soft} of soft");
+    // Soft cubes are mist the sky shows through: far more of the picture is part sky and part cloud than solid
+    // cubes' edges alone. Red clouds give back no blue light, and a sky of its own colours hazes nothing this near,
+    // so the blue of a pixel within them is the sky's showing through, its share of the clear sky's how much does.
+    let red = |softness: f32| CloudView {
+        gradient: true,
+        ..CloudView::of(Clouds { softness, color: [1.0, 0.0, 0.0], ..Clouds::blocks(0.5) })
+    };
+    let (sky, _) = cloud_render(&CloudView { gradient: true, ..CloudView::of(Clouds::default()) }).unwrap();
+    let (solid, _) = cloud_render(&red(0.0)).unwrap();
+    let (misty, _) = cloud_render(&red(1.0)).unwrap();
     keep_image("clouds of soft cubes.png", &misty);
     let between = |pixels: &[u8]| {
-        let partly = |(a, b): &(&[u8], &[u8])| (10..70).contains(&a[1].abs_diff(b[1]));
-        pixels.chunks_exact(4).zip(clear.chunks_exact(4)).filter(partly).count()
+        let shows = |(a, b): (&[u8], &[u8])| f32::from(a[2]) / f32::from(b[2]).max(1.0);
+        pixels.chunks_exact(4).zip(sky.chunks_exact(4)).filter(|&pair| (0.15..0.85).contains(&shows(pair))).count()
     };
-    let (in_solid, in_misty) = (between(&cubes), between(&misty));
-    assert!(cloud_share(&misty, &clear) > 0.15, "soft cubes are still clouds");
+    let (in_solid, in_misty) = (between(&solid), between(&misty));
+    assert!(cloud_share(&misty, &sky) > 0.15, "soft cubes are still clouds");
     assert!(in_misty * 10 > in_solid * 12, "the sky shows through soft cubes: {in_misty} pixels against {in_solid}");
     // Their shadows on the ground are cubes' too.
     let looking = bearing(-60.0, 60.0);

@@ -91,6 +91,7 @@ pub fn gpu(clouds: &Clouds) -> GpuClouds {
         },
         block: clouds.block.clamp(1.0, 10_000.0),
         softness: clouds.softness.clamp(0.0, 1.0),
+        color: clouds.color.map(|c| crate::texture_codec::srgb_to_linear(c.clamp(0.0, 1.0))),
         view: NO_TEXTURE,
         shadow_map: NO_TEXTURE,
         noise: NO_TEXTURE,

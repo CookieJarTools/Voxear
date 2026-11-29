@@ -500,8 +500,8 @@ float4 cloudsMarched(Frame* frame, float2 pixel, float3 eye, float3 direction, f
 
     float3 toSun = towardsSun(frame);
     float toward = dot(direction, toSun);
-    // Brightest looking towards the sun through a thin edge, the silver lining.
-    float lining = min(miePhase(0.75, toward) * 4.0 * PI, 6.0);
+    // How the sun's light scatters towards the eye, the same all along the ray but under heavier weather over a place.
+    float3 phases = cloudPhases(toward, clouds.gloom);
 
     // Where along each step this pixel's samples fall: spread over the picture, and moved on by the golden ratio each
     // frame, which spreads a pixel's frames evenly. Worked out in whole numbers, the frames never come round again;
@@ -523,7 +523,8 @@ float4 cloudsMarched(Frame* frame, float2 pixel, float3 eye, float3 direction, f
         float up = camera + direction.y * t + t * t * flat / (2.0 * CLOUD_EARTH);
         float height = (up - clouds.base) / clouds.thickness;
         float2 xz = eye.xz + direction.xz * t;
-        float density = cloudDensityAt(frame, xz, height, true);
+        float4 fields = cloudFields(xz - clouds.drift, clouds.size);
+        float density = cloudDensityAt(frame, xz, height, true, fields);
         if (density <= 0.0)
         {
             continue;
@@ -536,17 +537,18 @@ float4 cloudsMarched(Frame* frame, float2 pixel, float3 eye, float3 direction, f
         for (uint j = 0; j < sunSteps; j++)
         {
             float middle = along + reach * (0.25 + 0.5 * sunJitter);
-            shade += cloudDensityAt(frame, xz + toSun.xz * middle, height + toSun.y * middle / clouds.thickness, false) * reach;
+            float rise = height + toSun.y * middle / clouds.thickness;
+            shade += cloudDensityAt(frame, xz + toSun.xz * middle, rise, false, fields) * reach;
             along += reach;
             reach *= 2.0;
         }
-        // The sun straight through, and the light scattered round inside the cloud, which reaches far deeper: it
-        // thins with the cloud in its way rather than dying out, so the underside of a heavy sky is grey, not black.
-        float direct = exp(-shade);
-        float scattered = 1.0 / (1.0 + 0.35 * shade);
-        float lit = (0.3 * direct + 0.7 * scattered) * 0.95 + direct * lining * 0.15;
-        // The sky lights their tops more than their undersides, which get the ground's.
-        float3 light = (sun * lit + sky * (0.3 + 0.7 * saturate(height))) * (1.0 - 0.5 * cloudWeather(frame, xz).y);
+        // The sun straight through and scattered round inside the cloud, brightest through a thin edge in front of
+        // it; the sky lights their tops more than their undersides, which get the ground's, and reaches less far in
+        // than the sun, so deep inside a cloud it is dimmer than at its edges.
+        float gloom = cloudGloom(frame, cloudWeather(frame, xz).y);
+        float3 lit = gloom > clouds.gloom ? cloudPhases(toward, gloom) : phases;
+        float3 around = cloudAmbient(frame, sun, sky, height, gloom) * (0.7 + 0.3 * exp(-0.25 * shade));
+        float3 light = (sun * cloudSunlight(shade, lit, gloom) + around) * cloudAlbedo(frame, gloom);
         float kept = exp(-density * step);
         float added = through * (1.0 - kept);
         color += light * added;
@@ -641,17 +643,10 @@ float4 cloudBlocksSeen(Frame* frame, float3 eye, float3 direction, float camera,
                     float3 p = open + toSun * (block * 1.2 * float(j));
                     shade += cloudCubeAt(frame, p.xz, p.y / clouds.thickness);
                 }
-                float facing = saturate(dot(normal, toSun)) * lerp(1.0, 0.3, saturate(shade * 0.5));
-                // Some of the sun gets through a cloud to every face, most to its top and least to its underside,
-                // and the sky lights them in the same order: so each way a face can look has a shade of its own.
-                float3 solid = sun * (0.4 + 0.14 * normal.y + 0.5 * facing) * 0.95 + sky * (0.7 + 0.3 * normal.y);
-                // Mist is lit through: bright where little cloud is between it and the sun, whichever way the ray
-                // came into it, with the sky lighting the layer's top more than its underside.
-                float up = saturate(middle.y / clouds.thickness);
-                float3 mist = sun * (0.3 + 0.65 * exp(-0.7 * shade)) * 0.95 + sky * (0.45 + 0.55 * up);
-                // Heavy weather's clouds are dark.
                 float heavy = cloudWeather(frame, middle.xz + clouds.drift).y;
-                color += lerp(solid, mist, soft) * (1.0 - 0.72 * heavy) * added;
+                float up = saturate(middle.y / clouds.thickness);
+                color += cloudCubeLight(frame, sun, sky, normal, shade, dot(direction, toSun), up, soft,
+                    cloudGloom(frame, heavy)) * added;
                 weight += added;
                 distance += t * added;
             }

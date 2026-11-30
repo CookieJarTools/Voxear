@@ -1641,13 +1641,31 @@ void voxelWorldColumns(uint3 id: SV_DispatchThreadID)
         runProgram(make, RUN_RING_CARRIED, columnMiddle(make, x, z, ground.x), carried, slots);
         made = ringColumnMade(make, ground, slots, carried);
     }
-    carriedBetweenOfJob(make, job, int(id.x % SIDE), int(id.x / SIDE), int2(x, z), carried);
     // The rivers' cut, laid in from the CPU, over the ground the program made without them.
     make->heights[job * SIDE * SIDE + id.x] = voxelsUp(make, made.height + riverAt(make, x, z).x);
     uint warmth = uint(clamp(round(made.warmth) + 128.0, 0.0, 255.0));
     uint wetness = uint(clamp(made.wetness * 255.0, 0.0, 255.0));
     uint rock = made.rock > 0.5 ? 1u : 0u;
     make->grounds[job * SIDE * SIDE + id.x] = warmth | (wetness << 8) | (rock << 16);
+}
+
+// What the columns carry up that is read between what the spread pass made, at each column of each job's columns and
+// their border: apart from the columns pass, so the finest ring's columns are made beside the spread pass.
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void voxelWorldBetween(uint3 id: SV_DispatchThreadID)
+{
+    WorldMake* make = push.make;
+    uint job = id.y;
+    if (job >= make->jobCount || id.x >= uint(SIDE * SIDE) || make->programWords == 0)
+    {
+        return;
+    }
+    int2 corner = make->jobs[job].column * 64;
+    int x = corner.x + int(id.x % SIDE) - BORDER;
+    int z = corner.y + int(id.x / SIDE) - BORDER;
+    uint* carried = make->carried + (job * SIDE * SIDE + id.x) * make->carriedCount;
+    carriedBetweenOfJob(make, job, int(id.x % SIDE), int(id.x / SIDE), int2(x, z), carried);
 }
 
 // What the tops pass looks into the Volume at a column for, as it finds the column's surface.
@@ -2824,7 +2842,7 @@ void voxelWorldArguments(uint3 id: SV_DispatchThreadID)
 {
     WorldMake* make = push.make;
     uint count = min(make->counters[MAX_JOBS * COUNTERS], make->candidateRoom);
-    make->counters[MAX_JOBS * COUNTERS + 1] = (count + 63) / 64;
+    make->counters[MAX_JOBS * COUNTERS + 1] = (count * 8 + 63) / 64;
     make->counters[MAX_JOBS * COUNTERS + 2] = 1;
     make->counters[MAX_JOBS * COUNTERS + 3] = 1;
 }
@@ -2835,25 +2853,15 @@ void voxelWorldArguments(uint3 id: SV_DispatchThreadID)
 // times as fast, and now and then faster: three times seven, and a little over.
 static const float COARSE_EVEN = 24.0;
 
-// Whether a candidate brick of a Volume is solid or open through and through, by the eight corners of the brick and
-// its border of one: such a brick has no voxel to keep.
-bool evenThrough(WorldMake* make, uint packed)
+// How far into a Volume's ground corner `c` of a candidate brick's border of one is: under the volume's bottom voxels
+// solid, and over its top open, as the bricks pass takes them.
+float cornerDensity(WorldMake* make, uint packed, uint c)
 {
     uint job = packed & 31u;
     int3 brick = int3(int((packed >> 5) & 7u), int((packed & ~FLAGS) >> 11), int((packed >> 8) & 7u)) * 8;
     int tall = int(make->tall) * 64;
-    float even = COARSE_EVEN * make->voxel;
-    bool solid = true;
-    bool open = true;
-    for (uint c = 0; c < 8 && (solid || open); c++)
-    {
-        int3 q = brick + int3(int(c & 1u), int((c >> 1) & 1u), int(c >> 2)) * 9 - 1;
-        // Under the volume's bottom voxels is solid, and over its top open, as the bricks pass takes them.
-        float d = q.y <= 0 ? 1.0e9 : (q.y < tall ? densityAt(make, job, q.x, q.y, q.z) : -1.0e9);
-        solid = solid && d > even;
-        open = open && d < -even;
-    }
-    return solid || open;
+    int3 q = brick + int3(int(c & 1u), int((c >> 1) & 1u), int(c >> 2)) * 9 - 1;
+    return q.y <= 0 ? 1.0e9 : (q.y < tall ? densityAt(make, job, q.x, q.y, q.z) : -1.0e9);
 }
 
 // Whether any tree's plant has a brick at a candidate brick.
@@ -2879,21 +2887,46 @@ bool treesIn(WorldMake* make, uint packed)
     return false;
 }
 
+// Which of the eight candidates of a group of the coarse pass are not solid at every corner (1) and not open at every
+// corner (2).
+groupshared uint sharedCorners[8];
+
 // Passes over the candidate bricks a Volume leaves solid or open through and through, and those listed for a tree's
 // box where its plant has no brick, before a group of 512 works out each one's voxels: the rest go on, in the second
-// half of the candidates, to the bricks pass. Without a Volume, the ground's own bricks all go on.
+// half of the candidates, to the bricks pass. Without a Volume, the ground's own bricks all go on. Eight threads a
+// candidate, one at each corner of the brick and its border, so a brick's eight looks into the Volume are made side
+// by side and not one after another.
 [shader("compute")]
 [numthreads(64, 1, 1)]
-void voxelWorldCoarse(uint3 id: SV_DispatchThreadID)
+void voxelWorldCoarse(uint3 id: SV_DispatchThreadID, uint index: SV_GroupIndex)
 {
     WorldMake* make = push.make;
     uint count = min(make->counters[MAX_JOBS * COUNTERS], make->candidateRoom);
-    if (id.x >= count)
+    uint candidate = id.x / 8;
+    uint corner = id.x % 8;
+    uint local = index / 8;
+    if (index < 8)
+    {
+        sharedCorners[index] = 0;
+    }
+    GroupMemoryBarrierWithGroupSync();
+    uint packed = candidate < count ? make->candidates[candidate] : 0u;
+    bool marked = (packed & (GROWN | EDITED)) != 0;
+    bool look = candidate < count && hasVolume(make) && !marked;
+    if (look)
+    {
+        // A brick whose corners are all this far into or out of the ground, in voxels, is taken as solid or open
+        // through and through (COARSE_EVEN).
+        float even = COARSE_EVEN * make->voxel;
+        float d = cornerDensity(make, packed, corner);
+        InterlockedOr(sharedCorners[local], (d > even ? 0u : 1u) | (d < -even ? 0u : 2u));
+    }
+    GroupMemoryBarrierWithGroupSync();
+    if (candidate >= count || corner != 0)
     {
         return;
     }
-    uint packed = make->candidates[id.x];
-    if ((packed & (GROWN | EDITED)) == 0 && !(hasVolume(make) && !evenThrough(make, packed)) && !treesIn(make, packed))
+    if (!marked && !(look && sharedCorners[local] == 3u) && !treesIn(make, packed))
     {
         return;
     }
@@ -3097,6 +3130,84 @@ uint volumeVoxel(WorldMake* make, uint job, uint column, int h, int3 l, int3 p)
     return groundVoxel(make, top, open ? 0 : max(under, 1), p);
 }
 
+// How near the surface, in voxels, a voxel read between the lattice of every second voxel each way must be for its
+// Volume to be worked out exactly: further in or out of the ground than this, what the lattice says round it is taken.
+static const float LATTICE_EVEN = 1.5;
+// And by how much of the spread between the numbers round it, further: where those differ much, as across a cliff or
+// a spire's side, the ground between them may be anything, and is worked out exactly.
+static const float SPREAD_SHARE = 0.5;
+// How far into the Volume's ground the brick and its border are at every second voxel each way, six a side from the
+// border's first; and the voxels listed to work out exactly.
+groupshared float sharedLattice[216];
+groupshared uint sharedExact[1000];
+groupshared uint sharedExactCount;
+
+// Whether what the lattice says round voxel `r` of the brick (its border's first at -1) is far enough from the surface to
+// take: with whether it is solid, from the lattice's numbers at the corners of the cell it is in read between.
+bool latticeSure(int3 r, float margin, out bool solid)
+{
+    int3 s = r + 1;
+    int3 c = s >> 1;
+    int3 f = s & 1;
+    float sum = 0.0;
+    float count = 0.0;
+    float low = 1.0e30;
+    float high = -1.0e30;
+    bool far = true;
+    for (uint k = 0; k < 8; k++)
+    {
+        int3 o = int3(int(k & 1u), int((k >> 1) & 1u), int(k >> 2));
+        if (any(o > f))
+        {
+            continue;
+        }
+        int3 p = c + o;
+        float d = sharedLattice[p.x + 6 * (p.y + 6 * p.z)];
+        // Under the volume's bottom and over its top are given as solid and open, not as how far.
+        far = far && abs(d) < 1.0e8;
+        sum += d;
+        count += 1.0;
+        low = min(low, d);
+        high = max(high, d);
+    }
+    float between = sum / count;
+    solid = between > 0.0;
+    return far && abs(between) >= margin + (high - low) * SPREAD_SHARE;
+}
+
+// Voxel `at` of the brick at `base` and its border, solid or not as the ground leaves it, with the edits that reach it
+// made over it in turn, kept in the group's bits.
+void settleVoxel(WorldMake* make, uint job, int2 corner, int3 base, uint at, bool solid, uint editCount)
+{
+    int3 q = base + int3(at % 10, (at / 10) % 10, at / 100) - 1;
+    int3 w = int3(corner.x + q.x, q.y, corner.y + q.z);
+    int under = heightOf(make, job, q.x, q.z);
+    bool clear = false;
+    bool wet = false;
+    for (uint k = 0; k < editCount; k++)
+    {
+        uint held = editHeld(make, sharedEdits[k], w, under);
+        if (held != 0u)
+        {
+            solid = heldSolid(held);
+            clear = heldClear(make, sharedEdits[k], held);
+            wet = (held & HELD_WATER) != 0u;
+        }
+    }
+    if (wet)
+    {
+        InterlockedOr(sharedWater[at >> 5], 1u << (at & 31u));
+    }
+    if (solid)
+    {
+        InterlockedOr(sharedSolid[at >> 5], 1u << (at & 31u));
+    }
+    if (solid && clear)
+    {
+        InterlockedOr(sharedClear[at >> 5], 1u << (at & 31u));
+    }
+}
+
 [shader("compute")]
 [numthreads(512, 1, 1)]
 void voxelWorldBricks(uint3 group: SV_GroupID, uint index: SV_GroupIndex)
@@ -3231,50 +3342,72 @@ void voxelWorldBricks(uint3 group: SV_GroupID, uint index: SV_GroupIndex)
     }
     else if ((volume && (even & 2u) != 0) || edited)
     {
-        // Each thread works out one or two of the thousand voxels round the brick. The volume's bottom voxels are
-        // solid, so a cave that goes deeper has a floor there, and what is under them is solid too, so the underside
-        // of the floor is never drawn; over the top is open. Without a Volume, solid is under its column's ground.
-        // The edits are then made over them in turn.
-        for (uint at = index; at < 1000; at += 512)
+        // The volume's bottom voxels are solid, so a cave that goes deeper has a floor there, and what is under them is
+        // solid too, so the underside of the floor is never drawn; over the top is open. Without a Volume, solid is
+        // under its column's ground. With one, how far into its ground each voxel is comes from a lattice of every
+        // second voxel each way, worked out first, read between, and worked out again exactly only where that is near
+        // the surface: the voxels left to work out are listed, so each thread runs the Volume for one of them and
+        // none waits beside threads that do. The Volume is run from the one place in the loop below.
+        // The edits are then made over each voxel in turn.
+        int3 base = int3(bx * 8, row * 8, bz * 8);
+        float margin = LATTICE_EVEN * make->voxel;
+        if (index == 0)
         {
-            int3 r = int3(at % 10, (at / 10) % 10, at / 100) - 1;
-            // Only the brick's voxels and those beside its faces are read (solidNear): not its border's edges.
-            int3 outside = int3(r < 0) + int3(r > 7);
-            if (outside.x + outside.y + outside.z > 1)
+            sharedExactCount = 0;
+        }
+        [loop]
+        for (uint phase = 0; phase < 2; phase++)
+        {
+            uint runs = phase == 0 ? (volume ? 216u : 0u) : min(sharedExactCount, 1000u);
+            for (uint k = index; k < runs; k += 512)
             {
-                continue;
-            }
-            int3 q = int3(bx * 8, row * 8, bz * 8) + r;
-            bool solid = q.y <= 0
-                || (q.y < tall && (volume ? densityAt(make, job, q.x, q.y, q.z) > 0.0 : q.y <= heightOf(make, job, q.x, q.z)));
-            int3 w = int3(corner.x + q.x, q.y, corner.y + q.z);
-            int under = heightOf(make, job, q.x, q.z);
-            bool clear = false;
-            bool wet = false;
-            for (uint k = 0; k < editCount; k++)
-            {
-                uint held = editHeld(make, sharedEdits[k], w, under);
-                if (held != 0u)
+                uint listed = phase == 0 ? 0u : sharedExact[k];
+                int3 r = phase == 0 ? int3(k % 6, (k / 6) % 6, k / 36) * 2 - 1 : int3(listed % 10, (listed / 10) % 10, listed / 100) - 1;
+                int3 q = base + r;
+                float d = q.y <= 0 ? 1.0e9 : (q.y < tall ? densityAt(make, job, q.x, q.y, q.z) : -1.0e9);
+                if (phase == 0)
                 {
-                    solid = heldSolid(held);
-                    clear = heldClear(make, sharedEdits[k], held);
-                    wet = (held & HELD_WATER) != 0u;
+                    sharedLattice[k] = d;
+                }
+                else
+                {
+                    settleVoxel(make, job, corner, base, listed, d > 0.0, editCount);
                 }
             }
-            if (wet)
+            GroupMemoryBarrierWithGroupSync();
+            if (phase == 1)
             {
-                InterlockedOr(sharedWater[at >> 5], 1u << (at & 31u));
+                break;
             }
-            if (solid)
+            for (uint at = index; at < 1000; at += 512)
             {
-                InterlockedOr(sharedSolid[at >> 5], 1u << (at & 31u));
+                int3 r = int3(at % 10, (at / 10) % 10, at / 100) - 1;
+                // Only the brick's voxels and those beside its faces are read (solidNear): not its border's edges.
+                int3 outside = int3(r < 0) + int3(r > 7);
+                if (outside.x + outside.y + outside.z > 1)
+                {
+                    continue;
+                }
+                int3 q = base + r;
+                bool solid = q.y <= 0;
+                if (q.y > 0 && q.y < tall && volume)
+                {
+                    if (!latticeSure(r, margin, solid))
+                    {
+                        uint listed;
+                        InterlockedAdd(sharedExactCount, 1u, listed);
+                        sharedExact[listed] = at;
+                        continue;
+                    }
+                }
+                else if (q.y > 0 && q.y < tall)
+                {
+                    solid = q.y <= heightOf(make, job, q.x, q.z);
+                }
+                settleVoxel(make, job, corner, base, at, solid, editCount);
             }
-            if (solid && clear)
-            {
-                InterlockedOr(sharedClear[at >> 5], 1u << (at & 31u));
-            }
+            GroupMemoryBarrierWithGroupSync();
         }
-        GroupMemoryBarrierWithGroupSync();
     }
     // What the voxel is to the wind: ground, which keeps still; grass or a flower; or leaves.
     uint moves = SWAY_STILL;

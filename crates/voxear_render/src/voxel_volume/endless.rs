@@ -1757,16 +1757,16 @@ impl Endless {
         }
         wanted.sort_unstable_by_key(|(distance, _)| *distance);
         self.jobs.clear();
-        // A Volume's column is made through the band of sectors it keeps, which a volume hundreds of metres tall keeps
-        // three times as deep: as many fewer columns a frame, so the frames stay light. While loading, nothing is drawn
-        // to keep light: as many as there is room for, whatever the volume.
+        // A Volume's columns run its program at every voxel near their ground, a few times the work of a plain
+        // column's, however tall the volume: its bricks keep only the band round the ground. While loading, nothing is
+        // drawn to keep light: as many as there is room for, whatever the volume.
         // Rings of voxels 4 m and larger, past a few kilometres, are not waited for while a level loads: they are made
         // in play, as columns coming into view are, so a view tens of kilometres long loads as soon as one of a few.
         let held = loading && self.from.larger >= LOADED_LARGER;
         let loading = loading && !held;
         let most = match (loading, self.volume.is_some(), self.forest.is_some()) {
             (true, _, _) => MAX_JOBS,
-            (false, true, _) => (MAX_VOLUME_JOBS * 8 / layers_of(self.tall) as usize).clamp(1, MAX_VOLUME_JOBS),
+            (false, true, _) => MAX_VOLUME_JOBS,
             (false, false, true) => MAX_TREE_JOBS,
             (false, false, false) => MAX_PLAIN_JOBS,
         };
@@ -2197,7 +2197,18 @@ impl Endless {
             counters: self.counters.handle,
             jobs: self.jobs.iter().map(|(_, slot)| *slot).collect(),
             tall: self.tall,
+            ring: self.reads_ring_ground(),
         }
+    }
+
+    /// Whether its columns pass reads its ground between what the ring ground pass makes, as `write` sets it
+    /// up: a ring with the programs for it.
+    fn reads_ring_ground(&self) -> bool {
+        let Some((_, program)) = self.program.as_ref().filter(|_| self.ring() && self.ring_grid.is_some()) else {
+            return false;
+        };
+        let Some(made) = program.ring.as_ref() else { return false };
+        program.volume.is_none() || self.volume.is_none() || made.carried.is_some()
     }
 }
 
@@ -2239,6 +2250,8 @@ pub(crate) struct Recording {
     counters: vk::Buffer,
     jobs: Vec<u32>,
     tall: u32,
+    /// Whether it is a ring whose columns read its ground between what the ring ground pass makes.
+    ring: bool,
 }
 
 /// How many stages making a frame's columns takes ([`Recording::stage`]).
@@ -2280,14 +2293,22 @@ impl Recording {
                 device.cmd_fill_buffer(cmd, self.slots, 0, vk::WHOLE_SIZE, 0);
                 device.cmd_fill_buffer(cmd, self.counters, 0, vk::WHOLE_SIZE, 0);
             },
-            // What the Volume's columns read between columns apart first, at every fourth column.
+            // What the Volume's columns read between columns apart, at every fourth column; a ring's ground at every
+            // second column, which its columns pass reads between; and the finest ring's columns, which read nothing
+            // the others make, beside them.
             1 => {
                 run(pipelines.voxel_world_spread, [((SPREAD_SIDE * SPREAD_SIDE) as u32).div_ceil(64), jobs, 1]);
-                // A ring's ground at every second column, which the columns pass reads between.
                 run(pipelines.voxel_world_ring_ground, [((RING_SIDE * RING_SIDE) as u32).div_ceil(64), jobs, 1]);
+                if !self.ring {
+                    run(pipelines.voxel_world_columns, [((SIDE * SIDE) as u32).div_ceil(64), jobs, 1]);
+                }
             }
             2 => {
-                run(pipelines.voxel_world_columns, [((SIDE * SIDE) as u32).div_ceil(64), jobs, 1]);
+                if self.ring {
+                    run(pipelines.voxel_world_columns, [((SIDE * SIDE) as u32).div_ceil(64), jobs, 1]);
+                }
+                // What the columns carry up read between the spread pass's, once it has made them.
+                run(pipelines.voxel_world_between, [((SIDE * SIDE) as u32).div_ceil(64), jobs, 1]);
                 // The edits that reach each column before its trees, whose feet they may take away.
                 run(pipelines.voxel_world_edits, [1, jobs, 1]);
             }

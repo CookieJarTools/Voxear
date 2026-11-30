@@ -266,6 +266,7 @@ pub struct Pipelines {
     /// Endless Voxel Volumes' columns made on the GPU (`shaders/voxel_world.slang`).
     pub voxel_world_spread: vk::Pipeline,
     pub voxel_world_ring_ground: vk::Pipeline,
+    pub voxel_world_between: vk::Pipeline,
     pub voxel_world_columns: vk::Pipeline,
     pub voxel_world_tops: vk::Pipeline,
     pub voxel_world_trees: vk::Pipeline,
@@ -1209,6 +1210,7 @@ impl Pipelines {
             voxel_probe: maker.compute("Voxel probe", voxels, c"voxelProbe")?,
             voxel_world_spread: maker.compute("Voxel world spread", voxel_world, c"voxelWorldSpread")?,
             voxel_world_ring_ground: maker.compute("Voxel world ring ground", voxel_world, c"voxelWorldRingGround")?,
+            voxel_world_between: maker.compute("Voxel world between", voxel_world, c"voxelWorldBetween")?,
             voxel_world_columns: maker.compute("Voxel world columns", voxel_world, c"voxelWorldColumns")?,
             voxel_world_tops: maker.compute("Voxel world tops", voxel_world, c"voxelWorldTops")?,
             voxel_world_trees: maker.compute("Voxel world trees", voxel_world, c"voxelWorldTrees")?,
@@ -1684,6 +1686,7 @@ impl Pipelines {
             self.voxel_light_spread,
             self.voxel_world_spread,
             self.voxel_world_ring_ground,
+            self.voxel_world_between,
             self.voxel_world_columns,
             self.voxel_world_tops,
             self.voxel_world_trees,

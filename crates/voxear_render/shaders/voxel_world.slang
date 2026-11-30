@@ -2340,9 +2340,15 @@ int64_t3 editLocal(uint* edit, int3 p, int3 by)
     return local;
 }
 
-// `a` divided by `b` (more than nothing), rounded down.
+// `a` divided by `b` (more than nothing), rounded down. A power of two, as a print's divisor is in a volume of 1, 2,
+// 4, 8, 16, 32 or 64 voxels a metre, divides as a shift, which rounds down too: the GPU has no 64-bit division, and
+// what it runs in its place made a column of many prints take milliseconds to make.
 int64_t floorDivided64(int64_t a, int64_t b)
 {
+    if (b < (int64_t(1) << 32) && (b & (b - 1)) == 0)
+    {
+        return a >> firstbitlow(uint(b));
+    }
     int64_t q = a / b;
     return (a % b != 0 && a < 0) ? q - 1 : q;
 }
@@ -2424,19 +2430,24 @@ bool printStands(WorldMake* make, uint* r, int x, int z)
     return ((make->prints[r[12] + (column >> 5)] >> (column & 31u)) & 1u) != 0u;
 }
 
-// The voxel of print edit `e`'s own that the middle of voxel `p` of the world, moved by `by` sixteenths, is in; and its
-// record among the prints (Fixed::print_cell in src/voxel_volume/edit.rs).
-int3 printCell(WorldMake* make, uint e, int3 p, int3 by, out uint* r)
+// The voxel of print edit `edit`'s own that a place `local` from it is in, turned back with it as editLocal gives it.
+int3 printCellAt(uint* edit, int64_t3 local)
 {
-    uint* edit = make->edits + e * EDIT_WORDS;
-    r = make->prints + PRINTS_AT + edit[25] * PRINT_WORDS;
-    int64_t3 local = editLocal(edit, p, by);
     int64_t print = editWord(edit, 26);
     int64_t volume = editWord(edit, 27);
     int64_t whole = EDIT_UNIT * EDIT_TURN * volume;
     int64_t3 origin = int64_t3(editWord(edit, 29), editWord(edit, 30), editWord(edit, 31)) * EDIT_TURN * volume;
     return int3(int(floorDivided64(local.x * print + origin.x, whole)), int(floorDivided64(local.y * print + origin.y, whole)),
         int(floorDivided64(local.z * print + origin.z, whole)));
+}
+
+// The voxel of print edit `e`'s own that the middle of voxel `p` of the world, moved by `by` sixteenths, is in; and its
+// record among the prints (Fixed::print_cell in src/voxel_volume/edit.rs).
+int3 printCell(WorldMake* make, uint e, int3 p, int3 by, out uint* r)
+{
+    uint* edit = make->edits + e * EDIT_WORDS;
+    r = make->prints + PRINTS_AT + edit[25] * PRINT_WORDS;
+    return printCellAt(edit, editLocal(edit, p, by));
 }
 
 // What edit `e` makes of voxel `p` of the world, its column's ground's top at `ground`: 0 for nothing, HELD_AIR, a
@@ -2517,19 +2528,32 @@ uint editHeld(WorldMake* make, uint e, int3 p, int ground)
         int over = int(edit[19]);
         return p.y <= ground && p.y > ground - depth ? filled : (p.y > ground && p.y <= ground + over ? HELD_AIR : 0u);
     }
-    uint* r;
-    int3 c = printCell(make, e, p, int3(0, 0, 0), r);
+    uint* r = make->prints + PRINTS_AT + edit[25] * PRINT_WORDS;
+    int64_t3 middle = editLocal(edit, p, int3(0, 0, 0));
+    int3 c = printCellAt(edit, middle);
     uint held = printVoxel(make, r, c);
     if (held != 0u)
     {
         return HELD_COLOUR | (held - 1u);
     }
-    if ((edit[4] & EDIT_WIDENED) != 0u)
+    // The corners are a quarter of a voxel from the middle, under half a voxel turned any way: as many of the print's
+    // voxels as it has to the world's, halved, and one more for rounding. A middle further outside the print than that
+    // has no corner in it, and is passed over without them.
+    int3 size = int3(int(r[6]), int(r[7]), int(r[8]));
+    int margin = 1 + int(edit[26] / (2u * max(edit[27], 1u)));
+    bool near = all(c >= -margin) && all(c < size + margin);
+    if ((edit[4] & EDIT_WIDENED) != 0u && near)
     {
+        // The turn is the same at every corner: each is the middle's place and its own offset turned, as editLocal
+        // works it out whole, without turning the voxel's place again.
         for (uint k = 0; k < 8 && held == 0u; k++)
         {
-            int3 corner = int3(int(k & 1u), int((k >> 1) & 1u), int((k >> 2) & 1u)) * 8 - 4;
-            held = printVoxel(make, r, printCell(make, e, p, corner, r));
+            int64_t3 by = int64_t3(int3(int(k & 1u), int((k >> 1) & 1u), int((k >> 2) & 1u)) * 8 - 4);
+            int64_t3 turned;
+            turned.x = editWord(edit, 12) * by.x + editWord(edit, 13) * by.y + editWord(edit, 14) * by.z;
+            turned.y = editWord(edit, 15) * by.x + editWord(edit, 16) * by.y + editWord(edit, 17) * by.z;
+            turned.z = editWord(edit, 18) * by.x + editWord(edit, 19) * by.y + editWord(edit, 20) * by.z;
+            held = printVoxel(make, r, printCellAt(edit, middle + turned));
         }
         if (held != 0u)
         {

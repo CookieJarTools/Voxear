@@ -3003,6 +3003,65 @@ fn an_endless_volumes_boxes_banks_areas_covers_and_fitted_prints_are_the_cpus_to
 }
 
 #[test]
+fn prints_turned_off_the_quarter_turns_where_the_world_is_below_nothing_are_the_cpus_to_the_voxel() {
+    // Where the world's places are below nothing, a print's own voxel is found rounding down numbers below nothing: the
+    // GPU's shift in place of division must round them as the CPU's division does, to the voxel.
+    let Some(mut renderer) = renderer() else { return };
+    let mut scene = generated_view(Arc::new(without_rivers(&starter("Rolling Hills"))), -8.0, -8.0, 14.0, 90.0);
+    for volume in scene.query::<&mut VoxelVolume>() {
+        volume.ground = Some(VoxelGround { grass: 0.0, flowers: 0.0, ..VoxelGround::default() });
+    }
+    let volume = scene.query::<&VoxelVolume>().into_iter().next().unwrap().clone();
+    let ground = |x: f32, z: f32| {
+        voxear_render::voxel_raycast(&volume, Vec3::ZERO, Vec3::new(x, 47.0, z), -Vec3::Y, 60.0)
+            .expect("the ground")
+            .point
+    };
+    // A post a voxel thick on a slab, and a crate of voxels twice the world's, each turned a little every way.
+    let post = VoxelPrint::from_voxels(
+        [16, 32, 16],
+        16,
+        Vec3::new(8.0, 0.0, 8.0),
+        vec![[120, 90, 60, 255]],
+        VoxelPrintSettings::default(),
+        |c| u8::from(c[1] < 2 || (c[0] == 8 && c[2] == 8)),
+    );
+    let crate_of = VoxelPrint::from_voxels(
+        [12, 8, 8],
+        8,
+        Vec3::new(6.0, 0.0, 4.0),
+        vec![[200, 40, 30, 255]],
+        VoxelPrintSettings::default(),
+        |_| 1,
+    );
+    let turned = |x: f32, y: f32, z: f32| {
+        Quat::from_euler(voxear_core::math::EulerRot::YXZ, y.to_radians(), x.to_radians(), z.to_radians())
+    };
+    let edits = vec![
+        VoxelEdit::printed(Arc::new(post), ground(-10.0, -6.0), turned(7.0, 37.0, -5.0)),
+        VoxelEdit::printed(Arc::new(crate_of), ground(-5.0, -11.0), turned(-3.0, -61.0, 9.0)),
+    ];
+    scene.query::<&mut VoxelVolume>().into_iter().next().unwrap().edits = Arc::new(edits.clone());
+    let pixels = render(&mut renderer, &scene, 3);
+    keep_image("turned prints below nothing from above.png", &pixels);
+    let voxel = 1.0 / 16.0;
+    for (i, edit) in edits.iter().enumerate() {
+        let (least, most) = edit.reach();
+        let low = (least / voxel).floor().as_ivec3() - 3;
+        let high = (most / voxel).ceil().as_ivec3() + 3;
+        assert!(high.x < 0 && high.z < 0, "edit {i} lies where the world is below nothing: {low} to {high}");
+        let size = (high - low).to_array();
+        let reaches =
+            |c: voxear_core::math::IVec3, ground: i32| edit.held(c, voxel, ground) != voxear_render::VoxelHeld::Not;
+        let (differ, kept, _) = gpu_against_cpu(&renderer, &scene, (low.to_array(), size), &reaches);
+        assert!(kept > 100, "edit {i}: the GPU keeps its voxels: {kept}");
+        // A voxel of the ground beside its foot may be a voxel higher on the one than the other, as the ground is in a
+        // few places where no edit reaches; rounded the wrong way, a print would be apart along whole faces.
+        assert!(differ <= 4, "edit {i}: {differ} voxels the GPU has otherwise than the CPU");
+    }
+}
+
+#[test]
 fn voxels_dug_and_placed_one_at_a_time_are_the_cpus_and_go_over_the_edits() {
     let Some(mut renderer) = renderer() else { return };
     let mut scene = bare_hills_view();

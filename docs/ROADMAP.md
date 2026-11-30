@@ -4913,6 +4913,27 @@ horizon, editable a voxel at a time. Research, measurements and the plan:
   Realm's median frame was 1–2 ms shorter beside the frames; since, it is the same (19.4 ms) with three times the
   frames over 25 ms. Greywater Basin's frames were 3.5 ms longer beside them. A second queue of the frames' own
   family was slower still.
+- **The voxel world farther, faster and in less memory (2026-11-30).** Measured on an RTX 3070 at 1080p in Greywater
+  Basin (25,000 edits, 23,000 of them Voxel Prints) and the Realm:
+  - **Shared between rings.** Every ring kept its own copy of the prints' voxels, the biomes and the generator's
+    programs: 909 MB of prints in the Basin, six times over. Rings now share one of each
+    (`voxel_volume/shared.rs`): the Basin's GPU memory went from 3.9 GB to 3.0 GB, and it loads a second sooner.
+  - **Room as measured.** Each ring's room for bricks and materials was sized for grass and flowers in a wood, and a
+    Volume's rings for its finest's caves: 15–50% of it was used. A generator's plain ground and a Volume's rings
+    are now sized by what they kept in four places of each world, with a quarter more and the spare as before. The
+    Realm went from 3.9 GB to 3.1 GB.
+  - **The walk passes over more air.** Inside a brick, an empty group of 2×2×2 voxels or an empty eighth of the
+    brick is passed whole; outside, an empty block of 2×2×2 bricks; and a sector is looked up once while the walk
+    stays in it. Standing in the Basin, the frame on the GPU went from 14.0 to 10.4 ms: depth 5.2 → 3.3 ms, voxel
+    shadows 1.6 → 1.2, lit 1.7 → 1.3, coarse rays 0.9 → 0.6. The Realm 17 → 13–15 ms.
+  - **Full detail farther.** A ring begins where its voxels are 0.6 of a pixel, not 3/4: full detail reaches 195 m
+    (was 156) at 16 voxels a metre, and every ring a quarter farther, in less memory than before all this (Basin
+    3.4 GB, Realm 3.75 GB) and faster frames. Still pictures flicker as much as before, closely compared where the
+    rings meet.
+  - **Left.** Flying at 10 m/s, making the world is the Basin's cost: 6 ms a frame, 12–15 ms in the worst tenth,
+    nearly all of it working out the Voxel Prints for each voxel (0.3 ms without them). A ring's table of sectors is
+    95% empty sectors (90–540 MB); rings twice as far still need more memory than a card of 8 GB has beside an
+    editor.
 - **Stage 6 begun (2026-11-26): shadows, light indoors and glass.**
   - **Voxels shadow everything.** After the depth passes, **Voxel shadows** traces a ray towards the sun from each
     pixel, through the voxels, whatever is drawn there. Models, blocks, terrain and grass take it with the contact

@@ -1292,9 +1292,10 @@ fn render(path: &Path, shot: Shot, prepare: Prepare, renderdoc: bool) -> Result<
         |of: &dyn Fn(&str) -> bool| -> u64 { memory.allocations.iter().filter(|(n, _)| of(n)).map(|(_, b)| b).sum() };
     let megabytes = |bytes: u64| bytes as f64 / (1024.0 * 1024.0);
     println!(
-        "memory: {:.0} MB on the GPU, {:.0} MB of it blocks' · {:.0} MB of heap",
+        "memory: {:.0} MB on the GPU, {:.0} MB of it blocks', {:.0} MB the voxel world's · {:.0} MB of heap",
         megabytes(held(&|_| true)),
         megabytes(held(&|name| name.starts_with("block"))),
+        megabytes(held(&|name| name.starts_with("voxel world"))),
         megabytes(voxear_core::memory::heap().0)
     );
     println!("mesh space: {}", renderer.mesh_pool().describe());

@@ -38,6 +38,7 @@ mod pour;
 mod ray;
 mod rivers;
 mod rocks;
+mod shared;
 mod solid;
 mod trees;
 mod voxelize;
@@ -1432,6 +1433,8 @@ impl VoxelVolumes {
             counts.bytes += resident.bytes;
         }
         counts.bytes += self.endless.values().flatten().map(endless::Endless::bytes).sum::<u64>();
+        counts.bytes +=
+            self.endless.values().filter_map(|rings| rings.first()).map(endless::Endless::shared_bytes).sum::<u64>();
         for made in self.rocks.values() {
             if let RockMade::Made(_, resident, ..) = made {
                 counts.bricks += resident.bricks as u64;

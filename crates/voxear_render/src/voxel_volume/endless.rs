@@ -41,6 +41,7 @@ use super::{
     VoxelWaterLook, print,
     finds::{self, LaidFinds},
     rivers::{self, ColumnWater, GpuVoxelWater, LaidRivers},
+    shared::{Shared, key_of, shared},
     trees,
 };
 use crate::pipelines::Pipelines;
@@ -335,8 +336,8 @@ pub(crate) struct Endless {
     /// Its generator's program, where it has one the GPU can run, and its
     /// Volume's cells' program and what each column carries up, where it
     /// has one.
-    program: Option<(Buffer, GpuProgram)>,
-    volume: Option<(Buffer, Buffer)>,
+    program: Option<(Shared, GpuProgram)>,
+    volume: Option<(Shared, Buffer)>,
     /// What its Volume's spread program makes at every fourth column of
     /// each job's, where it has one (`spreadGrid`): the program is in
     /// `program`'s buffer.
@@ -350,7 +351,7 @@ pub(crate) struct Endless {
     /// column under each one's foot carries up.
     forest: Option<(Buffer, u32, f32)>,
     /// Its generator's biomes as the GPU reads them, where it has any.
-    biomes: Option<Buffer>,
+    biomes: Option<Shared>,
     /// What grows where: the areas its trees and cover keep to, and its
     /// cover's kinds.
     growth: Buffer,
@@ -381,7 +382,7 @@ pub(crate) struct Endless {
     /// keep theirs.
     prints: Vec<Arc<VoxelPrint>>,
     tables: std::collections::HashMap<Tinted, Vec<u32>>,
-    print_buffer: Option<Buffer>,
+    print_buffer: Option<Shared>,
     colours: Vec<[u8; 4]>,
     base_colours: usize,
     /// The shared room: how many pages of bricks and of materials it has,
@@ -642,6 +643,17 @@ fn program_buffer(gpu: &Gpu, program: &GpuProgram) -> Result<Buffer> {
     Ok(buffer)
 }
 
+/// A program's buffer as [`program_buffer`] makes it, shared by every ring
+/// whose program is the same.
+fn program_shared(gpu: &Gpu, program: &GpuProgram) -> Result<Shared> {
+    let spread =
+        program.volume.as_ref().and_then(|cells| cells.spread.as_ref()).map_or(&[][..], |spread| &spread.words);
+    let ring = program.ring.as_ref().map_or(&[][..], |ring| &ring.words);
+    let ring_carried = program.ring.as_ref().and_then(|ring| ring.carried.as_ref()).map_or(&[][..], |(words, _)| words);
+    let key = key_of(&[program.words.as_slice(), program.data.as_slice(), spread, ring, ring_carried].concat());
+    shared(gpu, key, || program_buffer(gpu, program))
+}
+
 /// Where in a program's buffer its Volume's spread program starts, its
 /// ring's ground program and its ring's carried program, in bytes.
 fn program_places(program: &GpuProgram) -> [u64; 3] {
@@ -728,6 +740,21 @@ const RING_AVERAGES: [(f64, f64, f64, f64); 4] = [
     (125.0, 13_000.0, 0.7, 45.0),
 ];
 
+/// What a column of a generator's ground with no Volume keeps on average,
+/// the finest ring's and then a ring's: grass only where the generator
+/// grows it and no flowers, under half of what its own ground keeps.
+/// Measured over the windows of a world of low hills and many Voxel Prints
+/// in three places, the most of each and a quarter more.
+const GENERATED_AVERAGES: [(f64, f64); 2] = [(130.0, 12_000.0), (150.0, 14_000.0)];
+/// How much of what a Volume's finest column keeps in its full band a
+/// ring's column keeps, bricks then materials, for rings of voxels 2, 4, 8
+/// and 16 or more times the finest's: a ring's voxels are larger, so its
+/// caves' and overhangs' walls hold fewer of them. Measured over the
+/// windows of a world of spires and mountains in four places, its finest
+/// keeping at most 290 bricks and 21 KB a column, the most of each and a
+/// quarter more.
+const VOLUME_RING_SHARES: [(f64, f64); 4] = [(0.5, 0.6), (0.4, 0.45), (0.35, 0.35), (0.3, 0.3)];
+
 /// The shared room of a volume of `slots` columns, with a Volume or
 /// without and with `trees`, `grow` times what columns keep on average.
 /// For a ring of voxels `coarser` times the finest's (1 for the finest),
@@ -740,16 +767,27 @@ fn room_of(program: Option<&GpuProgram>, trees: &[VoxelTrees], slots: u32, grow:
     // A Volume's averages were measured in volumes 48 m tall: a column keeping a deeper band keeps its caves that much
     // deeper, three times as much at the full band, as the Realm's columns grew their room to.
     let deep = (f64::from(layers) / 8.0).max(1.0);
-    let (bricks, materials, tree_bricks, tree_materials) = match (volume, ring) {
-        (true, _) => (
-            AVERAGE_VOLUME_BRICKS * deep,
-            AVERAGE_VOLUME_MATERIALS * deep,
-            AVERAGE_BRICKS_A_TREE,
-            AVERAGE_MATERIALS_A_TREE,
-        ),
-        (false, Some(ring)) => ring,
-        (false, None) if coarser > 1 => RING_AVERAGES[RING_AVERAGES.len() - 1],
-        (false, None) => (AVERAGE_BRICKS, AVERAGE_MATERIALS, AVERAGE_BRICKS_A_TREE, AVERAGE_MATERIALS_A_TREE),
+    let generated = program.is_some() && !volume;
+    // A ring's trees keep bricks of their own, off its grid.
+    let ring = (coarser > 1).then(|| ring.unwrap_or(RING_AVERAGES[RING_AVERAGES.len() - 1]));
+    let trees_of = |ring: Option<(f64, f64, f64, f64)>| {
+        ring.map_or((AVERAGE_BRICKS_A_TREE, AVERAGE_MATERIALS_A_TREE), |ring| (ring.2, ring.3))
+    };
+    let (bricks, materials, (tree_bricks, tree_materials)) = match ring {
+        Some(_) if volume => {
+            let (bricks, materials) =
+                VOLUME_RING_SHARES[(coarser.ilog2() as usize - 1).min(VOLUME_RING_SHARES.len() - 1)];
+            // Of the full band's: a ring keeps fewer layers, but each of its larger voxels reaches as deep.
+            let full = f64::from(BAND) / 8.0;
+            (AVERAGE_VOLUME_BRICKS * full * bricks, AVERAGE_VOLUME_MATERIALS * full * materials, trees_of(ring))
+        }
+        None if volume => (AVERAGE_VOLUME_BRICKS * deep, AVERAGE_VOLUME_MATERIALS * deep, trees_of(ring)),
+        _ if generated => {
+            let (bricks, materials) = GENERATED_AVERAGES[usize::from(ring.is_some())];
+            (bricks, materials, trees_of(ring))
+        }
+        Some(ring) => (ring.0, ring.1, trees_of(Some(ring))),
+        None => (AVERAGE_BRICKS, AVERAGE_MATERIALS, trees_of(None)),
     };
     let bricks = bricks + per_hectare * tree_bricks;
     // Half a page of each a column on top, the part of its last page it leaves.
@@ -906,7 +944,7 @@ fn forest_buffers(
     gpu: &Gpu,
     volume: &VoxelVolume,
     models: bool,
-) -> Result<(Vec<[u8; 4]>, Option<(Buffer, u32, f32)>, Option<trees::Models>, Option<Buffer>)> {
+) -> Result<(Vec<[u8; 4]>, Option<(Buffer, u32, f32)>, Option<trees::Models>, Option<Shared>)> {
     // The pavings' colours after the ground's, where the shaders look for them, then the crops', then the trees'.
     let cover_colors = growth::cover_colors(&volume.cover);
     let first = (BASE_COLOURS + cover_colors.len()) as u32;
@@ -923,7 +961,7 @@ fn forest_buffers(
         .collect();
     let biomes = volume.generator.as_ref().and_then(|generator| generator.biomes.as_deref());
     let biomes = match biomes.map(|biomes| biome_words(biomes, &mut all)) {
-        Some(words) => {
+        Some(words) => Some(shared(gpu, key_of(&words), || {
             let usage = vk::BufferUsageFlags::STORAGE_BUFFER
                 | vk::BufferUsageFlags::TRANSFER_DST
                 | vk::BufferUsageFlags::SHADER_DEVICE_ADDRESS;
@@ -932,8 +970,8 @@ fn forest_buffers(
             for (i, piece) in bytemuck::cast_slice::<u32, u8>(&words).chunks(64 << 20).enumerate() {
                 gpu.upload_buffer(&buffer, (i * (64 << 20)) as u64, piece)?;
             }
-            Some(buffer)
-        }
+            Ok(buffer)
+        })?),
         None => None,
     };
     let usage = vk::BufferUsageFlags::STORAGE_BUFFER
@@ -1026,7 +1064,7 @@ fn laid_rivers(
 fn laid_finds(
     gpu: &Gpu,
     volume: &VoxelVolume,
-    program: Option<&(Buffer, GpuProgram)>,
+    program: Option<&(Shared, GpuProgram)>,
     window: u32,
     forest: Option<&(Buffer, u32, f32)>,
 ) -> Result<Option<LaidFinds>> {
@@ -1046,11 +1084,11 @@ fn program_buffers(
     gpu: &Gpu,
     program: Option<GpuProgram>,
     ring: bool,
-) -> Result<(Option<(Buffer, GpuProgram)>, Option<(Buffer, Buffer)>, Option<Buffer>, Option<Buffer>)> {
+) -> Result<(Option<(Shared, GpuProgram)>, Option<(Shared, Buffer)>, Option<Buffer>, Option<Buffer>)> {
     let caves = match program.as_ref().and_then(|made| made.volume.as_ref()) {
         Some(cells) => {
             let words = cells_of(cells, ring).0.to_vec();
-            let words = program_buffer(gpu, &GpuProgram { words, ..GpuProgram::default() })?;
+            let words = program_shared(gpu, &GpuProgram { words, ..GpuProgram::default() })?;
             let count = (cells.carried.len() as u64).max(1);
             let carried = gpu.create_buffer(
                 "voxel world carried",
@@ -1092,7 +1130,7 @@ fn program_buffers(
         _ => None,
     };
     let program = match program {
-        Some(program) => Some((program_buffer(gpu, &program)?, program)),
+        Some(program) => Some((program_shared(gpu, &program)?, program)),
         None => None,
     };
     Ok((program, caves, spread, ring_grid))
@@ -1625,15 +1663,31 @@ impl Endless {
         if !added {
             return Ok(Vec::new());
         }
-        let words = prints_words(&self.prints);
-        let usage = vk::BufferUsageFlags::STORAGE_BUFFER
-            | vk::BufferUsageFlags::TRANSFER_DST
-            | vk::BufferUsageFlags::SHADER_DEVICE_ADDRESS;
-        let buffer = gpu.create_buffer("voxel world prints", words.len() as u64 * 4, usage, MemoryLocation::GpuOnly)?;
-        for (i, piece) in bytemuck::cast_slice::<u32, u8>(&words).chunks(64 << 20).enumerate() {
-            gpu.upload_buffer(&buffer, (i * (64 << 20)) as u64, piece)?;
-        }
-        Ok(self.print_buffer.replace(buffer).into_iter().collect())
+        // Every ring prints the same prints in the same order: the first to take them makes their buffer, the rest
+        // share it. Known by each print's number and where its voxels are held, which no other print takes while
+        // the buffer keeps them.
+        let named: Vec<u32> = self
+            .prints
+            .iter()
+            .flat_map(|print| {
+                let at = Arc::as_ptr(print) as u64;
+                [print.id as u32, (print.id >> 32) as u32, at as u32, (at >> 32) as u32]
+            })
+            .collect();
+        let prints = &self.prints;
+        let buffer = shared(gpu, key_of(&named), || {
+            let words = prints_words(prints);
+            let usage = vk::BufferUsageFlags::STORAGE_BUFFER
+                | vk::BufferUsageFlags::TRANSFER_DST
+                | vk::BufferUsageFlags::SHADER_DEVICE_ADDRESS;
+            let buffer =
+                gpu.create_buffer("voxel world prints", words.len() as u64 * 4, usage, MemoryLocation::GpuOnly)?;
+            for (i, piece) in bytemuck::cast_slice::<u32, u8>(&words).chunks(64 << 20).enumerate() {
+                gpu.upload_buffer(&buffer, (i * (64 << 20)) as u64, piece)?;
+            }
+            Ok(buffer)
+        })?;
+        Ok(self.print_buffer.replace(buffer).and_then(Shared::release).into_iter().collect())
     }
 
     /// Its palette made again with `finishes`, its voxels as they are:
@@ -1673,18 +1727,22 @@ impl Endless {
         let edits = self.edits.clone();
         let mut gone_edits = self.write_edits(gpu, &edits)?;
         let palette = palette_buffer(gpu, &self.colours, &volume.finishes)?;
-        let mut gone: Vec<Buffer> =
-            std::mem::replace(&mut self.program, program).map(|(buffer, _)| buffer).into_iter().collect();
+        let mut gone: Vec<Buffer> = std::mem::replace(&mut self.program, program)
+            .and_then(|(buffer, _)| buffer.release())
+            .into_iter()
+            .collect();
         gone.append(&mut gone_edits);
         gone.extend(
-            std::mem::replace(&mut self.volume, caves).into_iter().flat_map(|(words, carried)| [words, carried]),
+            std::mem::replace(&mut self.volume, caves)
+                .into_iter()
+                .flat_map(|(words, carried)| words.release().into_iter().chain([carried])),
         );
         gone.extend(std::mem::replace(&mut self.spread, spread));
         gone.extend(std::mem::replace(&mut self.ring_grid, ring_grid));
         gone.push(std::mem::replace(&mut self.palette, palette));
         gone.push(std::mem::replace(&mut self.growth, growth_buffer(gpu, volume)?));
         gone.extend(std::mem::replace(&mut self.forest, forest).map(|(buffer, _, _)| buffer));
-        gone.extend(std::mem::replace(&mut self.biomes, biomes));
+        gone.extend(std::mem::replace(&mut self.biomes, biomes).and_then(Shared::release));
         let laid = laid_rivers(gpu, volume, self.program.is_some(), self.window, self.forest.as_ref())?;
         gone.extend(std::mem::replace(&mut self.rivers, laid).map(|rivers| rivers.table));
         let laid = laid_finds(gpu, volume, self.program.as_ref(), self.window, self.forest.as_ref())?;
@@ -1696,7 +1754,8 @@ impl Endless {
         Ok(Some(gone))
     }
 
-    /// Its size on the GPU, in bytes.
+    /// Its size on the GPU, in bytes, but for what it shares with its
+    /// volume's other rings ([`Endless::shared_bytes`]).
     pub fn bytes(&self) -> u64 {
         [
             &self.table,
@@ -1717,7 +1776,12 @@ impl Endless {
         .map(|buffer| buffer.size)
         .sum::<u64>()
             + self.models.as_ref().map_or(0, |models| models.size)
-            + self.print_buffer.as_ref().map_or(0, |prints| prints.size)
+    }
+
+    /// The size on the GPU of what it shares with the other rings of its
+    /// volume, its prints' voxels, in bytes.
+    pub fn shared_bytes(&self) -> u64 {
+        self.print_buffer.as_ref().map_or(0, |prints| prints.size)
     }
 
     /// Moves the window round `camera`, the volume's corner at `corner`, and
@@ -2461,13 +2525,13 @@ impl Endless {
             self.placed,
         ];
         all.extend(self.forest.map(|(buffer, _, _)| buffer));
-        all.extend(self.biomes);
+        all.extend(self.biomes.and_then(Shared::release));
         all.extend(self.models);
         all.extend(self.edit_buffer);
-        all.extend(self.print_buffer);
+        all.extend(self.print_buffer.and_then(Shared::release));
         all.push(self.job_edits);
-        all.extend(self.program.map(|(buffer, _)| buffer));
-        all.extend(self.volume.into_iter().flat_map(|(words, carried)| [words, carried]));
+        all.extend(self.program.and_then(|(buffer, _)| buffer.release()));
+        all.extend(self.volume.into_iter().flat_map(|(words, carried)| words.release().into_iter().chain([carried])));
         all.extend(self.spread);
         all.extend(self.ring_grid);
         all.extend(self.makes);
@@ -2659,6 +2723,32 @@ pub(crate) fn generated_at(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_rings_room_is_less_than_the_finests_and_a_generators_plain_ground_less_than_its_own_grass() {
+        let plain = GpuProgram::default();
+        let caves = GpuProgram { volume: Some(GpuVolume::default()), ..GpuProgram::default() };
+        let room = |program: Option<&GpuProgram>, coarser: u32| room_of(program, &[], 79 * 79, 1.0, coarser, BAND);
+        // A Volume's rings keep fewer bricks a column than its finest, each coarser no more, to 16 times its voxels.
+        let rooms: Vec<Room> = [1, 2, 4, 8, 16, 32].map(|coarser| room(Some(&caves), coarser)).to_vec();
+        for pair in rooms.windows(2) {
+            assert!(pair[1].brick_pages <= pair[0].brick_pages, "{rooms:?}");
+            assert!(pair[1].material_pages <= pair[0].material_pages, "{rooms:?}");
+        }
+        assert!(rooms[1].brick_pages < rooms[0].brick_pages / 2 && rooms[4].brick_pages < rooms[1].brick_pages);
+        // A generator's ground without a Volume keeps no more than the volume's own grass and flowers, finest or
+        // ring, and fewer materials.
+        for coarser in [1, 2] {
+            let (generated, own) = (room(Some(&plain), coarser), room(None, coarser));
+            assert!(generated.brick_pages <= own.brick_pages && generated.material_pages < own.material_pages);
+        }
+        assert!(room(Some(&plain), 1).brick_pages < room(None, 1).brick_pages);
+        // Enough for the most measured, a quarter more: 290 bricks and 21 KB a finest column of a Volume.
+        let columns = 79.0 * 79.0;
+        let finest = rooms[0];
+        let spare = (MAX_JOBS as u64 * SLOT_PAGES) as f64;
+        assert!((f64::from(finest.brick_pages) - spare) * PAGE_BRICKS as f64 / columns > 290.0 * 1.25);
+    }
 
     #[test]
     fn the_box_made_all_of_grows_by_each_whole_row_made_and_never_past_a_gap_or_the_window() {

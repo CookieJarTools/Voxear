@@ -477,6 +477,19 @@ impl<'a> FrameGraph<'a> {
         }
     }
 
+    /// Adds a time measured outside the graph, as of work on another queue,
+    /// to the last frame's timings.
+    pub fn add_timing(&mut self, name: &str, ms: f32) {
+        self.graph.timer.add_result(name, ms);
+    }
+
+    /// The last measured frame's milliseconds in passes named `name`, where
+    /// it had any.
+    pub fn timing(&self, name: &str) -> Option<f32> {
+        let named = self.graph.timer.results().iter().filter(|(pass, _)| pass == name);
+        named.map(|(_, ms)| *ms).reduce(|a, b| a + b)
+    }
+
     pub fn import_buffer(&mut self, _buffer: &Buffer) -> BufferId {
         self.buffers
             .push(GraphBuffer { stage: vk::PipelineStageFlags2::ALL_COMMANDS, access: vk::AccessFlags2::MEMORY_WRITE });

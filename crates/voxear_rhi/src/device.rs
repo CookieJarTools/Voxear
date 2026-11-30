@@ -51,6 +51,16 @@ pub struct Gpu {
     pub device: ash::Device,
     pub queue_family: u32,
     pub queue: vk::Queue,
+    /// A queue of a family of compute alone, for work that runs beside the
+    /// frames rather than in them, as making an endless Voxel Volume's
+    /// columns: where the GPU has one and `VOXEAR_ASYNC_COMPUTE` is not `0`.
+    /// Only the thread that submits the frames submits to it. Buffers are
+    /// then shared by both families. A second queue of the frames' own
+    /// family is not used so: measured, the driver takes turns between
+    /// the two rather than running them together.
+    pub beside_queue: Option<vk::Queue>,
+    /// The family of [`Gpu::beside_queue`]; the frames' where there is none.
+    pub beside_family: u32,
     pub info: GpuInfo,
     pub surface_loader: khr::surface::Instance,
     pub swapchain_loader: khr::swapchain::Device,
@@ -160,8 +170,11 @@ impl Gpu {
         let hdr_metadata = color_spaces && info.hdr_metadata;
         let storage_without_format = info.storage_without_format;
         let optional = Optional { decompression: decompress, mesh_shaders, ray_tracing, hdr_metadata, storage_without_format };
-        let device = create_device(&instance, physical, queue_family, optional)?;
+        let beside = compute_family(&instance, physical).filter(|_| wanted("VOXEAR_ASYNC_COMPUTE", true));
+        let device = create_device(&instance, physical, queue_family, beside, optional)?;
         let queue = unsafe { device.get_device_queue(queue_family, 0) };
+        let beside_queue = beside.map(|family| unsafe { device.get_device_queue(family, 0) });
+        let beside_family = beside.unwrap_or(queue_family);
         let swapchain_loader = khr::swapchain::Device::new(&instance, &device);
         let allocator = Allocator::new(&AllocatorCreateDesc {
             instance: instance.clone(),
@@ -202,6 +215,8 @@ impl Gpu {
             device,
             queue_family,
             queue,
+            beside_queue,
+            beside_family,
             info,
             surface_loader,
             swapchain_loader,
@@ -653,6 +668,21 @@ fn queue_family(
     })
 }
 
+/// A queue family of compute without graphics, with timestamps, where the
+/// GPU has one: its queues run beside the frames' on the GPU.
+fn compute_family(instance: &ash::Instance, physical: vk::PhysicalDevice) -> Option<u32> {
+    let families = unsafe { instance.get_physical_device_queue_family_properties(physical) };
+    families
+        .iter()
+        .position(|family| {
+            family.queue_flags.contains(vk::QueueFlags::COMPUTE)
+                && !family.queue_flags.contains(vk::QueueFlags::GRAPHICS)
+                && family.timestamp_valid_bits > 0
+                && family.queue_count > 0
+        })
+        .map(|index| index as u32)
+}
+
 /// Whether the GPU can decompress GDeflate, the format cooked models ship in.
 fn supports_decompression(instance: &ash::Instance, physical: vk::PhysicalDevice) -> bool {
     let mut decompression = vk::PhysicalDeviceMemoryDecompressionFeaturesNV::default();
@@ -707,10 +737,15 @@ fn create_device(
     instance: &ash::Instance,
     physical: vk::PhysicalDevice,
     queue_family: u32,
+    beside: Option<u32>,
     Optional { decompression, mesh_shaders, ray_tracing, hdr_metadata, storage_without_format }: Optional,
 ) -> Result<ash::Device> {
     let priorities = [1.0];
-    let queues = [vk::DeviceQueueCreateInfo::default().queue_family_index(queue_family).queue_priorities(&priorities)];
+    let mut queues =
+        vec![vk::DeviceQueueCreateInfo::default().queue_family_index(queue_family).queue_priorities(&priorities)];
+    if let Some(family) = beside {
+        queues.push(vk::DeviceQueueCreateInfo::default().queue_family_index(family).queue_priorities(&priorities));
+    }
     let mut extensions = vec![khr::swapchain::NAME.as_ptr()];
     let mut features = Features::required();
     if storage_without_format {

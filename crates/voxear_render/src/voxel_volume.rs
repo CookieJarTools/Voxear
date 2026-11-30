@@ -19,6 +19,7 @@
 //! Obj; and it is drawn whole, however far, its far voxels drawn coarser.
 
 pub mod bricks;
+mod beside;
 mod changes;
 mod collapse;
 mod strain;
@@ -900,7 +901,64 @@ pub(crate) struct VoxelVolumes {
     made_over: u64,
     /// How many times a volume had been made over when all was last made.
     settled: u64,
+    /// The endless volumes' columns made beside the frames, on the GPU's
+    /// compute queue, where it has one.
+    beside: Option<beside::Beside>,
+    /// How many times as many columns a frame the finest rings make in play,
+    /// as they fall behind and the GPU makes them beside the frames with
+    /// time to spare (`MOST_MORE`); how many batches in a row have asked for
+    /// more, or for fewer, since it last changed; how many frames have been
+    /// recorded, when the last was, and how long they take on average, in
+    /// milliseconds.
+    more: usize,
+    asking: isize,
+    frames: u64,
+    recorded: Option<std::time::Instant>,
+    frame_ms: f32,
+    /// Whether making columns beside the frames pays, and this frame's are;
+    /// how long making them in the frames takes, in milliseconds on
+    /// average, and how many of the batches made beside them come in late;
+    /// and since which frame they have been made the one way or the other.
+    beside_pays: bool,
+    beside_now: bool,
+    /// Whether columns are made beside the frames as told
+    /// (`Renderer::make_voxel_columns_beside`), else as
+    /// `VOXEAR_ASYNC_COMPUTE` says: `always`, `auto` where it pays, or by
+    /// default in the frames.
+    pub beside_told: Option<bool>,
+    beside_auto: bool,
+    in_frames_ms: f32,
+    late: f32,
+    switched: u64,
 }
+
+/// When making columns beside the frames pays, where they are made so only
+/// where it does (`VOXEAR_ASYNC_COMPUTE=auto`): while making them in the
+/// frames takes over `BESIDE_OVER` of a frame on average, measured over
+/// `SETTLING` frames or more. Beside the frames, they are made in them again
+/// once more than `LATE_OVER` of the batches come in late, and every
+/// `MEASURE_AGAIN` frames to measure again. Measured flying at 10 m/s on an
+/// RTX 3070, it paid nowhere once a Volume's columns were made cheaper: the
+/// Realm's frames were as long beside the frames as in them, with three
+/// times the frames over 25 ms, as batches came in late; Greywater Basin's
+/// were 3.5 ms longer, as each frame's placing waits on the other queue.
+/// So by default they are made in the frames.
+const BESIDE_OVER: f32 = 0.15;
+const LATE_OVER: f32 = 0.3;
+const SETTLING: u64 = 60;
+const MEASURE_AGAIN: u64 = 1200;
+
+/// How many times as many columns a frame the finest rings may make beside
+/// the frames. While one is over a row of its window's columns behind, as
+/// many batches in a row as `CHANGE_AFTER` made in time, in under `SPARE`
+/// of a frame, let them make more; caught up to under half a row, as many
+/// make them make fewer; and one not made in time, which held up the next
+/// frame's walk, makes them make fewer at once. On the Realm a batch takes
+/// about a frame beside the frames, so it makes no more: more came in late
+/// now and then, and the frames that waited for them were hitches.
+const MOST_MORE: usize = 4;
+const CHANGE_AFTER: isize = 6;
+const SPARE: f32 = 0.5;
 
 /// A floating rock being made on a thread, or made: its volume's voxels,
 /// how large its volume is, and how high the ground under it stands over
@@ -968,6 +1026,17 @@ impl VoxelVolumes {
         };
         self.camera = camera;
         self.seen_dimension = seen_dimension;
+        // This frame's columns are made beside it where that pays (`record_making`), never while a game loads.
+        let chosen = std::env::var("VOXEAR_ASYNC_COMPUTE");
+        let chosen = match chosen.as_deref() {
+            Ok("always") => Some(true),
+            Ok("auto") => None,
+            _ => Some(false),
+        };
+        let told = self.beside_told.or(chosen);
+        self.beside_auto = told.is_none();
+        let pays = told.unwrap_or(self.beside_pays);
+        self.beside_now = pays && gpu.beside_queue.is_some() && !self.loading;
         for (entity, volume, corner, turn) in found {
             seen.push(entity);
             let dimension = voxear_scene::dimension_of(world, entity);
@@ -995,11 +1064,14 @@ impl VoxelVolumes {
                         made.push(endless::Endless::new(gpu, ring, volume.voxels_per_metre)?);
                         self.made_over += 1;
                     }
-                    if fit(gpu, frames, &mut made[k], ring, volume.voxels_per_metre)? {
+                    if fit(gpu, frames, &mut made[k], ring, (volume.voxels_per_metre, self.beside.as_ref()))? {
                         self.made_over += 1;
                     }
                     if !self.held {
-                        made[k].follow(corner, follow, inner, self.loading);
+                        // Made beside the frames, a frame's columns are drawn from the next frame on.
+                        let later = self.beside_now;
+                        let more = if later { self.more.max(1) } else { 1 };
+                        made[k].follow(corner, follow, inner, (self.loading, later, more));
                     }
                     // Alone, with no ring round it, it draws all it has made.
                     if !ringed {
@@ -1169,6 +1241,7 @@ impl VoxelVolumes {
     /// round the camera still to make.
     pub fn making(&self) -> bool {
         !self.making.is_empty()
+            || self.beside.as_ref().is_some_and(beside::Beside::unplaced)
             || self.rocks_making()
             || self.endless.values().flatten().any(|made| made.unfinished() || made.short().is_some())
     }
@@ -1181,10 +1254,10 @@ impl VoxelVolumes {
         &mut self,
         gpu: &Gpu,
         fg: &mut FrameGraph<'_>,
-        pipelines: Pipelines,
+        (pipelines, bindless): (Pipelines, &Bindless),
         slot: usize,
     ) -> Result<(Vec<BufferId>, Option<light::LightView>)> {
-        let pools = self.record_making(fg, pipelines, slot);
+        let pools = self.record_making(gpu, fg, (pipelines, bindless), slot)?;
         let Some(camera) = self.camera.filter(|_| !self.drawn.is_empty()) else {
             return Ok((pools, None));
         };
@@ -1203,38 +1276,129 @@ impl VoxelVolumes {
         Ok((pools, view))
     }
 
-    fn record_making(&self, fg: &mut FrameGraph<'_>, pipelines: Pipelines, slot: usize) -> Vec<BufferId> {
+    fn record_making(
+        &mut self,
+        gpu: &Gpu,
+        fg: &mut FrameGraph<'_>,
+        (pipelines, bindless): (Pipelines, &Bindless),
+        slot: usize,
+    ) -> Result<Vec<BufferId>> {
+        if self.beside.is_none() && gpu.beside_queue.is_some() {
+            self.beside = beside::Beside::new(gpu)?;
+        }
         let mut pools = Vec::new();
         let (mut writes, mut rings) = (Vec::new(), Vec::new());
+        // Made beside the frames, each batch has a record of its own until it is placed.
+        let record = match (&self.beside, self.beside_now) {
+            (Some(beside), true) => beside.next_record(gpu)?,
+            _ => slot,
+        };
         // Their columns wait while a window's renderer still makes the pipelines that make them.
         let ready = pipelines.voxel_world_made;
         for made in self.endless.values().flatten() {
             let ids: Vec<BufferId> = made.pools().iter().map(|buffer| fg.import_buffer(buffer)).collect();
-            if let Some(make) = made.write(slot).filter(|_| ready) {
+            if let Some(make) = made.write(record).filter(|_| ready) {
                 writes.extend(ids.iter().map(|&id| (id, BufferAccess::ComputeWrite)));
                 rings.push((made.recording(), make));
             }
             pools.extend(ids);
         }
-        // Every ring's columns in one pass, a stage of each at a time.
-        if !rings.is_empty() {
+        self.frames += 1;
+        // A frame's time as the frames come, not its passes' on the GPU, which runs beside the making.
+        let now = std::time::Instant::now();
+        if let Some(last) = self.recorded.replace(now) {
+            let ms = (now - last).as_secs_f32() * 1000.0;
+            self.frame_ms = if self.frame_ms > 0.0 { self.frame_ms * 0.9 + ms.min(250.0) * 0.1 } else { ms };
+        }
+        if let Some(beside) = &mut self.beside {
+            // The last frame's columns made beside it placed before this frame, which the walk then reads.
+            beside.place(gpu, (&pipelines, bindless))?;
+            for ms in beside.take_times(gpu)? {
+                fg.add_timing("Voxel world making", ms);
+            }
+            let judged = beside.kept_up(gpu, self.frames)?;
+            for &(in_time, _) in &judged {
+                self.late = self.late * 0.9 + if in_time { 0.0 } else { 0.1 };
+            }
+            self.more_or_fewer(&judged);
+        }
+        if self.beside_now {
+            // This frame's made beside it while it draws.
+            let beside = self.beside.as_mut().expect("made above where the GPU has its queue");
+            beside.make(gpu, (&pipelines, bindless), rings, self.frames)?;
+        } else if !rings.is_empty() {
+            // Every ring's columns in one pass, a stage of each at a time.
             fg.add_pass("Voxel world making", &[], &writes, move |ctx| {
                 endless::record_rings(ctx.gpu, ctx.cmd, (&pipelines, ctx.bindless), &rings);
             });
         }
-        pools
+        self.beside_or_not(fg);
+        Ok(pools)
+    }
+
+    /// Whether the next frames make their columns beside them or in them:
+    /// beside them where making them takes much of a frame, and back in
+    /// them where the batches come in late, or to measure again.
+    fn beside_or_not(&mut self, fg: &FrameGraph<'_>) {
+        if self.beside.is_none() || !self.beside_auto || self.frames < self.switched + SETTLING {
+            return;
+        }
+        let pays = match self.beside_pays {
+            false => {
+                // The making pass's time, a frame or two late, and nothing for a frame that made no columns.
+                let ms = fg.timing("Voxel world making").unwrap_or(0.0);
+                self.in_frames_ms = self.in_frames_ms * 0.95 + ms * 0.05;
+                self.frame_ms > 0.0 && self.in_frames_ms > BESIDE_OVER * self.frame_ms
+            }
+            true => self.late <= LATE_OVER && self.frames < self.switched + MEASURE_AGAIN,
+        };
+        if pays != self.beside_pays {
+            tracing::debug!(
+                "endless voxel columns made {} the frames: {:.2} ms a frame in them, {:.0}% of batches late beside",
+                if pays { "beside" } else { "in" },
+                self.in_frames_ms,
+                self.late * 100.0
+            );
+            (self.beside_pays, self.switched, self.in_frames_ms, self.late) = (pays, self.frames, 0.0, 0.0);
+        }
+    }
+
+    /// How many columns a frame the finest rings make, from the batches
+    /// judged this frame ([`beside::Beside::kept_up`]) and how far behind
+    /// the finest rings are.
+    fn more_or_fewer(&mut self, judged: &[(bool, Option<f32>)]) {
+        let behind = self.endless.values().filter_map(|rings| rings.first()).map(endless::Endless::rows_behind);
+        let behind = behind.fold(0.0, f32::max);
+        for &(in_time, took) in judged {
+            let spare = took.is_some_and(|ms| self.frame_ms > 0.0 && ms < SPARE * self.frame_ms);
+            let asking = match (in_time, behind) {
+                (false, _) => -CHANGE_AFTER,
+                (true, behind) if behind > 1.0 && spare => self.asking.max(0) + 1,
+                (true, behind) if behind < 0.5 => self.asking.min(0) - 1,
+                (true, _) => 0,
+            };
+            (self.more, self.asking) = match asking {
+                asking if asking >= CHANGE_AFTER => ((self.more + 1).min(MOST_MORE), 0),
+                asking if asking <= -CHANGE_AFTER => (self.more.saturating_sub(1).max(1), 0),
+                asking => (self.more.max(1), asking),
+            };
+        }
     }
 
     /// Makes what is left to make of the endless volumes round the camera
     /// now, outside the frames, as a game's loading does: every ring's
     /// columns in one submission. Gives whether any were made.
-    pub fn make_endless_now(&self, gpu: &Gpu, (pipelines, bindless): (&Pipelines, &Bindless)) -> Result<bool> {
+    pub fn make_endless_now(&mut self, gpu: &Gpu, (pipelines, bindless): (&Pipelines, &Bindless)) -> Result<bool> {
         if !pipelines.voxel_world_made {
             return Ok(false);
         }
+        // What was made beside the frames placed first: these use the same room.
+        if let Some(beside) = &mut self.beside {
+            beside.finish(gpu, (pipelines, bindless))?;
+        }
         let mut rings = Vec::new();
         for made in self.endless.values().flatten() {
-            if let Some(make) = made.write(voxear_rhi::FRAMES_IN_FLIGHT) {
+            if let Some(make) = made.write(endless::LOADING_RECORD) {
                 rings.push((made.recording(), make));
             }
         }
@@ -1254,6 +1418,10 @@ impl VoxelVolumes {
         entity: Entity,
         cells: &[[i32; 3]],
     ) -> Result<Option<(Vec<u32>, Vec<[u8; 4]>)>> {
+        // Every batch made beside the frames placed first.
+        if let Some(beside) = &self.beside {
+            beside.placed_all(gpu)?;
+        }
         self.endless.get(&entity).and_then(|rings| rings.first()).map(|endless| endless.probe(gpu, made, cells)).transpose()
     }
 
@@ -1479,6 +1647,9 @@ impl VoxelVolumes {
                 RockMade::Made(_, resident, ..) => gpu.destroy_buffer(resident.buffer),
             }
         }
+        if let Some(beside) = self.beside.take() {
+            beside.destroy(gpu);
+        }
         for made in self.endless.drain().flat_map(|(_, rings)| rings) {
             made.destroy(gpu);
         }
@@ -1552,12 +1723,22 @@ pub(crate) fn rings_of(volume: &VoxelVolume) -> Vec<VoxelVolume> {
 /// in its buffers, or in new ones where it needs others, as when its room
 /// ran short; then its edits. `fine` is the finest ring's voxels a metre.
 /// Gives whether it was made over, from its ground up.
-fn fit(gpu: &Gpu, frames: &mut Frames, made: &mut endless::Endless, volume: &VoxelVolume, fine: u32) -> Result<bool> {
+/// `beside` is the making beside the frames, which must be done before what
+/// it reads is written over.
+fn fit(
+    gpu: &Gpu,
+    frames: &mut Frames,
+    made: &mut endless::Endless,
+    volume: &VoxelVolume,
+    (fine, beside): (u32, Option<&beside::Beside>),
+) -> Result<bool> {
     let retire = |frames: &mut Frames, buffers: Vec<Buffer>| {
         buffers.into_iter().for_each(|buffer| frames.retire(Retired::Buffer(buffer)))
     };
+    let idle = || beside.map_or(Ok(()), |beside| beside.idle(gpu));
     let mut made_over = false;
     if !endless::same_ground(&made.from, volume) || made.fine != fine {
+        idle()?;
         made_over = true;
         match made.refit(gpu, volume)? {
             Some(gone) => retire(frames, gone),
@@ -1581,6 +1762,9 @@ fn fit(gpu: &Gpu, frames: &mut Frames, made: &mut endless::Endless, volume: &Vox
         retire(frames, gone);
     }
     // New edits make the columns they reach again.
+    if made.edits_differ(&volume.edits, &volume.changes) {
+        idle()?;
+    }
     let gone = made.set_edits(gpu, &volume.edits, &volume.changes)?;
     retire(frames, gone);
     Ok(made_over)

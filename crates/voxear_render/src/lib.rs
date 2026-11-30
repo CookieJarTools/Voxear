@@ -1148,6 +1148,14 @@ impl Renderer {
         self.voxels.making()
     }
 
+    /// Makes endless Voxel Volumes' columns beside the frames on the GPU's
+    /// compute queue (`Some(true)`), in the frames (`Some(false)`), or as
+    /// `VOXEAR_ASYNC_COMPUTE` says (`None`, as it starts: by default in the
+    /// frames). Without a compute queue they are always made in the frames.
+    pub fn make_voxel_columns_beside(&mut self, beside: Option<bool>) {
+        self.voxels.beside_told = beside;
+    }
+
     /// What world generator `world` makes at each of `places`, `[x, y, z]`
     /// in metres in its world, run on the GPU as an endless Voxel Volume runs
     /// it: the ground's height in metres, how warm it is in °C, how wet from
@@ -2404,7 +2412,7 @@ impl Renderer {
         let block_draws = blocks.record(&mut fg, frames);
         let voxel_draws = voxels.drawn();
         // Endless volumes' columns made round the camera, before any view walks them.
-        let (voxel_pools, voxel_light) = voxels.record(gpu, &mut fg, *pipelines, frame.slot)?;
+        let (voxel_pools, voxel_light) = voxels.record(gpu, &mut fg, (*pipelines, bindless), frame.slot)?;
         let voxel_light = voxel_light.map(|light| (light, voxels.lit_dimension()));
         // The water over their rivers and lakes, which every view draws.
         let voxel_water = voxels.water(gpu, frame.slot)?;

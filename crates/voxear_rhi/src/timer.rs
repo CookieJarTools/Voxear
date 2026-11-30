@@ -87,6 +87,11 @@ impl GpuTimer {
     }
 
     /// Milliseconds per scope from the most recent completed frame.
+    /// Adds a time measured elsewhere, as on another queue, to the results.
+    pub fn add_result(&mut self, name: &str, ms: f32) {
+        self.results.push((name.to_string(), ms));
+    }
+
     pub fn results(&self) -> &[(String, f32)] {
         &self.results
     }

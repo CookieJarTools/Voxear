@@ -2915,6 +2915,52 @@ fn an_endless_volume_is_seen_past_its_reach_in_coarser_rings() {
     assert!(over * 4 < within * 5, "nothing pops where the rings meet: {over} pixels change against {within}");
 }
 
+#[test]
+fn an_endless_volume_flown_over_in_rings_is_drawn_the_same_made_beside_the_frames() {
+    // Columns come into the rings' windows a few a frame at 30 m/s: made in the frames, or beside them and drawn from
+    // the frame after, the ring round them drawn there until then. Frame by frame, the two flights look the same but
+    // for where a column comes in a frame later.
+    let (Some(within), Some(beside)) = (flown_over_in_rings(false), flown_over_in_rings(true)) else { return };
+    let (worst, frame) = (0..within.len())
+        .map(|k| {
+            let apart = within[k].iter().zip(&beside[k]).filter(|(a, b)| a.abs_diff(**b) > 32).count();
+            (apart as f32 / within[k].len() as f32, k)
+        })
+        .max_by(|a, b| a.0.total_cmp(&b.0))
+        .unwrap();
+    eprintln!("pixels apart made beside the frames and in them: {:.2}% at worst, frame {frame}", worst * 100.0);
+    assert!(
+        worst < 0.01,
+        "drawn the same made beside the frames: {:.2}% of pixels apart at frame {frame}",
+        worst * 100.0
+    );
+}
+
+/// The brightness of every second pixel each way of each of 120 frames
+/// flying at 30 m/s over Rolling Hills in rings, its columns made `beside`
+/// the frames or in them: none without a GPU.
+fn flown_over_in_rings(beside: bool) -> Option<Vec<Vec<u8>>> {
+    let mut renderer = renderer()?;
+    renderer.make_voxel_columns_beside(Some(beside));
+    let mut scene = far_view(24.0, 400.0, 30.0);
+    render(&mut renderer, &scene, 3);
+    let mut time = 1.0;
+    let mut frames = Vec::new();
+    for frame in 0..120 {
+        let camera = scene.query::<(&Camera, &mut Transform)>().into_iter().next().unwrap().1;
+        camera.position.z += 0.5;
+        time += 1.0 / 60.0;
+        renderer.render(&scene, time).expect("frame renders");
+        let pixels = renderer.read_pixels().expect("pixels").2;
+        let bright = (0..HEIGHT).step_by(2).flat_map(|y| (0..WIDTH).step_by(2).map(move |x| (x, y)));
+        frames.push(bright.map(|(x, y)| (rgb_at(&pixels, x, y).iter().sum::<i32>() / 3) as u8).collect());
+        if frame == 60 {
+            keep_image(&format!("flown over in rings, made beside {beside}.png"), &pixels);
+        }
+    }
+    Some(frames)
+}
+
 /// Rolling Hills with a hundred oaks and pines a hectare at 1920×1080,
 /// full detail to 64 m, seen from over a hillside across the land: today's
 /// view, and the same with rings to a kilometre and to two; then without

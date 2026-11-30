@@ -204,7 +204,13 @@ impl Gpu {
     ) -> Result<Buffer> {
         let size = size.max(16);
         let usage = usage | vk::BufferUsageFlags::SHADER_DEVICE_ADDRESS;
+        // Shared by the frames' queue family and the one beside it, where there is one, so either may use it.
+        let families = [self.queue_family, self.beside_family];
         let info = vk::BufferCreateInfo::default().size(size).usage(usage);
+        let info = match self.beside_family != self.queue_family {
+            true => info.sharing_mode(vk::SharingMode::CONCURRENT).queue_family_indices(&families),
+            false => info,
+        };
         let handle = unsafe { self.device.create_buffer(&info, None)? };
         let requirements = unsafe { self.device.get_buffer_memory_requirements(handle) };
         let allocation = self

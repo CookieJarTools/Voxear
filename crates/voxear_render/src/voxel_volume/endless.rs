@@ -195,6 +195,16 @@ struct GpuWorldJob {
     pad: u32,
 }
 
+/// The records of the passes making columns a volume keeps: one for each
+/// frame in flight, one for each batch made beside the frames that may still
+/// be read (`BATCH_RECORDS`, from `FIRST_BATCH_RECORD`), as a batch is placed
+/// in the frame after, and the last for making columns before the frames
+/// start.
+pub(crate) const BATCH_RECORDS: usize = voxear_rhi::FRAMES_IN_FLIGHT + 1;
+pub(crate) const FIRST_BATCH_RECORD: usize = voxear_rhi::FRAMES_IN_FLIGHT;
+pub(crate) const LOADING_RECORD: usize = FIRST_BATCH_RECORD + BATCH_RECORDS;
+const RECORDS: usize = LOADING_RECORD + 1;
+
 /// What the passes making columns read (`WorldMake` in voxel_world.slang).
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
@@ -387,8 +397,8 @@ pub(crate) struct Endless {
     pool: Buffer,
     staging: Buffer,
     placed: Buffer,
-    /// The passes' records: one a frame in flight, and one for making
-    /// columns before the frames start.
+    /// The passes' records: one a frame in flight, or a batch made beside
+    /// the frames, and one for making columns before the frames start.
     makes: Vec<Buffer>,
     /// Which column each slot holds, made or asked for.
     made: Vec<Option<[i32; 2]>>,
@@ -406,6 +416,8 @@ pub(crate) struct Endless {
     /// where its Volume reads any.
     finds: Option<LaidFinds>,
     waiting: bool,
+    /// How many columns of its window are left to make after this frame's.
+    left: usize,
     water: Vec<ColumnWater>,
     water_changes: u64,
     /// The finest ring's voxels a metre: its own for the finest.
@@ -1183,7 +1195,7 @@ impl Endless {
         // The candidate bricks, and after them those the coarse pass leaves.
         let candidates = make("candidates", 2 * jobs * 64 * candidate_rows(tall) * 4, none)?;
         let mut makes = Vec::new();
-        for slot in 0..=voxear_rhi::FRAMES_IN_FLIGHT {
+        for slot in 0..RECORDS {
             makes.push(gpu.create_buffer(
                 &format!("voxel world make {slot}"),
                 size_of::<GpuWorldMake>() as u64,
@@ -1253,6 +1265,7 @@ impl Endless {
             rivers: None,
             finds: None,
             waiting: false,
+            left: 0,
             water: vec![ColumnWater::default(); (window * window) as usize],
             water_changes: 0,
             fine,
@@ -1334,6 +1347,14 @@ impl Endless {
         self.from.voxel_metres()
     }
 
+    /// Whether `edits` and `changes` differ from those its columns are made
+    /// with, which [`Endless::set_edits`] would then write.
+    pub fn edits_differ(&self, edits: &Arc<Vec<VoxelEdit>>, changes: &Arc<VoxelChanges>) -> bool {
+        let same_edits = Arc::ptr_eq(&self.edits, edits) || self.edits == *edits;
+        let same_changes = Arc::ptr_eq(&self.changes, changes) || self.changes == *changes;
+        !(same_edits && same_changes)
+    }
+
     /// Counts the prints among its edits that reach each column.
     fn count_prints(&mut self) {
         self.prints_in.clear();
@@ -1349,9 +1370,11 @@ impl Endless {
         }
     }
 
-    /// What column `column` costs to make, in plain columns.
-    fn cost_of(&self, column: [i32; 2]) -> usize {
-        1 + PRINT_COST * self.prints_in.get(&column).copied().unwrap_or(0) as usize
+    /// What column `column` costs to make in play, in plain columns, where
+    /// a frame makes `more` times as many: its prints take no more of the
+    /// frame for that.
+    fn cost_of(&self, column: [i32; 2], more: usize) -> usize {
+        1 + PRINT_COST * more * self.prints_in.get(&column).copied().unwrap_or(0) as usize
     }
 
     /// Whether it is a ring round the finest, of larger voxels.
@@ -1703,8 +1726,18 @@ impl Endless {
     /// box of the ring inside it (in metres from the corner along X and Z,
     /// least then most), which it makes no column wholly inside of, short of
     /// a column each way, and which the walk passes over. While `loading`,
-    /// a ring makes as many columns a frame as the finest does.
-    pub fn follow(&mut self, corner: Vec3, camera: Vec3, inner: Option<[f32; 4]>, loading: bool) {
+    /// a ring makes as many columns a frame as the finest does. Where its
+    /// columns are made beside the frames, `later`, those picked this frame
+    /// are drawn from the next on: its outer box keeps off them until then;
+    /// and in play the finest ring makes `more` times as many a frame, as
+    /// many as the GPU makes beside the frames with time to spare.
+    pub fn follow(
+        &mut self,
+        corner: Vec3,
+        camera: Vec3,
+        inner: Option<[f32; 4]>,
+        (loading, later, more): (bool, bool, usize),
+    ) {
         let moved = self.corner != corner;
         self.corner = corner;
         let metres = sector_metres(&self.from);
@@ -1773,10 +1806,13 @@ impl Endless {
         // A ring's columns are as wide as its voxels, so they come into its window as much less often: as many fewer a
         // frame keeps the frames that every ring makes columns on light.
         let coarser = coarser_than(&self.from, self.fine);
+        // Only the finest ring makes more: the rings round it, whose columns come into their windows half as often and
+        // less, keep up with two a frame.
+        let more = if coarser > 1 { 1 } else { more.max(1) };
         let most = match (held, loading) {
             (true, _) => 0,
             (false, true) => most,
-            (false, false) => (most / coarser.max(1) as usize).max(2),
+            (false, false) => ((most / coarser.max(1) as usize).max(2) * more).min(MAX_JOBS),
         };
         // A column is made once the rivers' points round it are laid in, and what the generator's nodes find there.
         let rivers = self.rivers.as_ref();
@@ -1793,13 +1829,14 @@ impl Endless {
             .take(most)
             .map(|(_, column)| column)
             .take_while(|column| {
-                let cost = if loading { 1 } else { self.cost_of(*column) };
+                let cost = if loading { 1 } else { self.cost_of(*column, more) };
                 let fits = spent == 0 || spent + cost <= most;
                 spent += cost;
                 fits
             })
             .collect();
         let left = total - ready.len();
+        self.left = left;
         if loading && total > 0 {
             tracing::debug!(
                 "endless ring of {} m voxels loading: {total} columns wanted, {} made this round",
@@ -1820,9 +1857,14 @@ impl Endless {
         // What it had made all of that is still in the window, grown on each side by every row of columns made since:
         // moving on, the box goes on with what was made of it, the rest of the window still to come, rather than
         // staying where it last made all of it while the ring round it draws the ground made since.
-        let made = |column: [i32; 2]| self.made[self.slot_of(column) as usize] == Some(column) || inside(column);
-        self.settled = match (left, self.settled) {
-            (0, _) => Some(window),
+        // Columns made beside the frames are not drawn until the frame after they are picked, before which they are placed.
+        let picked = |column: [i32; 2]| later && self.jobs.iter().any(|(job, _)| *job == column);
+        let made = |column: [i32; 2]| {
+            (self.made[self.slot_of(column) as usize] == Some(column) && !picked(column)) || inside(column)
+        };
+        let whole = left == 0 && (!later || self.jobs.is_empty());
+        self.settled = match (whole, self.settled) {
+            (true, _) => Some(window),
             (_, Some([x0, z0, x1, z1])) => {
                 let kept = [x0.max(window[0]), z0.max(window[1]), x1.min(window[2]), z1.min(window[3])];
                 let grown = grown_box(kept, window, &made);
@@ -1857,6 +1899,12 @@ impl Endless {
             ];
             (outer[0] < outer[2] && outer[1] < outer[3]).then_some(outer)
         });
+    }
+
+    /// How many rows of its window's columns it is behind: those left to make
+    /// after this frame's, in rows a window wide.
+    pub fn rows_behind(&self) -> f32 {
+        self.left as f32 / self.window as f32
     }
 
     /// Takes away its outer box, so it draws all its window holds.
@@ -2050,9 +2098,10 @@ impl Endless {
         [&self.table, &self.bricks, &self.materials]
     }
 
-    /// Writes this frame's record for the passes into its buffer for frame
-    /// slot `slot` (or the one for loading, past the last), and gives its
-    /// address: `None` with no columns to make.
+    /// Writes this frame's record for the passes into its buffer `slot`
+    /// (the frame's slot, a batch's made beside the frames, or
+    /// [`LOADING_RECORD`]), and gives its address: `None` with no columns to
+    /// make.
     pub fn write(&self, slot: usize) -> Option<u64> {
         if self.jobs.is_empty() {
             return None;
@@ -2254,8 +2303,13 @@ pub(crate) struct Recording {
     ring: bool,
 }
 
-/// How many stages making a frame's columns takes ([`Recording::stage`]).
-const STAGES: usize = 15;
+/// How many stages making a frame's columns takes ([`Recording::stage`]),
+/// and the first of those that place the columns made in the window: the
+/// stages before write only what the jobs keep while being made, which the
+/// walk never reads, so they may run beside the frames; these give back the
+/// slots' pages, take new ones and write the slots' entries and bricks.
+pub(crate) const STAGES: usize = 15;
+pub(crate) const PLACING: usize = 12;
 
 impl Recording {
     /// How many columns it makes.
@@ -2336,8 +2390,20 @@ impl Recording {
 pub(crate) fn record_rings(
     gpu: &Gpu,
     cmd: vk::CommandBuffer,
+    made: (&Pipelines, &Bindless),
+    rings: &[(Recording, u64)],
+) {
+    record_stages(gpu, cmd, made, rings, 0..STAGES);
+}
+
+/// Records stages `stages` of the passes that make each of `rings`' columns
+/// into `cmd`, as [`record_rings`] records them all.
+pub(crate) fn record_stages(
+    gpu: &Gpu,
+    cmd: vk::CommandBuffer,
     (pipelines, bindless): (&Pipelines, &Bindless),
     rings: &[(Recording, u64)],
+    stages: std::ops::Range<usize>,
 ) {
     let barrier = vk::MemoryBarrier2::default()
         .src_stage_mask(vk::PipelineStageFlags2::COMPUTE_SHADER | vk::PipelineStageFlags2::ALL_TRANSFER)
@@ -2346,11 +2412,12 @@ pub(crate) fn record_rings(
         .dst_access_mask(
             vk::AccessFlags2::SHADER_READ | vk::AccessFlags2::SHADER_WRITE | vk::AccessFlags2::INDIRECT_COMMAND_READ,
         );
-    for stage in 0..STAGES {
+    let last = stages.end;
+    for stage in stages {
         for (recording, make) in rings {
             recording.stage(gpu, cmd, (pipelines, bindless), *make, stage);
         }
-        if stage + 1 < STAGES {
+        if stage + 1 < last {
             unsafe {
                 gpu.device.cmd_pipeline_barrier2(cmd, &vk::DependencyInfo::default().memory_barriers(&[barrier]))
             };

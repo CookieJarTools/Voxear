@@ -812,7 +812,13 @@ fn the_hierarchy_makes_duplicates_deletes_and_reparents_objs() {
     let add = editor.ui.find(editor.ui.root(), "hierarchy-add").unwrap();
     click(&mut editor.ui, add);
     frame(&mut editor, &mut renderer);
-    let target = menu_item(&editor.ui, "Cube").expect("the + menu offers a Cube");
+    // The kinds are in submenus by group, Empty and Camera at the top.
+    assert!(menu_item(&editor.ui, "Empty").is_some() && menu_item(&editor.ui, "Camera").is_some());
+    assert!(menu_item(&editor.ui, "Cube").is_none() && menu_item(&editor.ui, "Point Light").is_none(), "grouped away");
+    let group = menu_item(&editor.ui, "3D Object").expect("the + menu has a 3D Object submenu");
+    click(&mut editor.ui, group);
+    frame(&mut editor, &mut renderer);
+    let target = menu_item(&editor.ui, "Cube").expect("the 3D Object submenu offers a Cube");
     click(&mut editor.ui, target);
     frame(&mut editor, &mut renderer);
     let cube = obj(&editor, "Cube").expect("a Cube was made");

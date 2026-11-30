@@ -277,7 +277,8 @@ Done so far:
   applies. `field.set` names every brush field whichever tool is picked.
 - **Right-click menus:** a menu opens its submenus beside it; the Project panel's New items sit in submenus by
   kind, Folder Colour is a submenu of the folder's icon in each colour (a `MenuItem` may show an icon, and a submenu
-  `swatches` of them in a row), and a folder's colour shows on its tile. Scripts add items of their own with
+  `swatches` of them in a row), and a folder's colour shows on its tile. The Hierarchy's New items sit in submenus by
+  group (3D Object, Light, Effects, Audio, World, UI, Gameplay), Empty and Camera at the top. Scripts add items of their own with
   `[ProjectMenuItem]` and `[ObjMenuItem]`, to the Project panel's menu by asset type and to the Hierarchy's by
   script; `menu.items` and `menu.run` in `vox editor call`. Trees draw one guide line per open item down to its
   last child, with a tick at each row.

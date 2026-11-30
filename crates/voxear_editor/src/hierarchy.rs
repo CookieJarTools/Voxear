@@ -435,11 +435,28 @@ impl Hierarchy {
             items.push(MenuItem::new(&format!("New in {name}")).enabled(false));
             self.menu.push(None);
         }
-        for (kind, (label, .., module)) in NEW_OBJS.iter().enumerate() {
-            if module.is_none_or(|module| self.modules.has(module)) {
-                items.push(MenuItem::new(label));
-                self.menu.push(Some(ObjAction::Create { kind, parent, scene }));
+        // Those of no group first, then each group in a submenu, in the order they first come.
+        let offered: Vec<(usize, &str, &str)> = (NEW_OBJS.iter().enumerate())
+            .filter(|(_, (.., module))| module.is_none_or(|module| self.modules.has(module)))
+            .map(|(kind, (group, label, ..))| (kind, *group, *label))
+            .collect();
+        for &(kind, _, label) in offered.iter().filter(|(_, group, _)| group.is_empty()) {
+            items.push(MenuItem::new(label));
+            self.menu.push(Some(ObjAction::Create { kind, parent, scene }));
+        }
+        let mut groups: Vec<&str> = Vec::new();
+        for &(_, group, _) in &offered {
+            if !group.is_empty() && !groups.contains(&group) {
+                groups.push(group);
             }
+        }
+        for group in groups {
+            let of: Vec<(usize, &str)> =
+                offered.iter().filter(|(_, g, _)| *g == group).map(|&(kind, _, label)| (kind, label)).collect();
+            self.submenus.resize(items.len(), Vec::new());
+            items.push(MenuItem::submenu(group, of.iter().map(|(_, label)| MenuItem::new(label)).collect()));
+            self.menu.push(None);
+            self.submenus.push(of.iter().map(|&(kind, _)| Some(ObjAction::Create { kind, parent, scene })).collect());
         }
         // The scripts' prefabs after a line, each folder's under its name.
         let mut folder = None;

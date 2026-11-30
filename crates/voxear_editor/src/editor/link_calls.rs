@@ -1233,7 +1233,7 @@ impl Editor {
         let standing = opt_text(args, "kind").and_then(|kind| {
             NEW_OBJS
                 .iter()
-                .position(|(label, name, ..)| label.eq_ignore_ascii_case(kind) || name.eq_ignore_ascii_case(kind))
+                .position(|(_, label, name, ..)| label.eq_ignore_ascii_case(kind) || name.eq_ignore_ascii_case(kind))
         });
         let position = match opt_vector(args, "position")? {
             Some(at) => Vec3::from_array(at),
@@ -1244,7 +1244,7 @@ impl Editor {
         let modules = self.game.project.modules();
         let made = match (opt_text(args, "kind"), args.get("prefab"), args.get("model")) {
             (Some(kind), None, None) => {
-                let index = NEW_OBJS.iter().position(|(label, name, _, module)| {
+                let index = NEW_OBJS.iter().position(|(_, label, name, _, module)| {
                     (label.eq_ignore_ascii_case(kind) || name.eq_ignore_ascii_case(kind))
                         && module.is_none_or(|module| modules.has(module))
                 });
@@ -2800,7 +2800,7 @@ impl Editor {
             length: number("length"),
             strength: number("strength"),
         };
-        let empty = NEW_OBJS.iter().position(|(label, ..)| label.eq_ignore_ascii_case("Empty"));
+        let empty = NEW_OBJS.iter().position(|(_, label, ..)| label.eq_ignore_ascii_case("Empty"));
         let empty = empty.ok_or_else(|| refuse(ErrorKind::WrongValue, "no Empty kind of New Object"))?;
         let scene = self.scene_for_new_objs();
         let made = objs::create(&mut self.game, Some(renderer), empty, None, scene, tied).map_err(failed)?;
@@ -3659,7 +3659,7 @@ fn kinds_json(modules: &voxear_engine::modules::Modules) -> Json {
     let objs: Vec<&str> = NEW_OBJS
         .iter()
         .filter(|(.., module)| module.is_none_or(|module| modules.has(module)))
-        .map(|(label, ..)| *label)
+        .map(|(_, label, ..)| *label)
         .collect();
     let assets: Vec<&str> = new_files()
         .into_iter()

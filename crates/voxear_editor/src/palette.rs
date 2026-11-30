@@ -574,7 +574,7 @@ fn commands(playing: bool, modules: &Modules) -> Vec<Entry> {
     for (index, (name, keys, icon)) in tools.into_iter().enumerate() {
         commands.push(command(&format!("{name} tool"), keys, icon, PaletteAction::Tool(index), format!("tool:{name}")));
     }
-    for (kind, (label, .., module)) in NEW_OBJS.iter().enumerate() {
+    for (kind, (_, label, .., module)) in NEW_OBJS.iter().enumerate() {
         if module.is_some_and(|module| !modules.has(module)) {
             continue;
         }

@@ -25,49 +25,62 @@ use voxear_scene::{Destroying, Name, Parent, Transform};
 
 use crate::project_view::AssetPart;
 
-/// What the Hierarchy's + makes, as Unity's GameObject menu: what the menu
-/// says, the new Obj's name, the rest of its scene file entry, and the
-/// module it needs, without which the menus leave it out.
-pub const NEW_OBJS: [(&str, &str, &str, Option<Module>); 27] = [
-    ("Empty", "Obj", "", None),
-    ("Cube", "Cube", "[obj.renderer]\nmesh = \"builtin:cube\"", None),
-    ("Sphere", "Sphere", "[obj.renderer]\nmesh = \"builtin:sphere\"", None),
-    ("Plane", "Plane", "[obj.renderer]\nmesh = \"builtin:plane\"", None),
+/// What the Hierarchy's + makes: the submenu it is in (none when empty),
+/// what the menu says, the new Obj's name, the rest of its scene file entry,
+/// and the module it needs, without which the menus leave it out.
+pub const NEW_OBJS: [(&str, &str, &str, &str, Option<Module>); 27] = [
+    ("", "Empty", "Obj", "", None),
+    ("3D Object", "Cube", "Cube", "[obj.renderer]\nmesh = \"builtin:cube\"", None),
+    ("3D Object", "Sphere", "Sphere", "[obj.renderer]\nmesh = \"builtin:sphere\"", None),
+    ("3D Object", "Plane", "Plane", "[obj.renderer]\nmesh = \"builtin:plane\"", None),
     (
+        "Light",
         "Directional Light",
         "Directional Light",
         "rotation = [50.0, -30.0, 0.0]\n[obj.light]\ntype = \"directional\"",
         None,
     ),
-    ("Point Light", "Point Light", "[obj.light]\ntype = \"point\"", None),
-    ("Spot Light", "Spot Light", "rotation = [90.0, 0.0, 0.0]\n[obj.light]\ntype = \"spot\"", None),
-    ("Rectangle Light", "Rectangle Light", "rotation = [90.0, 0.0, 0.0]\n[obj.light]\ntype = \"rectangle\"", None),
-    ("Disc Light", "Disc Light", "rotation = [90.0, 0.0, 0.0]\n[obj.light]\ntype = \"disc\"", None),
-    ("Tube Light", "Tube Light", "[obj.light]\ntype = \"tube\"", None),
-    ("Camera", "Camera", "[obj.camera]", None),
-    ("Post Volume", "Post Volume", "scale = [10.0, 4.0, 10.0]\n[obj.post_volume]", None),
-    ("Reflection Probe", "Reflection Probe", "scale = [8.0, 4.0, 8.0]\n[obj.reflection_probe]", None),
-    ("Light Probe Group", "Light Probe Group", "scale = [8.0, 4.0, 8.0]\n[obj.light_probe_group]\nfill = 2.0", None),
-    ("Audio Source", "Audio Source", "[obj.audio]", None),
-    ("Reverb Probe", "Reverb Probe", "[obj.reverb_probe]", None),
-    ("Particle System", "Particle System", "[obj.particles]", None),
-    ("Force Field", "Force Field", "[obj.force_field]", None),
-    ("Smoke", "Smoke", "[obj.smoke]", None),
-    ("Mist", "Mist", "[obj.mist]", None),
-    ("Voxel Volume", "Voxel Volume", "[obj.voxel_volume]", None),
-    ("UI Panel", "UI Panel", "position = [0.0, 1.5, 0.0]\n[obj.ui_panel]", None),
-    ("Screen UI", "Screen UI", "[obj.screen_ui]", None),
-    ("Map", "Map", "[obj.map]", None),
-    ("Portals", "Portals", PORTALS, None),
-    ("Car", "Car", CAR, None),
-    ("Rifle", "Rifle", RIFLE, Some(Module::Guns)),
+    ("Light", "Point Light", "Point Light", "[obj.light]\ntype = \"point\"", None),
+    ("Light", "Spot Light", "Spot Light", "rotation = [90.0, 0.0, 0.0]\n[obj.light]\ntype = \"spot\"", None),
+    (
+        "Light",
+        "Rectangle Light",
+        "Rectangle Light",
+        "rotation = [90.0, 0.0, 0.0]\n[obj.light]\ntype = \"rectangle\"",
+        None,
+    ),
+    ("Light", "Disc Light", "Disc Light", "rotation = [90.0, 0.0, 0.0]\n[obj.light]\ntype = \"disc\"", None),
+    ("Light", "Tube Light", "Tube Light", "[obj.light]\ntype = \"tube\"", None),
+    ("", "Camera", "Camera", "[obj.camera]", None),
+    ("Effects", "Post Volume", "Post Volume", "scale = [10.0, 4.0, 10.0]\n[obj.post_volume]", None),
+    ("Light", "Reflection Probe", "Reflection Probe", "scale = [8.0, 4.0, 8.0]\n[obj.reflection_probe]", None),
+    (
+        "Light",
+        "Light Probe Group",
+        "Light Probe Group",
+        "scale = [8.0, 4.0, 8.0]\n[obj.light_probe_group]\nfill = 2.0",
+        None,
+    ),
+    ("Audio", "Audio Source", "Audio Source", "[obj.audio]", None),
+    ("Audio", "Reverb Probe", "Reverb Probe", "[obj.reverb_probe]", None),
+    ("Effects", "Particle System", "Particle System", "[obj.particles]", None),
+    ("Effects", "Force Field", "Force Field", "[obj.force_field]", None),
+    ("Effects", "Smoke", "Smoke", "[obj.smoke]", None),
+    ("Effects", "Mist", "Mist", "[obj.mist]", None),
+    ("World", "Voxel Volume", "Voxel Volume", "[obj.voxel_volume]", None),
+    ("UI", "UI Panel", "UI Panel", "position = [0.0, 1.5, 0.0]\n[obj.ui_panel]", None),
+    ("UI", "Screen UI", "Screen UI", "[obj.screen_ui]", None),
+    ("World", "Map", "Map", "[obj.map]", None),
+    ("World", "Portals", "Portals", PORTALS, None),
+    ("Gameplay", "Car", "Car", CAR, None),
+    ("Gameplay", "Rifle", "Rifle", RIFLE, Some(Module::Guns)),
 ];
 
 /// Whether the New Object kind `kind` stands on the ground, as a frame or a
 /// car does: made in the Scene view, it goes on the ground in front of the
 /// view, where the Hierarchy puts others in the air there.
 pub fn stands_on_ground(kind: usize) -> bool {
-    matches!(NEW_OBJS.get(kind).map(|(_, name, ..)| *name), Some("Portals" | "Car"))
+    matches!(NEW_OBJS.get(kind).map(|(_, _, name, ..)| *name), Some("Portals" | "Car"))
 }
 
 /// Two Portals that lead to each other, 8 m apart and face to face, each in
@@ -589,7 +602,7 @@ pub fn create(
     scene: Option<AssetGuid>,
     position: Vec3,
 ) -> Result<Entity> {
-    let (_, name, rest, _) = NEW_OBJS[kind.min(NEW_OBJS.len() - 1)];
+    let (_, _, name, rest, _) = NEW_OBJS[kind.min(NEW_OBJS.len() - 1)];
     let mut file = scene_file::parse(&format!("format = 1\n\n[[obj]]\nid = 1\nname = \"{name}\"\n{rest}\n"), name)?;
     if parent.is_none() {
         file.objs[0].position = Some(position.to_array());

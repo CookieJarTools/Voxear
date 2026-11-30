@@ -18,11 +18,16 @@
 //! when pointed at or clicked, the menu staying open behind; pointing at
 //! another of the menu's items closes it. A choice from it comes back
 //! through `menu_sub_choice`.
+//!
+//! An item may show an icon before its name ([`MenuItem::icon`]), coloured by
+//! a class of its own. A submenu of swatches ([`MenuItem::swatches`]) shows
+//! its items in one row of icons alone (`menu-swatches`, each a `menu-swatch`),
+//! their names as tooltips, the checked one ringed: a pick of colours.
 
 use taffy::{LengthPercentageAuto, Position};
 
 use crate::{
-    NodeId, Style, Ui,
+    Color, NodeId, Style, Ui,
     controls::Control,
     style::Overflow,
     tree::{Element, Kind, Text},
@@ -45,6 +50,13 @@ pub struct MenuItem {
     pub separator: bool,
     /// Items of its own, opened beside it; none for an item to choose.
     pub items: Vec<MenuItem>,
+    /// An icon shown before the name, with a class of its own and a colour
+    /// of its own; none when empty.
+    pub icon: String,
+    pub icon_class: String,
+    pub icon_color: Option<Color>,
+    /// Its items shown as a row of icons alone, their names as tooltips.
+    pub swatches: bool,
 }
 
 impl MenuItem {
@@ -56,6 +68,10 @@ impl MenuItem {
             shortcut: String::new(),
             separator: false,
             items: Vec::new(),
+            icon: String::new(),
+            icon_class: String::new(),
+            icon_color: None,
+            swatches: false,
         }
     }
 
@@ -79,6 +95,18 @@ impl MenuItem {
     pub fn shortcut(self, keys: &str) -> Self {
         Self { shortcut: keys.to_string(), ..self }
     }
+
+    /// Shows `icon` before the name, with `class` when it is not empty and
+    /// in `color` when given: a menu opens outside the sheets of what it is
+    /// for, so a colour from those sheets is given here.
+    pub fn icon(self, icon: &str, class: &str, color: Option<Color>) -> Self {
+        Self { icon: icon.to_string(), icon_class: class.to_string(), icon_color: color, ..self }
+    }
+
+    /// Shows a submenu's items as a row of their icons alone, as swatches to pick from.
+    pub fn swatches(self) -> Self {
+        Self { swatches: true, ..self }
+    }
 }
 
 impl Ui {
@@ -98,7 +126,8 @@ impl Ui {
     fn menu_popup(&mut self, owner: NodeId, at: (f32, f32), items: &[MenuItem], parent: Option<usize>) -> NodeId {
         // On the screen the pointer is on, as a menu from a tab in a desktop window opens in it.
         let layer = self.popup_layer_here();
-        let mut style = Style::column();
+        let swatches = parent.and_then(|at| self.menu_items.get(at)).is_some_and(|item| item.swatches);
+        let mut style = if swatches { Style::row() } else { Style::column() };
         style.layout.position = Position::Absolute;
         style.layout.inset.left = LengthPercentageAuto::length(at.0);
         style.layout.inset.top = LengthPercentageAuto::length(at.1);
@@ -106,6 +135,9 @@ impl Ui {
         self.add_class(popup, "menu-popup");
         if parent.is_some() {
             self.add_class(popup, "submenu");
+        }
+        if swatches {
+            self.add_class(popup, "menu-swatches");
         }
         // It lives in the top layer, so it takes its owner's text rather than the screen's.
         if let Some(text) = self.text_style(owner) {
@@ -127,8 +159,18 @@ impl Ui {
             self.add_class(row, "menu-item");
             self.set_checked(row, item.checked);
             self.set_enabled(row, item.enabled);
+            if swatches {
+                self.add_class(row, "menu-swatch");
+                self.set_tooltip(row, &item.label, None);
+                self.menu_icon(row, item);
+                continue;
+            }
             let tick = self.icon(row, if item.checked { "check" } else { "" });
             self.add_class(tick, "menu-check");
+            if !item.icon.is_empty() {
+                let icon = self.menu_icon(row, item);
+                self.add_class(icon, "menu-icon");
+            }
             self.add(
                 row,
                 Element { text: Some(Text::new(&item.label)), ..Element::new(Kind::Label, Style::default()) },
@@ -145,6 +187,18 @@ impl Ui {
             }
         }
         popup
+    }
+
+    /// An item's icon in `row`, with its class and colour.
+    fn menu_icon(&mut self, row: NodeId, item: &MenuItem) -> NodeId {
+        let icon = self.icon(row, &item.icon);
+        if !item.icon_class.is_empty() {
+            self.add_class(icon, &item.icon_class);
+        }
+        if let Some(Color { r, g, b, a }) = item.icon_color {
+            self.set_inline_property(icon, "color", &format!("#{r:02x}{g:02x}{b:02x}{a:02x}"));
+        }
+        icon
     }
 
     /// Opens the submenu of item `index` of the open menu beside its row.

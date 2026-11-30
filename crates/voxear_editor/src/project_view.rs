@@ -56,22 +56,24 @@ use std::{
 
 use voxear_assets::{Access, AssetDb, AssetKind, Mount, Mounts, PACKAGES_FOLDER};
 use voxear_engine::script_types::ScriptMenuItem;
-use voxear_ui::{DragSource, ImageRef, ListItems, MenuItem, NodeId, Style, TreeItems, Ui};
+use voxear_ui::{Color, DragSource, ImageRef, ListItems, MenuItem, NodeId, Style, TreeItems, Ui};
 
 use crate::project_files::{self, NewFile};
 
 /// The colours a folder can be given, by name, with the class that colours
-/// its icon; the first leaves it as it is.
-pub const FOLDER_COLOURS: [(&str, &str); 9] = [
-    ("None", ""),
-    ("Red", "folder-red"),
-    ("Orange", "folder-orange"),
-    ("Yellow", "folder-yellow"),
-    ("Green", "folder-green"),
-    ("Teal", "folder-teal"),
-    ("Blue", "folder-blue"),
-    ("Purple", "folder-purple"),
-    ("Pink", "folder-pink"),
+/// its icon and the colour itself, as Editor.vss gives the class, for the
+/// swatches of the folder's menu, which open outside the editor's sheet;
+/// the first leaves it as it is.
+pub const FOLDER_COLOURS: [(&str, &str, Option<Color>); 9] = [
+    ("None", "", None),
+    ("Red", "folder-red", Some(Color::rgb(0xe5, 0x53, 0x4b))),
+    ("Orange", "folder-orange", Some(Color::rgb(0xe8, 0x95, 0x5a))),
+    ("Yellow", "folder-yellow", Some(Color::rgb(0xe2, 0xb3, 0x40))),
+    ("Green", "folder-green", Some(Color::rgb(0x4c, 0xb7, 0x82))),
+    ("Teal", "folder-teal", Some(Color::rgb(0x3f, 0xb5, 0xb0))),
+    ("Blue", "folder-blue", Some(Color::rgb(0x5e, 0x8b, 0xf0))),
+    ("Purple", "folder-purple", Some(Color::rgb(0x9a, 0x7c, 0xf0))),
+    ("Pink", "folder-pink", Some(Color::rgb(0xe0, 0x6b, 0xb0))),
 ];
 
 /// What the Project panel marks: each coloured folder's colour, by its
@@ -88,7 +90,7 @@ impl ProjectMarks {
     /// The class that colours the folder at `path`'s icon, if it is coloured.
     fn colour_class(&self, path: &str) -> Option<&'static str> {
         let name = self.folder_colours.get(path)?;
-        FOLDER_COLOURS.iter().find(|(known, _)| known == name).map(|(_, class)| *class).filter(|c| !c.is_empty())
+        FOLDER_COLOURS.iter().find(|(known, ..)| known == name).map(|(_, class, _)| *class).filter(|c| !c.is_empty())
     }
 }
 
@@ -563,7 +565,7 @@ impl Contents {
             Entry::Folder(folder) => self.marks.colour_class(&self.folders[folder].path),
             _ => None,
         };
-        for (_, known) in FOLDER_COLOURS.iter().skip(1) {
+        for (_, known, _) in FOLDER_COLOURS.iter().skip(1) {
             ui.set_class(icon, known, class == Some(*known));
         }
     }
@@ -1299,10 +1301,15 @@ impl ProjectView {
                 menu.add(MenuItem::new(label), MenuAction::Favourite);
                 if folder && !is_root {
                     let now = now.as_deref().unwrap_or("None");
-                    let colours = FOLDER_COLOURS.iter().enumerate().map(|(at, (name, _))| {
-                        (MenuItem::new(name).checked(now == *name), MenuAction::FolderColour(at))
+                    let colours = FOLDER_COLOURS.iter().enumerate().map(|(at, &(name, class, colour))| {
+                        let item = MenuItem::new(name).icon("folder", class, colour).checked(now == name);
+                        (item, MenuAction::FolderColour(at))
                     });
                     menu.submenu("Folder Colour", colours.collect());
+                    // A row of the folder's icon in each colour, to pick from.
+                    if let Some(last) = menu.items.last_mut() {
+                        last.swatches = true;
+                    }
                 }
             }
             menu.separator();
@@ -1348,7 +1355,7 @@ impl ProjectView {
             let mut contents = self.contents.borrow_mut();
             let colours = &mut contents.marks.folder_colours;
             match FOLDER_COLOURS.get(choice) {
-                Some((name, class)) if !class.is_empty() => {
+                Some((name, class, _)) if !class.is_empty() => {
                     colours.insert(path, name.to_string());
                 }
                 _ => {

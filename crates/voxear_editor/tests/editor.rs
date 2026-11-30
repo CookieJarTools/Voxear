@@ -710,6 +710,13 @@ fn menu_item(ui: &Ui, label: &str) -> Option<NodeId> {
     items.into_iter().find(|&item| ui.children(item).iter().any(|&part| ui.text(part) == label))
 }
 
+/// The swatch of an open menu's row of them named `label`, which is its tooltip.
+fn menu_swatch(ui: &Ui, label: &str) -> Option<NodeId> {
+    let mut swatches = Vec::new();
+    with_class(ui, ui.root(), "menu-swatch", &mut swatches);
+    swatches.into_iter().find(|&swatch| ui.tooltip(swatch) == Some(label))
+}
+
 /// The Inspector row labelled `label`, of those shown: a page not in front, as the Lighting page, has rows too.
 fn prop_row(ui: &Ui, label: &str) -> Option<NodeId> {
     let mut rows = Vec::new();
@@ -2234,8 +2241,17 @@ fn project_folders_take_colours_and_favourites_list_what_was_added() {
     frame(&mut editor, &mut renderer);
     // The colours open beside the menu, which stays open behind them.
     assert!(menu_item(&editor.ui, "Add to Favourites").is_some(), "the menu stays open");
-    let item = menu_item(&editor.ui, "Green").expect("the colours offered");
-    assert!(editor.ui.rect(item)[0] > editor.ui.rect(menu_item(&editor.ui, "Folder Colour").unwrap())[0]);
+    // A row of the folder's icon in each colour, None ticked, each named by its tooltip.
+    let item = menu_swatch(&editor.ui, "Green").expect("the colours offered as swatches");
+    // Beside its item, on whichever side has room.
+    let (at, row) = (editor.ui.rect(item), editor.ui.rect(menu_item(&editor.ui, "Folder Colour").unwrap()));
+    assert!(at[0] >= row[0] + row[2] || at[0] + at[2] <= row[0], "beside the menu: {at:?} {row:?}");
+    let none = menu_swatch(&editor.ui, "None").unwrap();
+    assert!(editor.ui.is_checked(none) && !editor.ui.is_checked(item), "the colour it has now marked");
+    let (none_at, green_at) = (editor.ui.rect(none), editor.ui.rect(item));
+    assert!(green_at[0] > none_at[0] && (green_at[1] - none_at[1]).abs() < 1.0, "side by side, not a list: {none_at:?} {green_at:?}");
+    let green_icon = first_with(&editor.ui, item, "folder-green").expect("a green folder icon");
+    assert_eq!(editor.ui.text_style(green_icon).map(|t| t.color), Some(voxear_ui::Color::rgb(0x4c, 0xb7, 0x82)));
     shot(&mut renderer, "project-colour-submenu.png");
     click(&mut editor.ui, item);
     frame(&mut editor, &mut renderer);

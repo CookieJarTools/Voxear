@@ -276,7 +276,8 @@ Done so far:
   Ground, Water and Sea, Trees, Crops and Cover, Floating Rocks, Building, Mobs, Stamps), each showing only what
   applies. `field.set` names every brush field whichever tool is picked.
 - **Right-click menus:** a menu opens its submenus beside it; the Project panel's New items sit in submenus by
-  kind, Folder Colour is a submenu, and a folder's colour shows on its tile. Scripts add items of their own with
+  kind, Folder Colour is a submenu of the folder's icon in each colour (a `MenuItem` may show an icon, and a submenu
+  `swatches` of them in a row), and a folder's colour shows on its tile. Scripts add items of their own with
   `[ProjectMenuItem]` and `[ObjMenuItem]`, to the Project panel's menu by asset type and to the Hierarchy's by
   script; `menu.items` and `menu.run` in `vox editor call`. Trees draw one guide line per open item down to its
   last child, with a tick at each row.

@@ -528,6 +528,37 @@ Dropdown:focus-visible {
     min-width: 12px;
 }
 
+/* A submenu of swatches: a row of icons to pick from, the checked one ringed. */
+.menu-swatches {
+    min-width: 0px;
+    gap: 2px;
+}
+
+.menu-swatch {
+    width: 32px;
+    height: 32px;
+    padding: 0px;
+    justify-content: center;
+    border-radius: 6px;
+    border: 1px solid transparent;
+}
+
+.menu-swatch > Icon {
+    width: 20px;
+    height: 20px;
+}
+
+.menu-swatch:checked {
+    border: 1px solid var(--vx-accent);
+    background-color: var(--vx-selected);
+}
+
+.menu-icon {
+    width: 14px;
+    height: 14px;
+    flex-shrink: 0;
+}
+
 .menu-separator {
     height: 1px;
     margin: 4px 2px;

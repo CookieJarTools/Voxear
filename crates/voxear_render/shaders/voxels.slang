@@ -47,8 +47,9 @@ static const uint VOXEL_SWAY_LEAVES = 2u;
 static const float VOXEL_LEAF_SWAY = 1.2;
 static const float VOXEL_GRASS_LEAN = 0.2;
 static const float VOXEL_SWAY_MOST = 2.0;
-// How far a voxel's shadow is traced towards the sun, in metres.
-static const float VOXEL_SHADOW_REACH = 64.0;
+// How far a voxel's shadow is traced towards the sun, in metres: from the ground past the top of a tree 90 m tall
+// with the sun a third of the way up the sky, so a tall tree's crown isn't cut off where the walk ends.
+static const float VOXEL_SHADOW_REACH = 160.0;
 // Light through foliage, as it is scattered on through leaves and grass: how much of it a voxel of foliage lets on,
 // and how many such voxels a walk passes before it takes the light as gone.
 static const float VOXEL_FOLIAGE_PASSES = 0.6;
@@ -403,7 +404,7 @@ bool voxelSwayedBrick(uint* bits, int3 b, float3 o, float3 d, float t, int axisI
 // first entered from what isn't glass: a walk `fromGlass`, started inside glass, keeps the next glass past it. A walk
 // `throughFoliage` passes through the voxels of bricks of leaves and of grass and flowers, voxel by voxel and as they
 // stand unmoved, counting them in `foliage`, and stops past VOXEL_FOLIAGE_MOST of them.
-bool voxelTrace(VoxelVolume volume, float3 o, float3 d, float tMax, float foot0, float footScale, out VoxelHit hit, bool fromGlass = false, bool throughFoliage = false)
+bool voxelTrace(VoxelVolume volume, float3 o, float3 d, float tMax, float foot0, float footScale, out VoxelHit hit, bool fromGlass = false, bool throughFoliage = false, bool leavesAsGroups = false)
 {
     hit = (VoxelHit)0;
     hit.axis = -1;
@@ -471,6 +472,13 @@ bool voxelTrace(VoxelVolume volume, float3 o, float3 d, float tMax, float foot0,
             // Leaves are a loose shell over a hollow crown: walked voxel by voxel smaller than a pixel, a crown is seen
             // into, dark, so their groups are taken as soon as they were before.
             foot *= (bits[19] & VOXEL_LEAFY) != 0u ? VOXEL_LEAVES_COARSER : 1.0;
+            // A shadow ray takes leaves by their groups at least, however near the pixel it shades: walked voxel by
+            // voxel the sun comes through a crown's loose shell, taken in groups or bricks it doesn't, and a crown's
+            // shadow would end in a line on the ground where the pixels' size crosses from one to the other.
+            if (leavesAsGroups && ((bits[19] & VOXEL_LEAFY) != 0u || ((bits[19] >> VOXEL_SWAY_SHIFT) & 3u) == VOXEL_SWAY_LEAVES))
+            {
+                foot = max(foot, 2.0);
+            }
             int3 l = c & 7;
             hit.t = t;
             hit.axis = axis;
@@ -714,7 +722,7 @@ bool voxelsTrace(VoxelVolumes* volumes, float3 from, float3 d, float start, floa
 // out, and a ring whose hole it starts in from where it comes out of it: a ring's ground lies under the finer ring's
 // near its edges, up to a voxel of its own over or under it, which the ray has climbed clear of by then; nearer than
 // that, the ring met is the one walked.
-bool voxelsPlainTrace(VoxelVolumes* volumes, float3 from, float3 d, float start, float reach, float foot0, float footScale, float nearVoxel, out VoxelHit nearest, bool throughFoliage = false)
+bool voxelsPlainTrace(VoxelVolumes* volumes, float3 from, float3 d, float start, float reach, float foot0, float footScale, float nearVoxel, out VoxelHit nearest, bool throughFoliage = false, bool leavesAsGroups = false)
 {
     nearest = (VoxelHit)0;
     nearest.metres = reach;
@@ -755,7 +763,7 @@ bool voxelsPlainTrace(VoxelVolumes* volumes, float3 from, float3 d, float start,
         {
             continue;
         }
-        bool met = voxelTrace(volume, o, voxelInto(volume, d), far, (foot0 + begin * footScale) / volume.voxel, footScale, hit, false, throughFoliage);
+        bool met = voxelTrace(volume, o, voxelInto(volume, d), far, (foot0 + begin * footScale) / volume.voxel, footScale, hit, false, throughFoliage, leavesAsGroups);
         nearest.steps += hit.steps;
         foliage += hit.foliage;
         if (hit.glassT >= 0.0 && begin + hit.glassT * volume.voxel < glass.glassMetres)
@@ -891,7 +899,7 @@ float voxelLeaves(VoxelVolume volume, int3 cell, float3 from, float3 d)
 // `nearVoxel` metres across, none for others), walking on through at most `most` voxels of water; how far the ray went
 // from the first water it met to it, in metres (0 where it met none); and the first water met. Where the ray goes on
 // through water past those, it meets nothing.
-bool voxelsTraceDry(VoxelVolumes* volumes, float3 from, float3 d, float start, float reach, float foot0, float footScale, uint most, float nearVoxel, out VoxelHit nearest, out float wet, out VoxelHit water, bool throughFoliage = false)
+bool voxelsTraceDry(VoxelVolumes* volumes, float3 from, float3 d, float start, float reach, float foot0, float footScale, uint most, float nearVoxel, out VoxelHit nearest, out float wet, out VoxelHit water, bool throughFoliage = false, bool leavesAsGroups = false)
 {
     wet = 0.0;
     water = (VoxelHit)0;
@@ -899,7 +907,7 @@ bool voxelsTraceDry(VoxelVolumes* volumes, float3 from, float3 d, float start, f
     float foliage = 0.0;
     for (uint k = 0; k <= most; k++)
     {
-        bool met = voxelsPlainTrace(volumes, from, d, start, reach, foot0, footScale, nearVoxel, nearest, throughFoliage);
+        bool met = voxelsPlainTrace(volumes, from, d, start, reach, foot0, footScale, nearVoxel, nearest, throughFoliage, leavesAsGroups);
         foliage += nearest.foliage;
         nearest.foliage = foliage;
         if (!met)
@@ -1180,7 +1188,7 @@ bool voxelSunBlocked(Frame* frame, VoxelVolumes* volumes, float2 pixel, float3 w
     VoxelHit wetHit;
     float wetThrough;
     float3 from = world + normal * lift;
-    bool met = voxelsTraceDry(volumes, from, -frame->sunDirection, 0.0, VOXEL_SHADOW_REACH, foot, 0.0, 3, nearVoxel, blocked, wetThrough, wetHit);
+    bool met = voxelsTraceDry(volumes, from, -frame->sunDirection, 0.0, VOXEL_SHADOW_REACH, foot, 0.0, 3, nearVoxel, blocked, wetThrough, wetHit, false, true);
     tint = met ? 1.0 : voxelGlassTint(blocked);
     return met;
 }
@@ -1319,9 +1327,8 @@ struct VoxelOut
     float depth : SV_Depth;
 };
 
-// How far the sun's light is looked for towards the sun from water of voxels, in metres, and how many times coarser
-// than its pixel the walk goes: the water's own shadow, cheaply.
-static const float VOXEL_WATER_SHADOW_REACH = 24.0;
+// How many times coarser than its pixel the walk towards the sun from water of voxels goes, and grows coarser for
+// each metre it goes: the water's own shadow, cheaply.
 static const float VOXEL_WATER_SHADOW_COARSER = 3.0;
 
 // A voxel of water the view meets at `hit`, seen through pixel `pixel` along `d`. Its colour is its shade, as deep as
@@ -1354,9 +1361,16 @@ VoxelOut voxelWaterLit(Frame* frame, float2 pixel, float3 d, VoxelHit hit)
         VoxelHit blocked;
         VoxelHit wetHit;
         float wetThrough;
-        float3 off = world + face * (hit.level == 0 ? 0.02 : 2.02) * volume.voxel;
+        // Started a cell of the level it walks at out from its face, as the ground's shadow rays are (voxelLift): the
+        // view walks water voxel by voxel however far off, but a walk of groups or bricks started on the water would
+        // meet the water's own brick, the bed and bank in it, and shadow the water from where its pixels cross a
+        // brick's size, in a straight line with steps. A level early, from half its size, as the walk grows coarser
+        // as it goes and would reach it in the water's own brick.
         float foot = hit.metres * footScale * VOXEL_WATER_SHADOW_COARSER;
-        if (voxelsTraceDry(volumes, off, l, 0.0, VOXEL_WATER_SHADOW_REACH, foot, footScale * VOXEL_WATER_SHADOW_COARSER, 2, volume.voxel, blocked, wetThrough, wetHit))
+        float walk = foot / volume.voxel;
+        uint level = max(hit.level, walk >= 4.0 ? 2u : (walk >= 1.0 ? 1u : 0u));
+        float3 off = world + face * voxelLift(level) * volume.voxel;
+        if (voxelsTraceDry(volumes, off, l, 0.0, VOXEL_SHADOW_REACH, foot, footScale * VOXEL_WATER_SHADOW_COARSER, 2, volume.voxel, blocked, wetThrough, wetHit, false, true))
         {
             shadow = 0.0;
         }
@@ -1918,7 +1932,7 @@ float4 voxelShadowFragment(VoxelVertex input) : SV_Target
         VoxelHit wetHit;
         float wetThrough;
         float foot = metres * voxelPixelAngle(frame, pixel) * volumes->lodScale;
-        bool met = voxelsTraceDry(volumes, world + normal * lift, -frame->sunDirection, 0.0, VOXEL_SHADOW_REACH, foot, 0.0, 3, near, walked, wetThrough, wetHit, true);
+        bool met = voxelsTraceDry(volumes, world + normal * lift, -frame->sunDirection, 0.0, VOXEL_SHADOW_REACH, foot, 0.0, 3, near, walked, wetThrough, wetHit, true, true);
         float through = met ? 0.0 : pow(VOXEL_FOLIAGE_PASSES, walked.foliage);
         return float4(through, met ? 1.0 : voxelGlassTint(walked));
     }
@@ -2081,7 +2095,7 @@ void voxelSunMap(uint3 id: SV_DispatchThreadID)
     VoxelHit wetHit;
     float wetThrough;
     float reach = 2.0 * VOXEL_SUN_MAP_HEIGHT;
-    bool met = voxelsTraceDry(volumes, from, frame->sunDirection, 0.0, reach, texel, 0.0, 2, 0.0, hit, wetThrough, wetHit);
+    bool met = voxelsTraceDry(volumes, from, frame->sunDirection, 0.0, reach, texel, 0.0, 2, 0.0, hit, wetThrough, wetHit, false, true);
     volumes->sunMap[id.y * VOXEL_SUN_MAP + id.x] = met ? hit.metres : 1e9;
 }
 

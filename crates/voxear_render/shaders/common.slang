@@ -2621,10 +2621,12 @@ float3 voxelSunTint(float2 pixel)
 
 // The voxels' sun map (voxelSunMap in voxels.slang): VOXEL_SUN_MAP texels a side over a square VOXEL_SUN_MAP_SPAN
 // metres across, facing the sun VOXEL_SUN_MAP_HEIGHT metres towards it from the camera, on whole texels so it keeps
-// still as the camera moves.
+// still as the camera moves: as high as the voxels' own shadow rays reach, so it holds the tallest trees' crowns.
+// Its shadows fade out over its last VOXEL_SUN_MAP_FADE texels each way, so none ends in a line where it ends.
 static const uint VOXEL_SUN_MAP = 256;
 static const float VOXEL_SUN_MAP_SPAN = 64.0;
-static const float VOXEL_SUN_MAP_HEIGHT = 64.0;
+static const float VOXEL_SUN_MAP_HEIGHT = 128.0;
+static const float VOXEL_SUN_MAP_FADE = 24.0;
 
 void voxelSunMapBasis(Frame* frame, out float3 origin, out float3 right, out float3 up)
 {
@@ -2653,14 +2655,27 @@ float voxelSunLit(float3 position)
     voxelSunMapBasis(frame, origin, right, up);
     float3 off = position - origin;
     float2 at = (float2(dot(off, right), dot(off, up)) / VOXEL_SUN_MAP_SPAN + 0.5) * float(VOXEL_SUN_MAP);
-    if (any(at < 0.0) || any(at >= float(VOXEL_SUN_MAP)))
+    float edge = min(min(at.x, at.y), float(VOXEL_SUN_MAP) - max(at.x, at.y));
+    if (edge <= 0.0)
     {
         return 1.0;
     }
     float along = dot(off, frame->sunDirection);
-    uint2 t = uint2(at);
-    // Half a metre's grace, as the map is a texel of 25 cm and its walk a group's or a brick's.
-    return voxels->sunMap[t.y * VOXEL_SUN_MAP + t.x] < along - 0.5 ? 0.0 : 1.0;
+    // Each of the four texels round it lit or not, blended by how near it is to each, so the shadow's edge is as soft
+    // as a texel rather than stepped; half a metre's grace, as the map is a texel of 25 cm and its walk a group's or
+    // a brick's.
+    float2 p = at - 0.5;
+    int2 low = int2(floor(p));
+    float2 f = p - float2(low);
+    float lit = 0.0;
+    for (uint corner = 0; corner < 4; corner++)
+    {
+        int2 step = int2(corner & 1u, corner >> 1);
+        uint2 t = uint2(clamp(low + step, int2(0), int2(VOXEL_SUN_MAP - 1)));
+        float share = (step.x != 0 ? f.x : 1.0 - f.x) * (step.y != 0 ? f.y : 1.0 - f.y);
+        lit += voxels->sunMap[t.y * VOXEL_SUN_MAP + t.x] < along - 0.5 ? 0.0 : share;
+    }
+    return lerp(1.0, lit, saturate(edge / VOXEL_SUN_MAP_FADE));
 }
 
 // How bright the voxels' glow is at its brightest, and how dark it is where none of the sky's light reaches, as the

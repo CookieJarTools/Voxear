@@ -236,6 +236,132 @@ fn a_level_with_no_volume_after_one_with_a_volume_keeps_none_of_its_shadows() {
     assert_eq!(renderer.stats().voxels.volumes, 0);
 }
 
+/// A sun shining from `towards_sun` at `intensity`, a plain sky and no
+/// anti-aliasing, in `world`.
+fn sun_and_sky(world: &mut World, towards_sun: Vec3, intensity: f32) {
+    let sun = Quat::from_rotation_arc(Vec3::Z, -towards_sun.normalize());
+    world.spawn((Light::directional(Vec3::ONE, intensity), Transform::new(Vec3::ZERO, sun, Vec3::ONE)));
+    world.insert_resource(Sky { ambient: 0.3, ..Sky::default() });
+    let anti_aliasing = AntiAliasing { mode: AntiAliasingMode::Off, ..AntiAliasing::default() };
+    world.insert_resource(PostProcess { anti_aliasing, ..PostProcess::neutral() });
+}
+
+/// How far off the near and the far pond are, and how high over the ground
+/// and how far down the camera looks over them.
+const PONDS: [f32; 2] = [12.0, 90.0];
+const POND_EYE: f32 = 8.0;
+const POND_PITCH: f32 = 15.0;
+
+/// Bare plains with two pits 3 m wide and 12 m long dug about `PONDS` metres
+/// south of a camera looking south down along them, each down to the foot of the brick
+/// its rim's lowest voxel is in, that four voxels up it; and where each is.
+fn pond_pits() -> (World, [Vec3; 2]) {
+    let world = Arc::new(without_rivers(&starter("Battlefield Plains")));
+    let (x, z) = (8.0, 100.0);
+    let mut scene = generated_view(world, x, z, POND_EYE, POND_PITCH);
+    let mut pits = [Vec3::ZERO; 2];
+    for volume in scene.query::<&mut VoxelVolume>() {
+        volume.ground = Some(VoxelGround { grass: 0.0, flowers: 0.0, ..VoxelGround::default() });
+        // Both in full detail, as the water poured is.
+        volume.reach = 128.0;
+        for (i, away) in PONDS.into_iter().enumerate() {
+            let rim = |z: f32| {
+                let corners = [(-1.5, -6.0), (1.5, -6.0), (-1.5, 6.0), (1.5, 6.0), (-1.5, 0.0), (1.5, 0.0)];
+                let low = corners.map(|(dx, dz)| voxear_render::voxel_ground_at(volume, x + dx, z + dz).unwrap().0);
+                (low.into_iter().fold(f32::MAX, f32::min) * 16.0).floor() as i32 - 1
+            };
+            let pz = (0..160)
+                .map(|k| z + away + k as f32 * 0.25)
+                .find(|&pz| rim(pz).rem_euclid(8) == 4)
+                .expect("a place for the pond");
+            let top = rim(pz);
+            pits[i] = Vec3::new(x, (top - top.rem_euclid(8) + 1) as f32 / 16.0, pz);
+            let pit = VoxelEdit::boxed(pits[i], Vec3::new(3.0, 1.0, 12.0), Quat::IDENTITY, None);
+            Arc::make_mut(&mut volume.edits).push(pit.clone());
+            voxear_render::voxel_water_after_edit(volume, &pit);
+        }
+    }
+    (scene, pits)
+}
+
+#[test]
+fn water_of_voxels_far_off_is_lit_by_the_sun_as_it_is_near() {
+    let Some(mut renderer) = renderer() else { return };
+    let (mut scene, pits) = pond_pits();
+    render(&mut renderer, &scene, 1);
+    let mut tops = [0.0; 2];
+    for volume in scene.query::<&mut VoxelVolume>() {
+        for (i, pit) in pits.into_iter().enumerate() {
+            let poured = voxear_render::voxel_pour(volume, &[(pit * 16.0).floor().as_ivec3()], None);
+            assert!(poured.voxels >= 48 * 48, "the pond {} m off is filled: {poured:?}", PONDS[i]);
+            tops[i] = poured.level.unwrap();
+        }
+    }
+    let lit = render(&mut renderer, &scene, 4);
+    keep_image("water far and near.png", &lit);
+    for light in scene.query::<&mut Light>() {
+        light.intensity = 0.0;
+    }
+    let unlit = render(&mut renderer, &scene, 4);
+    // What the sun adds to the middle of each pond. Where its pixels are wider than a group of voxels, then a brick,
+    // the walk towards the sun from the water goes a group or a brick at a time: started on the water, it once met
+    // its own group or brick, the water and the bed in it, and the pond was in its own shadow from a straight line
+    // across it.
+    let eye = scene.query_ref::<(&Camera, &Transform)>().into_iter().next().unwrap().1.position;
+    let sun_on = |i: usize| {
+        let below = ((eye.y - tops[i]) / (pits[i].z - eye.z)).atan() - POND_PITCH.to_radians();
+        let y = (HEIGHT as f32 * 0.5 * (1.0 + below.tan() / 30f32.to_radians().tan())) as u32;
+        let [r, g, b] = rgb_at(&lit, WIDTH / 2, y);
+        assert!(g < b + 30 && g < r + 30, "water, not grass, {} m off at row {y}: {r} {g} {b}", pits[i].z - eye.z);
+        let added = |x: u32| (0..3).map(|c| rgb_at(&lit, x, y)[c] - rgb_at(&unlit, x, y)[c]).sum::<i32>();
+        (WIDTH / 2 - 4..WIDTH / 2 + 4).map(added).sum::<i32>()
+    };
+    let (near, far) = (sun_on(0), sun_on(1));
+    assert!(near > 200, "the sun lights the near pond: {near}");
+    assert!(far * 2 > near, "the sun lights the far pond as the near: {far} against {near}");
+}
+
+/// Bare ground 16 m square with a slab of cubes 6 m square and a metre
+/// thick 99 m over it, the sun straight overhead, seen straight down from
+/// 20 m over the ground.
+fn under_a_high_slab() -> World {
+    let mut world = World::new();
+    let ground = VoxelGround { height: 1.0, hills: 0.0, grass: 0.0, flowers: 0.0, ..VoxelGround::default() };
+    let mut slab = BoxModel { pixels_per_block: 8.0, ..BoxModel::default() };
+    let mut bone = BoxBone::new("root", None, Vec3::ZERO);
+    bone.boxes.push(ModelBox {
+        voxels: Some(Voxels::filled([48, 8, 48], 1)),
+        ..ModelBox::new(Vec3::new(-24.0, 0.0, -24.0), [48, 8, 48], [0, 0])
+    });
+    slab.bones.push(bone);
+    slab.palette.push([120, 120, 120, 255]);
+    let volume = VoxelVolume {
+        size: Vec3::new(16.0, 104.0, 16.0),
+        ground: Some(ground),
+        stamps: vec![VoxelStamp { model: Arc::new(slab), at: Vec3::new(8.0, 100.0, 8.0), turn: 0.0, scale: 1.0 }],
+        ..VoxelVolume::default()
+    };
+    world.spawn((volume, Transform::default()));
+    let down = Quat::from_rotation_x(std::f32::consts::FRAC_PI_2);
+    world.spawn((Camera::default(), Transform::new(Vec3::new(8.0, 21.0, 8.0), down, Vec3::ONE)));
+    sun_and_sky(&mut world, Vec3::new(0.0, 1.0, 0.001), 3.0);
+    world
+}
+
+#[test]
+fn a_voxels_shadow_reaches_the_ground_from_high_over_it() {
+    let Some(mut renderer) = renderer() else { return };
+    let pixels = render(&mut renderer, &under_a_high_slab(), 4);
+    keep_image("voxel shadow from high.png", &pixels);
+    let brightness = |x: f32, z: f32| {
+        let (px, py) = from_above(20.0, x, z);
+        rgb_at(&pixels, px, py).iter().sum::<i32>()
+    };
+    // Under the slab, as far up as a tall tree's crown, and in the open beside it.
+    let (shadowed, open) = (brightness(8.0, 8.0), brightness(2.0, 14.0));
+    assert!(shadowed * 3 < open * 2, "the high slab's shadow on the ground: {shadowed} against {open}");
+}
+
 #[test]
 fn a_volume_changed_is_made_again_and_one_taken_away_is_drawn_no_more() {
     let Some(mut renderer) = renderer() else { return };

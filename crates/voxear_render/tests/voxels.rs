@@ -179,6 +179,63 @@ fn a_volumes_voxels_shadow_a_model_standing_by_them() {
     }
 }
 
+/// A white slab of a model 4 m square east of the field's pillar, across
+/// where its shadow falls, in `world`.
+fn slab(renderer: &mut Renderer, world: &mut World) {
+    let cube = renderer.primitive(Primitive::Cube).unwrap();
+    let white = MaterialDesc { base_color: [0.8, 0.8, 0.8, 1.0], roughness: 0.9, ..MaterialDesc::default() };
+    let white = renderer.add_material(&white).unwrap();
+    let slab = Transform::new(Vec3::new(12.0, 1.1, 8.0), Quat::IDENTITY, Vec3::new(4.0, 0.2, 4.0));
+    world.spawn((MeshRenderer::new(cube, white), slab));
+}
+
+/// The field's camera, sun and sky with no volume.
+fn field_with_no_volume() -> World {
+    let mut world = field(false);
+    let volume = world.query_ref::<(voxear_ecs::Entity, &VoxelVolume)>().into_iter().next().unwrap().0;
+    world.despawn(volume);
+    world
+}
+
+#[test]
+fn a_level_with_no_volume_after_one_with_a_volume_keeps_none_of_its_shadows() {
+    let Some(mut renderer) = renderer() else { return };
+    let mut world = field(false);
+    slab(&mut renderer, &mut world);
+    let pixels = render(&mut renderer, &world, 4);
+    keep_image("voxel level before the switch.png", &pixels);
+    let brightness = |pixels: &[u8], x: f32, z: f32| {
+        let (px, py) = from_above(20.0, x, z);
+        rgb_at(pixels, px, py).iter().sum::<i32>()
+    };
+    let (shadowed, open) = (brightness(&pixels, 11.0, 8.0), brightness(&pixels, 11.0, 6.6));
+    assert!(shadowed * 3 < open * 2, "the pillar's shadow on the slab first: {shadowed} against {open}");
+    // The next level: the same slab, sun and camera, and no volume, as the editor opening another level does.
+    let mut next = field_with_no_volume();
+    slab(&mut renderer, &mut next);
+    let pixels = render(&mut renderer, &next, 4);
+    keep_image("voxel level after the switch.png", &pixels);
+    // Lit the same where the pillar's shadow fell as beside it, and as a renderer that never drew the volume.
+    let (where_shadow_was, open) = (brightness(&pixels, 11.0, 8.0), brightness(&pixels, 11.0, 6.6));
+    assert!((where_shadow_was - open).abs() * 10 < open, "no shadow left: {where_shadow_was} against {open}");
+    let mut fresh = crate::renderer().expect("a second renderer on the same GPU");
+    let mut alone = field_with_no_volume();
+    slab(&mut fresh, &mut alone);
+    let reference = render(&mut fresh, &alone, 4);
+    keep_image("voxel level never drawn.png", &reference);
+    let (x0, y0) = from_above(20.0, 10.2, 9.8);
+    let (x1, y1) = from_above(20.0, 13.8, 6.2);
+    let mut worst = 0;
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let [a, b] = [rgb_at(&pixels, x, y), rgb_at(&reference, x, y)];
+            worst = worst.max((0..3).map(|i| (a[i] - b[i]).abs()).max().unwrap());
+        }
+    }
+    assert!(worst <= 8, "the slab as a renderer that never drew a volume draws it, at worst {worst} apart");
+    assert_eq!(renderer.stats().voxels.volumes, 0);
+}
+
 #[test]
 fn a_volume_changed_is_made_again_and_one_taken_away_is_drawn_no_more() {
     let Some(mut renderer) = renderer() else { return };

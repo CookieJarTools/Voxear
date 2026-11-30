@@ -4886,6 +4886,9 @@ horizon, editable a voxel at a time. Research, measurements and the plan:
   - Found, not yet fixed: far bricks flicker between their sunlit tops and shaded sides under the upscaler's jitter
     (a line about 600 m out from 70 m up, gone at native resolution); the Realm's making costs 4.5 ms a frame in
     play and can make only two of its finest columns a frame, about two thirds of what flying at 10 m/s needs.
+- **No marks of the voxel world after a level change (2026-11-30).** A view that drew no Voxel Volumes still pointed
+  its shaders at its list of the last ones it drew, so a level opened after a voxel world, Firing Range after
+  Greywater Basin, had that world's step lines and tree shadows on its ground. Such a view now has no list.
 - **Stage 6 begun (2026-11-26): shadows, light indoors and glass.**
   - **Voxels shadow everything.** After the depth passes, **Voxel shadows** traces a ray towards the sun from each
     pixel, through the voxels, whatever is drawn there. Models, blocks, terrain and grass take it with the contact

@@ -4650,7 +4650,13 @@ impl View {
                 skin_jobs: 0,
                 skin_groups: 0,
                 baked_matrices: setup.baked_matrices,
-                voxel_volumes: buffers.voxels.as_ref().map_or(0, |[list, _]| list.address),
+                // None where the view draws no volumes this frame: the list is written only when it does, so it
+                // still holds the last level's, whose shadows, light and sun map would darken this one.
+                voxel_volumes: buffers
+                    .voxels
+                    .as_ref()
+                    .filter(|_| view_voxels.is_some())
+                    .map_or(0, |[list, _]| list.address),
                 voxel_water: setup.voxel_water.0,
                 ui_panels: buffers.ui_panels.address,
                 terrain_lists: terrain::addresses(&buffers.terrain)[0],

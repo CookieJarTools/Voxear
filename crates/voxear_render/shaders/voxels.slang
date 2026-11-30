@@ -146,6 +146,26 @@ uint* voxelSector(VoxelVolume volume, int3 s)
     return entry + 3;
 }
 
+int voxelBrickIn(VoxelVolume volume, uint* sector, int3 b);
+
+// Whether the two bricks each way round brick cell `l` of a sector (from 0 to 7 each way), `sector` its words, are
+// all empty: a 2x2x2 block of its bricks, which the walk passes over whole.
+bool voxelBricksOpen(uint* sector, int3 l)
+{
+    int3 k = l >> 1;
+    uint mask = 0x0303u << uint(2 * k.x + 16 * (k.y & 1));
+    uint word = uint((k.y >> 1) + 4 * k.z);
+    return ((sector[word] | sector[word + 2u]) & mask) == 0u;
+}
+
+// Whether the 4x4x4 voxels round voxel `l` of a brick, `bits` its words, are all empty: an eighth of the brick, its
+// groups' bits read at once.
+bool voxelOctantOpen(uint* bits, int3 l)
+{
+    int3 o = l >> 2;
+    return (bits[16 + o.z] & (0x330033u << uint(2 * o.x + 8 * o.y))) == 0u;
+}
+
 // The brick at brick cell `b`: its number, -1 for none, -2 outside the volume.
 int voxelBrickAt(VoxelVolume volume, int3 b)
 {
@@ -154,7 +174,12 @@ int voxelBrickAt(VoxelVolume volume, int3 b)
     {
         return -2;
     }
-    uint* sector = voxelSector(volume, s);
+    return voxelBrickIn(volume, voxelSector(volume, s), b);
+}
+
+// The brick at brick cell `b` of `sector`, the volume's sector it is in: its number, -1 for none.
+int voxelBrickIn(VoxelVolume volume, uint* sector, int3 b)
+{
     if (sector[24] == VOXEL_EMPTY)
     {
         return -1;
@@ -410,6 +435,9 @@ bool voxelTrace(VoxelVolume volume, float3 o, float3 d, float tMax, float foot0,
     int lastBrick = -1;
     uint sway = 0;
     bool inGlass = fromGlass;
+    // The sector the walk is in, kept while it stays in it.
+    int3 inSector = int3(-1);
+    uint* sector = volume.emptySector;
     for (int i = 0; i < VOXEL_MOST_STEPS; i++)
     {
         if (t >= tExit)
@@ -429,7 +457,12 @@ bool voxelTrace(VoxelVolume volume, float3 o, float3 d, float tMax, float foot0,
         }
         c = clamp(c, int3(0), dims - 1);
         int size = 64;
-        int brick = voxelBrickAt(volume, c >> 3);
+        if (any((c >> 6) != inSector))
+        {
+            inSector = c >> 6;
+            sector = voxelSector(volume, inSector);
+        }
+        int brick = voxelBrickIn(volume, sector, c >> 3);
         if (brick >= 0)
         {
             size = 8;
@@ -479,11 +512,12 @@ bool voxelTrace(VoxelVolume volume, float3 o, float3 d, float tMax, float foot0,
                     hit.level = 1;
                     return true;
                 }
-                size = 2;
+                size = voxelOctantOpen(bits, l) ? 4 : 2;
             }
             else
             {
-                if (leafy && voxelBit(bits, uint(l.x + 8 * (l.y + 8 * l.z))))
+                bool set = voxelBit(bits, uint(l.x + 8 * (l.y + 8 * l.z)));
+                if (leafy && set)
                 {
                     hit.foliage += 1.0;
                     if (hit.foliage > VOXEL_FOLIAGE_MOST)
@@ -492,7 +526,7 @@ bool voxelTrace(VoxelVolume volume, float3 o, float3 d, float tMax, float foot0,
                         return true;
                     }
                 }
-                else if (voxelBit(bits, uint(l.x + 8 * (l.y + 8 * l.z))))
+                else if (set)
                 {
                     // A see-through voxel is passed through, the first kept; else the ray stops.
                     uint place = (bits[19] & VOXEL_SEE_THROUGH) != 0u ? voxelPlaceAt(volume, bits, l) : 0u;
@@ -510,12 +544,14 @@ bool voxelTrace(VoxelVolume volume, float3 o, float3 d, float tMax, float foot0,
                     }
                     inGlass = true;
                 }
-                size = 1;
+                // An empty voxel in an empty group, or an empty eighth of the brick, is passed over whole.
+                int3 g = l >> 1;
+                size = set || voxelBit(bits + 16, uint(g.x + 4 * (g.y + 4 * g.z))) ? 1 : (voxelOctantOpen(bits, l) ? 4 : 2);
             }
         }
         else if (brick == -1)
         {
-            size = voxelSector(volume, c >> 6)[24] == VOXEL_EMPTY ? 64 : 8;
+            size = sector[24] == VOXEL_EMPTY ? 64 : (voxelBricksOpen(sector, (c >> 3) & 7) ? 16 : 8);
         }
         if (wasInGlass && !inGlass && hit.glassOut < 0.0)
         {

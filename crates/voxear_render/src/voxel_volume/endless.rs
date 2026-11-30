@@ -52,6 +52,9 @@ pub(crate) const MAX_JOBS: usize = 32;
 const MAX_PLAIN_JOBS: usize = 16;
 const MAX_VOLUME_JOBS: usize = 4;
 const MAX_TREE_JOBS: usize = 8;
+/// What a column costs to make in play, in plain columns, for each Voxel Print reaching it: a few in a column make it
+/// cost as much as a frame's share of plain ones, so the frame makes it alone.
+const PRINT_COST: usize = 4;
 /// How many bricks a job keeps while its column is made, and how many
 /// material bytes: a column of a wood keeps up to 1,700 bricks of about 110
 /// bytes each, one with caves up to 800 of 40.
@@ -358,6 +361,8 @@ pub(crate) struct Endless {
     cuts_at: u32,
     edit_buffer: Option<Buffer>,
     job_edits: Buffer,
+    /// How many of its edits are prints reaching each column, by the column, where any are.
+    prints_in: std::collections::HashMap<[i32; 2], u32>,
     /// Every print its edits have printed, in the order first printed;
     /// their voxels as the GPU reads them; the places in the palette of
     /// each print's colours in each tint it is printed in, and of each
@@ -1219,6 +1224,7 @@ impl Endless {
             tree_carried,
             models,
             edits: Arc::default(),
+            prints_in: std::collections::HashMap::new(),
             changes: Arc::default(),
             edit_total: 0,
             felled_at: NO_TABLE,
@@ -1320,11 +1326,32 @@ impl Endless {
         self.changes = changes.clone();
         let gone = self.write_edits(gpu, edits)?;
         self.edits = edits.clone();
+        self.count_prints();
         Ok(gone)
     }
 
     fn voxel(&self) -> f32 {
         self.from.voxel_metres()
+    }
+
+    /// Counts the prints among its edits that reach each column.
+    fn count_prints(&mut self) {
+        self.prints_in.clear();
+        let metres = sector_metres(&self.from);
+        for edit in self.edits.iter().filter(|edit| edit.print().is_some()) {
+            let (low, high) = edit.reach();
+            let (low, high) = ((low / metres).floor(), (high / metres).floor());
+            for z in low.z as i32..=high.z as i32 {
+                for x in low.x as i32..=high.x as i32 {
+                    *self.prints_in.entry([x, z]).or_default() += 1;
+                }
+            }
+        }
+    }
+
+    /// What column `column` costs to make, in plain columns.
+    fn cost_of(&self, column: [i32; 2]) -> usize {
+        1 + PRINT_COST * self.prints_in.get(&column).copied().unwrap_or(0) as usize
     }
 
     /// Whether it is a ring round the finest, of larger voxels.
@@ -1707,12 +1734,23 @@ impl Endless {
                 .is_some_and(|[x0, z0, x1, z1]| column[0] >= x0 && column[0] < x1 && column[1] >= z0 && column[1] < z1)
         };
         let w = self.window as i32;
+        let settled = self.settled;
         let mut wanted: Vec<(i32, [i32; 2])> = Vec::new();
         for dz in 0..w {
             for dx in 0..w {
                 let column = [self.window_sector[0] + dx, self.window_sector[2] + dz];
                 if self.made[self.slot_of(column) as usize] != Some(column) && !inside(column) {
-                    let distance = (column[0] - at.x as i32).pow(2) + (column[1] - at.z as i32).pow(2);
+                    // Nearest the box it has made all of first, then nearest the camera: each row of columns round the box
+                    // is then made whole before the next, so the box grows a row a side at a time. Nearest the camera
+                    // alone, the ends of a row would wait behind the middles of every row coming into the window after.
+                    let (dx, dz) = (column[0] - at.x as i32, column[1] - at.z as i32);
+                    let away = match settled {
+                        Some([x0, z0, x1, z1]) => {
+                            (x0 - column[0]).max(column[0] - x1 + 1).max(z0 - column[1]).max(column[1] - z1 + 1)
+                        }
+                        None => dx.abs().max(dz.abs()),
+                    };
+                    let distance = (away.max(0) << 16) + dx * dx + dz * dz;
                     wanted.push((distance, column));
                 }
             }
@@ -1745,12 +1783,21 @@ impl Endless {
         let finds = self.finds.as_ref();
         let wanted_any = !wanted.is_empty();
         let total = wanted.len();
+        // In play, as many as cost no more than that many plain columns, the first whatever it costs: columns of many
+        // prints are made a few a frame, not with a frame's whole share beside them. While loading, as many as fit.
+        let mut spent = 0;
         let ready: Vec<[i32; 2]> = wanted
             .into_iter()
             .filter(|(_, column)| rivers.is_none_or(|rivers| rivers.ready_for(*column)))
             .filter(|(_, column)| finds.is_none_or(|finds| finds.ready_for(*column)))
             .take(most)
             .map(|(_, column)| column)
+            .take_while(|column| {
+                let cost = if loading { 1 } else { self.cost_of(*column) };
+                let fits = spent == 0 || spent + cost <= most;
+                spent += cost;
+                fits
+            })
             .collect();
         let left = total - ready.len();
         if loading && total > 0 {
@@ -1770,11 +1817,16 @@ impl Endless {
         // Made all of once this frame's columns are: else what it had made all of that is still in the window.
         let window =
             [self.window_sector[0], self.window_sector[2], self.window_sector[0] + w, self.window_sector[2] + w];
+        // What it had made all of that is still in the window, grown on each side by every row of columns made since:
+        // moving on, the box goes on with what was made of it, the rest of the window still to come, rather than
+        // staying where it last made all of it while the ring round it draws the ground made since.
+        let made = |column: [i32; 2]| self.made[self.slot_of(column) as usize] == Some(column) || inside(column);
         self.settled = match (left, self.settled) {
             (0, _) => Some(window),
             (_, Some([x0, z0, x1, z1])) => {
                 let kept = [x0.max(window[0]), z0.max(window[1]), x1.min(window[2]), z1.min(window[3])];
-                (kept[0] < kept[2] && kept[1] < kept[3]).then_some(kept)
+                let grown = grown_box(kept, window, &made);
+                (grown[0] < grown[2] && grown[1] < grown[3]).then_some(grown)
             }
             (_, None) => None,
         };
@@ -2149,6 +2201,37 @@ impl Endless {
     }
 }
 
+/// Box `kept` of sector columns, least and past the most, grown on each side,
+/// a row of columns at a time, while the whole row past that side is
+/// `made`, within `window`.
+fn grown_box(mut kept: [i32; 4], window: [i32; 4], made: &dyn Fn([i32; 2]) -> bool) -> [i32; 4] {
+    if kept[0] >= kept[2] || kept[1] >= kept[3] {
+        return kept;
+    }
+    loop {
+        let mut grew = false;
+        if kept[0] > window[0] && (kept[1]..kept[3]).all(|z| made([kept[0] - 1, z])) {
+            kept[0] -= 1;
+            grew = true;
+        }
+        if kept[2] < window[2] && (kept[1]..kept[3]).all(|z| made([kept[2], z])) {
+            kept[2] += 1;
+            grew = true;
+        }
+        if kept[1] > window[1] && (kept[0]..kept[2]).all(|x| made([x, kept[1] - 1])) {
+            kept[1] -= 1;
+            grew = true;
+        }
+        if kept[3] < window[3] && (kept[0]..kept[2]).all(|x| made([x, kept[3]])) {
+            kept[3] += 1;
+            grew = true;
+        }
+        if !grew {
+            return kept;
+        }
+    }
+}
+
 /// What recording the passes that make a frame's columns needs.
 pub(crate) struct Recording {
     staging: vk::Buffer,
@@ -2488,6 +2571,23 @@ pub(crate) fn generated_at(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_box_made_all_of_grows_by_each_whole_row_made_and_never_past_a_gap_or_the_window() {
+        let window = [0, 0, 10, 10];
+        // Made: all but column (3, 8), in the row past the box's far side two rows on.
+        let made = |column: [i32; 2]| column != [3, 8];
+        assert_eq!(grown_box([4, 4, 6, 6], window, &made), [0, 0, 10, 8]);
+        // Made all round: the whole window.
+        assert_eq!(grown_box([4, 4, 6, 6], window, &|_| true), window);
+        // Nothing made round it: as it was.
+        assert_eq!(
+            grown_box([4, 4, 6, 6], window, &|c| (4..6).contains(&c[0]) && (4..6).contains(&c[1])),
+            [4, 4, 6, 6]
+        );
+        // An empty box stays empty.
+        assert_eq!(grown_box([4, 4, 4, 4], window, &|_| true), [4, 4, 4, 4]);
+    }
 
     #[test]
     fn sixty_kinds_of_building_each_keep_their_colours_in_a_bank_of_their_own_or_a_shared_one() {

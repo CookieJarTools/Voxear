@@ -90,6 +90,10 @@ pub struct Gpu {
     /// a renderer to save and give back on its next start (see
     /// [`Gpu::load_pipeline_cache`]), so it finds them made.
     pub pipeline_cache: vk::PipelineCache,
+    /// Whether buffers may take their memory a piece at a time as they fill
+    /// ([`Gpu::create_sparse_buffer`]): where the GPU binds sparse buffers on
+    /// the frames' queue and `VOXEAR_SPARSE` is not `0`.
+    pub sparse: bool,
 }
 
 /// A window to present to.
@@ -169,7 +173,15 @@ impl Gpu {
         let ray_tracing = info.ray_tracing && wanted("VOXEAR_RAY_TRACING", chosen.ray_tracing);
         let hdr_metadata = color_spaces && info.hdr_metadata;
         let storage_without_format = info.storage_without_format;
-        let optional = Optional { decompression: decompress, mesh_shaders, ray_tracing, hdr_metadata, storage_without_format };
+        let sparse = supports_sparse(&instance, physical, queue_family) && wanted("VOXEAR_SPARSE", true);
+        let optional = Optional {
+            decompression: decompress,
+            mesh_shaders,
+            ray_tracing,
+            hdr_metadata,
+            storage_without_format,
+            sparse,
+        };
         let beside = compute_family(&instance, physical).filter(|_| wanted("VOXEAR_ASYNC_COMPUTE", true));
         let device = create_device(&instance, physical, queue_family, beside, optional)?;
         let queue = unsafe { device.get_device_queue(queue_family, 0) };
@@ -224,6 +236,7 @@ impl Gpu {
             messenger,
             batch: Mutex::default(),
             pipeline_cache,
+            sparse,
         };
         Ok((gpu, surface))
     }
@@ -683,6 +696,16 @@ fn compute_family(instance: &ash::Instance, physical: vk::PhysicalDevice) -> Opt
         .map(|index| index as u32)
 }
 
+/// Whether the GPU binds memory to parts of a buffer, leaving the rest
+/// unbound, on the frames' queue family `family`.
+fn supports_sparse(instance: &ash::Instance, physical: vk::PhysicalDevice, family: u32) -> bool {
+    let features = unsafe { instance.get_physical_device_features(physical) };
+    let families = unsafe { instance.get_physical_device_queue_family_properties(physical) };
+    features.sparse_binding == vk::TRUE
+        && features.sparse_residency_buffer == vk::TRUE
+        && families.get(family as usize).is_some_and(|f| f.queue_flags.contains(vk::QueueFlags::SPARSE_BINDING))
+}
+
 /// Whether the GPU can decompress GDeflate, the format cooked models ship in.
 fn supports_decompression(instance: &ash::Instance, physical: vk::PhysicalDevice) -> bool {
     let mut decompression = vk::PhysicalDeviceMemoryDecompressionFeaturesNV::default();
@@ -731,6 +754,7 @@ struct Optional {
     ray_tracing: bool,
     hdr_metadata: bool,
     storage_without_format: bool,
+    sparse: bool,
 }
 
 fn create_device(
@@ -738,7 +762,7 @@ fn create_device(
     physical: vk::PhysicalDevice,
     queue_family: u32,
     beside: Option<u32>,
-    Optional { decompression, mesh_shaders, ray_tracing, hdr_metadata, storage_without_format }: Optional,
+    Optional { decompression, mesh_shaders, ray_tracing, hdr_metadata, storage_without_format, sparse }: Optional,
 ) -> Result<ash::Device> {
     let priorities = [1.0];
     let mut queues =
@@ -748,6 +772,10 @@ fn create_device(
     }
     let mut extensions = vec![khr::swapchain::NAME.as_ptr()];
     let mut features = Features::required();
+    if sparse {
+        features.core.features.sparse_binding = vk::TRUE;
+        features.core.features.sparse_residency_buffer = vk::TRUE;
+    }
     if storage_without_format {
         features.core.features.shader_storage_image_read_without_format = vk::TRUE;
         features.core.features.shader_storage_image_write_without_format = vk::TRUE;

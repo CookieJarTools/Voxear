@@ -16,6 +16,10 @@ pub struct Buffer {
     pub size: u64,
     pub address: vk::DeviceAddress,
     allocation: Option<Allocation>,
+    /// A sparse buffer's memory, bound from its start a piece at a time
+    /// ([`Gpu::bind_sparse`]), and how far it reaches.
+    pieces: Vec<Allocation>,
+    bound: u64,
 }
 
 // Mapped pointers are only written from the thread that owns the renderer.
@@ -102,6 +106,17 @@ impl Buffer {
         assert!(offset + bytes.len() as u64 <= self.size, "write past the end of a buffer");
         let mapped = self.mapped().expect("buffer is not host visible");
         unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), mapped.as_ptr().add(offset as usize), bytes.len()) };
+    }
+
+    /// How much GPU memory it holds: for a sparse buffer, what is bound of it.
+    pub fn held(&self) -> u64 {
+        self.allocation.as_ref().map_or(self.bound, Allocation::size)
+    }
+
+    /// How far from its start a sparse buffer has memory bound: all of a
+    /// buffer that is not sparse.
+    pub fn bound(&self) -> u64 {
+        if self.allocation.is_some() { self.size } else { self.bound }
     }
 
     /// Reads a mapped buffer.
@@ -229,7 +244,79 @@ impl Gpu {
         let address =
             unsafe { self.device.get_buffer_device_address(&vk::BufferDeviceAddressInfo::default().buffer(handle)) };
         self.set_name(handle, name);
-        Ok(Buffer { handle, size, address, allocation: Some(allocation) })
+        Ok(Buffer { handle, size, address, allocation: Some(allocation), pieces: Vec::new(), bound: 0 })
+    }
+
+    /// A buffer of GPU memory `size` bytes long with none of it bound yet:
+    /// [`Gpu::bind_sparse`] binds memory to it from its start as it fills,
+    /// so its address stays the same however much it grows. Only where
+    /// [`Gpu::sparse`]; nothing may read or write past what is bound.
+    pub fn create_sparse_buffer(&self, name: &str, size: u64, usage: vk::BufferUsageFlags) -> Result<Buffer> {
+        let size = size.max(16);
+        let usage = usage | vk::BufferUsageFlags::SHADER_DEVICE_ADDRESS;
+        let families = [self.queue_family, self.beside_family];
+        let info = vk::BufferCreateInfo::default()
+            .size(size)
+            .usage(usage)
+            .flags(vk::BufferCreateFlags::SPARSE_BINDING | vk::BufferCreateFlags::SPARSE_RESIDENCY);
+        let info = match self.beside_family != self.queue_family {
+            true => info.sharing_mode(vk::SharingMode::CONCURRENT).queue_family_indices(&families),
+            false => info,
+        };
+        let handle = unsafe { self.device.create_buffer(&info, None)? };
+        let address =
+            unsafe { self.device.get_buffer_device_address(&vk::BufferDeviceAddressInfo::default().buffer(handle)) };
+        self.set_name(handle, name);
+        Ok(Buffer { handle, size, address, allocation: None, pieces: Vec::new(), bound: 0 })
+    }
+
+    /// Binds memory to sparse buffer `buffer` from where its bound memory
+    /// ends to at least `to` bytes from its start (at most its size), and
+    /// waits until it is bound. Nothing may use the buffer meanwhile.
+    pub fn bind_sparse(&self, buffer: &mut Buffer, name: &str, to: u64) -> Result<()> {
+        let requirements = unsafe { self.device.get_buffer_memory_requirements(buffer.handle) };
+        let alignment = requirements.alignment.max(1);
+        let to = to.min(requirements.size).next_multiple_of(alignment).min(requirements.size);
+        if to <= buffer.bound {
+            return Ok(());
+        }
+        let size = to - buffer.bound;
+        let piece = self
+            .allocator
+            .lock()
+            .expect("allocator poisoned")
+            .allocate(&AllocationCreateDesc {
+                name,
+                requirements: vk::MemoryRequirements {
+                    size,
+                    alignment,
+                    memory_type_bits: requirements.memory_type_bits,
+                },
+                location: MemoryLocation::GpuOnly,
+                linear: true,
+                allocation_scheme: AllocationScheme::GpuAllocatorManaged,
+            })
+            .with_context(|| format!("allocating {size} bytes for {name}"))?;
+        let binds = [vk::SparseMemoryBind::default()
+            .resource_offset(buffer.bound)
+            .size(size)
+            .memory(unsafe { piece.memory() })
+            .memory_offset(piece.offset())];
+        let buffers = [vk::SparseBufferMemoryBindInfo::default().buffer(buffer.handle).binds(&binds)];
+        let info = vk::BindSparseInfo::default().buffer_binds(&buffers);
+        unsafe {
+            let fence = self.device.create_fence(&vk::FenceCreateInfo::default(), None)?;
+            let bound = self.device.queue_bind_sparse(self.queue, &[info], fence);
+            let waited = bound.and_then(|()| self.device.wait_for_fences(&[fence], true, u64::MAX));
+            self.device.destroy_fence(fence, None);
+            if let Err(error) = waited {
+                let _ = self.allocator.lock().expect("allocator poisoned").free(piece);
+                return Err(error).with_context(|| format!("binding {size} bytes to {name}"));
+            }
+        }
+        buffer.pieces.push(piece);
+        buffer.bound = to;
+        Ok(())
     }
 
     pub fn create_image(&self, name: &str, desc: ImageDesc) -> Result<Image> {
@@ -303,8 +390,9 @@ impl Gpu {
 
     pub fn destroy_buffer(&self, mut buffer: Buffer) {
         unsafe { self.device.destroy_buffer(buffer.handle, None) };
-        if let Some(allocation) = buffer.allocation.take() {
-            let _ = self.allocator.lock().expect("allocator poisoned").free(allocation);
+        let mut allocator = self.allocator.lock().expect("allocator poisoned");
+        for allocation in buffer.allocation.take().into_iter().chain(buffer.pieces.drain(..)) {
+            let _ = allocator.free(allocation);
         }
     }
 

@@ -1752,8 +1752,9 @@ fn fit(
         }
         made.fine = fine;
     }
-    // A room that ran short is made again half as large again: the window is made over.
-    if let Some(grow) = made.short() {
+    // A room filling up takes more memory, and the columns that ran short of it are made again; one that ran short and
+    // can take no more is made again half as large again: the window is made over.
+    if let Some(grow) = made.grow_room(gpu)? {
         tracing::info!("an endless Voxel Volume's room ran short: made again with half as much again");
         let old = std::mem::replace(made, endless::Endless::grown(gpu, volume, grow * 1.5, fine)?);
         retire(frames, old.into_buffers());

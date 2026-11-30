@@ -83,12 +83,36 @@ const AVERAGE_MATERIALS: f64 = 24_000.0;
 const AVERAGE_VOLUME_MATERIALS: f64 = 8_000.0;
 const AVERAGE_MATERIALS_A_TREE: f64 = 50.0;
 const ROOM_SPARE: f64 = 1.25;
+/// What a column's sectors' entries take of its bricks' room on average:
+/// 53 words each, kept after its bricks for each sector that holds any, a
+/// few of a column of the finest ring and up to ten of a ring's.
+const ENTRY_BRICKS: f64 = 12.0;
+/// Where the GPU binds a room's memory as it fills ([`Gpu::sparse`]): how
+/// much of the room [`room_of`] gives it starts with, how many times that
+/// room it may grow to, and how many pages of bricks and of materials it
+/// keeps free at least, binding more where it has fewer, so a frame's
+/// columns, as many as a level makes a round while it loads, find their
+/// room before the CPU sees it filling. It grows by an eighth or twice the
+/// free pages, the more.
+const START_SHARE: f64 = 0.4;
+const MOST_GROWN: f64 = 2.0;
+const FREE_BRICK_PAGES: u32 = 1024;
+const FREE_MATERIAL_PAGES: u32 = 2048;
+/// The most pages of bricks and of materials a room may have: a brick's
+/// words and a material's byte are found by 32-bit numbers.
+const MOST_BRICK_PAGES: u64 = (u32::MAX as u64 / 4) / (PAGE_BRICKS * BRICK_BYTES);
+const MOST_MATERIAL_PAGES: u64 = u32::MAX as u64 / MATERIAL_PAGE;
+/// Where in the pool the columns that ran short of room are noted: how many
+/// ever, then the slots of the last [`MOST_SHORTS`] (`POOL_SHORTS` and
+/// `MOST_SHORTS` in `shaders/voxel_world.slang`).
+const POOL_SHORTS: usize = 4;
+const MOST_SHORTS: usize = 64;
+const POOL_WORDS: usize = POOL_SHORTS + 1 + MOST_SHORTS;
 /// The most numbers a Volume carries up a column, and the most spans.
 const MOST_CARRIED: usize = 24;
 const MOST_SPANS: usize = 12;
 /// How many numbers the spread program may make (`MOST_SPREAD`).
 const MOST_SPREAD: usize = 12;
-const ENTRY_WORDS: u64 = 53;
 const BRICK_BYTES: u64 = 80;
 /// How many voxel columns a column's heights and its tops are kept for a
 /// side: a border of four, and of two.
@@ -390,7 +414,16 @@ pub(crate) struct Endless {
     /// free and whether any ran short (read on the CPU), and each job's
     /// materials and where they are placed while its column is made.
     room: Room,
+    asked: Room,
     grow: f64,
+    /// How many pages of bricks and of materials the room has memory for
+    /// now, after the trees' plants' (`reserved`): all of the room where the
+    /// GPU does not bind it as it fills (`sparse`). And how many of the
+    /// columns that ran short it has made again.
+    bound: [u32; 2],
+    reserved: [u32; 2],
+    sparse: bool,
+    shorts_seen: u32,
     pages: Buffer,
     material_pages: Buffer,
     slot_counts: Buffer,
@@ -789,7 +822,7 @@ fn room_of(program: Option<&GpuProgram>, trees: &[VoxelTrees], slots: u32, grow:
         Some(ring) => (ring.0, ring.1, trees_of(Some(ring))),
         None => (AVERAGE_BRICKS, AVERAGE_MATERIALS, trees_of(None)),
     };
-    let bricks = bricks + per_hectare * tree_bricks;
+    let bricks = bricks + per_hectare * tree_bricks + ENTRY_BRICKS;
     // Half a page of each a column on top, the part of its last page it leaves.
     let materials = materials + per_hectare * tree_materials + MATERIAL_PAGE as f64 / 2.0;
     // A ring's window is about twice as wide as the one inside it, which it makes nothing wholly inside of, a column
@@ -1156,7 +1189,8 @@ impl Endless {
         };
         let none = vk::BufferUsageFlags::empty();
         let jobs = MAX_JOBS as u64;
-        let table = make("table", slots_in * u64::from(layers_of(tall)) * ENTRY_WORDS * 4, none)?;
+        // A word for each layer of each slot, where its sector's entry is among the bricks' words.
+        let table = make("table", slots_in * u64::from(layers_of(tall)) * 4, none)?;
         let (colours, forest, made, biomes) = forest_buffers(gpu, volume, true)?;
         let palette = palette_buffer(gpu, &colours, &volume.finishes)?;
         let growth = growth_buffer(gpu, volume)?;
@@ -1188,8 +1222,51 @@ impl Endless {
             (model_bricks.len() as u64 * 4 / BRICK_BYTES).div_ceil(PAGE_BRICKS) as u32,
             (model_materials.len() as u64).div_ceil(MATERIAL_PAGE) as u32,
         ];
-        let bricks = make("bricks", u64::from(reserved[0] + room.brick_pages) * PAGE_BRICKS * BRICK_BYTES, none)?;
-        let materials = make("materials", u64::from(reserved[1] + room.material_pages) * MATERIAL_PAGE, none)?;
+        let asked = room;
+        // Where the GPU binds memory as the room fills, the room as large again as it may grow, with memory for a share
+        // of it to start with; else all of it.
+        let sparse = gpu.sparse;
+        let room = match sparse {
+            true => {
+                let most = room_of(
+                    program.as_ref().map(|(_, program)| program),
+                    &volume.trees,
+                    window * window,
+                    grow * MOST_GROWN,
+                    coarser,
+                    layers_of(tall),
+                );
+                Room {
+                    brick_pages: most.brick_pages.min((MOST_BRICK_PAGES as u32).saturating_sub(reserved[0])),
+                    material_pages: most.material_pages.min((MOST_MATERIAL_PAGES as u32).saturating_sub(reserved[1])),
+                }
+            }
+            false => room,
+        };
+        let bound = match sparse {
+            true => [
+                ((f64::from(room.brick_pages) / MOST_GROWN * START_SHARE) as u32).min(room.brick_pages),
+                ((f64::from(room.material_pages) / MOST_GROWN * START_SHARE) as u32).min(room.material_pages),
+            ],
+            false => [room.brick_pages, room.material_pages],
+        };
+        let brick_bytes = |pages: u32| u64::from(reserved[0] + pages) * PAGE_BRICKS * BRICK_BYTES;
+        let material_bytes = |pages: u32| u64::from(reserved[1] + pages) * MATERIAL_PAGE;
+        let (bricks, materials) = match sparse {
+            true => {
+                let mut bricks =
+                    gpu.create_sparse_buffer("voxel world bricks", brick_bytes(room.brick_pages), storage)?;
+                let mut materials =
+                    gpu.create_sparse_buffer("voxel world materials", material_bytes(room.material_pages), storage)?;
+                gpu.bind_sparse(&mut bricks, "voxel world bricks", brick_bytes(bound[0]))?;
+                gpu.bind_sparse(&mut materials, "voxel world materials", material_bytes(bound[1]))?;
+                (bricks, materials)
+            }
+            false => (
+                make("bricks", brick_bytes(room.brick_pages), none)?,
+                make("materials", material_bytes(room.material_pages), none)?,
+            ),
+        };
         for (buffer, bytes) in [(&bricks, bytemuck::cast_slice(model_bricks)), (&materials, model_materials)] {
             for (i, piece) in bytes.chunks(64 << 20).enumerate() {
                 gpu.upload_buffer(buffer, (i * (64 << 20)) as u64, piece)?;
@@ -1212,14 +1289,17 @@ impl Endless {
         let pages = make("pages", slots_in * SLOT_PAGES * 4, none)?;
         let material_pages = make("material pages", slots_in * SLOT_MATERIAL_PAGES * 4, none)?;
         let slot_counts = make("slot counts", slots_in * 4, none)?;
-        // Every page free at first: the bricks' pages, then the materials'.
-        let free: Vec<u32> = (reserved[0]..reserved[0] + room.brick_pages)
-            .chain(reserved[1]..reserved[1] + room.material_pages)
-            .collect();
-        let free_pages = make("free pages", free.len() as u64 * 4, none)?;
-        gpu.upload_buffer(&free_pages, 0, bytemuck::cast_slice(&free))?;
-        let pool = gpu.create_buffer("voxel world pool", 16, storage, MemoryLocation::GpuToCpu)?;
-        pool.write(0, &[room.brick_pages, room.material_pages, 0, 0]);
+        // Every page with memory free at first: the bricks' pages, then, after room for all the bricks' pages, the
+        // materials'.
+        let free_pages = make("free pages", u64::from(room.brick_pages + room.material_pages) * 4, none)?;
+        let free_bricks: Vec<u32> = (reserved[0]..reserved[0] + bound[0]).collect();
+        let free_materials: Vec<u32> = (reserved[1]..reserved[1] + bound[1]).collect();
+        gpu.upload_buffer(&free_pages, 0, bytemuck::cast_slice(&free_bricks))?;
+        gpu.upload_buffer(&free_pages, u64::from(room.brick_pages) * 4, bytemuck::cast_slice(&free_materials))?;
+        let pool = gpu.create_buffer("voxel world pool", POOL_WORDS as u64 * 4, storage, MemoryLocation::GpuToCpu)?;
+        let mut words = [0u32; POOL_WORDS];
+        words[..2].copy_from_slice(&bound);
+        pool.write(0, &words);
         let staging = make("staging", jobs * JOB_MATERIALS, none)?;
         let placed = make("placed", jobs * JOB_BRICKS * 4, none)?;
         let slots = make("slots", jobs * 64 * rows * 4, none)?;
@@ -1241,9 +1321,9 @@ impl Endless {
                 MemoryLocation::CpuToGpu,
             )?);
         }
-        // No slot holds a column yet: every entry names a sector nowhere, and every slot holds no pages.
+        // No slot holds a column yet: every layer of every slot holds nothing, and every slot holds no pages.
         gpu.immediate(|cmd| unsafe {
-            gpu.device.cmd_fill_buffer(cmd, table.handle, 0, vk::WHOLE_SIZE, 0x8000_0000);
+            gpu.device.cmd_fill_buffer(cmd, table.handle, 0, vk::WHOLE_SIZE, u32::MAX);
             gpu.device.cmd_fill_buffer(cmd, slot_counts.handle, 0, vk::WHOLE_SIZE, 0);
         })?;
         let mut endless = Self {
@@ -1287,7 +1367,12 @@ impl Endless {
             base_colours: colours.len(),
             colours,
             room,
+            asked,
             grow,
+            bound,
+            reserved,
+            sparse,
+            shorts_seen: 0,
             pages,
             material_pages,
             slot_counts,
@@ -1711,7 +1796,8 @@ impl Endless {
         let program = gpu_program_of(volume);
         let coarser = coarser_than(volume, self.fine);
         let layers = layers_of(self.tall);
-        if room_of(program.as_ref(), &volume.trees, self.window * self.window, self.grow, coarser, layers) != self.room {
+        let asked = room_of(program.as_ref(), &volume.trees, self.window * self.window, self.grow, coarser, layers);
+        if asked != self.asked {
             return Ok(None);
         }
         // Other plants make other voxels at the start of the room.
@@ -1773,7 +1859,7 @@ impl Endless {
             &self.placed,
         ]
         .iter()
-        .map(|buffer| buffer.size)
+        .map(|buffer| buffer.held())
         .sum::<u64>()
             + self.models.as_ref().map_or(0, |models| models.size)
     }
@@ -2056,6 +2142,76 @@ impl Endless {
         (words[2] != 0).then_some(self.grow)
     }
 
+    /// The pool's words as the GPU left them: how many pages of bricks and of
+    /// materials are free, whether any ran short, the top, and the columns
+    /// that ran short.
+    fn pool_words(&self) -> [u32; POOL_WORDS] {
+        bytemuck::pod_read_unaligned(&self.pool.read()[..POOL_WORDS * 4])
+    }
+
+    /// Binds more memory to its room where it is filling, the GPU idle
+    /// meanwhile, and has the columns that ran short of it made again. Gives
+    /// how many times what its columns keep on average it has room for where
+    /// it ran short and can grow no more, so it must be made again larger.
+    pub fn grow_room(&mut self, gpu: &Gpu) -> Result<Option<f64>> {
+        let words = self.pool_words();
+        let short = words[2] != 0;
+        let low = words[0] < FREE_BRICK_PAGES || words[1] < FREE_MATERIAL_PAGES;
+        let room = [self.room.brick_pages, self.room.material_pages];
+        let can = self.sparse && (self.bound[0] < room[0] || self.bound[1] < room[1]);
+        if !(short || low) {
+            return Ok(None);
+        }
+        if !can {
+            return Ok(short.then_some(self.grow));
+        }
+        // Nothing may take pages, or read what is bound, while it grows.
+        unsafe { gpu.device.device_wait_idle()? };
+        let words = self.pool_words();
+        let free = [words[0], words[1]];
+        let least = [FREE_BRICK_PAGES, FREE_MATERIAL_PAGES];
+        let to: [u32; 2] = std::array::from_fn(|k| grown_to(self.bound[k], free[k], least[k], room[k]));
+        let page_bytes = [PAGE_BRICKS * BRICK_BYTES, MATERIAL_PAGE];
+        let names = ["voxel world bricks", "voxel world materials"];
+        for (k, buffer) in [&mut self.bricks, &mut self.materials].into_iter().enumerate() {
+            gpu.bind_sparse(buffer, names[k], u64::from(self.reserved[k] + to[k]) * page_bytes[k])?;
+        }
+        // The pages given memory put on the free ones, after those there are.
+        let added: [Vec<u32>; 2] =
+            std::array::from_fn(|k| (self.reserved[k] + self.bound[k]..self.reserved[k] + to[k]).collect());
+        let places = [u64::from(free[0]) * 4, u64::from(room[0] + free[1]) * 4];
+        let free_pages = self.free_pages.handle;
+        gpu.immediate(|cmd| {
+            for (pages, at) in added.iter().zip(places) {
+                for (i, piece) in bytemuck::cast_slice::<u32, u8>(pages).chunks(65536).enumerate() {
+                    unsafe { gpu.device.cmd_update_buffer(cmd, free_pages, at + (i * 65536) as u64, piece) };
+                }
+            }
+        })?;
+        self.pool.write(0, &[free[0] + added[0].len() as u32, free[1] + added[1].len() as u32, 0]);
+        self.bound = to;
+        // The columns that ran short made again, all of them where more ran short than were noted.
+        let shorts = words[POOL_SHORTS];
+        if shorts.wrapping_sub(self.shorts_seen) as usize > MOST_SHORTS {
+            self.made.iter_mut().for_each(|made| *made = None);
+        } else {
+            for n in self.shorts_seen..shorts {
+                let slot = words[POOL_SHORTS + 1 + n as usize % MOST_SHORTS] as usize;
+                if let Some(made) = self.made.get_mut(slot) {
+                    *made = None;
+                }
+            }
+        }
+        self.shorts_seen = shorts;
+        tracing::debug!(
+            "an endless ring of {} m voxels grew its room to {} MB of bricks and {} MB of materials",
+            self.voxel(),
+            u64::from(to[0]) * page_bytes[0] >> 20,
+            u64::from(to[1]) * page_bytes[1] >> 20
+        );
+        Ok(None)
+    }
+
     /// How many sectors up the walk goes: to the top of the highest
     /// sector any column has held anything in, as the GPU noted it a frame
     /// or two ago, so a tall volume of low ground walks no more air than a
@@ -2322,6 +2478,16 @@ impl Endless {
         };
         let Some(made) = program.ring.as_ref() else { return false };
         program.volume.is_none() || self.volume.is_none() || made.carried.is_some()
+    }
+}
+
+/// How many pages a room with memory for `bound` of them, `free` of those
+/// free, has memory for once it has grown: as many where it has `least` free
+/// or more, else an eighth more or twice `least`, the more, at most `room`.
+fn grown_to(bound: u32, free: u32, least: u32, room: u32) -> u32 {
+    match free < least {
+        true => (bound + (least * 2).max(bound / 8)).min(room),
+        false => bound,
     }
 }
 
@@ -2748,6 +2914,15 @@ mod tests {
         let finest = rooms[0];
         let spare = (MAX_JOBS as u64 * SLOT_PAGES) as f64;
         assert!((f64::from(finest.brick_pages) - spare) * PAGE_BRICKS as f64 / columns > 290.0 * 1.25);
+    }
+
+    #[test]
+    fn a_room_grows_only_where_it_is_filling_by_an_eighth_or_more_and_never_past_its_most() {
+        assert_eq!(grown_to(10_000, 1024, 1024, 40_000), 10_000);
+        assert_eq!(grown_to(10_000, 1023, 1024, 40_000), 12_048);
+        assert_eq!(grown_to(100_000, 0, 1024, 400_000), 112_500);
+        assert_eq!(grown_to(39_000, 0, 1024, 40_000), 40_000);
+        assert_eq!(grown_to(40_000, 0, 1024, 40_000), 40_000);
     }
 
     #[test]

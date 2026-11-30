@@ -115,6 +115,12 @@ static const uint SLOT_PAGES = 64;
 static const uint MATERIAL_PAGE = 4096;
 static const uint SLOT_MATERIAL_PAGES = 128;
 static const uint UNPLACED = 0xFFFFFFFFu;
+// A page of bricks in words, which the sectors' entries are kept among, a column's after its bricks.
+static const uint PAGE_WORDS = PAGE_BRICKS * BRICK_WORDS;
+// Where in the pool the columns that ran short of room are noted: how many ever, then the last MOST_SHORTS slots
+// (POOL_SHORTS and MOST_SHORTS in src/voxel_volume/endless.rs).
+static const uint POOL_SHORTS = 4;
+static const uint MOST_SHORTS = 64;
 
 struct WorldJob
 {
@@ -3689,6 +3695,61 @@ void voxelWorldBricks(uint3 group: SV_GroupID, uint index: SV_GroupIndex)
     }
 }
 
+// The first sector of the band a job's column keeps entries for: from the lowest that holds anything up, or down from
+// the highest where it holds more; and the highest that holds anything, -1 for none.
+int2 entryBand(WorldMake* make, uint job)
+{
+    int lowest = int(make->tall);
+    int highest = -1;
+    for (uint s = 0; s < make->tall; s++)
+    {
+        if (make->counters[SECTOR_COUNTS + job * MOST_TALL + s] + make->counters[TREE_COUNTS + job * MOST_TALL + s] > 0u)
+        {
+            lowest = min(lowest, int(s));
+            highest = int(s);
+        }
+    }
+    int layers = int(make->layers);
+    int base = highest < 0 ? 0 : clamp(max(lowest, highest - layers + 1), 0, int(make->tall) - layers);
+    return int2(base, highest);
+}
+
+// Where the entry of sector `sy` of a job's column is among its slot's words, EMPTY where it holds nothing; or with
+// `sy` past the band, where the slot's words end. The entries come after the column's bricks and the names of its
+// trees' bricks, one for each sector of the band that holds anything, in turn, none across the end of a page.
+uint entryAt(WorldMake* make, uint job, uint base, uint sy)
+{
+    uint own = 0;
+    uint named = 0;
+    for (uint s = 0; s < make->tall; s++)
+    {
+        own += make->counters[SECTOR_COUNTS + job * MOST_TALL + s];
+        named += make->counters[TREE_COUNTS + job * MOST_TALL + s];
+    }
+    uint at = own * BRICK_WORDS + named;
+    for (uint s = base; s < min(base + make->layers, make->tall); s++)
+    {
+        if (make->counters[SECTOR_COUNTS + job * MOST_TALL + s] + make->counters[TREE_COUNTS + job * MOST_TALL + s] == 0u)
+        {
+            if (s == sy)
+            {
+                return EMPTY;
+            }
+            continue;
+        }
+        if (at % PAGE_WORDS + ENTRY_WORDS > PAGE_WORDS)
+        {
+            at = (at / PAGE_WORDS + 1u) * PAGE_WORDS;
+        }
+        if (s == sy)
+        {
+            return at;
+        }
+        at += ENTRY_WORDS;
+    }
+    return at;
+}
+
 // Gives back the pages each job's slot held for the column it held before: a thread a job. A page given back is taken
 // again by the pack pass after it, for this frame's columns.
 [shader("compute")]
@@ -3745,22 +3806,19 @@ void voxelWorldPack(uint3 id: SV_DispatchThreadID)
         return;
     }
     uint slot = make->jobs[job].slot;
-    uint total = 0;
-    uint named = 0;
-    for (uint s = 0; s < make->tall; s++)
-    {
-        total += make->counters[SECTOR_COUNTS + job * MOST_TALL + s];
-        named += make->counters[TREE_COUNTS + job * MOST_TALL + s];
-    }
-    // The column's own bricks, then the names of its trees' bricks, so many to a brick of room.
-    total += (named + NAMES_A_BRICK - 1u) / NAMES_A_BRICK;
+    // The column's own bricks, then the names of its trees' bricks and its sectors' entries, so many words to a brick
+    // of room.
+    uint words = entryAt(make, job, uint(entryBand(make, job).x), make->tall);
+    uint total = (words + BRICK_WORDS - 1u) / BRICK_WORDS;
     uint wanted = min((total + PAGE_BRICKS - 1u) / PAGE_BRICKS, SLOT_PAGES);
+    bool ranShort = false;
     uint got = 0;
     while (got < wanted)
     {
         uint page = takePage(make, 0u);
         if (page == UNPLACED)
         {
+            ranShort = true;
             break;
         }
         make->pages[slot * SLOT_PAGES + got] = page;
@@ -3780,6 +3838,7 @@ void voxelWorldPack(uint3 id: SV_DispatchThreadID)
             if (used + bytes > MATERIAL_PAGE && materialPages < SLOT_MATERIAL_PAGES)
             {
                 uint page = takePage(make, 1u);
+                ranShort = ranShort || page == UNPLACED;
                 if (page != UNPLACED)
                 {
                     make->materialPages[slot * SLOT_MATERIAL_PAGES + materialPages] = page;
@@ -3797,6 +3856,13 @@ void voxelWorldPack(uint3 id: SV_DispatchThreadID)
         make->placed[job * make->brickRoom + k] = where;
     }
     make->slotCounts[slot] = got | (materialPages << 16);
+    // A column that found no free page is noted, so the CPU makes it again once the room has grown.
+    if (ranShort)
+    {
+        uint n;
+        InterlockedAdd(make->pool[POOL_SHORTS], 1u, n);
+        make->pool[POOL_SHORTS + 1u + n % MOST_SHORTS] = slot;
+    }
 }
 
 groupshared uint sectorMask[16];
@@ -3805,12 +3871,14 @@ groupshared uint sectorFirst;
 groupshared uint sectorNames;
 groupshared uint sectorUnplaced;
 groupshared uint sectorBase;
+groupshared uint sectorEntry;
 
 // Puts each sector's bricks in its slot's pages, in the order of its bits after the sectors under it, with their
-// materials, and writes its entry: where it is in the world, its bits, its slot and first brick in the slot's pages,
-// which of its bricks are trees' and where the names of the plants' bricks they are start among the slot's words,
-// after all its own bricks. The walk finds its bricks by them (voxels.slang). A sector any of whose bricks has no room
-// is left empty.
+// materials, and writes its entry among the slot's words after its bricks (entryAt): where it is in the world, its
+// bits, its slot and first brick in the slot's pages, which of its bricks are trees' and where the names of the
+// plants' bricks they are start among the slot's words, after all its own bricks; and the slot's word for its layer,
+// where its entry is. The walk finds its bricks by them (voxels.slang). A sector any of whose bricks has no room is
+// left empty.
 //
 // A column keeps entries for a band of `layers` sectors, from the lowest that holds anything up, or down from the
 // highest where it holds more: each in the layer its height in sectors wraps to, so a slot's entries name the sectors
@@ -3833,18 +3901,9 @@ void voxelWorldSectors(uint3 group: SV_GroupID, uint index: SV_GroupIndex)
     if (index == 0)
     {
         sectorUnplaced = 0;
-        int lowest = int(make->tall);
-        int highest = -1;
-        for (uint s = 0; s < make->tall; s++)
-        {
-            if (make->counters[SECTOR_COUNTS + job * MOST_TALL + s] + make->counters[TREE_COUNTS + job * MOST_TALL + s] > 0u)
-            {
-                lowest = min(lowest, int(s));
-                highest = int(s);
-            }
-        }
-        int layers = int(make->layers);
-        sectorBase = highest < 0 ? 0u : uint(clamp(max(lowest, highest - layers + 1), 0, int(make->tall) - layers));
+        int2 band = entryBand(make, job);
+        int highest = band.y;
+        sectorBase = uint(band.x);
         if (highest >= 0)
         {
             InterlockedMax(make->pool[3], uint(highest) + 1u);
@@ -3895,15 +3954,30 @@ void voxelWorldSectors(uint3 group: SV_GroupID, uint index: SV_GroupIndex)
         }
         uint room = (make->slotCounts[slot] & 0xFFFFu) * PAGE_BRICKS;
         uint names = own * NAMES_A_BRICK + firstName;
-        bool fits = first + count - trees <= room && (names + trees + NAMES_A_BRICK - 1u) / NAMES_A_BRICK <= room;
+        // Its entry among the slot's words, in the page it is in.
+        uint at = count > 0 ? entryAt(make, job, sectorBase, sy) : EMPTY;
+        bool fits = first + count - trees <= room && (names + trees + NAMES_A_BRICK - 1u) / NAMES_A_BRICK <= room &&
+            at != EMPTY && (at + ENTRY_WORDS + BRICK_WORDS - 1u) / BRICK_WORDS <= room;
         sectorFirst = (count > 0 && sectorUnplaced == 0 && fits) ? (slot << 12) | first : EMPTY;
         sectorNames = names;
+        uint entry = EMPTY;
+        if (sectorFirst != EMPTY)
+        {
+            entry = make->pages[slot * SLOT_PAGES + at / PAGE_WORDS] * PAGE_WORDS + at % PAGE_WORDS;
+        }
+        sectorEntry = entry;
+        // The slot's word for the layer: where the sector's entry is, or nothing.
+        uint w = make->window;
+        make->table[(sy % make->layers) * w * w + slot] = entry;
     }
     GroupMemoryBarrierWithGroupSync();
-    uint w = make->window;
-    uint* entry = make->table + (((sy % make->layers) * w * w) + slot) * ENTRY_WORDS;
+    if (sectorEntry == EMPTY)
+    {
+        return;
+    }
+    uint* entry = make->bricks + sectorEntry;
     int2 column = make->jobs[job].column;
-    bool empty = sectorFirst == EMPTY;
+    bool empty = false;
     if (index == 0)
     {
         entry[0] = uint(column.x);

@@ -924,9 +924,66 @@ float3 voxelFace(VoxelVolume volume, int axis, float3 d)
     return voxelOutOf(volume, n);
 }
 
+// Whether group `g` (in groups of two voxels each way) of a brick, `bits` its words, holds anything.
+bool voxelGroupHas(uint* bits, int3 g)
+{
+    g &= 3;
+    return voxelBit(bits + 16, uint(g.x + 4 * (g.y + 4 * g.z)));
+}
+
+// Whether cell `c` of the level a hit was met at, a group or a brick, holds anything, as the walk at that level takes
+// it: read in the hit's own brick where it is there. Outside the volume it is taken as full.
+bool voxelCoarseFilled(VoxelVolume volume, VoxelHit hit, int3 c)
+{
+    bool groups = hit.level == 1u;
+    int3 b = groups ? c >> 2 : c;
+    if (groups && all(b == hit.cell >> 3))
+    {
+        return voxelGroupHas(volume.bricks + uint(hit.brick) * VOXEL_BRICK_WORDS, c);
+    }
+    int brick = voxelBrickAt(volume, b);
+    if (brick < 0)
+    {
+        return brick == -2;
+    }
+    return !groups || voxelGroupHas(volume.bricks + uint(brick) * VOXEL_BRICK_WORDS, c);
+}
+
+// How far up the side of a group or a brick met far off is turned, where open air is over it: nearly as its top.
+static const float VOXEL_FAR_SIDE_UP = 3.0;
+
+// The way a surface faces where the ray met it: its face's. But a group or a brick met far off is a pixel or two
+// across, and a pixel's jitter moves between its top and its side from frame to frame: a side with open air over it,
+// or over the cell in front of it (a step's), is turned up nearly as its top, so the two take nearly the same light,
+// as the finer voxels of a nearer ring do on average.
 float3 voxelNormal(VoxelVolume volume, VoxelHit hit, float3 d)
 {
-    return voxelFace(volume, hit.axis, d);
+    float3 face = voxelFace(volume, hit.axis, d);
+    if (hit.level == 0u || hit.axis < 0 || hit.axis == 1 || hit.brick < 0)
+    {
+        return face;
+    }
+    float3 side = voxelInto(volume, face);
+    int3 c = hit.cell >> (hit.level == 1u ? 1 : 3);
+    int3 above = c + int3(0, 1, 0);
+    if (voxelCoarseFilled(volume, hit, above) && voxelCoarseFilled(volume, hit, above + int3(round(side))))
+    {
+        return face;
+    }
+    return voxelOutOf(volume, normalize(side + float3(0.0, VOXEL_FAR_SIDE_UP, 0.0)));
+}
+
+// Where a hit's shadow rays start from before they are lifted out along its normal: where the ray met a voxel, or the
+// middle of a group or a brick met far off, so its top and its side are shadowed alike.
+float3 voxelShadowFrom(VoxelVolume volume, VoxelHit hit, float3 world)
+{
+    if (hit.level == 0u || hit.axis < 0)
+    {
+        return world;
+    }
+    int shift = hit.level == 1u ? 1 : 3;
+    float3 middle = float3((hit.cell >> shift) << shift) + 0.5 * float(1 << shift);
+    return volume.corner + voxelOutOf(volume, middle * volume.voxel);
 }
 
 // The world-space ray through pixel `pixel` (in the drawn image's pixels), as the frame's jittered camera sees it.
@@ -1191,7 +1248,8 @@ VoxelDepthOut voxelDepth(VoxelVertex input)
         discard;
     }
     VoxelVolume volume = volumes->volumes[hit.volume];
-    float3 normal = voxelNormal(volume, hit, d);
+    // Its face, kept out of this pass's walk: the lit and shadow passes turn a far side up (voxelNormal).
+    float3 normal = voxelFace(volume, hit.axis, d);
     float roughness = smoothedRoughness(frame, normal, voxelFinishLook(voxelFinishOf(volume, hit)).x);
     if (volumes->seenOn != 0u)
     {
@@ -1410,7 +1468,7 @@ VoxelOut voxelOpaque(VoxelVertex input)
     // voxels' shadows pass where it is drawn (read with the contact shadows), else here.
     float3 voxelTint = 1.0;
     if (shadow > 0.0 && volumes->shadowMask == NO_TEXTURE
-        && voxelSunBlocked(frame, volumes, pixel, world, normal, hit.metres, voxelLift(hit.level) * volume.voxel, volume.voxel, voxelTint))
+        && voxelSunBlocked(frame, volumes, pixel, voxelShadowFrom(volume, hit, world), normal, hit.metres, voxelLift(hit.level) * volume.voxel, volume.voxel, voxelTint))
     {
         shadow = 0.0;
     }
@@ -1772,11 +1830,16 @@ bool voxelShadowPixel(Frame* frame, VoxelVolumes* volumes, float2 pixel, out flo
         float voxel = volumes->volumes[min(volume, volumes->count - 1)].voxel;
         if (seen.w == frame->frameIndex + 1 && abs(met - metres) < 0.01 * metres + 2.0 * voxel)
         {
-            int axis = int((seen.y >> 18) & 3u) - 1;
-            normal = axis >= 0 ? voxelFace(volumes->volumes[min(volume, volumes->count - 1)], axis, d) : float3(0.0);
-            world = eye + d * met;
+            VoxelHit hit = (VoxelHit)0;
+            hit.cell = int3(seen.x & 0xFFFFu, seen.x >> 16, seen.y & 0xFFFFu);
+            hit.level = (seen.y >> 16) & 3u;
+            hit.axis = int((seen.y >> 18) & 3u) - 1;
+            VoxelVolume of = volumes->volumes[min(volume, volumes->count - 1)];
+            hit.brick = hit.level == 0u ? -1 : voxelBrickAt(of, hit.cell >> 3);
+            normal = hit.axis >= 0 ? voxelNormal(of, hit, d) : float3(0.0);
+            world = voxelShadowFrom(of, hit, eye + d * met);
             metres = met;
-            lift = voxelLift((seen.y >> 16) & 3u) * voxel;
+            lift = voxelLift(hit.level) * voxel;
             near = voxel;
         }
     }

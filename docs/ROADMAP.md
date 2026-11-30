@@ -4883,9 +4883,15 @@ horizon, editable a voxel at a time. Research, measurements and the plan:
     coarser ring took over in front of the player at the walking speed and jumped back out when they stopped. Its box
     now grows a row at a time as each row is made, the rows next to it first: 116 m of full detail ahead after 10 s
     of flying, where it was 60.
-  - Found, not yet fixed: far bricks flicker between their sunlit tops and shaded sides under the upscaler's jitter
-    (a line about 600 m out from 70 m up, gone at native resolution); the Realm's making costs 4.5 ms a frame in
-    play and can make only two of its finest columns a frame, about two thirds of what flying at 10 m/s needs.
+  - Far off, where the walk meets whole groups and bricks a pixel or two across, they flickered between their
+    sunlit tops and their sides turned from the sun under the upscaler's jitter: a broken line about 600 m out from
+    70 m up, gone at native resolution. A group's or a brick's side with open air over it, or over the cell in front
+    of it, is now lit nearly as its top (its normal turned well up), and its shadow ray starts from its middle, so a
+    pixel moving between the two keeps its light. The line's flicker went from twice the ground round it to 1.3 times,
+    the dark band there blends into the nearer ring's tone, and the voxel passes cost under 0.1 ms more. (Normals
+    filtered over all 26 cells round each group did as well for the flicker but cost 0.5 ms a frame.)
+  - Found, not yet fixed: the Realm's making costs 4.5 ms a frame in play and can make only two of its finest
+    columns a frame, about two thirds of what flying at 10 m/s needs.
 - **No marks of the voxel world after a level change (2026-11-30).** A view that drew no Voxel Volumes still pointed
   its shaders at its list of the last ones it drew, so a level opened after a voxel world, Firing Range after
   Greywater Basin, had that world's step lines and tree shadows on its ground. Such a view now has no list.

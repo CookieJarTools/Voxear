@@ -409,7 +409,11 @@ impl PartialEq for VoxelGenerator {
         (Arc::ptr_eq(&self.world, &other.world) || self.world.hash() == other.world.hash())
             && self.floor == other.floor
             && self.at == other.at
-            && self.biomes == other.biomes
+            && match (&self.biomes, &other.biomes) {
+                // The same biomes are the same, without their painted map compared word by word every frame.
+                (Some(a), Some(b)) => Arc::ptr_eq(a, b) || a == b,
+                (a, b) => a.is_none() && b.is_none(),
+            }
     }
 }
 
@@ -1766,6 +1770,19 @@ mod tests {
         let wide = rings_of(&VoxelVolume { distance: 3072.0, ring_size: 2.0, ..volume });
         assert_eq!(wide.len(), 5);
         assert!((wide[1].reach - first * 4.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn generators_with_the_same_biomes_are_the_same_and_with_others_or_none_are_not() {
+        let graph = voxear_terrain::generate::Graph::default();
+        let world = Arc::new(voxear_terrain::generate::WorldGen::new(1, 1.0, 0.0, graph));
+        let biomes = Arc::new(VoxelBiomes { words: vec![1, 2, 3], colours: vec![[10, 20, 30]] });
+        let of = |biomes: Option<Arc<VoxelBiomes>>| VoxelGenerator { world: world.clone(), floor: 0.0, at: [0.0; 2], biomes };
+        assert_eq!(of(Some(biomes.clone())), of(Some(biomes.clone())));
+        assert_eq!(of(Some(biomes.clone())), of(Some(Arc::new((*biomes).clone()))));
+        assert_ne!(of(Some(biomes.clone())), of(Some(Arc::new(VoxelBiomes { words: vec![1, 2, 4], ..(*biomes).clone() }))));
+        assert_ne!(of(Some(biomes)), of(None));
+        assert_eq!(of(None), of(None));
     }
 
     #[test]

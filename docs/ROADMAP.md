@@ -4890,11 +4890,18 @@ horizon, editable a voxel at a time. Research, measurements and the plan:
     pixel moving between the two keeps its light. The line's flicker went from twice the ground round it to 1.3 times,
     the dark band there blends into the nearer ring's tone, and the voxel passes cost under 0.1 ms more. (Normals
     filtered over all 26 cells round each group did as well for the flicker but cost 0.5 ms a frame.)
-  - Found, not yet fixed: the Realm's making costs 4.5 ms a frame in play and can make only two of its finest
-    columns a frame, about two thirds of what flying at 10 m/s needs.
 - **No marks of the voxel world after a level change (2026-11-30).** A view that drew no Voxel Volumes still pointed
   its shaders at its list of the last ones it drew, so a level opened after a voxel world, Firing Range after
   Greywater Basin, had that world's step lines and tree shadows on its ground. Such a view now has no list.
+- **A Volume's columns cheaper to make (2026-11-30).** Timed stage by stage on the Realm in flight, most of the
+  making was the bricks pass running the Volume's program at every voxel near the ground. It now runs it at every
+  second voxel each way first, reads between, and runs it again only where that comes near the surface or the
+  numbers round a voxel differ much (a cliff, a spire's side): about one voxel in eight. Spires, bridges and cliffs
+  are drawn as before (stills at three cameras match to within 10 levels on all but two pixels). The finest ring's
+  columns are made beside the steepness program instead of after it, and the coarse pass looks at a brick's eight
+  corners side by side. Flying at 10 m/s, the making pass went from 3.2 ms least / 4.4 median to 2.6 / 3.4 for the
+  same columns; the finest ring now makes four of the Realm's columns a frame (was two) for about what two cost
+  before, and keeps its full 154 m ahead where it fell back to 122 m after 9 s.
 - **Stage 6 begun (2026-11-26): shadows, light indoors and glass.**
   - **Voxels shadow everything.** After the depth passes, **Voxel shadows** traces a ray towards the sun from each
     pixel, through the voxels, whatever is drawn there. Models, blocks, terrain and grass take it with the contact

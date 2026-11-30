@@ -4871,6 +4871,21 @@ horizon, editable a voxel at a time. Research, measurements and the plan:
   outer box is now the window it will have, as while a level loads: what it has not made yet is empty for those
   seconds, nearest made first. (Its square made all of so far was tried: each coarser ring is still filling round
   the camera too, so the next ring out still drew over it.)
+- **Moving through the world without hitches or shrinking rings (2026-11-30).** Measured flying at 10 m/s over
+  Greywater Basin and the Realm, 1080p:
+  - Columns of many Voxel Prints took 13–20 ms of GPU to make, every 4 m: a print's voxel was found with 64-bit
+    divisions, nine times over for a turned one. They are shifts now (every divisor is a power of two), a turned
+    print's corners come from its middle's turned place, and a frame makes columns up to its share of cost, a print
+    counting as four plain columns. The worst frame went from 32 to 20 ms, the making pass's worst from 19.6 to 3 ms.
+  - Each frame compared the world generator's biomes word by word for every ring: 0.5–1 ms of the main thread, now
+    0.002.
+  - Moving, a ring's full detail stayed where it had last made all its window, so on heavy ground (the Realm) the
+    coarser ring took over in front of the player at the walking speed and jumped back out when they stopped. Its box
+    now grows a row at a time as each row is made, the rows next to it first: 116 m of full detail ahead after 10 s
+    of flying, where it was 60.
+  - Found, not yet fixed: far bricks flicker between their sunlit tops and shaded sides under the upscaler's jitter
+    (a line about 600 m out from 70 m up, gone at native resolution); the Realm's making costs 4.5 ms a frame in
+    play and can make only two of its finest columns a frame, about two thirds of what flying at 10 m/s needs.
 - **Stage 6 begun (2026-11-26): shadows, light indoors and glass.**
   - **Voxels shadow everything.** After the depth passes, **Voxel shadows** traces a ray towards the sun from each
     pixel, through the voxels, whatever is drawn there. Models, blocks, terrain and grass take it with the contact

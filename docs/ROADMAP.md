@@ -4902,6 +4902,15 @@ horizon, editable a voxel at a time. Research, measurements and the plan:
   corners side by side. Flying at 10 m/s, the making pass went from 3.2 ms least / 4.4 median to 2.6 / 3.4 for the
   same columns; the finest ring now makes four of the Realm's columns a frame (was two) for about what two cost
   before, and keeps its full 154 m ahead where it fell back to 122 m after 9 s.
+- **The voxel world made beside the frames, tried (2026-11-30).** Where the GPU has a queue for compute alone, an
+  endless Voxel Volume's columns can be made on it while the frame draws and placed in the world before the next
+  frame, which draws them (`VOXEAR_ASYNC_COMPUTE=always`, or `auto` where making them in the frames takes over a
+  seventh of a frame). Measured flying at 10 m/s on an RTX 3070, it no longer pays, so the columns are made in the
+  frames by default: beside the frames a batch takes about a frame to make, as the frames' passes come first, and
+  one not made by the next frame holds up that frame's walk. Before the Volume's columns were made cheaper, the
+  Realm's median frame was 1–2 ms shorter beside the frames; since, it is the same (19.4 ms) with three times the
+  frames over 25 ms. Greywater Basin's frames were 3.5 ms longer beside them. A second queue of the frames' own
+  family was slower still.
 - **Stage 6 begun (2026-11-26): shadows, light indoors and glass.**
   - **Voxels shadow everything.** After the depth passes, **Voxel shadows** traces a ray towards the sun from each
     pixel, through the voxels, whatever is drawn there. Models, blocks, terrain and grass take it with the contact

@@ -4934,6 +4934,22 @@ horizon, editable a voxel at a time. Research, measurements and the plan:
     nearly all of it working out the Voxel Prints for each voxel (0.3 ms without them). A ring's table of sectors is
     95% empty sectors (90–540 MB); rings twice as far still need more memory than a card of 8 GB has beside an
     editor.
+- **The voxel world in less memory still (2026-12-01).** Each ring's table of sectors and its room for bricks and
+  materials, measured on the RTX 3070 at 1080p:
+  - **A word a sector.** A ring kept a 212-byte entry for every sector of every column's band, 90–95% of them empty.
+    Now it keeps a word for each, saying where the sector's entry is, and the entries of sectors that hold anything
+    are kept in their column's own brick pages, after its bricks. The walk reads one word more when it enters a
+    sector.
+  - **Room that grows.** A ring's bricks and materials are kept in buffers whose memory is bound a piece at a time
+    (sparse binding): a ring starts with what its columns are likely to keep and binds more as it fills, keeping a
+    few megabytes of pages free. A column that finds no free page is made again once there is room, not the whole
+    ring. Where the GPU cannot bind memory so, a ring keeps its whole room as before.
+  - **Measured.** The Realm went from 3.75 GB to 2.80 GB (its voxel world 2.47 → 1.52 GB), Greywater Basin from
+    3.36 GB to 2.95 GB. Rings twice as far (ring size 2): the Realm 6.4 → 4.25 GB, the Basin 4.5 GB, which now fit on
+    a card of 8 GB beside an open editor. Pictures are the same to the pixel, and the
+    frame on the GPU is a little shorter (Realm 11.0 → 10.4 ms, the least of 100 frames; coarse rays 0.64 → 0.55).
+  - **How far now.** Full detail to 234 m (rings beginning at half a pixel) takes the Basin 3.3 GB and the Realm
+    3.2 GB, less than 195 m did before, for 0.6 ms more on the Basin's frame. Ring size 2 with that takes 5.1–5.3 GB.
 - **Stage 6 begun (2026-11-26): shadows, light indoors and glass.**
   - **Voxels shadow everything.** After the depth passes, **Voxel shadows** traces a ray towards the sun from each
     pixel, through the voxels, whatever is drawn there. Models, blocks, terrain and grass take it with the contact

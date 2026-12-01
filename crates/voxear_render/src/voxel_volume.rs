@@ -1670,8 +1670,8 @@ impl VoxelVolumes {
 const MOST_RINGS: usize = 12;
 /// How large on screen, in pixels, a ring's voxels are at most where it
 /// begins, and how many metres a pixel is across a metre off at 1080p with
-/// a view 60° tall: the first ring begins 195 m off at 16 voxels a metre.
-const RING_START_PIXELS: f32 = 0.6;
+/// a view 60° tall: the first ring begins 234 m off at 16 voxels a metre.
+const RING_START_PIXELS: f32 = 0.5;
 const PIXEL_AT_A_METRE: f32 = 0.001_069;
 /// The most times a ring's voxels are doubled past a metre.
 const MOST_LARGER: u32 = 10;
@@ -1939,9 +1939,9 @@ mod tests {
         let rings = rings_of(&volume);
         let sizes: Vec<f32> = rings.iter().map(VoxelVolume::voxel_metres).collect();
         assert_eq!(sizes, [0.0625, 0.125, 0.25, 0.5, 1.0, 2.0, 4.0, 8.0]);
-        // The full detail reaches as far as the first ring's voxels are 0.6 of a pixel at 1080p, past its reach of 64 m.
+        // The full detail reaches as far as the first ring's voxels are half a pixel at 1080p, past its reach of 64 m.
         let first = rings[0].reach;
-        assert!((first - 194.9).abs() < 0.5, "the first ring begins {first} m off");
+        assert!((first - 233.9).abs() < 0.5, "the first ring begins {first} m off");
         for (k, ring) in rings.iter().enumerate().take(rings.len() - 1) {
             assert!((ring.reach - first * (1 << k) as f32).abs() < 0.01, "ring {k} reaches {}", ring.reach);
         }
@@ -1953,7 +1953,7 @@ mod tests {
         let none = rings_of(&VoxelVolume { distance: 0.0, ..volume.clone() });
         assert_eq!(none.iter().map(|ring| ring.reach).collect::<Vec<_>>(), [64.0]);
         // A reach past where the first ring would begin is kept.
-        assert_eq!(rings_of(&VoxelVolume { reach: 200.0, ..volume.clone() })[0].reach, 200.0);
+        assert_eq!(rings_of(&VoxelVolume { reach: 250.0, ..volume.clone() })[0].reach, 250.0);
         // Rings twice the size: each level of detail reaches twice as far, and fewer reach the distance.
         let wide = rings_of(&VoxelVolume { distance: 3072.0, ring_size: 2.0, ..volume });
         assert_eq!(wide.len(), 4);

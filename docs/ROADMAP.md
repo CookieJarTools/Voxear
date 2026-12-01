@@ -4948,8 +4948,9 @@ horizon, editable a voxel at a time. Research, measurements and the plan:
     3.36 GB to 2.95 GB. Rings twice as far (ring size 2): the Realm 6.4 → 4.25 GB, the Basin 4.5 GB, which now fit on
     a card of 8 GB beside an open editor. Pictures are the same to the pixel, and the
     frame on the GPU is a little shorter (Realm 11.0 → 10.4 ms, the least of 100 frames; coarse rays 0.64 → 0.55).
-  - **How far now.** Full detail to 234 m (rings beginning at half a pixel) takes the Basin 3.3 GB and the Realm
-    3.2 GB, less than 195 m did before, for 0.6 ms more on the Basin's frame. Ring size 2 with that takes 5.1–5.3 GB.
+  - **Full detail to 234 m.** Rings now begin where their voxels are half a pixel, not 0.6 of one: full detail
+    reaches 234 m (was 195) and every ring a fifth farther. The Basin takes 3.3 GB and the Realm 3.2 GB, less than
+    195 m took before, for 0.6 ms more on the Basin's frame. Ring size 2 with that takes 5.1–5.3 GB.
 - **Stage 6 begun (2026-11-26): shadows, light indoors and glass.**
   - **Voxels shadow everything.** After the depth passes, **Voxel shadows** traces a ray towards the sun from each
     pixel, through the voxels, whatever is drawn there. Models, blocks, terrain and grass take it with the contact

@@ -2442,6 +2442,24 @@ uint printVoxel(WorldMake* make, uint* r, int3 c)
     return ((make->prints[at >> 2] >> ((at & 3u) * 8u)) & 255u) + 1u;
 }
 
+// Whether print `r` has a solid voxel at `c`, in its own voxels: printVoxel's answer without its colour.
+bool printSolid(WorldMake* make, uint* r, int3 c)
+{
+    if (any(c < 0) || any(c >= int3(int(r[6]), int(r[7]), int(r[8]))))
+    {
+        return false;
+    }
+    int3 b = c >> 3;
+    uint brick = make->prints[r[3] + uint(b.x + int(r[0]) * (b.y + int(r[1]) * b.z))];
+    if (brick == EMPTY)
+    {
+        return false;
+    }
+    int3 l = c & 7;
+    uint index = uint(l.x + 8 * (l.y + 8 * l.z));
+    return ((make->prints[r[4] + brick * PRINT_BRICK_WORDS + (index >> 5)] >> (index & 31u)) & 1u) != 0u;
+}
+
 // Whether print `r` stands over column (`x`, `z`) of its own voxels: its footprint's bit for it.
 bool printStands(WorldMake* make, uint* r, int x, int z)
 {
@@ -2481,9 +2499,11 @@ int3 printCell(WorldMake* make, uint e, int3 p, int3 by, out uint* r)
 // holds its solid voxels: turned off the quarter turns, or of voxels smaller than the world's, it is looked at a quarter
 // of a voxel each way from the middle too, toward the eight corners, so a wall a voxel thick leaves no gap between
 // voxels that only meet at their edges and a thin pole is not missed. Fitted, it clears the ground inside it down to its
-// foot, and fills under its foot down to the ground with its footing.
-uint editHeld(WorldMake* make, uint e, int3 p, int ground)
+// foot, and fills under its foot down to the ground with its footing. With `asked`, `covers` says whether a print stands
+// over the voxel (editCovers), from the same turn.
+uint editHeldCovering(WorldMake* make, uint e, int3 p, int ground, bool asked, out bool covers)
 {
+    covers = false;
     uint* edit = make->edits + e * EDIT_WORDS;
     uint kind = edit[4] & 15u;
     uint fill = (edit[4] >> 8) & 255u;
@@ -2555,6 +2575,9 @@ uint editHeld(WorldMake* make, uint e, int3 p, int ground)
     uint* r = make->prints + PRINTS_AT + edit[25] * PRINT_WORDS;
     int64_t3 middle = editLocal(edit, p, int3(0, 0, 0));
     int3 c = printCellAt(edit, middle);
+    int tall = int(r[7]);
+    bool stands = c.y < tall && c.y >= -tall && printStands(make, r, c.x, c.z);
+    covers = asked && stands;
     uint held = printVoxel(make, r, c);
     if (held != 0u)
     {
@@ -2584,8 +2607,7 @@ uint editHeld(WorldMake* make, uint e, int3 p, int ground)
             return HELD_COLOUR | (held - 1u);
         }
     }
-    int tall = int(r[7]);
-    if ((edit[4] & EDIT_FIT) == 0u || c.y >= tall || c.y < -tall || !printStands(make, r, c.x, c.z))
+    if ((edit[4] & EDIT_FIT) == 0u || !stands)
     {
         return 0u;
     }
@@ -2594,6 +2616,87 @@ uint editHeld(WorldMake* make, uint e, int3 p, int ground)
         return HELD_AIR;
     }
     return fill != 0u && p.y >= ground - 1 ? (HELD_FILL | fill) : 0u;
+}
+
+// editHeld for any edit but a print, which holds nothing here: the bricks pass turns its prints once a brick
+// (printPrepare), and leaves this the rest.
+uint editHeldOther(WorldMake* make, uint e, int3 p, int ground)
+{
+    uint* edit = make->edits + e * EDIT_WORDS;
+    uint kind = edit[4] & 15u;
+    uint fill = (edit[4] >> 8) & 255u;
+    uint filled = fill == 0u ? HELD_AIR : (HELD_FILL | fill);
+    if (kind == EDIT_VOXELS)
+    {
+        int3 l = p - int3(int(edit[22]), int(edit[23]), int(edit[24]));
+        if (any(l < 0) || any(l >= 8))
+        {
+            return 0u;
+        }
+        uint index = uint(l.x + 8 * (l.y + 8 * l.z));
+        uint* voxels = make->edits + edit[29];
+        if (((voxels[index >> 5] >> (index & 31u)) & 1u) == 0u)
+        {
+            return 0u;
+        }
+        uint code = (voxels[16 + (index >> 2)] >> ((index & 3u) * 8u)) & 255u;
+        if (code == 0u)
+        {
+            return HELD_AIR;
+        }
+        uint kindFill = make->edits[edit[21] + (code - 1u) * 2u];
+        if ((kindFill & 255u) == WATER_FILL)
+        {
+            return HELD_WATER | (kindFill >> 8);
+        }
+        return HELD_FILL | kindFill | (code << 8);
+    }
+    if (kind == EDIT_BALL)
+    {
+        int64_t3 off = int64_t3(p) * EDIT_UNIT + EDIT_UNIT / 2 - int64_t3(editWord(edit, 22), editWord(edit, 23), editWord(edit, 24));
+        int64_t radius = editWord(edit, 25);
+        return off.x * off.x + off.y * off.y + off.z * off.z <= radius * radius ? filled : 0u;
+    }
+    if (kind == EDIT_BOX || kind == EDIT_RAMP)
+    {
+        int64_t3 local = editLocal(edit, p, int3(0, 0, 0));
+        int64_t hx = editWord(edit, 25) * EDIT_TURN;
+        int64_t hy = editWord(edit, 26) * EDIT_TURN;
+        int64_t hz = editWord(edit, 27) * EDIT_TURN;
+        if (abs(local.x) >= hx || abs(local.z) >= hz || local.y < 0)
+        {
+            return 0u;
+        }
+        int64_t clear = editWord(edit, 28) * EDIT_TURN;
+        bool under = kind == EDIT_RAMP ? local.y * (2 * hz) < hy * (local.z + hz) : local.y < hy;
+        bool cleared = kind == EDIT_RAMP ? (local.y - clear) * (2 * hz) < hy * (local.z + hz) : local.y - clear < hy;
+        return under ? filled : (cleared ? HELD_AIR : 0u);
+    }
+    if (kind == EDIT_AREA || kind == EDIT_COVER)
+    {
+        if (!insideOutline(make, edit, p.x, p.z))
+        {
+            return 0u;
+        }
+        if (kind == EDIT_AREA)
+        {
+            int64_t y = int64_t(p.y) * EDIT_UNIT + EDIT_UNIT / 2;
+            int64_t low = editWord(edit, 25);
+            int64_t high = editWord(edit, 26);
+            int64_t clear = editWord(edit, 28);
+            return y >= low && y < high ? filled : (y >= high && y < high + clear ? HELD_AIR : 0u);
+        }
+        int depth = int(edit[18]);
+        int over = int(edit[19]);
+        return p.y <= ground && p.y > ground - depth ? filled : (p.y > ground && p.y <= ground + over ? HELD_AIR : 0u);
+    }
+    return 0u;
+}
+
+uint editHeld(WorldMake* make, uint e, int3 p, int ground)
+{
+    bool covers;
+    return editHeldCovering(make, e, p, ground, false, covers);
 }
 
 // Whether print edit `e` stands over voxel `p` of the world: in a column of its own voxels that has any solid, under its
@@ -2610,6 +2713,83 @@ bool editCovers(WorldMake* make, uint e, int3 p)
     int3 c = printCell(make, e, p, int3(0, 0, 0), r);
     int tall = int(r[7]);
     return c.y < tall && c.y >= -tall && printStands(make, r, c.x, c.z);
+}
+
+// How many of a print's bricks printNear looks through at most; past that it takes the print as near, and as maybe
+// solid.
+static const int MOST_NEAR_BRICKS = 64;
+
+// Whether print edit `e` may hold or stand over any voxel from `low` to `high` of the world. The voxels' middles and
+// the corners a quarter of a voxel round them, turned back with the print, are within a box of its own voxels: worked
+// out at the box's corners in the same whole numbers editHeld uses, so it holds every voxel editHeld looks at. The
+// print holds nothing where its bricks in that box are all empty, and stands over nothing where none of its bricks
+// stand over the box's columns or the box is past its top and further below its foot than it is tall. NEAR_HOLDS
+// where it may, and NEAR_SOLID too where it may hold a solid voxel there, not only stand over the voxels.
+static const uint NEAR_HOLDS = 1u;
+static const uint NEAR_SOLID = 2u;
+
+uint printNear(WorldMake* make, uint e, int3 low, int3 high)
+{
+    uint* edit = make->edits + e * EDIT_WORDS;
+    uint* r = make->prints + PRINTS_AT + edit[25] * PRINT_WORDS;
+    int64_t3 at = int64_t3(editWord(edit, 22), editWord(edit, 23), editWord(edit, 24));
+    int64_t3 from = int64_t3(low) * EDIT_UNIT + EDIT_UNIT / 2 - 4 - at;
+    int64_t3 to = int64_t3(high) * EDIT_UNIT + EDIT_UNIT / 2 + 4 - at;
+    int64_t3 least = int64_t3(0, 0, 0);
+    int64_t3 most = int64_t3(0, 0, 0);
+    for (uint i = 0; i < 3; i++)
+    {
+        for (uint j = 0; j < 3; j++)
+        {
+            int64_t t = editWord(edit, 12 + i * 3 + j);
+            int64_t a = t * from[j];
+            int64_t b = t * to[j];
+            least[i] += min(a, b);
+            most[i] += max(a, b);
+        }
+    }
+    int3 cl = printCellAt(edit, least);
+    int3 cm = printCellAt(edit, most);
+    int3 size = int3(int(r[6]), int(r[7]), int(r[8]));
+    if (cm.x < 0 || cm.z < 0 || cl.x >= size.x || cl.z >= size.z)
+    {
+        return 0u;
+    }
+    bool standing = cm.y >= -size.y && cl.y < size.y;
+    bool solid = cm.y >= 0 && cl.y < size.y;
+    if (!standing && !solid)
+    {
+        return 0u;
+    }
+    int3 bl = max(cl, int3(0, 0, 0)) >> 3;
+    int3 bh = min(cm, size - 1) >> 3;
+    // The rows of bricks a solid voxel may be in, and those looked through: every row where it may stand over them.
+    int2 solidRows = solid ? int2(bl.y, bh.y) : int2(1, 0);
+    if (standing)
+    {
+        bl.y = 0;
+        bh.y = int(r[1]) - 1;
+    }
+    int3 n = bh - bl + 1;
+    if (n.x * n.y * n.z > MOST_NEAR_BRICKS)
+    {
+        return NEAR_HOLDS | NEAR_SOLID;
+    }
+    uint near = 0u;
+    for (int z = bl.z; z <= bh.z; z++)
+    {
+        for (int y = bl.y; y <= bh.y; y++)
+        {
+            for (int x = bl.x; x <= bh.x; x++)
+            {
+                if (make->prints[r[3] + uint(x + int(r[0]) * (y + int(r[1]) * z))] != EMPTY)
+                {
+                    near |= NEAR_HOLDS | (y >= solidRows.x && y <= solidRows.y ? NEAR_SOLID : 0u);
+                }
+            }
+        }
+    }
+    return near;
 }
 
 uint columnEdits(WorldMake* make, uint job)
@@ -3039,6 +3219,24 @@ groupshared uint sharedWet;
 // The edits that reach the brick and its border, in the order they were made.
 groupshared uint sharedEdits[MOST_BRICK_EDITS];
 groupshared uint sharedEditCount;
+// Which of those may hold or stand over a voxel of the brick and its border (printNear), a bit each: the others are
+// passed over voxel by voxel.
+groupshared uint sharedNear[MOST_BRICK_EDITS / 32];
+// And which of them may hold a solid voxel there: a print that only stands over the brick is not looked into.
+groupshared uint sharedNearSolid[MOST_BRICK_EDITS / 32];
+// For each voxel of the brick, the last edit that holds it (and one, or 0) and what it holds, as settleVoxel found
+// them; which voxels a print stands over; and which of its 64 columns have an edit holding their ground's top.
+groupshared uint sharedLastEdit[512];
+groupshared uint sharedLastHeld[512];
+groupshared uint sharedCovered[16];
+groupshared uint sharedTopHeld[2];
+// Whether a print near the brick could not be turned for it (printPrepare).
+groupshared uint sharedUnturned;
+// Each print among the brick's edits turned once for the brick (printPrepare): its voxel for the brick's first voxel,
+// kept as a whole part and what is left over, and how many of its own each sixteenth along X, Y and Z moves; so a
+// voxel of the brick, or one near it, finds its print's voxel in 32-bit whole numbers, to the same voxel.
+static const uint PREP_WORDS = 16;
+groupshared int sharedPrep[MOST_BRICK_EDITS * PREP_WORDS];
 groupshared uint sharedSum[4];
 // With a Volume: which voxels of the brick and a border of one round it are solid, ten a side.
 groupshared uint sharedSolid[32];
@@ -3181,23 +3379,172 @@ bool latticeSure(int3 r, float margin, out bool solid)
     return far && abs(between) >= margin + (high - low) * SPREAD_SHARE;
 }
 
-// Voxel `at` of the brick at `base` and its border, solid or not as the ground leaves it, with the edits that reach it
-// made over it in turn, kept in the group's bits.
-void settleVoxel(WorldMake* make, uint job, int2 corner, int3 base, uint at, bool solid, uint editCount)
+// Turns print edit `e`, the brick's `k`th edit, once for the voxel `low` of the world (printPrepare's words). Its last
+// word: the shift that divides, and how far from `low` in sixteenths the 32-bit sums stay whole and exact, or 0
+// where a print cannot be worked out so and is left to editHeld.
+void printPrepare(WorldMake* make, uint k, uint e, int3 low)
 {
-    int3 q = base + int3(at % 10, (at / 10) % 10, at / 100) - 1;
+    uint* edit = make->edits + e * EDIT_WORDS;
+    uint at = k * PREP_WORDS;
+    int64_t print = editWord(edit, 26);
+    int64_t whole = EDIT_UNIT * EDIT_TURN * editWord(edit, 27);
+    sharedPrep[at + 15] = 0;
+    if (whole >= (int64_t(1) << 31) || (whole & (whole - 1)) != 0 || print > 1024)
+    {
+        return;
+    }
+    uint shift = firstbitlow(uint(whole));
+    int64_t3 local = editLocal(edit, low, int3(0, 0, 0));
+    int64_t3 origin = int64_t3(editWord(edit, 29), editWord(edit, 30), editWord(edit, 31)) * EDIT_TURN * editWord(edit, 27);
+    int most = 1;
+    for (uint i = 0; i < 3; i++)
+    {
+        int64_t a = local[i] * print + origin[i];
+        int64_t high = a >> shift;
+        sharedPrep[at + i] = int(high);
+        sharedPrep[at + 3 + i] = int(a - (high << shift));
+        int sum = 0;
+        for (uint j = 0; j < 3; j++)
+        {
+            int g = int(editWord(edit, 12 + i * 3 + j) * print);
+            sharedPrep[at + 6 + i * 3 + j] = g;
+            sum += abs(g);
+        }
+        most = max(most, sum);
+    }
+    // |g·s| and what is left over stay under 2^31 while each of s is within `far`. A brick's voxels and its border are
+    // within 8 voxels of its first, 132 sixteenths with a corner's: a print that cannot reach that far so is left to
+    // editHeld.
+    int far = min((1 << 30) / most, (1 << 25) - 1);
+    sharedPrep[at + 15] = far < 256 ? 0 : int(shift) | (far << 5);
+}
+
+// The voxel of the brick's `k`th edit's print that the place `s` sixteenths from printPrepare's voxel is in.
+int3 printCellNear(uint k, int3 s)
+{
+    uint at = k * PREP_WORDS;
+    uint shift = uint(sharedPrep[at + 15]) & 31u;
+    int3 c;
+    for (uint i = 0; i < 3; i++)
+    {
+        int d = sharedPrep[at + 6 + i * 3] * s.x + sharedPrep[at + 7 + i * 3] * s.y + sharedPrep[at + 8 + i * 3] * s.z;
+        c[i] = sharedPrep[at + i] + ((sharedPrep[at + 3 + i] + d) >> shift);
+    }
+    return c;
+}
+
+uint printHeldNear(WorldMake* make, uint k, uint e, int3 p, int3 r, int ground, bool asked, bool solid, out bool covers);
+
+// editHeldCovering for the brick's `k`th edit, `e`, at voxel `p` of the world, `r` from printPrepare's voxel: a print
+// from its turn kept for the brick where that holds, the rest as editHeldCovering works them out.
+// Without `solid`, the print holds no solid voxel near the brick (printNear), and is not looked into.
+uint editHeldNear(WorldMake* make, uint k, uint e, int3 p, int3 r, int ground, bool asked, bool solid, out bool covers)
+{
+    int word = sharedPrep[k * PREP_WORDS + 15];
+    int3 far = abs(r) * 16 + 4;
+    if (word == 0 || max(far.x, max(far.y, far.z)) >= (word >> 5))
+    {
+        return editHeldCovering(make, e, p, ground, asked, covers);
+    }
+    return printHeldNear(make, k, e, p, r, ground, asked, solid, covers);
+}
+
+// What print edit `e`, the brick's `k`th, holds at voxel `p`, `r` from printPrepare's voxel and near enough to it, from
+// its turn kept for the brick, as editHeldCovering finds it.
+uint printHeldNear(WorldMake* make, uint k, uint e, int3 p, int3 r, int ground, bool asked, bool solid, out bool covers)
+{
+    uint* edit = make->edits + e * EDIT_WORDS;
+    uint* r0 = make->prints + PRINTS_AT + edit[25] * PRINT_WORDS;
+    int3 middle = r * 16;
+    int3 c = printCellNear(k, middle);
+    int tall = int(r0[7]);
+    bool stands = c.y < tall && c.y >= -tall && printStands(make, r0, c.x, c.z);
+    covers = asked && stands;
+    uint held = solid ? printVoxel(make, r0, c) : 0u;
+    if (held != 0u)
+    {
+        return HELD_COLOUR | (held - 1u);
+    }
+    int3 size = int3(int(r0[6]), int(r0[7]), int(r0[8]));
+    int margin = 1 + int(edit[26] / (2u * max(edit[27], 1u)));
+    bool near = all(c >= -margin) && all(c < size + margin);
+    if ((edit[4] & EDIT_WIDENED) != 0u && near && solid)
+    {
+        for (uint j = 0; j < 8 && held == 0u; j++)
+        {
+            int3 by = int3(int(j & 1u), int((j >> 1) & 1u), int((j >> 2) & 1u)) * 8 - 4;
+            held = printVoxel(make, r0, printCellNear(k, middle + by));
+        }
+        if (held != 0u)
+        {
+            return HELD_COLOUR | (held - 1u);
+        }
+    }
+    if ((edit[4] & EDIT_FIT) == 0u || !stands)
+    {
+        return 0u;
+    }
+    if (c.y >= 0)
+    {
+        return HELD_AIR;
+    }
+    uint fill = (edit[4] >> 8) & 255u;
+    return fill != 0u && p.y >= ground - 1 ? (HELD_FILL | fill) : 0u;
+}
+
+// Voxel `at` of the brick at `base` and its border, solid or not as the ground leaves it, with the edits that reach it
+// made over it in turn, kept in the group's bits. For a voxel of the brick itself, the last edit to hold it, what it
+// holds and whether a print stands over it are kept for the voxel's own thread. With `turned`, every print near the
+// brick was turned for it (printPrepare).
+void settleVoxel(WorldMake* make, uint job, int2 corner, int3 base, uint at, bool solid, uint editCount, bool turned)
+{
+    int3 r = int3(at % 10, (at / 10) % 10, at / 100) - 1;
+    int3 q = base + r;
     int3 w = int3(corner.x + q.x, q.y, corner.y + q.z);
     int under = heightOf(make, job, q.x, q.z);
+    bool own = all(r >= 0) && all(r < 8);
     bool clear = false;
     bool wet = false;
+    bool covered = false;
+    uint lastEdit = 0u;
+    uint lastHeld = 0u;
     for (uint k = 0; k < editCount; k++)
     {
-        uint held = editHeld(make, sharedEdits[k], w, under);
+        if ((sharedNear[k >> 5] & (1u << (k & 31u))) == 0u)
+        {
+            continue;
+        }
+        bool covers = false;
+        bool solidNear = (sharedNearSolid[k >> 5] & (1u << (k & 31u))) != 0u;
+        uint held;
+        // Every print near the brick turned for it: each from its turn, and the other edits without the prints' work.
+        if (turned)
+        {
+            held = sharedPrep[k * PREP_WORDS + 15] != 0 ? printHeldNear(make, k, sharedEdits[k], w, r, under, own, solidNear, covers)
+                : editHeldOther(make, sharedEdits[k], w, under);
+        }
+        else
+        {
+            held = editHeldCovering(make, sharedEdits[k], w, under, own, covers);
+        }
+        covered = covered || covers;
         if (held != 0u)
         {
             solid = heldSolid(held);
             clear = heldClear(make, sharedEdits[k], held);
             wet = (held & HELD_WATER) != 0u;
+            lastEdit = sharedEdits[k] + 1u;
+            lastHeld = held;
+        }
+    }
+    if (own)
+    {
+        uint i = uint(r.x + 8 * (r.y + 8 * r.z));
+        sharedLastEdit[i] = lastEdit;
+        sharedLastHeld[i] = lastHeld;
+        if (covered)
+        {
+            InterlockedOr(sharedCovered[i >> 5], 1u << (i & 31u));
         }
     }
     if (wet)
@@ -3240,6 +3587,19 @@ void voxelWorldBricks(uint3 group: SV_GroupID, uint index: SV_GroupIndex)
     {
         sharedSum[index] = 0;
     }
+    if (index < 16)
+    {
+        sharedCovered[index] = 0;
+    }
+    if (index < MOST_BRICK_EDITS / 32)
+    {
+        sharedNear[index] = 0;
+        sharedNearSolid[index] = 0;
+    }
+    if (index < 2)
+    {
+        sharedTopHeld[index] = 0;
+    }
     if (index < 32)
     {
         sharedSolid[index] = 0;
@@ -3257,6 +3617,7 @@ void voxelWorldBricks(uint3 group: SV_GroupID, uint index: SV_GroupIndex)
         sharedKinds = 0;
         sharedWet = 0;
         sharedEditCount = 0;
+        sharedUnturned = 0;
     }
     GroupMemoryBarrierWithGroupSync();
     uint packed = make->candidates[candidate];
@@ -3317,25 +3678,85 @@ void voxelWorldBricks(uint3 group: SV_GroupID, uint index: SV_GroupIndex)
         }
     }
     GroupMemoryBarrierWithGroupSync();
-    // In the order they were made, a later one over an earlier.
+    // In the order they were made, a later one over an earlier: each thread finds where its edit goes, all at once,
+    // after those made before it and after the same edit listed earlier.
     uint editCount = min(sharedEditCount, MOST_BRICK_EDITS);
-    if (index == 0 && editCount > 1)
+    uint ranked = 0;
+    uint rankedEdit = 0;
+    if (index < editCount && editCount > 1)
     {
-        for (uint a = 1; a < editCount; a++)
+        rankedEdit = sharedEdits[index];
+        for (uint a = 0; a < editCount; a++)
         {
-            uint e = sharedEdits[a];
-            uint b = a;
-            while (b > 0 && sharedEdits[b - 1] > e)
-            {
-                sharedEdits[b] = sharedEdits[b - 1];
-                b--;
-            }
-            sharedEdits[b] = e;
+            uint other = sharedEdits[a];
+            ranked += other < rankedEdit || (other == rankedEdit && a < index) ? 1u : 0u;
         }
     }
     GroupMemoryBarrierWithGroupSync();
-    bool edited = editCount > 0;
+    if (index < editCount && editCount > 1)
+    {
+        sharedEdits[ranked] = rankedEdit;
+    }
+    GroupMemoryBarrierWithGroupSync();
+    // Edits listed for the brick, as far as what grows over them reaches; and whether any reaches a voxel of the brick
+    // or its border. A brick none reaches is made as one no edit is listed for, but for its grass.
+    bool listed = editCount > 0;
     bool volume = hasVolume(make);
+    if (listed)
+    {
+        // Which edits may reach a voxel of the brick and its border, without what grows over them: the prints by
+        // their bricks, the others by their boxes.
+        int3 low = int3(corner.x + bx * 8, row * 8, corner.y + bz * 8);
+        for (uint k = index; k < editCount; k += 512)
+        {
+            uint e = sharedEdits[k];
+            bool prints = editPrints(make, e);
+            sharedPrep[k * PREP_WORDS + 15] = 0;
+            if (prints)
+            {
+                printPrepare(make, k, e, low);
+            }
+            uint near = prints ? printNear(make, e, low - 1, low + 8) : (editReaches(make, e, low - 1, low + 8) ? NEAR_HOLDS : 0u);
+            if ((near & NEAR_HOLDS) != 0u && prints && sharedPrep[k * PREP_WORDS + 15] == 0)
+            {
+                sharedUnturned = 1u;
+            }
+            if ((near & NEAR_HOLDS) != 0u)
+            {
+                InterlockedOr(sharedNear[k >> 5], 1u << (k & 31u));
+            }
+            if ((near & NEAR_SOLID) != 0u)
+            {
+                InterlockedOr(sharedNearSolid[k >> 5], 1u << (k & 31u));
+            }
+        }
+        GroupMemoryBarrierWithGroupSync();
+        // Whether an edit holds each column's ground's top, for its grass: a column at a time, not a voxel.
+        for (uint w = index; w < 64u * editCount; w += 512)
+        {
+            uint c = w & 63u;
+            if ((sharedTopHeld[c >> 5] & (1u << (c & 31u))) != 0u)
+            {
+                continue;
+            }
+            int cx = bx * 8 + int(c & 7u);
+            int cz = bz * 8 + int(c >> 3);
+            int under = heightOf(make, job, cx, cz);
+            int top = volume ? min(surfaceOf(make, job, cx, cz), tall - 1) : min(under, tall - 1);
+            bool covers;
+            int3 r = int3(cx - bx * 8, top - row * 8, cz - bz * 8);
+            if (editHeldNear(make, w >> 6, sharedEdits[w >> 6], int3(corner.x + cx, top, corner.y + cz), r, under, false, true, covers) != 0u)
+            {
+                InterlockedOr(sharedTopHeld[c >> 5], 1u << (c & 31u));
+            }
+        }
+        GroupMemoryBarrierWithGroupSync();
+    }
+    bool edited = false;
+    for (uint k = 0; k < MOST_BRICK_EDITS / 32; k++)
+    {
+        edited = edited || sharedNear[k] != 0u;
+    }
     // 1: not all solid; 2: not all open, as the look pass found.
     uint even = edited ? 3u : ((packed & SOME_OPEN) != 0u ? 1u : 0u) | ((packed & SOME_SOLID) != 0u ? 2u : 0u);
     if (volume && (even & 1u) == 0)
@@ -3377,7 +3798,7 @@ void voxelWorldBricks(uint3 group: SV_GroupID, uint index: SV_GroupIndex)
                 }
                 else
                 {
-                    settleVoxel(make, job, corner, base, listed, d > 0.0, editCount);
+                    settleVoxel(make, job, corner, base, listed, d > 0.0, editCount, sharedUnturned == 0u);
                 }
             }
             GroupMemoryBarrierWithGroupSync();
@@ -3410,31 +3831,28 @@ void voxelWorldBricks(uint3 group: SV_GroupID, uint index: SV_GroupIndex)
                 {
                     solid = q.y <= heightOf(make, job, q.x, q.z);
                 }
-                settleVoxel(make, job, corner, base, at, solid, editCount);
+                settleVoxel(make, job, corner, base, at, solid, editCount, sharedUnturned == 0u);
             }
             GroupMemoryBarrierWithGroupSync();
         }
     }
     // What the voxel is to the wind: ground, which keeps still; grass or a flower; or leaves.
     uint moves = SWAY_STILL;
-    // The last edit that holds the voxel and what it holds there, and the one that holds the column's ground's top or a
-    // print standing over the voxel, for its grass: none for -1.
+    // The last edit that holds the voxel and what it holds there (none for -1), as settleVoxel found them, and whether an
+    // edit holds the column's ground's top or a print stands over the voxel, for its grass.
     int3 here = int3(corner.x + px, y, corner.y + pz);
     int lastEdit = -1;
     uint lastHeld = 0;
-    int underEdit = -1;
+    bool underEdit = false;
     if (edited)
     {
-        int top = volume ? min(surfaceOf(make, job, px, pz), tall - 1) : h;
-        int under = heightOf(make, job, px, pz);
-        for (uint k = 0; k < editCount; k++)
-        {
-            uint e = sharedEdits[k];
-            uint held = editHeld(make, e, here, under);
-            lastEdit = held != 0u ? int(e) : lastEdit;
-            lastHeld = held != 0u ? held : lastHeld;
-            underEdit = editHeld(make, e, int3(here.x, top, here.z), under) != 0u || editCovers(make, e, here) ? int(e) : underEdit;
-        }
+        lastEdit = int(sharedLastEdit[index]) - 1;
+        lastHeld = sharedLastHeld[index];
+    }
+    if (listed)
+    {
+        uint c = uint(l.x + 8 * l.z);
+        underEdit = (sharedCovered[index >> 5] & (1u << (index & 31u))) != 0u || (sharedTopHeld[c >> 5] & (1u << (c & 31u))) != 0u;
     }
     if (edited && !volume)
     {
@@ -3448,7 +3866,7 @@ void voxelWorldBricks(uint3 group: SV_GroupID, uint index: SV_GroupIndex)
                 m = groundVoxel(make, groundTop(make, job, px, pz, column), max(h - y, 0), here);
             }
         }
-        else if (y > h && underEdit < 0)
+        else if (y > h && !underEdit)
         {
             moves = SWAY_GRASS;
             m = flowerAt(make, job, here);
@@ -3462,7 +3880,7 @@ void voxelWorldBricks(uint3 group: SV_GroupID, uint index: SV_GroupIndex)
     {
         m = volumeVoxel(make, job, column, h, l, int3(corner.x + px, y, corner.y + pz));
         int surface = min(surfaceOf(make, job, px, pz), tall - 1);
-        if (m == 0 && y > surface && !solidNear(l, int3(0, 0, 0)) && underEdit < 0)
+        if (m == 0 && y > surface && !solidNear(l, int3(0, 0, 0)) && !underEdit)
         {
             moves = SWAY_GRASS;
             m = flowerAt(make, job, int3(corner.x + px, y, corner.y + pz));
@@ -3476,7 +3894,7 @@ void voxelWorldBricks(uint3 group: SV_GroupID, uint index: SV_GroupIndex)
     {
         m = groundVoxel(make, groundTop(make, job, px, pz, column), h - y, int3(corner.x + px, y, corner.y + pz));
     }
-    else if (y > h)
+    else if (y > h && !underEdit)
     {
         moves = SWAY_GRASS;
         // Flowers over the grass, as they are set after it.

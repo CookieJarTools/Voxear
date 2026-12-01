@@ -4955,6 +4955,15 @@ horizon, editable a voxel at a time. Research, measurements and the plan:
     once could read a page far past the free list's end and write bricks there, and the GPU stopped. Greywater Basin,
     grown to 27,000 edits, ran its finest ring out while loading and lost the device every time. Now a column that
     finds none is left empty until its ring has room, as was meant.
+- **Far voxels shimmer less (2026-12-01).** Far bricks a pixel or two across turn their sunlit tops and shaded sides
+  to the jitter by turns, and TAA threw their history away each frame. Now it keeps history within 2.5 deviations of
+  the neighbours where the picture stands still, and within 1.25 as before where it moves on the screen or on its own,
+  and over the sky. A still view's flicker (the spread of each pixel over 100 frames): Realm 0.96 → 0.79 and pixels
+  flickering hard 2,201 → 1,352; Basin 1.43 → 1.39 and 2,031 → 1,636. No trails flying at 10 m/s, no cost.
+  - Tried and measured, not taken: levels of detail judged by the output's pixel, not the drawn one (0.4–0.75 ms
+    more, more flicker, no crisper to the eye); a step budget in place of coarsening by steps (the same cost, more
+    flicker); coarse rays tighter by a smaller margin or against groups (no gain; groups cost 0.1–0.2 ms). Sun shadows
+    past 100 m cost 0.4 ms on the Basin and 0.75 ms on the Realm: the most a far sun map could save.
 - **Stage 6 begun (2026-11-26): shadows, light indoors and glass.**
   - **Voxels shadow everything.** After the depth passes, **Voxel shadows** traces a ray towards the sun from each
     pixel, through the voxels, whatever is drawn there. Models, blocks, terrain and grass take it with the contact

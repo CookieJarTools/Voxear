@@ -1362,7 +1362,12 @@ VoxelOut voxelWaterLit(Frame* frame, float2 pixel, float3 d, VoxelHit hit)
     }
     float3 lightFace = top ? float3(0.0, 1.0, 0.0) : face;
     float shadow = sunShadow(frame, world, lightFace);
-    if (shadow > 0.0)
+    // The voxels' shadows pass walked to the sun from this pixel, as below, where it is drawn.
+    if (shadow > 0.0 && volumes->shadowMask != NO_TEXTURE)
+    {
+        shadow *= textures[NonUniformResourceIndex(volumes->shadowMask)].Load(int3(int2(pixel), 0)).r;
+    }
+    else if (shadow > 0.0)
     {
         VoxelHit blocked;
         VoxelHit wetHit;
@@ -1853,10 +1858,11 @@ VoxelGlassOut voxelGlass(VoxelVertex input)
 // surface, or more where a pixel is wider. push.textures holds the depth and the depth passes' surfaces.
 // Where the depth passes drew at `pixel`, for the voxels' shadows: false over the sky. From a voxel the depth pass
 // met there, where nothing drawn after it is nearer, where its ray met it and its side, `near` its voxel's size, and
-// its shadow rays `lift` out as its own lighting started them; from anything else, its surface, a voxel and a half
-// out, or more where a pixel is wider.
-bool voxelShadowPixel(Frame* frame, VoxelVolumes* volumes, float2 pixel, out float3 world, out float3 normal, out float metres, out float lift, out float near)
+// its shadow rays `lift` out as its own lighting started them, and whether it is `water`; from anything else, its
+// surface, a voxel and a half out, or more where a pixel is wider.
+bool voxelShadowPixel(Frame* frame, VoxelVolumes* volumes, float2 pixel, out float3 world, out float3 normal, out float metres, out float lift, out float near, out bool water)
 {
+    water = false;
     int2 at = int2(pixel);
     world = 0.0;
     normal = float3(0.0, 1.0, 0.0);
@@ -1897,6 +1903,17 @@ bool voxelShadowPixel(Frame* frame, VoxelVolumes* volumes, float2 pixel, out flo
             metres = met;
             lift = voxelLift(hit.level) * voxel;
             near = voxel;
+            // Water's ray starts a cell of the level its walk goes by out, a level early, as voxelWaterLit's own did:
+            // started on the water, a walk of groups or bricks meets the water's own brick, its bed in it, and the
+            // water shadows itself.
+            VoxelHit wet = hit;
+            wet.brick = voxelBrickAt(of, hit.cell >> 3);
+            water = voxelWaterOf(of, wet);
+            if (water)
+            {
+                float walk = metres * voxelPixelAngle(frame, pixel) * volumes->lodScale / voxel;
+                lift = voxelLift(walk >= 4.0 ? 2u : (walk >= 1.0 ? 1u : 0u)) * voxel;
+            }
         }
     }
     return true;
@@ -1917,8 +1934,9 @@ float4 voxelShadowFragment(VoxelVertex input) : SV_Target
     float metres;
     float lift;
     float near;
+    bool water;
     float2 pixel = input.position.xy;
-    bool drawn = voxelShadowPixel(frame, volumes, pixel, world, normal, metres, lift, near);
+    bool drawn = voxelShadowPixel(frame, volumes, pixel, world, normal, metres, lift, near, water);
     // Where the pixel's ray passed glass of voxels, how far off what is opaque behind it is, for the glass pass.
     uint2 at = uint2(pixel);
     if (volumes->glassOn != 0u && volumes->glass[at.y * volumes->seenWidth + at.x].w == frame->frameIndex + 1)
@@ -1931,7 +1949,7 @@ float4 voxelShadowFragment(VoxelVertex input) : SV_Target
     }
     // Foliage the depth pass met here takes the sun through the foliage between, on every side, as light scattered on
     // through leaves and grass: red holds how much of it gets there, VOXEL_FOLIAGE_PASSES for each voxel passed.
-    uint foliage = near > 0.0 ? voxelFoliageSeen(frame, volumes, pixel) : 0u;
+    uint foliage = near > 0.0 && !water ? voxelFoliageSeen(frame, volumes, pixel) : 0u;
     if ((foliage == 2u && metres < VOXEL_LEAVES_THROUGH_FAR) || (foliage == 1u && metres < VOXEL_GRASS_THROUGH_FAR))
     {
         VoxelHit walked;
@@ -1942,7 +1960,8 @@ float4 voxelShadowFragment(VoxelVertex input) : SV_Target
         float through = met ? 0.0 : pow(VOXEL_FOLIAGE_PASSES, walked.foliage);
         return float4(through, met ? 1.0 : voxelGlassTint(walked));
     }
-    if (dot(normal, -frame->sunDirection) <= 0.0)
+    // Water's step sides are lit as its top (voxelWaterLit), whichever way they face.
+    if (!water && dot(normal, -frame->sunDirection) <= 0.0)
     {
         return 1.0;
     }
@@ -2046,7 +2065,8 @@ float4 voxelLampShadowFragment(VoxelVertex input) : SV_Target
     float metres;
     float lift;
     float near;
-    if (count == 0u || !voxelShadowPixel(frame, volumes, pixel, world, normal, metres, lift, near))
+    bool water;
+    if (count == 0u || !voxelShadowPixel(frame, volumes, pixel, world, normal, metres, lift, near, water))
     {
         return float4(0.0, 0.0, 0.0, 0.0);
     }

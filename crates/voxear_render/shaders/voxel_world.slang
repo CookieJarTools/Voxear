@@ -3779,12 +3779,14 @@ void voxelWorldFree(uint3 id: SV_DispatchThreadID)
     make->slotCounts[slot] = 0;
 }
 
-// A free page of bricks (`which` 0) or of materials (1), or UNPLACED where none is left, which is noted.
+// A free page of bricks (`which` 0) or of materials (1), or UNPLACED where none is left, which is noted. Where none
+// is left, the count goes under nought for a moment as each column taking one takes it down and puts it back: a count
+// under nought, however far, is none left, never a page.
 uint takePage(WorldMake* make, uint which)
 {
     uint was;
     InterlockedAdd(make->pool[which], 0xFFFFFFFFu, was);
-    if (was == 0u || was == UNPLACED)
+    if (was == 0u || was >= 0x80000000u)
     {
         InterlockedAdd(make->pool[which], 1u);
         InterlockedOr(make->pool[2], 1u << which);

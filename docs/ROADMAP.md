@@ -4951,6 +4951,10 @@ horizon, editable a voxel at a time. Research, measurements and the plan:
   - **Full detail to 234 m.** Rings now begin where their voxels are half a pixel, not 0.6 of one: full detail
     reaches 234 m (was 195) and every ring a fifth farther. The Basin takes 3.3 GB and the Realm 3.2 GB, less than
     195 m took before, for 0.6 ms more on the Basin's frame. Ring size 2 with that takes 5.1–5.3 GB.
+  - **A room running out no longer hangs the GPU.** Where a ring's free pages ran out, three columns taking one at
+    once could read a page far past the free list's end and write bricks there, and the GPU stopped. Greywater Basin,
+    grown to 27,000 edits, ran its finest ring out while loading and lost the device every time. Now a column that
+    finds none is left empty until its ring has room, as was meant.
 - **Stage 6 begun (2026-11-26): shadows, light indoors and glass.**
   - **Voxels shadow everything.** After the depth passes, **Voxel shadows** traces a ray towards the sun from each
     pixel, through the voxels, whatever is drawn there. Models, blocks, terrain and grass take it with the contact

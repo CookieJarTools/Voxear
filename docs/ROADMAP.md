@@ -4990,6 +4990,10 @@ horizon, editable a voxel at a time. Research, measurements and the plan:
   - Voxels are matte: grass, earth, rock, leaves and every other natural voxel reflect nothing and take no glint;
     water and glass keep their shine. A ground or paving can be given a finish of its own, a roughness and a
     reflectivity, from the Inspector, the scene, `Voxels.SetFinish` or `vox editor call`. No cost on the street.
+  - Shadows without lines (2026-12-01): water of voxels far off no longer lies in its own shadow from a straight
+    line across it; a voxel's shadow is traced 160 m towards the sun, so the crown of a tall tree isn't cut off; a
+    shadow ray takes leaves by their groups at least, so a crown's shadow doesn't end in a line on the ground; and
+    the sun map's shadows are soft at their edges and fade out where the map ends.
 - **Ground hundreds of metres tall (2026-11-26).** An endless Voxel Volume may be 256 sectors tall, 1,024 m at 16
   voxels a metre, in place of 64 m, so a world of mountains such as the Realm (54 m under its sea to 655 m) is shown
   whole. Each 4 m column keeps only a band of 24 sectors round its own ground, and the walk stops at the highest

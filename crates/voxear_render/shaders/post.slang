@@ -245,10 +245,26 @@ float ownMotion(Frame* frame, int2 pixel, float2 size, float2 velocity, float de
     return length((velocity - still) * size);
 }
 
-// How much of its history a pixel keeps for what moves on its own there.
-float ownMotionKeep(Frame* frame, int2 pixel, float2 size, float2 velocity, float depth)
+// How much of its history a pixel keeps for what moves on its own there, `own` pixels a frame (ownMotion).
+float ownMotionKeep(float own)
 {
-    return lerp(1.0, OWN_MOTION_KEEP, saturate(ownMotion(frame, pixel, size, velocity, depth) / OWN_MOTION_PIXELS));
+    return lerp(1.0, OWN_MOTION_KEEP, saturate(own / OWN_MOTION_PIXELS));
+}
+
+// How far from its neighbours' mean colour a pixel's history may lie and be kept, in their deviations: a little
+// while what it shows moves, more where it stands still on the screen. Far voxels a pixel or two across turn their lit
+// tops and shaded sides to the jitter by turns, whole bricks at once, and a narrow box threw their history away each
+// frame, so a still view of far ground shimmered; a wide one while moving would trail. The sky moves with its clouds
+// and keeps the narrow box.
+static const float HISTORY_CLIP_MOVING = 1.25;
+static const float HISTORY_CLIP_STILL = 2.5;
+// How fast, in pixels a frame, a surface moves across the screen by when it is clipped as moving.
+static const float HISTORY_CLIP_SPEED = 4.0;
+
+float historyClip(float depth, float own, float speed)
+{
+    float still = (1.0 - saturate(own / OWN_MOTION_PIXELS)) * (1.0 - saturate(speed / HISTORY_CLIP_SPEED));
+    return depth > 0.0 ? lerp(HISTORY_CLIP_MOVING, HISTORY_CLIP_STILL, still) : HISTORY_CLIP_MOVING;
 }
 
 // The drawn pixel under an output pixel's middle, when TAA upscales.
@@ -296,13 +312,15 @@ float4 taaFragment(PostOut input) : SV_Target
     float3 mean = first / 9.0;
     float3 deviation = sqrt(max(second / 9.0 - mean * mean, 0.0));
     float3 history = toYCoCg(compress(sampleHistory(push.textures.y, historyUv, float2(frame->viewport))));
-    history = clipToBox(history, mean - 1.25 * deviation, mean + 1.25 * deviation);
-
-    // Keep less history when things move fast, so motion stays crisp, and where they move on their own.
     float2 size = float2(frame->viewport);
     float speed = length(velocity * size);
+    float own = ownMotion(frame, pixel + nearestOffset, size, velocity, nearest);
+    float clip = historyClip(nearest, own, speed);
+    history = clipToBox(history, mean - clip * deviation, mean + clip * deviation);
+
+    // Keep less history when things move fast, so motion stays crisp, and where they move on their own.
     float keep = frame->post.taaHistory * lerp(1.0, 0.8, saturate(speed / 32.0)) * mirrorKeep(frame, pixel);
-    keep *= ownMotionKeep(frame, pixel + nearestOffset, size, velocity, nearest);
+    keep *= ownMotionKeep(own);
     return float4(expand(fromYCoCg(lerp(centre, history, keep))), 1.0);
 }
 
@@ -362,11 +380,13 @@ float4 taaUpscaleFragment(PostOut input) : SV_Target
     float3 deviation = sqrt(max(second / 9.0 - mean * mean, 0.0));
     float2 outputSize = float2(sizeOf(push.textures.y));
     float3 history = toYCoCg(compress(sampleHistory(push.textures.y, historyUv, outputSize)));
-    history = clipToBox(history, mean - 1.25 * deviation, mean + 1.25 * deviation);
-
     float speed = length(velocity * outputSize);
+    float own = ownMotion(frame, nearestPixel, drawnSize, velocity, nearest);
+    float clip = historyClip(nearest, own, speed);
+    history = clipToBox(history, mean - clip * deviation, mean + clip * deviation);
+
     float keep = frame->post.taaHistory * lerp(1.0, 0.8, saturate(speed / 32.0)) * mirrorKeep(frame, mirrorPixel(frame, input.uv));
-    keep *= ownMotionKeep(frame, nearestPixel, drawnSize, velocity, nearest);
+    keep *= ownMotionKeep(own);
     // A sample right on the pixel counts in full; one a pixel away, hardly.
     float fresh = (1.0 - keep) * nearestWeight;
     return float4(expand(fromYCoCg(lerp(history, current, fresh))), 1.0);

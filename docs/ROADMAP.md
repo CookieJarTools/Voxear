@@ -5022,7 +5022,8 @@ horizon, editable a voxel at a time. Research, measurements and the plan:
   - Shadows without lines (2026-12-01): water of voxels far off no longer lies in its own shadow from a straight
     line across it; a voxel's shadow is traced 160 m towards the sun, so the crown of a tall tree isn't cut off; a
     shadow ray takes leaves by their groups at least, so a crown's shadow doesn't end in a line on the ground; and
-    the sun map's shadows are soft at their edges and fade out where the map ends.
+    the sun map's shadows are soft at their edges and fade out where the map ends. Water of voxels now reads the
+    voxels' shadows pass in place of tracing its own ray to the sun, so it matches the ground's shadows beside it.
 - **Ground hundreds of metres tall (2026-11-26).** An endless Voxel Volume may be 256 sectors tall, 1,024 m at 16
   voxels a metre, in place of 64 m, so a world of mountains such as the Realm (54 m under its sea to 655 m) is shown
   whole. Each 4 m column keeps only a band of 24 sectors round its own ground, and the walk stops at the highest

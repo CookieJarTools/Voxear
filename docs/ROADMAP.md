@@ -4964,6 +4964,21 @@ horizon, editable a voxel at a time. Research, measurements and the plan:
     more, more flicker, no crisper to the eye); a step budget in place of coarsening by steps (the same cost, more
     flicker); coarse rays tighter by a smaller margin or against groups (no gain; groups cost 0.1–0.2 ms). Sun shadows
     past 100 m cost 0.4 ms on the Basin and 0.75 ms on the Realm: the most a far sun map could save.
+- **Voxel Prints cheaper to make (2026-12-01).** Greywater Basin's 23,500 Voxel Prints are grass tufts, stones and
+  rocks set down tilted all over its ground. Flying over it at 10 m/s, making the world was its biggest hitch. Each
+  voxel of a brick a print reached ran every such print three times over, in 64-bit numbers. Now:
+  - **Turned once a brick.** Each print is turned once for the brick, and each voxel finds its print's voxel from
+    that in 32-bit whole numbers, to the same voxel.
+  - **Once a voxel.** The voxel's own look also says whether the print stands over it, for its grass. Whether an
+    edit holds a column's ground top is found once a column, not for each of its eight voxels.
+  - **Passed over where they reach nothing.** A print whose bricks hold nothing near the brick is passed over. A
+    brick that no edit reaches, only what grows over one, is made as a brick without edits, but for its grass.
+  - **Measured** (three flights each, by turns with master, 600 frames at 1080p): making the world 3.3–3.4 →
+    **2.3 ms** median and 9.7–10.1 → **7.1–7.3 ms** in the worst tenth of frames; the GPU frame's worst tenth 21 →
+    18 ms. Pictures are the same, closely compared, and the GPU still makes the prints as the CPU does, to the voxel.
+  - **Left.** Nearly every ground brick near the camera holds a tuft or a stone (97% of the finest ring's made
+    bricks), each worked out a voxel at a time. Keeping a print's bricks in the group's memory and looking at its
+    eight corners side by side made no measurable difference.
 - **Stage 6 begun (2026-11-26): shadows, light indoors and glass.**
   - **Voxels shadow everything.** After the depth passes, **Voxel shadows** traces a ray towards the sun from each
     pixel, through the voxels, whatever is drawn there. Models, blocks, terrain and grass take it with the contact

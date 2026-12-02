@@ -5053,6 +5053,21 @@ horizon, editable a voxel at a time. Research, measurements and the plan:
   - **Left.** The making pass on the GPU still reaches 10–20 ms in a few frames after a dab, while its cost is
     fitted. The brush still finds the ground with the CPU's ray, now fast enough; picking it from the GPU's depth was
     not needed.
+- **Haze shaded by the voxels (2026-12-02).** Looking towards the sun through a great tree's trunk under
+  Sand-Buried City or Golden Hour, a soft orange disc round the sun lay over the trunk's dark face: the air's light
+  between the camera and the trunk was taken as all in sunlight.
+  - **The sun's share apart.** The aerial perspective table keeps, beside the light the air adds, the share of it
+    scattered once straight from the sun. Along each pixel's own ray, eight places in the first 96 m are looked up
+    in the voxels' sun map, moved on each frame for the anti-aliasing to even out, and only the sun's share is taken
+    away where they are in shadow. The height fog's glow towards the sun is shaded the same way.
+  - **Measured** (Greywater Basin, 1080p): the trunk dark under Sand-Buried City, Golden Hour and Overgrown Dam,
+    the sky round the crown as before; the GPU frame 6.86 → 6.99 ms at eye height and 9.98 → 10.17 ms under a great
+    tree, mostly the fog pass.
+  - **Left.** Only voxels shade the haze, by their sun map: meshes and blocks do not. Past 96 m along a ray, and
+    past the sun map, the air is taken as lit. The volumetric fog already took the voxels' shadows, and is as
+    it was. The underside of a great tree's crown is still black near the camera: the light kept round the camera
+    spreads the sky's light a few cells under an overhang, not under a crown 125 m wide, and a floor of light
+    thrown up from the ground lit sealed rooms too.
 - **Stage 6 begun (2026-11-26): shadows, light indoors and glass.**
   - **Voxels shadow everything.** After the depth passes, **Voxel shadows** traces a ray towards the sun from each
     pixel, through the voxels, whatever is drawn there. Models, blocks, terrain and grass take it with the contact

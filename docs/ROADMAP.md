@@ -5068,6 +5068,18 @@ horizon, editable a voxel at a time. Research, measurements and the plan:
     it was. The underside of a great tree's crown is still black near the camera: the light kept round the camera
     spreads the sky's light a few cells under an overhang, not under a crown 125 m wide, and a floor of light
     thrown up from the ground lit sealed rooms too.
+- **Voxel Volumes load faster (2026-12-02).** Greywater Basin's "made the Voxel Volumes" took 8.1–8.2 s.
+  - **Rivers kept.** The rivers' grids were kept for 8,192 columns, fewer than the finest ring's window of 13,924:
+    grids were let go before they were laid in and worked out again, 1.1 s a load. The rivers now keep every column
+    of the largest window following them, and a quarter more. Laying the water in costs 9 ms a load.
+  - **Under the finer ring, later.** While loading, a ring leaves to play the columns wholly under the ring inside
+    it, which draws there. Rings 1–3 make about 10,700 columns at load where they made 13,924, ring 4 5,889 where
+    it made 9,025.
+  - **Measured** (1080p, from above, other work on the GPU): 5.5 and 5.7 s; master 8.1–8.2 s and, three times
+    while another program held 3.5 GB of the GPU, out of memory, where the new build was not.
+  - **Left.** Making the columns on the GPU is now nearly all of the load: about 0.1 ms a column, 1.65 s for the
+    finest ring and 0.5–1.2 s for each coarser one. The finest ring's rivers take 0.5 s to set up. Keeping made
+    rings on disk, and a horizon of heights past the last ring, are not built.
 - **Stage 6 begun (2026-11-26): shadows, light indoors and glass.**
   - **Voxels shadow everything.** After the depth passes, **Voxel shadows** traces a ray towards the sun from each
     pixel, through the voxels, whatever is drawn there. Models, blocks, terrain and grass take it with the contact

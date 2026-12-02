@@ -834,8 +834,10 @@ bool voxelsTrace(VoxelVolumes* volumes, float3 from, float3 d, float start, floa
     VoxelHit glass = (VoxelHit)0;
     glass.glassT = -1.0;
     glass.glassMetres = reach;
-    for (uint v = 0; v < volumes->count; v++)
+    // Finest first, as the volumes are put coarsest first: a near hit then cuts short each coarser ring's walk.
+    for (uint k = 0; k < volumes->count; k++)
     {
+        uint v = volumes->count - 1u - k;
         VoxelVolume volume = volumes->volumes[v];
         // The corner taken from the camera first: far from the world's middle a place along the ray is a few millimetres
         // out, each pixel's its own way.
@@ -949,8 +951,10 @@ bool voxelsPlainTrace(VoxelVolumes* volumes, float3 from, float3 d, float start,
     VoxelHit glass = (VoxelHit)0;
     glass.glassT = -1.0;
     glass.glassMetres = reach;
-    for (uint v = 0; v < volumes->count; v++)
+    // Finest first, as the volumes are put coarsest first: a near hit then cuts short each coarser ring's walk.
+    for (uint k = 0; k < volumes->count; k++)
     {
+        uint v = volumes->count - 1u - k;
         VoxelVolume volume = volumes->volumes[v];
         float begin = start;
         if (volume.windowed != 0u && nearVoxel > 0.0 && volume.voxel != nearVoxel)

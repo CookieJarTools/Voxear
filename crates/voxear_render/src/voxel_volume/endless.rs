@@ -6,8 +6,11 @@
 //! window by where it is in the world, wrapping. Each slot has room for so
 //! many bricks and material bytes of its own, so a column made over another
 //! needs nothing freed. As the camera moves, the columns that come into the
-//! window are made, the nearest first, [`MAX_JOBS`] a frame; until then the
-//! walk finds its slot's entry names another column and takes it as empty.
+//! window are made, those that matter most on screen first, every ring's
+//! weighed together ([`Endless::wanted`], `schedule` in the parent module),
+//! as many a frame as the GPU has time for and at most [`MAX_JOBS`] a ring;
+//! until then the walk finds its slot's entry names another column and
+//! takes it as empty.
 //!
 //! Past its reach it is seen in rings ([`super::rings_of`]): each ring an
 //! endless volume of its own whose voxels are twice the size of the ring's
@@ -50,16 +53,30 @@ use super::{
 };
 use crate::pipelines::Pipelines;
 
-/// How many columns are made a frame at most, as a level loads; and in
-/// play at most without trees or a Volume, with a Volume, whose voxels each
-/// run its graph, and with trees.
+/// How many columns a ring makes a frame at most: the room its jobs have.
 pub(crate) const MAX_JOBS: usize = 32;
-const MAX_PLAIN_JOBS: usize = 16;
-const MAX_VOLUME_JOBS: usize = 4;
-const MAX_TREE_JOBS: usize = 8;
-/// What a column costs to make in play, in plain columns, for each Voxel Print reaching it: a few in a column make it
-/// cost as much as a frame's share of plain ones, so the frame makes it alone.
-const PRINT_COST: usize = 4;
+/// How a column still to make is weighed (`Want::score`): by the size of its voxels over its distance from the
+/// camera, along the ground, no nearer than `WANT_NEAREST` metres; times `WANT_BARE_WEIGHT` where no ring round it
+/// has made the ground round it either, so nothing shows there, and `WANT_SEEN_WEIGHT` more where that is within the
+/// cone the camera looks along (its middle at a cosine over `WANT_SEEN`) or under it; else times `WANT_ROW_WEIGHT`
+/// in the row round the box it has placed all of; and over `WANT_UNDER_WEIGHT`
+/// where the ring inside it has placed all round it, so it shows only once that ring is made again or moves on.
+const WANT_NEAREST: f32 = 2.0;
+const WANT_SEEN: f32 = 0.35;
+const WANT_SEEN_WEIGHT: f32 = 4.0;
+const WANT_ROW_WEIGHT: f32 = 4.0;
+const WANT_BARE_WEIGHT: f32 = 64.0;
+const WANT_UNDER_WEIGHT: f32 = 1024.0;
+
+/// A column a ring wants made ([`Endless::wanted`]): which, how much making
+/// it matters, how many Voxel Prints reach it, which its cost goes by, and
+/// whether nothing shows there in front of the camera until it is.
+pub(crate) struct Want {
+    pub column: [i32; 2],
+    pub score: f32,
+    pub prints: u32,
+    pub bare: bool,
+}
 /// How many bricks a job keeps while its column is made, and how many
 /// material bytes: a column of a wood keeps up to 1,700 bricks of about 110
 /// bytes each, one with caves up to 800 of 40.
@@ -1521,10 +1538,6 @@ impl Endless {
     /// What column `column` costs to make in play, in plain columns, where
     /// a frame makes `more` times as many: its prints take no more of the
     /// frame for that.
-    fn cost_of(&self, column: [i32; 2], more: usize) -> usize {
-        1 + PRINT_COST * more * self.prints_in.get(&column).copied().unwrap_or(0) as usize
-    }
-
     /// Whether it is a ring round the finest, of larger voxels.
     fn ring(&self) -> bool {
         coarser_than(&self.from, self.fine) > 1
@@ -1896,26 +1909,10 @@ impl Endless {
         self.print_buffer.as_ref().map_or(0, |prints| prints.size)
     }
 
-    /// Moves the window round `camera`, the volume's corner at `corner`, and
-    /// picks the columns to make this frame: those in the window that their
-    /// slots do not hold, the nearest first. For a ring, `inner` is the box
-    /// the ring inside it has placed all of within its outer box (in metres
-    /// from the corner along X and Z, least then most), which the walk passes
-    /// over and whose columns, wholly inside it short of a column each way,
-    /// it makes after all its others: they are seen only where the ring
-    /// inside it is made again or moves on. While `loading`,
-    /// a ring makes as many columns a frame as the finest does. Where its
-    /// columns are made beside the frames, `later`, those picked this frame
-    /// are drawn from the next on: its outer box keeps off them until then;
-    /// and in play the finest ring makes `more` times as many a frame, as
-    /// many as the GPU makes beside the frames with time to spare.
-    pub fn follow(
-        &mut self,
-        corner: Vec3,
-        camera: Vec3,
-        inner: Option<[f32; 4]>,
-        (loading, later, more): (bool, bool, usize),
-    ) {
+    /// Moves the window round `camera`, the volume's corner at `corner`: its
+    /// rivers' and finds' windows with it, and its water laid again where the
+    /// volume moved.
+    pub fn move_to(&mut self, corner: Vec3, camera: Vec3) {
         let moved = self.corner != corner;
         self.corner = corner;
         let metres = sector_metres(&self.from);
@@ -1933,10 +1930,30 @@ impl Endless {
         if moved {
             self.lay_water_again();
         }
-        self.hole = inner;
-        // The columns wholly inside the inner box, a column short of its edges each way, are seen only once the ring
-        // inside it is made again or has moved on: made last.
-        let skipped = inner.map(|[x0, z0, x1, z1]| {
+    }
+
+    /// Whether it holds column `column` made, or asked for this frame.
+    fn holds(&self, column: [i32; 2]) -> bool {
+        self.made[self.slot_of(column) as usize] == Some(column)
+    }
+
+    /// The columns of its window still to make that can be made now, as many
+    /// as a frame makes of it at most, the most wanted, each with how much
+    /// making it matters and what it costs (`Want`), and how many columns are
+    /// still to make in all. `camera` is where it is made
+    /// round, `look` the way the camera looks where it is that camera, and
+    /// `coarser` the rings round it, outwards, the first of which that has
+    /// made the ground round a column shows it until it is made.
+    /// While `loading`, a ring of voxels 4 m and larger wants nothing: it is
+    /// made in play, so a view tens of kilometres long loads as soon as one
+    /// of a few.
+    pub fn wanted(&self, camera: Vec3, look: Option<Vec3>, coarser: &[Endless], loading: bool) -> (Vec<Want>, usize) {
+        let metres = sector_metres(&self.from);
+        let voxel = self.voxel();
+        let from = camera - self.corner;
+        // The columns wholly inside the box the ring inside it has placed all of, a column short of its edges each way,
+        // are seen only once the ring inside it is made again or has moved on: made last.
+        let skipped = self.hole.map(|[x0, z0, x1, z1]| {
             let first = |edge: f32| (edge / metres).ceil() as i32 + 1;
             let past = |edge: f32| (edge / metres).floor() as i32 - 1;
             [first(x0), first(z0), past(x1), past(z1)]
@@ -1945,93 +1962,119 @@ impl Endless {
             skipped
                 .is_some_and(|[x0, z0, x1, z1]| column[0] >= x0 && column[0] < x1 && column[1] >= z0 && column[1] < z1)
         };
+        let look = look.map(|look| Vec3::new(look.x, 0.0, look.z).normalize_or_zero());
+        let at = [(from.x / metres).floor() as i32, (from.z / metres).floor() as i32];
+        let held = loading && self.from.larger >= LOADED_LARGER;
         let w = self.window as i32;
-        let settled = self.settled;
-        let mut wanted: Vec<(i64, [i32; 2])> = Vec::new();
+        let mut wants = Vec::new();
+        let mut total = 0;
         for dz in 0..w {
             for dx in 0..w {
                 let column = [self.window_sector[0] + dx, self.window_sector[2] + dz];
-                if self.made[self.slot_of(column) as usize] != Some(column) {
-                    // Nearest the box it has made all of first, then nearest the camera: each row of columns round the box
-                    // is then made whole before the next, so the box grows a row a side at a time. Nearest the camera
-                    // alone, the ends of a row would wait behind the middles of every row coming into the window after.
-                    let (dx, dz) = (column[0] - at.x as i32, column[1] - at.z as i32);
-                    let away = match settled {
-                        Some([x0, z0, x1, z1]) => {
-                            (x0 - column[0]).max(column[0] - x1 + 1).max(z0 - column[1]).max(column[1] - z1 + 1)
-                        }
-                        None => dx.abs().max(dz.abs()),
-                    };
-                    let distance = (i64::from(inside(column)) << 40)
-                        + (i64::from(away.max(0)) << 16)
-                        + i64::from(dx * dx + dz * dz);
-                    wanted.push((distance, column));
+                if self.holds(column) {
+                    continue;
                 }
+                total += 1;
+                if held {
+                    continue;
+                }
+                // While loading, nothing is drawn and as many are made as there is room for: the nearest first, with
+                // nothing more weighed, as hundreds of rounds do it.
+                if loading {
+                    let (dx, dz) = (column[0] - at[0], column[1] - at[1]);
+                    wants.push(Want { column, score: -((dx * dx + dz * dz) as f32), prints: 0, bare: false });
+                    continue;
+                }
+                // How far the camera is from the column, along the ground, and so how many pixels each voxel left
+                // coarser would be off by.
+                let low = Vec3::new(column[0] as f32, 0.0, column[1] as f32) * metres;
+                let near = Vec3::new(from.x.clamp(low.x, low.x + metres), 0.0, from.z.clamp(low.z, low.z + metres));
+                let away = Vec3::new(from.x, 0.0, from.z) - near;
+                let error = voxel / away.length().max(WANT_NEAREST);
+                // In front of the camera, or under it, more; nothing showing there at all, far more.
+                let middle = low + Vec3::new(0.5, 0.0, 0.5) * metres - Vec3::new(from.x, 0.0, from.z);
+                let seen =
+                    look.is_none_or(|look| away.length() < metres || middle.normalize_or_zero().dot(look) > WANT_SEEN);
+                let bare =
+                    !coarser.iter().enumerate().any(|(k, ring)| ring.holds(column.map(|a| a.div_euclid(2 << k))));
+                // Where something already shows, columns are made round the camera alike, and the row round the box it
+                // has placed all of first: the box grows whole, which the ring round it passes over whole.
+                let mut score = error;
+                if bare {
+                    score *= WANT_BARE_WEIGHT;
+                    if seen {
+                        score *= WANT_SEEN_WEIGHT;
+                    }
+                } else if self.settled.is_some_and(|[x0, z0, x1, z1]| {
+                    (x0 - 1..=x1).contains(&column[0]) && (z0 - 1..=z1).contains(&column[1])
+                }) {
+                    score *= WANT_ROW_WEIGHT;
+                }
+                if inside(column) {
+                    score /= WANT_UNDER_WEIGHT;
+                }
+                wants.push(Want { column, score, prints: 0, bare: bare && seen });
             }
         }
-        wanted.sort_unstable_by_key(|(distance, _)| *distance);
+        // A frame makes no more of a ring's columns than its jobs have room for: only the most wanted are kept, of
+        // those that can be made now. A column is made once the rivers' points round it are laid in, and what the
+        // generator's nodes find there.
+        let more = |a: &Want, b: &Want| b.score.total_cmp(&a.score);
+        let kept = MAX_JOBS * 4;
+        if wants.len() > kept {
+            wants.select_nth_unstable_by(kept, more);
+            wants.truncate(kept);
+        }
+        wants.sort_unstable_by(more);
+        wants.retain(|want| {
+            self.rivers.as_ref().is_none_or(|rivers| rivers.ready_for(want.column))
+                && self.finds.as_ref().is_none_or(|finds| finds.ready_for(want.column))
+        });
+        wants.truncate(MAX_JOBS);
+        for want in &mut wants {
+            want.prints = self.prints_in.get(&want.column).copied().unwrap_or(0);
+        }
+        (wants, total)
+    }
+
+    /// Takes `picked`, of the columns [`Endless::wanted`] gave, as this
+    /// frame's to make, `total` having been wanted, and works out its boxes,
+    /// round `camera`. For a ring, `inner` is the box the ring inside it has
+    /// placed all of within its outer box (in metres from the corner along X
+    /// and Z, least then most), which the walk passes over. While `loading`,
+    /// a ring of voxels 4 m and larger waits for play. Where its columns are
+    /// made beside the frames, `later`, those picked this frame are drawn
+    /// from the next on: its outer box keeps off them until then.
+    pub fn follow(
+        &mut self,
+        camera: Vec3,
+        inner: Option<[f32; 4]>,
+        (picked, total): (&[[i32; 2]], usize),
+        (loading, later): (bool, bool),
+    ) {
+        let corner = self.corner;
+        let metres = sector_metres(&self.from);
+        let at = ((camera - corner) / metres).floor();
+        let w = self.window as i32;
+        self.hole = inner;
         self.jobs.clear();
-        // A Volume's columns run its program at every voxel near their ground, a few times the work of a plain
-        // column's, however tall the volume: its bricks keep only the band round the ground. While loading, nothing is
-        // drawn to keep light: as many as there is room for, whatever the volume.
-        // Rings of voxels 4 m and larger, past a few kilometres, are not waited for while a level loads: they are made
-        // in play, as columns coming into view are, so a view tens of kilometres long loads as soon as one of a few.
         let held = loading && self.from.larger >= LOADED_LARGER;
-        let loading = loading && !held;
-        let most = match (loading, self.volume.is_some(), self.forest.is_some()) {
-            (true, _, _) => MAX_JOBS,
-            (false, true, _) => MAX_VOLUME_JOBS,
-            (false, false, true) => MAX_TREE_JOBS,
-            (false, false, false) => MAX_PLAIN_JOBS,
-        };
-        // A ring's columns are as wide as its voxels, so they come into its window as much less often: as many fewer a
-        // frame keeps the frames that every ring makes columns on light.
-        let coarser = coarser_than(&self.from, self.fine);
-        // Only the finest ring makes more: the rings round it, whose columns come into their windows half as often and
-        // less, keep up with two a frame.
-        let more = if coarser > 1 { 1 } else { more.max(1) };
-        let most = match (held, loading) {
-            (true, _) => 0,
-            (false, true) => most,
-            (false, false) => ((most / coarser.max(1) as usize).max(2) * more).min(MAX_JOBS),
-        };
-        // A column is made once the rivers' points round it are laid in, and what the generator's nodes find there.
-        let rivers = self.rivers.as_ref();
-        let finds = self.finds.as_ref();
-        let wanted_any = !wanted.is_empty();
-        let total = wanted.len();
-        // In play, as many as cost no more than that many plain columns, the first whatever it costs: columns of many
-        // prints are made a few a frame, not with a frame's whole share beside them. While loading, as many as fit.
-        let mut spent = 0;
-        let ready: Vec<[i32; 2]> = wanted
-            .into_iter()
-            .filter(|(_, column)| rivers.is_none_or(|rivers| rivers.ready_for(*column)))
-            .filter(|(_, column)| finds.is_none_or(|finds| finds.ready_for(*column)))
-            .take(most)
-            .map(|(_, column)| column)
-            .take_while(|column| {
-                let cost = if loading { 1 } else { self.cost_of(*column, more) };
-                let fits = spent == 0 || spent + cost <= most;
-                spent += cost;
-                fits
-            })
-            .collect();
-        let left = total - ready.len();
+        let left = total - picked.len();
         self.left = left;
         if loading && total > 0 {
             tracing::debug!(
                 "endless ring of {} m voxels loading: {total} columns wanted, {} made this round",
                 self.voxel(),
-                ready.len()
+                picked.len()
             );
         }
-        for column in ready {
+        for &column in picked {
             let slot = self.slot_of(column);
             self.made[slot as usize] = Some(column);
             self.jobs.push((column, slot));
             self.lay_water(column, slot);
         }
-        self.waiting = wanted_any && self.jobs.is_empty() && !held;
+        self.waiting = total > 0 && self.jobs.is_empty() && !held;
         // Made all of once this frame's columns are: else what it had made all of that is still in the window.
         let window =
             [self.window_sector[0], self.window_sector[2], self.window_sector[0] + w, self.window_sector[2] + w];
@@ -2040,12 +2083,30 @@ impl Endless {
         // staying where it last made all of it while the ring round it draws the ground made since.
         // Columns made beside the frames are not drawn until the frame after they are picked, before which they are placed.
         let picked = |column: [i32; 2]| later && self.jobs.iter().any(|(job, _)| *job == column);
-        let made = |column: [i32; 2]| self.made[self.slot_of(column) as usize] == Some(column) && !picked(column);
+        // A column the ring inside it has placed all round, a column short of that box's edges each way, is drawn
+        // whole by that ring, made or not: the box grows over it, so the ring round this one passes over it whole too.
+        let under = inner.map(|[x0, z0, x1, z1]| {
+            let first = |edge: f32| (edge / metres).ceil() as i32 + 1;
+            let past = |edge: f32| (edge / metres).floor() as i32 - 1;
+            [first(x0), first(z0), past(x1), past(z1)]
+        });
+        let made = |column: [i32; 2]| {
+            (self.made[self.slot_of(column) as usize] == Some(column) && !picked(column))
+                || under.is_some_and(|[x0, z0, x1, z1]| {
+                    column[0] >= x0 && column[0] < x1 && column[1] >= z0 && column[1] < z1
+                })
+        };
         let whole = left == 0 && (!later || self.jobs.is_empty());
+        // Where the ring inside it no longer draws what its box holds, as when that ring is made again or moves on,
+        // the box starts again.
+        let holds_all = |[x0, z0, x1, z1]: [i32; 4]| {
+            (z0.max(window[1])..z1.min(window[3])).all(|z| (x0.max(window[0])..x1.min(window[2])).all(|x| made([x, z])))
+        };
+        let kept = self.settled.filter(|settled| holds_all(*settled));
         // With none, it starts from the column the camera is in once that is placed, as after a jump.
         let here = [at.x as i32, at.z as i32];
         let start = || made(here).then_some([here[0], here[1], here[0] + 1, here[1] + 1]);
-        self.settled = match (whole, self.settled.or_else(start)) {
+        let settled = match (whole, kept.or_else(start)) {
             (true, _) => Some(window),
             (_, Some([x0, z0, x1, z1])) => {
                 let kept = [x0.max(window[0]), z0.max(window[1]), x1.min(window[2]), z1.min(window[3])];
@@ -2054,6 +2115,7 @@ impl Endless {
             }
             (_, None) => None,
         };
+        self.settled = settled;
         // Its outer box goes with the camera, so where it meets the ring round it moves on smoothly rather than a
         // sector at a time: a square as far each way as the window surely reaches, its edges on the grid of the ring
         // round it's voxels. Within it, it draws the columns it has placed and the ring round it the rest
@@ -2082,6 +2144,11 @@ impl Endless {
     /// corner along X and Z, least then most: the ring round it's hole.
     pub fn placed_all(&self) -> Option<[f32; 4]> {
         self.placed_all
+    }
+
+    /// How many sector columns its window is a side.
+    pub fn window_side(&self) -> usize {
+        self.window as usize
     }
 
     /// How many rows of its window's columns it is behind: those left to make
@@ -2247,10 +2314,14 @@ impl Endless {
     /// How many sectors up the walk goes: to the top of the highest
     /// sector any column has held anything in, as the GPU noted it a frame
     /// or two ago, so a tall volume of low ground walks no more air than a
-    /// low one; at least one.
+    /// low one; all of them before it has noted any, as in a ring's first
+    /// frames, whose first columns are drawn as they are placed.
     fn top(&self) -> u32 {
         let words: &[u32] = bytemuck::cast_slice(&self.pool.read()[..16]);
-        words[3].clamp(1, self.tall)
+        match words[3] {
+            0 => self.tall,
+            top => top.min(self.tall),
+        }
     }
 
     /// How many sectors its columns have left out, as the GPU counted them a

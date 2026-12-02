@@ -5002,6 +5002,28 @@ horizon, editable a voxel at a time. Research, measurements and the plan:
     pages now. `vox render` says how many sectors a ring left out, and for want of which room.
   - Not reproduced on master: a coarse shell round a near tree, 15 m from a Young Tree, loaded or straight after a
     jump. The likely cause, the lit pass's plain walk meeting a coarse ring's copy, is gone.
+- **One making scheduler for every ring (2026-12-02).** Each ring made a set count of columns a frame, two for
+  the coarse rings, and a column of prints took a frame's whole share. After a jump the GPU made columns for about
+  1 ms a frame while the ground stayed unfinished for 15–20 s.
+  - **Weighed together.** Every ring's wanted columns go in one queue, weighed by the size of their voxels over
+    their distance from the camera. A column that no ring shows yet comes far first, those in front of the camera
+    first among them. Then the row round the box a ring has placed all of, so the box grows whole.
+  - **A GPU-time budget.** A frame makes as many as fit 8 ms while anything in front of the camera shows nothing, 5
+    ms while a ring is over two rows behind, else 2.5 ms. What a column and a Voxel Print reaching it take is fitted
+    to the making pass's own times, each frame slot's columns against its time as the slot comes round again.
+  - **Walked finest first.** Every walk takes the volumes finest first, so a near hit cuts short each coarser
+    ring's walk through the finer rings' columns; after a jump that walk cost 16 ms a frame.
+  - **A new ring is walked to its top.** Until the GPU has noted a ring's highest ground, a frame or two late, its
+    walk goes all the way up: a ring made again had its first columns cut to one sector for those frames.
+  - **Measured** (Greywater Basin, 1080p, against master with rings that never blank):
+    - After a jump 220 m up (`--wait 0 --real-time`), the view is covered by frame 5, against frame 360, and the whole
+      window is made within 14 s. The GPU frame by then is 8 ms, where master's is still 27 ms.
+    - At eye height after a jump, the ground in front matches a loaded view by 1 s and exactly from 2 s.
+    - Flying at 30 m/s at eye height, the GPU frame is 9.1 ms at the median, 13.6 in the worst hundredth, none over
+      20 ms, against 12.7, 22.4 and 28.
+    - A level's ground loads in 6.3 s as before, and a loaded view costs the same.
+  - **Left.** In the first second after a jump the making pass reaches 13–19 ms now and then, as the cost is still
+    being fitted. Making beside the frames on the compute queue was not tried again.
 - **Stage 6 begun (2026-11-26): shadows, light indoors and glass.**
   - **Voxels shadow everything.** After the depth passes, **Voxel shadows** traces a ray towards the sun from each
     pixel, through the voxels, whatever is drawn there. Models, blocks, terrain and grass take it with the contact

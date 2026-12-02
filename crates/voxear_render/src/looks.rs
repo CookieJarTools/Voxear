@@ -9,27 +9,27 @@
 //!   warm, with soft shadows, light shafts in thin blue mist, bounced light,
 //!   and a soft filmic finish.
 //! - **Storybook**: a warm sun breaking through a canopy into a cool forest,
-//!   with rich colour and soft shapes, as in It Takes Two, Kena or Ori.
-//!   Art-directed rather than accurate: shadows tinted warm, teal mist that
-//!   layers the scene, tinted occlusion and golden highlights.
-//! - **Golden Hour**: a low, warm sun in thick, dusty air, as in Arc Raiders:
-//!   the haze glows round the sun and swallows the distance in warm light,
-//!   light shafts cut through it, shadows are lifted to a warm brown rather
-//!   than black, and the grade pushes highlights to cream and shade towards
-//!   teal, with a soft glare and fringing as through a real lens.
+//!   with rich colour and soft shapes, as in a picture book. Art-directed
+//!   rather than accurate: shadows tinted warm, teal mist that layers the
+//!   scene, tinted occlusion and golden highlights.
+//! - **Golden Hour**: a low, warm sun in thick, dusty air: the haze glows
+//!   round the sun and swallows the distance in warm light, light shafts cut
+//!   through it, shadows are lifted to a warm brown rather than black, and
+//!   the grade pushes highlights to cream and shade towards teal, with a soft
+//!   glare and fringing as through a real lens.
 //!
-//! After Arc Raiders' places: **Overgrown Dam** (humid green-gold haze over
+//! Places of a ruined world: **Overgrown Dam** (humid green-gold haze over
 //! lush ruins), **Sand-Buried City** (a harsh sun in thick orange dust),
 //! **Rusted Spaceport** (flat, cool industrial overcast), **Cold Mountain
 //! Pass** (a crisp sun over blue valley haze), **Snowbound Peak** (white,
 //! cold and bright), **Night Raid** (moonlight and lamps in thin mist) and
 //! **Electrical Storm** (a dark green-grey sky and heavy air).
 //!
-//! After Hogwarts Legacy's: **Candlelit Castle** (warm window light and
-//! dust in dark halls), **Dark Forest** (teal gloom cut by shafts), **Snowy
-//! Village** (soft winter light, warm windows glowing), **Highland Summer**
-//! (bright, rich and painterly) and **Enchanted Night** (a violet moonlit
-//! sky full of stars).
+//! Places of a castle and its country: **Candlelit Castle** (warm window
+//! light and dust in dark halls), **Dark Forest** (teal gloom cut by
+//! shafts), **Snowy Village** (soft winter light, warm windows glowing),
+//! **Highland Summer** (bright, rich and painterly) and **Enchanted Night**
+//! (a violet moonlit sky full of stars).
 //!
 //! **Abyss**: a world that is wrong. A sky of thick orange-brown smoke lit
 //! from behind by fire past the horizon, a low hidden sun, dim warm haze
@@ -416,7 +416,7 @@ impl Look {
         };
         Self { post, sky, sun }
     }
-    // ---------------------------------------------------------------- After Arc Raiders' places
+    // ---------------------------------------------------------------- Places of a ruined world
 
     fn overgrown_dam() -> Self {
         let base = PostProcess::voxear();
@@ -782,7 +782,7 @@ impl Look {
         Self { post, sky, sun }
     }
 
-    // ---------------------------------------------------------------- After Hogwarts Legacy's places
+    // ---------------------------------------------------------------- Places of a castle and its country
 
     fn candlelit_castle() -> Self {
         let base = PostProcess::voxear();

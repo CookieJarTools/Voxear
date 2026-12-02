@@ -37,8 +37,10 @@ pub const TABLE_FORMAT: vk::Format = vk::Format::R16G16B16A16_SFLOAT;
 const TRANSMITTANCE: (u32, u32) = (256, 64);
 const MULTI_SCATTERING: (u32, u32) = (32, 32);
 const SKY_VIEW: (u32, u32) = (192, 108);
-/// 32 slices of 32×32, side by side.
-const AERIAL_PERSPECTIVE: (u32, u32) = (32 * 32, 32);
+/// The aerial perspective table: 32 slices of 32×32 side by side, then as
+/// many again holding the sun's own share of the light, which the voxels'
+/// shadows take away (`aerialPerspectiveAt` in `shaders/atmosphere.slang`).
+const AERIAL_PERSPECTIVE: (u32, u32) = (2 * 32 * 32, 32);
 
 /// Earth's atmosphere, as Hillaire's paper gives it: air that scatters blue
 /// most, aerosols that scatter every colour forward, and ozone, over a

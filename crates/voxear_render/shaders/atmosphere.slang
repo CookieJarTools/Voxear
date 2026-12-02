@@ -172,8 +172,10 @@ float3 multiScatteringAt(Lighting lighting, float height, float cosSunZenith)
 
 struct Scattered
 {
-    // Light scattered towards the ray's origin, for the sun's light of one.
+    // Light scattered towards the ray's origin, for the sun's light of one, and the share of it scattered once
+    // straight from the sun, which what stands in the sun's way shades.
     float3 luminance;
+    float3 sun;
     float3 transmittance;
     // What the medium scatters of light of one from every direction: the
     // share of each scattering event that scatters again, in the table of
@@ -199,6 +201,7 @@ Scattered integrate(
     Atmosphere atmosphere = lighting.atmosphere;
     Scattered result;
     result.luminance = 0.0;
+    result.sun = 0.0;
     result.transmittance = 1.0;
     result.multiScatteringShare = 0.0;
 
@@ -241,11 +244,13 @@ Scattered integrate(
         float shadow = raySphere(position + up * GROUND_OFFSET, sun, atmosphere.bottomRadius) >= 0.0 ? 0.0 : 1.0;
         float3 phased = isotropic ? medium.scattering / (4.0 * PI) : medium.rayleigh * rayleigh + medium.mie * mie;
         float3 multiplied = multiple ? multiScatteringAt(lighting, height, cosSun) * medium.scattering : 0.0;
-        float3 scattered = shadow * sunTransmittance * phased + multiplied;
+        float3 direct = shadow * sunTransmittance * phased;
+        float3 scattered = direct + multiplied;
 
         // Integrated over the step analytically, as the light dims along it.
         result.multiScatteringShare += result.transmittance * (medium.scattering - medium.scattering * stepTransmittance) / extinction;
         result.luminance += result.transmittance * (scattered - scattered * stepTransmittance) / extinction;
+        result.sun += result.transmittance * (direct - direct * stepTransmittance) / extinction;
         result.transmittance *= stepTransmittance;
     }
 
@@ -362,9 +367,10 @@ float aerialSliceAt(float kilometres)
     return sqrt(max(kilometres, 0.0) / (AERIAL_KM_PER_SLICE * AERIAL_SLICES)) * AERIAL_SLICES - 0.5;
 }
 
-// What the air adds between the camera and a point `metres` away, seen at
-// `screenUv`, and how much of the point's own light it lets through, for
-// the sun's light of one.
+// What the air adds between the camera and a point `metres` away, seen at `screenUv`, and how much of the point's own
+// light it lets through, for the sun's light of one. The sun's own share of the light is shaded by the voxels standing
+// in the sun's way along the ray (voxelSunLitAlong), so the air between the camera and the dark side of a trunk the
+// sun is behind does not glow.
 float4 aerialPerspectiveAt(Frame* frame, float2 screenUv, float metres)
 {
     float kilometres = metres * 0.001 * frame->lighting.atmosphere.aerialScale;
@@ -375,15 +381,32 @@ float4 aerialPerspectiveAt(Frame* frame, float2 screenUv, float metres)
     float first = floor(slice);
     float second = min(first + 1.0, AERIAL_SLICES - 1.0);
     float2 inSlice = clamp(screenUv * AERIAL_SLICES, 0.5, AERIAL_SLICES - 0.5);
-    float width = AERIAL_SLICES * AERIAL_SLICES;
+    // The slices, then the sun's share of each, side by side.
+    float width = 2.0 * AERIAL_SLICES * AERIAL_SLICES;
     Texture2D table = textures[frame->lighting.aerialPerspective];
     SamplerState clamped = samplers[SAMPLER_LINEAR_CLAMP];
-    float4 a = table.SampleLevel(clamped, float2((first * AERIAL_SLICES + inSlice.x) / width, inSlice.y / AERIAL_SLICES), 0);
-    float4 b = table.SampleLevel(clamped, float2((second * AERIAL_SLICES + inSlice.x) / width, inSlice.y / AERIAL_SLICES), 0);
+    float2 at = float2(inSlice.x / width, inSlice.y / AERIAL_SLICES);
+    float firstU = first * AERIAL_SLICES / width;
+    float secondU = second * AERIAL_SLICES / width;
+    float4 a = table.SampleLevel(clamped, at + float2(firstU, 0.0), 0);
+    float4 b = table.SampleLevel(clamped, at + float2(secondU, 0.0), 0);
     float4 haze = lerp(a, b, slice - first) * weight;
+    // The sun's share, shaded where the voxels stand in its way.
+    float lit = 1.0;
+    VoxelVolumes* voxels = buffers()->voxelVolumes;
+    if (voxels != nullptr && voxels->count > 0u && voxels->sunMapOn != 0u)
+    {
+        float3 sunA = table.SampleLevel(clamped, at + float2(firstU + 0.5, 0.0), 0).rgb;
+        float3 sunB = table.SampleLevel(clamped, at + float2(secondU + 0.5, 0.0), 0).rgb;
+        float3 sun = lerp(sunA, sunB, slice - first) * weight;
+        EyeRay ray = eyeRay(frame, screenUv * 2.0 - 1.0);
+        lit = voxelSunLitAlong(frame, ray.origin, ray.direction, metres, screenUv * float2(frame->viewport));
+        haze.rgb -= (1.0 - lit) * min(sun, haze.rgb);
+    }
     // The colour the air tends to looking this way, as a long enough stretch of it would show: the last slice's
     // light over how much it hides.
-    float4 last = table.SampleLevel(clamped, float2(((AERIAL_SLICES - 1.0) * AERIAL_SLICES + inSlice.x) / width, inSlice.y / AERIAL_SLICES), 0);
+    float lastU = (AERIAL_SLICES - 1.0) * AERIAL_SLICES / width;
+    float4 last = table.SampleLevel(clamped, at + float2(lastU, 0.0), 0);
     float3 endless = last.rgb / max(last.a, 1e-4);
     float through = 1.0 - haze.a;
     // Past the last slice the air goes on as it was: what it lets through falls off as over the last slice's

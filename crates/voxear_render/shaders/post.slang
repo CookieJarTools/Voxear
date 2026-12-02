@@ -78,7 +78,12 @@ float4 fogFragment(PostOut input) : SV_Target
     float density = frame->post.fogDensity * exp(-falloff * (eye.y - frame->post.fogBaseHeight));
     float amount = 1.0 - heightFogThrough(density, falloff, ray);
 
+    // The glow is the sun's light the fog scatters: shaded where the voxels stand in the sun's way along the ray.
     float glow = pow(saturate(dot(direction, -frame->sunDirection)), 8.0) * frame->post.fogSunGlow;
+    if (glow > 0.0)
+    {
+        glow *= voxelSunLitAlong(frame, eye, direction, distance, input.position.xy);
+    }
     float3 color = (fogColourToward(frame, direction) + frame->sunColor * glow * 0.15) * fogOpenness(frame, point.xyz / point.w);
     // What falls from weather far off, between here and there, as the sky pass draws it: in front of the fog, which
     // lies mostly low and near, so it is the same over the ground as over the sky; and seen from above the clouds,

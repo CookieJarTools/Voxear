@@ -2684,6 +2684,32 @@ float voxelSunLit(float3 position)
     return lerp(1.0, lit, saturate(edge / VOXEL_SUN_MAP_FADE));
 }
 
+// How far along a view ray the air's light from the sun is looked at for the voxels' shadows, in metres, and at how
+// many places: past that, and past the sun map, the air is taken as lit.
+static const float VOXEL_HAZE_REACH = 96.0;
+static const uint VOXEL_HAZE_SAMPLES = 8;
+
+// How much of the air along the view ray from `eye` along `direction`, `metres` long, the sun reaches past the voxels,
+// by the sun map: 1 where all of it does. Looked at VOXEL_HAZE_SAMPLES places along the first VOXEL_HAZE_REACH
+// metres, moved on by each pixel's own amount, `pixel`, and each frame, which the anti-aliasing evens out.
+float voxelSunLitAlong(Frame* frame, float3 eye, float3 direction, float metres, float2 pixel)
+{
+    if (metres <= 0.0)
+    {
+        return 1.0;
+    }
+    float reach = min(metres, VOXEL_HAZE_REACH);
+    float2 p = pixel + float(frame->frameIndex % 64u) * float2(5.588238, 5.588238);
+    float jitter = frac(52.9829189 * frac(dot(p, float2(0.06711056, 0.00583715))));
+    float lit = 0.0;
+    for (uint i = 0; i < VOXEL_HAZE_SAMPLES; i++)
+    {
+        float t = reach * (float(i) + jitter) / float(VOXEL_HAZE_SAMPLES);
+        lit += voxelSunLit(eye + direction * t);
+    }
+    return (lit / float(VOXEL_HAZE_SAMPLES) * reach + (metres - reach)) / metres;
+}
+
 // How bright the voxels' glow is at its brightest, and how dark it is where none of the sky's light reaches, as the
 // light kept for blocks has them by default (BlockLight and DARKEST_SKY in src/blocks.rs).
 static const float VOXEL_GLOW_BRIGHTNESS = 1.0;

@@ -388,13 +388,17 @@ float4 skyViewFragment(LutOut input) : SV_Target0
 
 // Each slice's froxels hold what the air adds between the camera and the
 // slice's depth, and the share of light it lets through, as alpha's
-// complement. Slices are spaced by the square of their number, so more lie
-// close by.
+// complement; and past all the slices, as many again holding the share of
+// that light scattered once straight from the sun. Slices are spaced by the
+// square of their number, so more lie close by.
 [shader("fragment")]
 float4 aerialPerspectiveFragment(LutOut input) : SV_Target0
 {
     Frame* frame = push.frame;
     uint2 pixel = uint2(input.position.xy);
+    uint all = uint(AERIAL_SLICES * AERIAL_SLICES);
+    bool sunShare = pixel.x >= all;
+    pixel.x %= all;
     uint slice = pixel.x / uint(AERIAL_SLICES);
     float2 inSlice = (float2(pixel.x % uint(AERIAL_SLICES), pixel.y) + 0.5) / AERIAL_SLICES;
     float2 ndc = inSlice * 2.0 - 1.0;
@@ -404,7 +408,7 @@ float4 aerialPerspectiveFragment(LutOut input) : SV_Target0
     uint steps = clamp((slice + 1) * 2, 2u, 64u);
     Scattered scattered = integrate(frame->lighting, towardsSun(frame), cameraInAtmosphere(frame), direction, kilometres, steps, false, false, true);
     float transmittance = dot(scattered.transmittance, float3(1.0 / 3.0));
-    return float4(scattered.luminance, 1.0 - transmittance);
+    return float4(sunShare ? scattered.sun : scattered.luminance, 1.0 - transmittance);
 }
 
 // The sun's light where the camera is and the sky's from all round, for this

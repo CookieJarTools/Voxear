@@ -1227,7 +1227,12 @@ impl VoxelVolumes {
                 let wants: Vec<(Vec<endless::Want>, usize)> = match self.held {
                     true => Vec::new(),
                     false => {
-                        (0..made.len()).map(|k| made[k].wanted(follow, look, &made[k + 1..], self.loading)).collect()
+                        (0..made.len())
+                            .map(|k| {
+                                let finer = k.checked_sub(1).map(|finer| &made[finer]);
+                                made[k].wanted(follow, look, (finer, &made[k + 1..]), self.loading)
+                            })
+                            .collect()
                     }
                 };
                 let bare = wants.iter().any(|(wants, _)| wants.iter().any(|want| want.bare));

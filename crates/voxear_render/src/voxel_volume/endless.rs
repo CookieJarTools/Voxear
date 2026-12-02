@@ -2070,8 +2070,17 @@ impl Endless {
     /// made the ground round a column shows it until it is made.
     /// While `loading`, a ring of voxels 4 m and larger wants nothing: it is
     /// made in play, so a view tens of kilometres long loads as soon as one
-    /// of a few.
-    pub fn wanted(&self, camera: Vec3, look: Option<Vec3>, coarser: &[Endless], loading: bool) -> (Vec<Want>, usize) {
+    /// of a few. Nor does a ring want, while loading, the columns wholly
+    /// under the outer box of the ring inside it, `finer`, which makes all
+    /// its window as the level loads and draws there: they are made in play,
+    /// after all others.
+    pub fn wanted(
+        &self,
+        camera: Vec3,
+        look: Option<Vec3>,
+        (finer, coarser): (Option<&Endless>, &[Endless]),
+        loading: bool,
+    ) -> (Vec<Want>, usize) {
         let metres = sector_metres(&self.from);
         let voxel = self.voxel();
         let from = camera - self.corner;
@@ -2086,6 +2095,14 @@ impl Endless {
             skipped
                 .is_some_and(|[x0, z0, x1, z1]| column[0] >= x0 && column[0] < x1 && column[1] >= z0 && column[1] < z1)
         };
+        let under = finer.and_then(|finer| finer.outer).filter(|_| loading).map(|[x0, z0, x1, z1]| {
+            let first = |edge: f32| (edge / metres).ceil() as i32 + 1;
+            let past = |edge: f32| (edge / metres).floor() as i32 - 1;
+            [first(x0), first(z0), past(x1), past(z1)]
+        });
+        let under_finer = |column: [i32; 2]| {
+            under.is_some_and(|[x0, z0, x1, z1]| column[0] >= x0 && column[0] < x1 && column[1] >= z0 && column[1] < z1)
+        };
         let look = look.map(|look| Vec3::new(look.x, 0.0, look.z).normalize_or_zero());
         let at = [(from.x / metres).floor() as i32, (from.z / metres).floor() as i32];
         let held = loading && self.from.larger >= LOADED_LARGER;
@@ -2096,6 +2113,9 @@ impl Endless {
             for dx in 0..w {
                 let column = [self.window_sector[0] + dx, self.window_sector[2] + dz];
                 if self.holds(column) {
+                    continue;
+                }
+                if under_finer(column) {
                     continue;
                 }
                 total += 1;

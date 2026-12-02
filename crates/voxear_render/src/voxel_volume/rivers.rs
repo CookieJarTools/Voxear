@@ -31,7 +31,8 @@ pub(crate) const GRID_POINTS: usize = GRID * GRID;
 pub(crate) const GRID_STEP: i32 = 8;
 
 /// The most columns' points kept before those furthest from the window are
-/// let go: about 1.5 KB each.
+/// let go, about 1.5 KB each: more where a window following the layer holds
+/// more (`RiverLayer::keep_room`).
 const MOST_KEPT: usize = 8192;
 
 /// What the rivers make of one column, at each point of its grid from its
@@ -109,6 +110,9 @@ struct Kept {
     /// The column asked for first last time: the window's middle.
     middle: [i32; 2],
     workers: bool,
+    /// How many columns the largest window following it holds, which are
+    /// kept however many that is.
+    room: usize,
 }
 
 /// A generator's rivers, laid into the columns of endless volumes of so
@@ -206,11 +210,17 @@ impl RiverLayer {
         self.wake.notify_all();
     }
 
+    /// Keeps at least `columns` columns' points, as a window that size asks.
+    fn keep_room(&self, columns: usize) {
+        let mut kept = self.kept();
+        kept.room = kept.room.max(columns);
+    }
+
     fn keep(&self, column: [i32; 2], grid: Arc<RiverGrid>) {
         let mut kept = self.kept();
         kept.working.remove(&column);
         kept.grids.insert(column, grid);
-        if kept.grids.len() > MOST_KEPT {
+        if kept.grids.len() > MOST_KEPT.max(kept.room) {
             // The half furthest from the window go.
             let middle = kept.middle;
             let far = |c: &[i32; 2]| (c[0] - middle[0]).pow(2) + (c[1] - middle[1]).pow(2);
@@ -428,6 +438,9 @@ impl LaidRivers {
     pub fn follow(&mut self, least: [i32; 2], window: u32, middle: [i32; 2]) {
         self.frame += 1;
         let (r, w) = (self.ring, window as i32 + 2 * self.ring);
+        // Every column of its window kept, and a quarter more as it moves on: kept fewer, those worked out were let go
+        // before they were laid in and worked out again.
+        self.layer.keep_room((w * w) as usize * 5 / 4);
         let mut missing = Vec::new();
         let mut waiting = Vec::new();
         for dz in 0..w {

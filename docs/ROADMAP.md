@@ -5024,6 +5024,29 @@ horizon, editable a voxel at a time. Research, measurements and the plan:
     - A level's ground loads in 6.3 s as before, and a loaded view costs the same.
   - **Left.** In the first second after a jump the making pass reaches 13–19 ms now and then, as the cost is still
     being fitted. Making beside the frames on the compute queue was not tried again.
+- **Voxel Volume editing that keeps up (2026-12-02).** On Greywater Basin, 27,000 edits, a pointer's ray over the
+  ground took 58 ms and a brush's dab 120–240 ms of the editor's frame.
+  - **Edits found by where they reach.** The CPU's questions about voxels (the pointer's ray, collision, water)
+    went through every edit at every step. Each list of edits now has an index of 8 m cells, kept as long as the list
+    is, and grown, not made again, when edits are only added after the last. A ray takes well under a millisecond.
+  - **An edit added is written alone.** Each ring rewrote and uploaded all its edits' words, and counted every
+    print again, for each edit added: about 14 ms a ring. Room is left after the edits, so an edit added takes the
+    next place, and only its words go up.
+  - **Water looked for only where it can be.** After each edit, every voxel of its box was looked through for water
+    beside what it opened, about 50 ms for a brush's ball over ground with rivers. Where neither placed water nor
+    the rivers' water is within its box and a voxel round it, nothing is looked through.
+  - **A stroke kept to undo by what it changed.** A snapshot of the whole Obj copied and compared every edit the
+    scene keeps, at the start and the end of a stroke and with each `voxels.carve` and `voxels.fill`. A stroke now
+    keeps the volume before and after, which share their edits with it, and the edits it added.
+  - **Made again first, at its cost.** A column made again after an edit is made before all others, the finest
+    ring's first, and counts as showing meanwhile, as the GPU draws it as it was. What making takes is fitted for
+    each ring apart: a column of the finest ring, with its grass and flowers, takes several times a coarse ring's.
+  - **Measured** in the editor without a window, a ball of 1.5 m carved twelve times over the Basin: the pointer's
+    ray 58 ms → under 0.5 ms; a carve's work 115 ms → under 1 ms at the median; the frames after, CPU 241 ms → 19
+    ms at worst and 5 ms at the median. A ball carved near the camera is on the GPU two frames later.
+  - **Left.** The making pass on the GPU still reaches 10–20 ms in a few frames after a dab, while its cost is
+    fitted. The brush still finds the ground with the CPU's ray, now fast enough; picking it from the GPU's depth was
+    not needed.
 - **Stage 6 begun (2026-11-26): shadows, light indoors and glass.**
   - **Voxels shadow everything.** After the depth passes, **Voxel shadows** traces a ray towards the sun from each
     pixel, through the voxels, whatever is drawn there. Models, blocks, terrain and grass take it with the contact

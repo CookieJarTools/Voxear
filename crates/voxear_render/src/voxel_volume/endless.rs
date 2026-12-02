@@ -13,13 +13,17 @@
 //! endless volume of its own whose voxels are twice the size of the ring's
 //! inside it and whose reach is twice as far, made by the same passes from
 //! the same ground, grass, trees and edits. Each ring draws only inside its
-//! outer box, a square round the camera within what it has made, and the
-//! ring round it passes over that box (its hole) and makes no column wholly
-//! inside it, so where both are made only the finer is seen; but along the
-//! box's edge, a band a column of the coarser ring wide, where each pixel
-//! takes the one or the other, more of them the coarser further out, so the
-//! two blend into each other. Past one voxel a metre, rings go on in voxels
-//! of 2 m, 4 m and on ([`VoxelVolume::larger`]).
+//! outer box, a square round the camera, and there only the columns it has
+//! placed; the ring round it draws the rest, passing over each column the
+//! ring inside has placed (as the GPU notes it in `held`), and over the box
+//! it has placed all of (its hole) whole. So where both are made only the
+//! finer is seen, and where the finer is not made yet, or is made again, the
+//! coarser is; along the outer box's edge, a band a column of the coarser
+//! ring wide, each pixel takes the one or the other, more of them the coarser
+//! further out, so the two blend into each other. A ring makes the columns
+//! under the ring inside it too, after all its others. Past one voxel a
+//! metre, rings go on in voxels of 2 m, 4 m and on
+//! ([`VoxelVolume::larger`]).
 //!
 //! Its ground is its own (rolling hills with grass and flowers), or a world
 //! generator's ([`VoxelGenerator`]): the generator's graph compiled to a
@@ -62,10 +66,13 @@ const PRINT_COST: usize = 4;
 const JOB_BRICKS: u64 = 4096;
 const JOB_MATERIALS: u64 = 512 * 1024;
 /// The shared room every column's bricks and materials are kept in: pages
-/// of 64 bricks, at most 64 a slot, and pages of 4,096 material bytes, at
-/// most 128 a slot (`shaders/voxel_world.slang`).
+/// of 64 bricks, at most 68 a slot, and pages of 4,096 material bytes, at
+/// most 128 a slot (`shaders/voxel_world.slang`, `VOXEL_SLOT_PAGES` in
+/// `shaders/voxels.slang`). A slot has room for as many bricks as a job
+/// keeps, with its sectors' entries and its trees' bricks' names after them:
+/// the great trees of Greywater Basin fill a column's job.
 const PAGE_BRICKS: u64 = 64;
-const SLOT_PAGES: u64 = 64;
+const SLOT_PAGES: u64 = 68;
 const MATERIAL_PAGE: u64 = 4096;
 const SLOT_MATERIAL_PAGES: u64 = 128;
 /// What a column keeps on average, which its shared room is sized by, with
@@ -107,7 +114,17 @@ const MOST_MATERIAL_PAGES: u64 = u32::MAX as u64 / MATERIAL_PAGE;
 /// `MOST_SHORTS` in `shaders/voxel_world.slang`).
 const POOL_SHORTS: usize = 4;
 const MOST_SHORTS: usize = 64;
-const POOL_WORDS: usize = POOL_SHORTS + 1 + MOST_SHORTS;
+/// Where in the pool the sectors left out of their columns by a column's
+/// caps are counted ([`JOB_BRICKS`], [`JOB_MATERIALS`], [`SLOT_PAGES`],
+/// [`SLOT_MATERIAL_PAGES`], [`BAND`]): how many, the last column that left
+/// one out, then how many for want of a job's room for its bricks and
+/// materials, of the slot's pages, and under the band of sectors kept
+/// (`POOL_DROPPED` in `shaders/voxel_world.slang`).
+const POOL_DROPPED: usize = POOL_SHORTS + 1 + MOST_SHORTS;
+const POOL_WORDS: usize = POOL_DROPPED + 6;
+/// What a slot of the held buffer holds before any column is placed in it:
+/// no column's place.
+const HELD_NONE: i32 = i32::MIN;
 /// The most numbers a Volume carries up a column, and the most spans.
 const MOST_CARRIED: usize = 24;
 const MOST_SPANS: usize = 12;
@@ -272,6 +289,7 @@ struct GpuWorldMake {
     ring_ground: u64,
     ring_carried: u64,
     ring_grid: u64,
+    held: u64,
     height: f32,
     hills: f32,
     hill_spacing: f32,
@@ -431,6 +449,10 @@ pub(crate) struct Endless {
     pool: Buffer,
     staging: Buffer,
     placed: Buffer,
+    /// Which column each slot holds placed, as the GPU placed it, two words
+    /// a slot: the walk draws a ring's column only where its finer ring has
+    /// not placed its own (`voxelRingHeld` in `shaders/voxels.slang`).
+    held: Buffer,
     /// The passes' records: one a frame in flight, or a batch made beside
     /// the frames, and one for making columns before the frames start.
     makes: Vec<Buffer>,
@@ -456,13 +478,16 @@ pub(crate) struct Endless {
     water_changes: u64,
     /// The finest ring's voxels a metre: its own for the finest.
     pub fine: u32,
-    /// The box of sector columns, least and past the most, it has made all
-    /// of, in its world's sectors. Its outer box: a square round the camera
-    /// within that, past which it draws nothing, and its hole: the ring
-    /// inside it's outer box, which it passes over; both in metres from its
-    /// corner along X and Z, least then most.
+    /// The box of sector columns, least and past the most, it has placed all
+    /// of, in its world's sectors. Its outer box: a square round the camera,
+    /// past which it draws nothing, and within which it draws the columns it
+    /// has placed. Its hole: the box the ring inside it has placed all of
+    /// within that ring's outer box, which it passes over whole, as it passes
+    /// over each column the ring inside it has placed; both in metres from
+    /// its corner along X and Z, least then most.
     settled: Option<[i32; 4]>,
     outer: Option<[f32; 4]>,
+    placed_all: Option<[f32; 4]>,
     hole: Option<[f32; 4]>,
 }
 
@@ -791,8 +816,8 @@ const VOLUME_RING_SHARES: [(f64, f64); 4] = [(0.5, 0.6), (0.4, 0.45), (0.35, 0.3
 /// The shared room of a volume of `slots` columns, with a Volume or
 /// without and with `trees`, `grow` times what columns keep on average.
 /// For a ring of voxels `coarser` times the finest's (1 for the finest),
-/// what it keeps on average as a ring, and only for the columns outside the
-/// ring inside it, which it never makes.
+/// what it keeps on average as a ring, for every column of its window: those
+/// under the ring inside it too, which it makes last.
 fn room_of(program: Option<&GpuProgram>, trees: &[VoxelTrees], slots: u32, grow: f64, coarser: u32, layers: u32) -> Room {
     let volume = program.is_some_and(|program| program.volume.is_some());
     let per_hectare: f64 = trees.iter().map(|kind| f64::from(kind.per_hectare.max(0.0))).sum();
@@ -825,11 +850,7 @@ fn room_of(program: Option<&GpuProgram>, trees: &[VoxelTrees], slots: u32, grow:
     let bricks = bricks + per_hectare * tree_bricks + ENTRY_BRICKS;
     // Half a page of each a column on top, the part of its last page it leaves.
     let materials = materials + per_hectare * tree_materials + MATERIAL_PAGE as f64 / 2.0;
-    // A ring's window is about twice as wide as the one inside it, which it makes nothing wholly inside of, a column
-    // short of its edges.
-    let side = f64::from(slots).sqrt();
-    let inside = if coarser > 1 { ((side - 1.0) / 2.0 - 2.0).max(0.0).powi(2) } else { 0.0 };
-    let columns = (f64::from(slots) - inside) * ROOM_SPARE * grow;
+    let columns = f64::from(slots) * ROOM_SPARE * grow;
     let jobs = MAX_JOBS as f64;
     let brick_pages = columns * (bricks / PAGE_BRICKS as f64 + 0.5) + jobs * SLOT_PAGES as f64;
     let material_pages = columns * materials / MATERIAL_PAGE as f64 + jobs * SLOT_MATERIAL_PAGES as f64;
@@ -1302,6 +1323,7 @@ impl Endless {
         pool.write(0, &words);
         let staging = make("staging", jobs * JOB_MATERIALS, none)?;
         let placed = make("placed", jobs * JOB_BRICKS * 4, none)?;
+        let held = make("held", slots_in * 8, none)?;
         let slots = make("slots", jobs * 64 * rows * 4, none)?;
         let loose = make("loose bricks", jobs * JOB_BRICKS * BRICK_BYTES, none)?;
         let counters = make(
@@ -1325,6 +1347,7 @@ impl Endless {
         gpu.immediate(|cmd| unsafe {
             gpu.device.cmd_fill_buffer(cmd, table.handle, 0, vk::WHOLE_SIZE, u32::MAX);
             gpu.device.cmd_fill_buffer(cmd, slot_counts.handle, 0, vk::WHOLE_SIZE, 0);
+            gpu.device.cmd_fill_buffer(cmd, held.handle, 0, vk::WHOLE_SIZE, HELD_NONE as u32);
         })?;
         let mut endless = Self {
             from: volume.clone(),
@@ -1380,6 +1403,7 @@ impl Endless {
             pool,
             staging,
             placed,
+            held,
             makes,
             made: vec![None; (window * window) as usize],
             jobs: Vec::new(),
@@ -1394,6 +1418,7 @@ impl Endless {
             fine,
             settled: None,
             outer: None,
+            placed_all: None,
             hole: None,
         };
         endless.rivers = laid_rivers(gpu, volume, endless.program.is_some(), window, endless.forest.as_ref())?;
@@ -1857,6 +1882,7 @@ impl Endless {
             &self.material_pages,
             &self.staging,
             &self.placed,
+            &self.held,
         ]
         .iter()
         .map(|buffer| buffer.held())
@@ -1872,10 +1898,12 @@ impl Endless {
 
     /// Moves the window round `camera`, the volume's corner at `corner`, and
     /// picks the columns to make this frame: those in the window that their
-    /// slots do not hold, the nearest first. For a ring, `inner` is the outer
-    /// box of the ring inside it (in metres from the corner along X and Z,
-    /// least then most), which it makes no column wholly inside of, short of
-    /// a column each way, and which the walk passes over. While `loading`,
+    /// slots do not hold, the nearest first. For a ring, `inner` is the box
+    /// the ring inside it has placed all of within its outer box (in metres
+    /// from the corner along X and Z, least then most), which the walk passes
+    /// over and whose columns, wholly inside it short of a column each way,
+    /// it makes after all its others: they are seen only where the ring
+    /// inside it is made again or moves on. While `loading`,
     /// a ring makes as many columns a frame as the finest does. Where its
     /// columns are made beside the frames, `later`, those picked this frame
     /// are drawn from the next on: its outer box keeps off them until then;
@@ -1906,7 +1934,8 @@ impl Endless {
             self.lay_water_again();
         }
         self.hole = inner;
-        // The columns wholly inside the inner box, a column short of its edges each way, are never seen.
+        // The columns wholly inside the inner box, a column short of its edges each way, are seen only once the ring
+        // inside it is made again or has moved on: made last.
         let skipped = inner.map(|[x0, z0, x1, z1]| {
             let first = |edge: f32| (edge / metres).ceil() as i32 + 1;
             let past = |edge: f32| (edge / metres).floor() as i32 - 1;
@@ -1918,11 +1947,11 @@ impl Endless {
         };
         let w = self.window as i32;
         let settled = self.settled;
-        let mut wanted: Vec<(i32, [i32; 2])> = Vec::new();
+        let mut wanted: Vec<(i64, [i32; 2])> = Vec::new();
         for dz in 0..w {
             for dx in 0..w {
                 let column = [self.window_sector[0] + dx, self.window_sector[2] + dz];
-                if self.made[self.slot_of(column) as usize] != Some(column) && !inside(column) {
+                if self.made[self.slot_of(column) as usize] != Some(column) {
                     // Nearest the box it has made all of first, then nearest the camera: each row of columns round the box
                     // is then made whole before the next, so the box grows a row a side at a time. Nearest the camera
                     // alone, the ends of a row would wait behind the middles of every row coming into the window after.
@@ -1933,7 +1962,9 @@ impl Endless {
                         }
                         None => dx.abs().max(dz.abs()),
                     };
-                    let distance = (away.max(0) << 16) + dx * dx + dz * dz;
+                    let distance = (i64::from(inside(column)) << 40)
+                        + (i64::from(away.max(0)) << 16)
+                        + i64::from(dx * dx + dz * dz);
                     wanted.push((distance, column));
                 }
             }
@@ -2009,11 +2040,12 @@ impl Endless {
         // staying where it last made all of it while the ring round it draws the ground made since.
         // Columns made beside the frames are not drawn until the frame after they are picked, before which they are placed.
         let picked = |column: [i32; 2]| later && self.jobs.iter().any(|(job, _)| *job == column);
-        let made = |column: [i32; 2]| {
-            (self.made[self.slot_of(column) as usize] == Some(column) && !picked(column)) || inside(column)
-        };
+        let made = |column: [i32; 2]| self.made[self.slot_of(column) as usize] == Some(column) && !picked(column);
         let whole = left == 0 && (!later || self.jobs.is_empty());
-        self.settled = match (whole, self.settled) {
+        // With none, it starts from the column the camera is in once that is placed, as after a jump.
+        let here = [at.x as i32, at.z as i32];
+        let start = || made(here).then_some([here[0], here[1], here[0] + 1, here[1] + 1]);
+        self.settled = match (whole, self.settled.or_else(start)) {
             (true, _) => Some(window),
             (_, Some([x0, z0, x1, z1])) => {
                 let kept = [x0.max(window[0]), z0.max(window[1]), x1.min(window[2]), z1.min(window[3])];
@@ -2023,21 +2055,13 @@ impl Endless {
             (_, None) => None,
         };
         // Its outer box goes with the camera, so where it meets the ring round it moves on smoothly rather than a
-        // sector at a time: a square as far each way as the window surely reaches, within what it has made all of, its
-        // edges on the grid of the ring round it's voxels.
+        // sector at a time: a square as far each way as the window surely reaches, its edges on the grid of the ring
+        // round it's voxels. Within it, it draws the columns it has placed and the ring round it the rest
+        // (`voxelRingHeld`), so a column not made yet, or made again, shows the coarser ring's meanwhile.
         let half = (self.window / 2) as f32 * metres;
         let snap = 2.0 * self.voxel();
         let from = camera - corner;
-        // While loading, nothing is drawn until every ring has made its window: a ring's outer box is then where it
-        // will be once it has, so the ring round it makes nothing under it, which it would never draw.
-        // Until it has made all its window once, as it will be once it has, as while loading: with no outer box, the
-        // ring round it would draw all it holds, its coarse trees and ground over the near ones, unlit-looking blocks
-        // plainest against the sky, for as long as it takes to fill. What it has not made yet is empty meanwhile.
-        let made = match loading {
-            true => Some(window),
-            false => self.settled.or(Some(window)),
-        };
-        self.outer = made.and_then(|made| {
+        let boxed = |made: [i32; 4]| {
             let made = made.map(|edge| edge as f32 * metres);
             let low = |a: f32, b: f32| (a.max(b) / snap).ceil() * snap;
             let high = |a: f32, b: f32| (a.min(b) / snap).floor() * snap;
@@ -2048,7 +2072,16 @@ impl Endless {
                 high(from.z + half, made[3]),
             ];
             (outer[0] < outer[2] && outer[1] < outer[3]).then_some(outer)
-        });
+        };
+        self.outer = boxed(window);
+        // What the ring round it passes over whole: its outer box within what it has placed all of.
+        self.placed_all = self.settled.and_then(boxed);
+    }
+
+    /// The box it has placed all of within its outer box, in metres from its
+    /// corner along X and Z, least then most: the ring round it's hole.
+    pub fn placed_all(&self) -> Option<[f32; 4]> {
+        self.placed_all
     }
 
     /// How many rows of its window's columns it is behind: those left to make
@@ -2060,12 +2093,7 @@ impl Endless {
     /// Takes away its outer box, so it draws all its window holds.
     pub fn unbounded(&mut self) {
         self.outer = None;
-    }
-
-    /// Its outer box, in metres from its corner along X and Z, least then
-    /// most: what the ring round it passes over.
-    pub fn outer(&self) -> Option<[f32; 4]> {
-        self.outer
+        self.placed_all = None;
     }
 
     /// Lays the water of the rivers over column `column` in slot `slot`, as
@@ -2190,8 +2218,12 @@ impl Endless {
         })?;
         self.pool.write(0, &[free[0] + added[0].len() as u32, free[1] + added[1].len() as u32, 0]);
         self.bound = to;
-        // The columns that ran short made again, all of them where more ran short than were noted.
+        // The columns that ran short made again, all of them where more ran short than were noted. The GPU placed none
+        // of them, so the box it has placed all of starts again.
         let shorts = words[POOL_SHORTS];
+        if shorts != self.shorts_seen {
+            self.settled = None;
+        }
         if shorts.wrapping_sub(self.shorts_seen) as usize > MOST_SHORTS {
             self.made.iter_mut().for_each(|made| *made = None);
         } else {
@@ -2219,6 +2251,21 @@ impl Endless {
     fn top(&self) -> u32 {
         let words: &[u32] = bytemuck::cast_slice(&self.pool.read()[..16]);
         words[3].clamp(1, self.tall)
+    }
+
+    /// How many sectors its columns have left out, as the GPU counted them a
+    /// frame or two ago, for want of room within a column's caps: in all, for
+    /// want of a job's room, of the slot's pages, and under the band kept;
+    /// and the last column that left one out, in its world's sectors.
+    pub fn dropped(&self) -> ([u32; 4], [i32; 2]) {
+        let words = self.pool_words();
+        let at = POOL_DROPPED;
+        ([words[at], words[at + 3], words[at + 4], words[at + 5]], [words[at + 1] as i32, words[at + 2] as i32])
+    }
+
+    /// Its voxels' size, in metres.
+    pub fn voxel_metres(&self) -> f32 {
+        self.voxel()
     }
 
     /// How many columns are made this frame.
@@ -2259,13 +2306,15 @@ impl Endless {
             water: if self.from.water == VoxelWaterLook::Voxels { WATER_COLOUR + 1 } else { 0 },
             shades: WATER_SHADES,
             layers: layers_of(self.tall),
-            pad: 0,
+            finer: 0,
             hole: voxels(self.hole),
             outer: voxels(self.outer),
             turn: [0.0; 4],
             was_corner: [0.0; 3],
             moved: 0,
             was_turn: [0.0; 4],
+            held: self.held.address,
+            finer_held: 0,
         };
         (record, self.corner + at)
     }
@@ -2388,6 +2437,7 @@ impl Endless {
             ring_ground: ring_of.map_or(0, |(buffer, program, _)| buffer.address + program_places(program)[1]),
             ring_carried: ring_of.map_or(0, |(buffer, program, _)| buffer.address + program_places(program)[2]),
             ring_grid: self.ring_grid.as_ref().filter(|_| ring_of.is_some()).map_or(0, |grid| grid.address),
+            held: self.held.address,
             ring_words: ring_of.map_or(0, |(_, _, made)| made.words.len() as u32),
             ring_carried_words: 0,
             ring_outs: ring_of.map_or([0; 4], |(_, _, made)| made.outs),
@@ -2689,6 +2739,7 @@ impl Endless {
             self.pool,
             self.staging,
             self.placed,
+            self.held,
         ];
         all.extend(self.forest.map(|(buffer, _, _)| buffer));
         all.extend(self.biomes.and_then(Shared::release));
@@ -2901,7 +2952,11 @@ mod tests {
             assert!(pair[1].brick_pages <= pair[0].brick_pages, "{rooms:?}");
             assert!(pair[1].material_pages <= pair[0].material_pages, "{rooms:?}");
         }
-        assert!(rooms[1].brick_pages < rooms[0].brick_pages / 2 && rooms[4].brick_pages < rooms[1].brick_pages);
+        // Every column of a ring's window is kept, those under the ring inside it too.
+        assert!(
+            rooms[1].brick_pages < rooms[0].brick_pages * 3 / 4 && rooms[4].brick_pages < rooms[1].brick_pages,
+            "{rooms:?}"
+        );
         // A generator's ground without a Volume keeps no more than the volume's own grass and flowers, finest or
         // ring, and fewer materials.
         for coarser in [1, 2] {

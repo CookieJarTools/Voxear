@@ -1148,6 +1148,23 @@ impl Renderer {
         self.voxels.making()
     }
 
+    /// Makes ring `ring` of every endless Voxel Volume again from nothing in
+    /// the next frame, as when its room runs short and it is made larger:
+    /// for tests of what is drawn meanwhile.
+    pub fn make_voxel_ring_again(&mut self, ring: usize) {
+        self.voxels.make_again = Some(ring);
+    }
+
+    /// The sectors endless Voxel Volumes' columns have left out for want of
+    /// room within a column's caps: for each ring that left any out, its
+    /// voxels' size in metres; how many in all, for want of a job's room for
+    /// a column's bricks and materials, of a slot's pages and under the band
+    /// of sectors kept; and the last column that did, in metres from the
+    /// volume's corner along X and Z.
+    pub fn voxel_sectors_dropped(&self) -> Vec<(f32, [u32; 4], [f32; 2])> {
+        self.voxels.sectors_dropped()
+    }
+
     /// Makes endless Voxel Volumes' columns beside the frames on the GPU's
     /// compute queue (`Some(true)`), in the frames (`Some(false)`), or as
     /// `VOXEAR_ASYNC_COMPUTE` says (`None`, as it starts: by default in the

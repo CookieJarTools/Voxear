@@ -3042,6 +3042,60 @@ fn an_endless_volume_is_seen_past_its_reach_in_coarser_rings() {
 }
 
 #[test]
+fn a_ring_made_again_in_play_leaves_no_ground_empty_meanwhile() {
+    // Looking down over Rolling Hills in rings, full detail to 48 m: each ring in turn made again from nothing, as when
+    // its room runs short, and the frames after drawn at once. Until each column is made again the ring round it draws
+    // there, so the ground stays whole; nothing shows the sky through it.
+    let Some(mut renderer) = renderer() else { return };
+    let mut scene = far_view(48.0, 400.0, 50.0);
+    let made = render(&mut renderer, &scene, 3);
+    keep_image("ring made again, before.png", &made);
+    // The sky and the haze are smooth, bright and grey: blocks of 8×8 pixels all of a tone. The ground, grass,
+    // flowers and leaves are not, coarse or fine.
+    let sky = |pixels: &[u8]| {
+        (0..HEIGHT / 8)
+            .flat_map(|by| (0..WIDTH / 8).map(move |bx| (bx * 8, by * 8)))
+            .filter(|&(x0, y0)| {
+                let block: Vec<[i32; 3]> =
+                    (0..8).flat_map(|y| (0..8).map(move |x| (x, y))).map(|(x, y)| rgb_at(pixels, x0 + x, y0 + y)).collect();
+                let (low, high) = block.iter().fold((255, 0), |(low, high), c| {
+                    (low.min(*c.iter().min().unwrap()), high.max(*c.iter().max().unwrap()))
+                });
+                low > 100 && high - low < 30
+            })
+            .count()
+    };
+    let open = sky(&made);
+    let all = (HEIGHT / 8 * WIDTH / 8) as usize;
+    assert!(open * 3 < all, "the ground fills most of the view: {open} of {all} blocks sky");
+    let mut time = 10.0;
+    for ring in 0..3 {
+        renderer.make_voxel_ring_again(ring);
+        let mut most = (0, 0);
+        for frame in 0..12 {
+            time += 1.0 / 60.0;
+            // Moving a little, as in play.
+            let camera = scene.query::<(&Camera, &mut Transform)>().into_iter().next().unwrap().1;
+            camera.position.z += 0.1;
+            renderer.render(&scene, time).expect("frame renders");
+            let pixels = renderer.read_pixels().expect("pixels").2;
+            let seen = sky(&pixels);
+            if seen >= most.0 {
+                most = (seen, frame);
+                keep_image(&format!("ring {ring} made again, most sky.png"), &pixels);
+            }
+        }
+        eprintln!("ring {ring} made again: sky at most {} of {all} (frame {}), {open} before", most.0, most.1);
+        assert!(
+            most.0 <= open + all / 100,
+            "ring {ring} made again shows the sky through the ground: {} of {all}",
+            most.0
+        );
+        render(&mut renderer, &scene, 3);
+    }
+}
+
+#[test]
 fn an_endless_volume_flown_over_in_rings_is_drawn_the_same_made_beside_the_frames() {
     // Columns come into the rings' windows a few a frame at 30 m/s: made in the frames, or beside them and drawn from
     // the frame after, the ring round them drawn there until then. Frame by frame, the two flights look the same but

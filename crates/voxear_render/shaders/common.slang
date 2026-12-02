@@ -2186,7 +2186,8 @@ struct VoxelVolume
     int3 windowSector;
     uint windowed;
     uint* emptySector;
-    // An endless volume's slots' pages of bricks in its shared room: each slot's sixty-four, sixty-four bricks a page.
+    // An endless volume's slots' pages of bricks in its shared room: each slot's sixty-eight, sixty-four bricks a page
+    // (VOXEL_SLOT_PAGES in voxels.slang).
     uint* pages;
     // Where its palette's shades of water start, and one, none where it has no voxels of water, and how many shades
     // there are from shallow to deep (src/voxel_volume/rivers.rs).
@@ -2195,12 +2196,13 @@ struct VoxelVolume
     // How many sectors of each of an endless volume's columns its window keeps entries for: a band round its ground,
     // each in the layer its height in sectors wraps to.
     uint layers;
-    uint pad;
-    // A ring's hole: the box the ring inside it draws, which the walk passes over, in its voxels from its corner along X
-    // and Z, least then most; none where the most is not past the least.
+    // For a ring, where the ring inside it is among the volumes, and one: none for 0.
+    uint finer;
+    // A ring's hole: the box the ring inside it has placed all of within its outer box, which the walk passes over, in
+    // its voxels from its corner along X and Z, least then most; none where the most is not past the least.
     float4 hole;
-    // A ring's outer box, a square round the camera within what it has made, past which it draws nothing: the hole of
-    // the ring round it. In the same voxels; none where the most is not past the least.
+    // A ring's outer box, a square round the camera past which it draws nothing; within it, it draws the columns it
+    // has placed, and the ring round it the rest. In the same voxels; none where the most is not past the least.
     float4 outer;
     // How it is turned about its corner with its Obj, as a quaternion: all 0 for not turned, as an endless one never is.
     float4 turn;
@@ -2209,6 +2211,10 @@ struct VoxelVolume
     float3 wasCorner;
     uint moved;
     float4 wasTurn;
+    // For a ring, which column each slot of its window holds placed, in its sectors along X and Z (voxelRingHeld);
+    // and the ring inside it's, which the CPU finds `finer` by.
+    int2* held;
+    uint64_t finerHeld;
 };
 
 // `v` turned by the quaternion `q`; unturned by one of all 0.

@@ -111,7 +111,7 @@ static const uint SWAY_GRASS = 1u;
 static const uint SWAY_LEAVES = 2u;
 // The shared room: a page of bricks, the most pages a slot has, a page of material bytes, and the most a slot has.
 static const uint PAGE_BRICKS = 64;
-static const uint SLOT_PAGES = 64;
+static const uint SLOT_PAGES = 68;
 static const uint MATERIAL_PAGE = 4096;
 static const uint SLOT_MATERIAL_PAGES = 128;
 static const uint UNPLACED = 0xFFFFFFFFu;
@@ -121,6 +121,13 @@ static const uint PAGE_WORDS = PAGE_BRICKS * BRICK_WORDS;
 // (POOL_SHORTS and MOST_SHORTS in src/voxel_volume/endless.rs).
 static const uint POOL_SHORTS = 4;
 static const uint MOST_SHORTS = 64;
+// Where in the pool the sectors a column's caps left out are counted, then the last column that left one out (POOL_DROPPED
+// in src/voxel_volume/endless.rs).
+static const uint POOL_DROPPED = POOL_SHORTS + 1 + MOST_SHORTS;
+// What a slot holds placed before any column, and while the column it is given runs short: no column's place.
+static const int HELD_NONE = int(0x80000000u);
+// Where among a job's counters it is noted that its column ran short of the shared room.
+static const uint JOB_SHORT = 2;
 
 struct WorldJob
 {
@@ -198,6 +205,9 @@ struct WorldMake
     uint* ringGround;
     uint* ringCarried;
     uint* ringGrid;
+    // Which column each slot of the window holds placed, in sectors along X and Z: a column's place is written as its
+    // sectors are, so a ring round this one draws there until then (voxelRingHeld in voxels.slang).
+    int2* held;
     float height;
     float hills;
     float hillSpacing;
@@ -4276,7 +4286,9 @@ void voxelWorldPack(uint3 id: SV_DispatchThreadID)
         make->placed[job * make->brickRoom + k] = where;
     }
     make->slotCounts[slot] = got | (materialPages << 16);
-    // A column that found no free page is noted, so the CPU makes it again once the room has grown.
+    // A column that found no free page is noted, so the CPU makes it again once the room has grown; the sectors pass
+    // places nothing of it meanwhile, and the ring round it draws there.
+    make->counters[job * COUNTERS + JOB_SHORT] = ranShort ? 1u : 0u;
     if (ranShort)
     {
         uint n;
@@ -4378,7 +4390,37 @@ void voxelWorldSectors(uint3 group: SV_GroupID, uint index: SV_GroupIndex)
         uint at = count > 0 ? entryAt(make, job, sectorBase, sy) : EMPTY;
         bool fits = first + count - trees <= room && (names + trees + NAMES_A_BRICK - 1u) / NAMES_A_BRICK <= room &&
             at != EMPTY && (at + ENTRY_WORDS + BRICK_WORDS - 1u) / BRICK_WORDS <= room;
-        sectorFirst = (count > 0 && sectorUnplaced == 0 && fits) ? (slot << 12) | first : EMPTY;
+        bool ranShort = make->counters[job * COUNTERS + JOB_SHORT] != 0u;
+        sectorFirst = (count > 0 && sectorUnplaced == 0 && fits && !ranShort) ? (slot << 12) | first : EMPTY;
+        // A sector left out for want of room within the column's caps, and those under the band of layers kept, are
+        // counted: the CPU says how many, for want of a job's room for its bricks and materials, of the slot's pages,
+        // and under the band.
+        uint dropped = count > 0 && !ranShort && sectorFirst == EMPTY ? 1u : 0u;
+        if (dropped > 0u)
+        {
+            InterlockedAdd(make->pool[POOL_DROPPED + (sectorUnplaced != 0u ? 3u : 4u)], 1u);
+        }
+        if (group.x == 0)
+        {
+            uint under = 0;
+            for (uint s = 0; s < sectorBase; s++)
+            {
+                under += make->counters[SECTOR_COUNTS + job * MOST_TALL + s] + make->counters[TREE_COUNTS + job * MOST_TALL + s] > 0u ? 1u : 0u;
+            }
+            if (under > 0u)
+            {
+                InterlockedAdd(make->pool[POOL_DROPPED + 5u], under);
+            }
+            dropped += under;
+            // Its place written as its sectors are; none while it runs short.
+            make->held[slot] = ranShort ? int2(HELD_NONE) : make->jobs[job].column;
+        }
+        if (dropped > 0u)
+        {
+            InterlockedAdd(make->pool[POOL_DROPPED], dropped);
+            make->pool[POOL_DROPPED + 1u] = uint(make->jobs[job].column.x);
+            make->pool[POOL_DROPPED + 2u] = uint(make->jobs[job].column.y);
+        }
         sectorNames = names;
         uint entry = EMPTY;
         if (sectorFirst != EMPTY)

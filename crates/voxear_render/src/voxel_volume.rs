@@ -766,7 +766,9 @@ pub(crate) struct GpuVoxelVolume {
     /// How many sectors of each of an endless volume's columns its window
     /// keeps entries for, by their height wrapped.
     layers: u32,
-    pad: u32,
+    /// For a ring, where the ring inside it is among the volumes drawn, and
+    /// one: none for 0 (`voxelRingHeld` in `shaders/voxels.slang`).
+    finer: u32,
     /// A ring's hole: the box the ring inside it draws, which the walk
     /// passes over, in its voxels from its corner along X and Z, least then
     /// most; none where the most is not past the least.
@@ -784,6 +786,11 @@ pub(crate) struct GpuVoxelVolume {
     was_corner: [f32; 3],
     moved: u32,
     was_turn: [f32; 4],
+    /// For a ring, which column each slot of its window holds placed, two
+    /// words a slot: what the ring round it passes over. And the ring inside
+    /// it's, which `finer` is found by as the volumes are put in order.
+    held: u64,
+    finer_held: u64,
 }
 
 /// A view's volumes (`VoxelVolumes` in shaders/common.slang).
@@ -931,6 +938,9 @@ pub(crate) struct VoxelVolumes {
     in_frames_ms: f32,
     late: f32,
     switched: u64,
+    /// A ring of every endless volume to make again from nothing in the next
+    /// frame, as when its room runs short (`Renderer::make_voxel_ring_again`).
+    pub make_again: Option<usize>,
 }
 
 /// When making columns beside the frames pays, where they are made so only
@@ -1059,6 +1069,7 @@ impl VoxelVolumes {
                     old.into_buffers().into_iter().for_each(|buffer| frames.retire(Retired::Buffer(buffer)));
                 }
                 let mut inner = None;
+                let mut finer_held = 0;
                 let ringed = rings.len() > 1;
                 for (k, ring) in rings.iter().enumerate() {
                     if made.len() <= k {
@@ -1066,6 +1077,15 @@ impl VoxelVolumes {
                         self.made_over += 1;
                     }
                     if fit(gpu, frames, &mut made[k], ring, (volume.voxels_per_metre, self.beside.as_ref()))? {
+                        self.made_over += 1;
+                    }
+                    if self.make_again == Some(k) {
+                        if let Some(beside) = self.beside.as_ref() {
+                            beside.idle(gpu)?;
+                        }
+                        let again = endless::Endless::new(gpu, ring, volume.voxels_per_metre)?;
+                        let old = std::mem::replace(&mut made[k], again);
+                        old.into_buffers().into_iter().for_each(|buffer| frames.retire(Retired::Buffer(buffer)));
                         self.made_over += 1;
                     }
                     if !self.held {
@@ -1078,8 +1098,12 @@ impl VoxelVolumes {
                     if !ringed {
                         made[k].unbounded();
                     }
-                    inner = made[k].outer();
-                    self.drawn.push(made[k].drawn());
+                    inner = made[k].placed_all();
+                    let (record, at) = made[k].drawn();
+                    // Each ring draws where the rings inside it have placed no column.
+                    let record = GpuVoxelVolume { finer_held: if ringed { finer_held } else { 0 }, ..record };
+                    finer_held = record.held;
+                    self.drawn.push((record, at));
                     self.drawn_in.push(dimension);
                 }
                 self.hang_rocks(gpu, frames, (entity, &volume, dimension), (corner, follow), time)?;
@@ -1111,6 +1135,7 @@ impl VoxelVolumes {
                 self.drawn_in.push(dimension);
             }
         }
+        self.make_again = None;
         let gone: Vec<Entity> = self.endless.keys().filter(|entity| !seen.contains(entity)).copied().collect();
         for entity in gone {
             for made in self.endless.remove(&entity).into_iter().flatten() {
@@ -1236,6 +1261,20 @@ impl VoxelVolumes {
     /// Whether every floating rock wanted round the camera is made.
     fn rocks_making(&self) -> bool {
         self.rocks.values().any(|made| matches!(made, RockMade::Making(..)))
+    }
+
+    /// For each endless ring whose columns left sectors out for want of
+    /// room within a column's caps: its voxels' size in metres, how many in
+    /// all, for want of a job's room, of the slot's pages and under the band
+    /// kept, and the last column that did, in metres from its corner along X
+    /// and Z.
+    pub fn sectors_dropped(&self) -> Vec<(f32, [u32; 4], [f32; 2])> {
+        let rings = self.endless.values().flatten();
+        let dropped = rings.map(|made| (made.voxel_metres(), made.dropped()));
+        dropped
+            .filter(|(_, (counts, _))| counts[0] > 0)
+            .map(|(voxel, (counts, [x, z]))| (voxel, counts, [x as f32 * 64.0 * voxel, z as f32 * 64.0 * voxel]))
+            .collect()
     }
 
     /// Whether any volume is still being made, or an endless one has columns
@@ -1543,9 +1582,14 @@ pub(crate) fn volumes_record(drawn: &[(GpuVoxelVolume, Vec3)], offset: Vec3) -> 
     };
     let mut drawn: Vec<_> = drawn.iter().take(MAX_VOXEL_VOLUMES).collect();
     drawn.sort_by(|a, b| b.0.voxel.total_cmp(&a.0.voxel));
-    for (slot, (record, corner)) in drawn.into_iter().enumerate() {
+    for (slot, (record, corner)) in drawn.iter().enumerate() {
         let was_corner = (Vec3::from(record.was_corner) - offset).to_array();
-        volumes.volumes[slot] = GpuVoxelVolume { corner: (*corner - offset).to_array(), was_corner, ..*record };
+        // A ring finds the ring inside it by where it is now among them.
+        let finer = match record.finer_held {
+            0 => 0,
+            held => drawn.iter().position(|(other, _)| other.held == held).map_or(0, |at| at as u32 + 1),
+        };
+        volumes.volumes[slot] = GpuVoxelVolume { corner: (*corner - offset).to_array(), was_corner, finer, ..*record };
     }
     volumes
 }
@@ -1905,13 +1949,15 @@ fn upload(gpu: &Gpu, volume: &VoxelVolume, packed: &Packed, palette: &[[u8; 4]])
         water: 0,
         shades: 0,
         layers: 1,
-        pad: 0,
+        finer: 0,
         hole: [0.0; 4],
         outer: [0.0; 4],
         turn: [0.0; 4],
         was_corner: [0.0; 3],
         moved: 0,
         was_turn: [0.0; 4],
+        held: 0,
+        finer_held: 0,
     };
     Ok(Resident { buffer, record, bytes: total as u64, bricks: packed.brick_count() })
 }
@@ -1975,8 +2021,8 @@ mod tests {
 
     #[test]
     fn the_gpu_records_are_laid_out_as_the_shaders_read_them() {
-        assert_eq!(size_of::<GpuVoxelVolume>(), 192);
-        assert_eq!(size_of::<GpuVoxelVolumes>(), 128 + 192 * MAX_VOXEL_VOLUMES);
+        assert_eq!(size_of::<GpuVoxelVolume>(), 208);
+        assert_eq!(size_of::<GpuVoxelVolumes>(), 128 + 208 * MAX_VOXEL_VOLUMES);
     }
 
     #[test]

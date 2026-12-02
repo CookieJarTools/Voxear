@@ -1299,6 +1299,12 @@ fn render(path: &Path, shot: Shot, prepare: Prepare, renderdoc: bool) -> Result<
         megabytes(voxear_core::memory::heap().0)
     );
     println!("mesh space: {}", renderer.mesh_pool().describe());
+    for (voxel, [all, job, slot, band], [x, z]) in renderer.voxel_sectors_dropped() {
+        println!(
+            "voxel world: the ring of {voxel} m voxels left out {all} sectors ({job} for a job's room, {slot} for a \
+             slot's pages, {band} under the band), the last at ({x:.0}, {z:.0})"
+        );
+    }
     if let Some(cpu) = &cpu {
         cpu.print();
     }

@@ -25,6 +25,8 @@ static const uint VOXEL_SECTOR_WORDS = 25;
 static const uint VOXEL_ENTRY_WORDS = 53;
 static const uint VOXEL_BRICK_WORDS = 20;
 static const uint VOXEL_EMPTY = 0xFFFFFFFFu;
+// How many pages of 64 bricks each slot of an endless volume's window may have (SLOT_PAGES in voxel_world.slang).
+static const uint VOXEL_SLOT_PAGES = 68;
 static const int VOXEL_MOST_STEPS = 1024;
 // How much coarser a walk's footprint grows each step it has taken, as a share of the pixel's own: a long walk far off
 // stops at groups and bricks sooner, while voxels near the camera, whose pixels are a small part of one, are met whole
@@ -216,11 +218,11 @@ int voxelBrickIn(VoxelVolume volume, uint* sector, int3 b)
     {
         uint name = sector[49] + ((sector[41 + (index >> 6)] >> (pair * 16u)) & 0xFFFFu) + countbits(trees & below);
         at = name / VOXEL_BRICK_WORDS;
-        uint brick = volume.pages[slot * 64u + (at >> 6)] * 64u + (at & 63u);
+        uint brick = volume.pages[slot * VOXEL_SLOT_PAGES + (at >> 6)] * 64u + (at & 63u);
         return int(volume.bricks[brick * VOXEL_BRICK_WORDS + name % VOXEL_BRICK_WORDS]);
     }
     at = (sector[24] & 0xFFFu) + ((sector[16 + (index >> 6)] >> (pair * 16u)) & 0xFFFFu) + countbits(word & ~trees & below);
-    return int(volume.pages[slot * 64u + (at >> 6)] * 64u + (at & 63u));
+    return int(volume.pages[slot * VOXEL_SLOT_PAGES + (at >> 6)] * 64u + (at & 63u));
 }
 
 // The palette place of a brick's voxel's material: below 128 a place every brick shares, above it a place in the bank
@@ -405,6 +407,242 @@ bool voxelSwayedBrick(uint* bits, int3 b, float3 o, float3 d, float t, int axisI
     return false;
 }
 
+// The parts of a ray from `o` along `d` (in a ring's voxels) the ring walks, short of `far`: within its outer box, a
+// square round the camera, and out of its hole, the box the ring inside it has placed all of, which it passes over.
+// `band`, from 0 to 1, is how far into the band where two rings blend the pixel takes the coarser (VOXEL_RING_BAND):
+// its outer box and its hole are drawn in by as many metres. As many as two parts, the first from `spans.x` to
+// `spans.y` and the second from `spans.z` to `spans.w`, none where the end is not past the start; and for each, the
+// axis of the edge it starts on (0 for X, 2 for Z, -1 for none) and where that edge is. A ray from the camera leaves
+// the hole once and never comes back; a shadow ray may cross it, walked to it and on from where it leaves it.
+struct VoxelSpans
+{
+    float4 spans;
+    int2 axes;
+    float2 edges;
+};
+
+VoxelSpans voxelRingSpans(float4 outer, float4 hole, float3 o, float3 d, float far, float band)
+{
+    VoxelSpans s;
+    s.spans = float4(0.0, far, 0.0, 0.0);
+    s.axes = int2(-1);
+    s.edges = float2(0.0);
+    if (outer.z <= outer.x && hole.z <= hole.x)
+    {
+        return s;
+    }
+    // Drawn as far as the pixel's place across the band: its outer box and its hole drawn in alike, the hole by as
+    // many metres in its own voxels, which are twice as large.
+    outer += float4(band, band, -band, -band) * VOXEL_RING_BAND * step(outer.x, outer.z);
+    hole += float4(band, band, -band, -band) * (0.5 * VOXEL_RING_BAND) * step(hole.x, hole.z);
+    float2 inv = 1.0 / select(abs(d.xz) < 1e-7, select(d.xz < 0.0, -1e-7, 1e-7), d.xz);
+    if (outer.z > outer.x)
+    {
+        float2 b0 = (outer.xy - o.xz) * inv;
+        float2 b1 = (outer.zw - o.xz) * inv;
+        float2 bn = min(b0, b1);
+        float2 bf = max(b0, b1);
+        s.spans.y = min(far, min(bf.x, bf.y));
+        s.spans.x = max(max(bn.x, bn.y), 0.0);
+        int across = bn.x > bn.y ? 0 : 1;
+        s.axes.x = s.spans.x > 0.0 ? across * 2 : -1;
+        s.edges.x = inv[across] > 0.0 ? outer[across] : outer[across + 2];
+    }
+    if (hole.z > hole.x)
+    {
+        float2 h0 = (hole.xy - o.xz) * inv;
+        float2 h1 = (hole.zw - o.xz) * inv;
+        float2 hn = min(h0, h1);
+        float2 hf = max(h0, h1);
+        float enter = max(hn.x, hn.y);
+        float leave = min(hf.x, hf.y);
+        if (enter < leave && leave > s.spans.x && enter < s.spans.y)
+        {
+            s.spans.z = leave;
+            s.spans.w = s.spans.y;
+            int across = hf.x < hf.y ? 0 : 1;
+            s.axes.y = across * 2;
+            s.edges.y = inv[across] > 0.0 ? hole[across + 2] : hole[across];
+            s.spans.y = min(s.spans.y, enter);
+        }
+    }
+    return s;
+}
+
+// The box, in ring `v`'s voxels from where it is drawn from, inside which the rings inside it may draw: the outer box
+// of the ring just inside it, drawn in by the pixel's place across the band, `band`; none for a volume that is not a
+// ring round another.
+float4 voxelRingCover(VoxelVolumes* volumes, uint v, float band, float4 hole)
+{
+    uint finer = volumes->volumes[v].finer;
+    if (finer == 0u)
+    {
+        return float4(0.0);
+    }
+    float4 outer = volumes->volumes[finer - 1u].outer;
+    if (outer.z <= outer.x)
+    {
+        return float4(0.0);
+    }
+    outer += float4(band, band, -band, -band) * VOXEL_RING_BAND;
+    // Its voxels are half the size; its window's least sector counted in the ring's voxels from the ring's.
+    float scale = volumes->volumes[finer - 1u].voxel / volumes->volumes[v].voxel;
+    int2 least = volumes->volumes[finer - 1u].windowSector.xz * 64;
+    float2 from = float2(least) * scale - float2(volumes->volumes[v].windowSector.xz * 64);
+    float4 cover = outer * scale + from.xyxy;
+    hole += float4(band, band, -band, -band) * (0.5 * VOXEL_RING_BAND);
+    bool held = hole.z > hole.x && all(hole.xy <= cover.xy + 0.01) && all(hole.zw >= cover.zw - 0.01);
+    return held ? float4(0.0) : cover;
+}
+
+// Whether a ring inside ring `v` draws at `p` (in ring `v`'s voxels from where it is drawn from): where `p` is in
+// that ring's outer box, drawn in by the pixel's place across the band `band`, and that ring has placed the column it is
+// in; where it has not, the ring inside that one may have.
+bool voxelRingHeld(VoxelVolumes* volumes, uint v, float2 p, float band)
+{
+    int2 ring = volumes->volumes[v].windowSector.xz * 64;
+    int2 cell = ring + int2(floor(p));
+    float voxel = volumes->volumes[v].voxel;
+    uint finer = volumes->volumes[v].finer;
+    for (uint k = 0; k < MAX_VOXEL_VOLUMES && finer != 0u; k++)
+    {
+        uint f = finer - 1u;
+        float4 outer = volumes->volumes[f].outer;
+        if (outer.z <= outer.x)
+        {
+            return false;
+        }
+        // How many times smaller its voxels are, as a power of two, and its outer box in ring `v`'s voxels.
+        int shift = int(round(log2(voxel / volumes->volumes[f].voxel)));
+        float scale = 1.0 / float(1 << shift);
+        int2 least = volumes->volumes[f].windowSector.xz * 64;
+        float4 box = (outer + float4(band, band, -band, -band) * VOXEL_RING_BAND) * scale
+            + (float2(least - (ring << shift)) * scale).xyxy;
+        // The rings inside go round the camera each within the one round it: out of this one's box, out of theirs.
+        if (any(p <= box.xy) || any(p >= box.zw))
+        {
+            return false;
+        }
+        int2 column = (cell << shift) >> 6;
+        uint w = uint(volumes->volumes[f].sectorCount.x);
+        uint2 slot = uint2(column + int(w) * 65536) % w;
+        if (all(volumes->volumes[f].held[slot.y * w + slot.x] == column))
+        {
+            return true;
+        }
+        finer = volumes->volumes[f].finer;
+    }
+    return false;
+}
+
+// A part of a ray a ring walks, in its voxels along the ray: from `start` to `stop`, and the axis of the edge it starts
+// on (0 for X, 2 for Z, -1 for none) and where that edge is.
+struct VoxelRun
+{
+    float start;
+    float stop;
+    int axis;
+    float edge;
+    // The edge it stops on, which the next part looks on from.
+    int stopAxis;
+    float stopEdge;
+};
+
+// How far, in ring `v`'s voxels, the walk takes a step through `cover` (voxelRingCover) to look for the columns the
+// rings inside it have placed: the columns of the ring two inside it, 16 of its voxels a side.
+static const float VOXEL_COVER_STEP = 16.0;
+
+// The first part of the ray from `o` along `d` (in ring `v`'s voxels), between `a` and `end`, that no ring inside it
+// draws: passing over each column the rings inside have placed within `cover`, and stopping at the next. `axis` and
+// `edge` are the edge `a` is on. None (start at `end`) where it is all theirs. Out of `cover`, which is none once the
+// ring inside has placed all its columns, it is all the ring's own.
+VoxelRun voxelRingOpen(VoxelVolumes* volumes, uint v, float3 o, float3 d, float a, float end, float band, float4 cover, int axis, float edge)
+{
+    VoxelRun run;
+    run.start = a;
+    run.stop = end;
+    run.axis = axis;
+    run.edge = edge;
+    run.stopAxis = -1;
+    run.stopEdge = 0.0;
+    if (cover.z <= cover.x)
+    {
+        return run;
+    }
+    float2 inv = 1.0 / select(abs(d.xz) < 1e-7, select(d.xz < 0.0, -1e-7, 1e-7), d.xz);
+    float2 b0 = (cover.xy - o.xz) * inv;
+    float2 b1 = (cover.zw - o.xz) * inv;
+    float2 bn = min(b0, b1);
+    float2 bf = max(b0, b1);
+    float into = max(bn.x, bn.y);
+    float outOf = min(bf.x, bf.y);
+    if (outOf <= into || outOf <= a || into >= end)
+    {
+        return run;
+    }
+    int intoAxis = bn.x > bn.y ? 0 : 2;
+    int outAxis = bf.x < bf.y ? 0 : 2;
+    float t = a;
+    run.start = end;
+    // Up to the box, all its own.
+    if (t < into)
+    {
+        run.start = t;
+        t = into;
+        axis = intoAxis;
+        edge = inv[intoAxis >> 1] > 0.0 ? cover[intoAxis >> 1] : cover[(intoAxis >> 1) + 2];
+    }
+    float g = VOXEL_COVER_STEP;
+    for (int i = 0; i < 1024 && t < min(end, outOf); i++)
+    {
+        float2 p = o.xz + d.xz * t;
+        // The step it is in, the one ahead where it is on an edge.
+        float2 cell = floor(p / g);
+        if (axis >= 0)
+        {
+            float on = edge / g;
+            cell[axis >> 1] = d[axis] > 0.0 ? floor(on) : ceil(on) - 1.0;
+        }
+        float2 past = ((cell + select(d.xz > 0.0, 1.0, 0.0)) * g - o.xz) * inv;
+        int nextAxis = past.x < past.y ? 0 : 2;
+        float next = min(past.x, past.y);
+        float nextEdge = (cell[nextAxis >> 1] + (d[nextAxis] > 0.0 ? 1.0 : 0.0)) * g;
+        if (outOf < next)
+        {
+            next = outOf;
+            nextAxis = outAxis;
+            nextEdge = inv[outAxis >> 1] > 0.0 ? cover[(outAxis >> 1) + 2] : cover[outAxis >> 1];
+        }
+        float2 middle = o.xz + d.xz * (0.5 * (t + next));
+        bool held = voxelRingHeld(volumes, v, middle, band);
+        if (held && run.start < end)
+        {
+            run.stop = t;
+            run.stopAxis = axis;
+            run.stopEdge = edge;
+            return run;
+        }
+        if (!held && run.start >= end)
+        {
+            run.start = t;
+            run.axis = axis;
+            run.edge = edge;
+        }
+        t = next;
+        axis = nextAxis;
+        edge = nextEdge;
+    }
+    // Past the box, all its own again.
+    if (run.start >= end && t < end)
+    {
+        run.start = t;
+        run.axis = axis;
+        run.edge = edge;
+    }
+    run.stop = end;
+    return run;
+}
+
 // Walks the ray from `o` along `d` (both in the volume's voxels, `o` from its corner) to `tMax` voxels. A voxel is
 // `foot0 + t * footScale` voxels to a pixel at distance `t`, which picks the level it stops at. The glass kept is the
 // first entered from what isn't glass: a walk `fromGlass`, started inside glass, keeps the next glass past it. A walk
@@ -582,63 +820,9 @@ bool voxelTrace(VoxelVolume volume, float3 o, float3 d, float tMax, float foot0,
     return false;
 }
 
-// How far a ring's walk from `o` along `d` (in its voxels) passes over before it starts, and how far it goes at most,
-// `far`, cut short: a ring draws only inside its outer box, a square round the camera, and passes over its hole, the
-// ring inside it's outer box. Where it starts on an edge, which axis the edge is across (0 for X, 2 for Z) and where it
-// is. A ray from the camera leaves the hole once and never comes back; a shadow ray going back over it meets the ring's
-// own ground there, which is the finer ring's. `far` is none where the walk has nothing to go through. `band`, from 0
-// to 1, is how far into the band where two rings blend the pixel takes the coarser (VOXEL_RING_BAND).
-float voxelRingSkip(float4 outer, float4 hole, float3 o, float3 d, inout float far, out int axis, out float edge, float band = 0.0)
-{
-    axis = 0;
-    edge = 0.0;
-    if (outer.z <= outer.x && hole.z <= hole.x)
-    {
-        return 0.0;
-    }
-    // Drawn as far as the pixel's place across the band: its outer box and its hole drawn in alike, the hole by as
-    // many metres in its own voxels, which are twice as large.
-    outer += float4(band, band, -band, -band) * VOXEL_RING_BAND * step(outer.x, outer.z);
-    hole += float4(band, band, -band, -band) * (0.5 * VOXEL_RING_BAND) * step(hole.x, hole.z);
-    float2 inv = 1.0 / select(abs(d.xz) < 1e-7, select(d.xz < 0.0, -1e-7, 1e-7), d.xz);
-    float into = 0.0;
-    if (outer.z > outer.x)
-    {
-        float2 b0 = (outer.xy - o.xz) * inv;
-        float2 b1 = (outer.zw - o.xz) * inv;
-        float2 bn = min(b0, b1);
-        float2 bf = max(b0, b1);
-        far = min(far, min(bf.x, bf.y));
-        into = max(max(bn.x, bn.y), 0.0);
-        int across = bn.x > bn.y ? 0 : 1;
-        axis = across * 2;
-        edge = inv[across] > 0.0 ? outer[across] : outer[across + 2];
-    }
-    if (hole.z > hole.x)
-    {
-        float2 h0 = (hole.xy - o.xz) * inv;
-        float2 h1 = (hole.zw - o.xz) * inv;
-        float2 hn = min(h0, h1);
-        float2 hf = max(h0, h1);
-        float leave = min(hf.x, hf.y);
-        if (max(hn.x, hn.y) <= into && leave > into)
-        {
-            into = leave;
-            int across = hf.x < hf.y ? 0 : 1;
-            axis = across * 2;
-            edge = inv[across] > 0.0 ? hole[across + 2] : hole[across];
-        }
-    }
-    if (into >= far)
-    {
-        far = 0.0;
-    }
-    return into;
-}
-
 // The nearest voxel of any volume along the ray from `from` along `d` (in the world), starting `start` metres out
 // and going no further than `reach`. `foot0`, `footScale` and `fromGlass` are as voxelTrace's, in metres; `band` is the
-// pixel's place across the bands where rings blend, as voxelRingSkip's.
+// pixel's place across the bands where rings blend, as voxelRingSpans's.
 bool voxelsTrace(VoxelVolumes* volumes, float3 from, float3 d, float start, float reach, float foot0, float footScale, out VoxelHit nearest, bool fromGlass = false, float band = 0.0)
 {
     nearest = (VoxelHit)0;
@@ -658,57 +842,83 @@ bool voxelsTrace(VoxelVolumes* volumes, float3 from, float3 d, float start, floa
         // In its own frame, along its grid: a volume of a set size turns with its Obj.
         float3 dv = voxelInto(volume, d);
         float3 o = voxelInto(volume, from - volume.corner + d * start) / volume.voxel;
-        VoxelHit hit;
-        float far = (nearest.metres - start) / volume.voxel;
-        // A ring's walk starts on the edge it passes over, so its first cell is the one past it. Worked out here, and
-        // again after a hit, so the walk carries nothing more than a volume's.
-        int axis;
-        float edge;
-        float skip = voxelRingSkip(volume.outer, volume.hole, o, dv, far, axis, edge, band);
-        if (far <= 0.0)
+        // A ring's walk starts on the edge it passes over, so its first cell is the one past it.
+        VoxelSpans spans = voxelRingSpans(volume.outer, volume.hole, o, dv, (nearest.metres - start) / volume.voxel, band);
+        float4 cover = voxelRingCover(volumes, v, band, volume.hole);
+        float limit = (nearest.metres - start) / volume.voxel;
+        // Each part of each span the rings inside it leave it, walked in turn.
+        uint span = 0;
+        float from = spans.spans.x;
+        float to = min(spans.spans.y, limit);
+        int fromAxis = spans.axes.x;
+        float fromEdge = spans.edges.x;
+        [loop]
+        for (uint part = 0; part < 64; part++)
         {
-            continue;
-        }
-        if (skip > 0.0)
-        {
-            o += dv * skip;
-            o[axis] = edge;
-        }
-        bool met = voxelTrace(volume, o, dv, far - skip, (foot0 + (start + skip * volume.voxel) * footScale) / volume.voxel, footScale, hit, fromGlass);
-        nearest.steps += hit.steps;
-        // Left at the voxel that stopped it, where nothing else came between.
-        float left = hit.glassOut >= 0.0 ? hit.glassOut : (fromGlass && met ? hit.t : -1.0);
-        if (left >= 0.0)
-        {
-            leftAt = min(leftAt, start + (skip + left) * volume.voxel);
-        }
-        if (hit.glassT >= 0.0 && start + (skip + hit.glassT) * volume.voxel < glass.glassMetres)
-        {
-            glass.glassT = skip + hit.glassT;
-            glass.glassMetres = start + (skip + hit.glassT) * volume.voxel;
-            glass.glassAxis = hit.glassAxis;
-            glass.glassVolume = v;
-            glass.glassColour = hit.glassColour;
-        }
-        if (met)
-        {
-            float4 outer = volumes->volumes[v].outer;
-            float4 hole = volumes->volumes[v].hole;
-            float voxel = volumes->volumes[v].voxel;
-            float3 again = voxelInto(volume, from + d * start - volumes->volumes[v].corner) / voxel;
-            float most = 1e30;
-            skip = voxelRingSkip(outer, hole, again, dv, most, axis, edge, band);
-            // A voxel met first past an edge was cut by it: it is lit as its top, never as a side the edge made.
-            if (skip > 0.0 && hit.t <= 0.0 && dv.y < 0.0)
+            if (from >= to)
             {
-                hit.axis = 1;
+                if (span == 1u)
+                {
+                    break;
+                }
+                span = 1u;
+                from = spans.spans.z;
+                to = min(spans.spans.w, limit);
+                fromAxis = spans.axes.y;
+                fromEdge = spans.edges.y;
+                if (from >= to)
+                {
+                    break;
+                }
             }
-            hit.t += skip;
-            hit.metres = start + hit.t * voxel;
-            hit.volume = v;
-            hit.steps = nearest.steps;
-            nearest = hit;
-            found = true;
+            VoxelRun run = voxelRingOpen(volumes, v, o, dv, from, to, band, cover, fromAxis, fromEdge);
+            from = run.stop;
+            fromAxis = run.stopAxis;
+            fromEdge = run.stopEdge;
+            float skip = run.start;
+            float far = run.stop;
+            if (far <= skip)
+            {
+                continue;
+            }
+            int axis = run.axis;
+            float3 at = o + dv * skip;
+            if (axis >= 0)
+            {
+                at[axis] = run.edge;
+            }
+            VoxelHit hit;
+            bool met = voxelTrace(volume, at, dv, far - skip, (foot0 + (start + skip * volume.voxel) * footScale) / volume.voxel, footScale, hit, fromGlass);
+            nearest.steps += hit.steps;
+            // Left at the voxel that stopped it, where nothing else came between.
+            float left = hit.glassOut >= 0.0 ? hit.glassOut : (fromGlass && met ? hit.t : -1.0);
+            if (left >= 0.0)
+            {
+                leftAt = min(leftAt, start + (skip + left) * volume.voxel);
+            }
+            if (hit.glassT >= 0.0 && start + (skip + hit.glassT) * volume.voxel < glass.glassMetres)
+            {
+                glass.glassT = skip + hit.glassT;
+                glass.glassMetres = start + (skip + hit.glassT) * volume.voxel;
+                glass.glassAxis = hit.glassAxis;
+                glass.glassVolume = v;
+                glass.glassColour = hit.glassColour;
+            }
+            if (met)
+            {
+                // A voxel met first past an edge was cut by it: it is lit as its top, never as a side the edge made.
+                if (axis >= 0 && hit.t <= 0.0 && dv.y < 0.0)
+                {
+                    hit.axis = 1;
+                }
+                hit.t += skip;
+                hit.metres = start + hit.t * volume.voxel;
+                hit.volume = v;
+                hit.steps = nearest.steps;
+                nearest = hit;
+                found = true;
+                break;
+            }
         }
     }
     bool before = glass.glassT >= 0.0 && glass.glassMetres < nearest.metres;
@@ -721,9 +931,10 @@ bool voxelsTrace(VoxelVolumes* volumes, float3 from, float3 d, float start, floa
     return found;
 }
 
-// The nearest voxel of any volume along the ray, as voxelsTrace, but walking every volume whole: rings' holes and outer
-// boxes are not passed over. For the lit pass, which carries much else and runs best with the plainest walk: its
-// fallback walk where no depth pass kept what a pixel met, and its shadow rays. A shadow ray from a voxel `nearVoxel`
+// The nearest voxel of any volume along the ray, as voxelsTrace, but with no band where rings blend: each ring walked
+// within its outer box and out of its hole, passing the columns a ring inside it has placed, as the depth pass walks
+// them, so it meets no coarse copy of what a finer ring draws. For the lit pass, which carries much else: its fallback
+// walk where no depth pass kept what a pixel met, and its shadow rays. A shadow ray from a voxel `nearVoxel`
 // metres across (none for others) walks an endless volume of another size from three of the larger of their voxels
 // out, and a ring whose hole it starts in from where it comes out of it: a ring's ground lies under the finer ring's
 // near its edges, up to a voxel of its own over or under it, which the ray has climbed clear of by then; nearer than
@@ -763,30 +974,76 @@ bool voxelsPlainTrace(VoxelVolumes* volumes, float3 from, float3 d, float start,
             }
         }
         float3 o = voxelInto(volume, from + d * begin - volume.corner) / volume.voxel;
-        VoxelHit hit;
-        float far = (nearest.metres - begin) / volume.voxel;
-        if (far <= 0.0)
+        float3 dv = voxelInto(volume, d);
+        if (nearest.metres <= begin)
         {
             continue;
         }
-        bool met = voxelTrace(volume, o, voxelInto(volume, d), far, (foot0 + begin * footScale) / volume.voxel, footScale, hit, false, throughFoliage, leavesAsGroups);
-        nearest.steps += hit.steps;
-        foliage += hit.foliage;
-        if (hit.glassT >= 0.0 && begin + hit.glassT * volume.voxel < glass.glassMetres)
+        VoxelSpans spans = voxelRingSpans(volume.outer, volume.hole, o, dv, (nearest.metres - begin) / volume.voxel, 0.0);
+        float4 cover = voxelRingCover(volumes, v, 0.0, volume.hole);
+        float limit = (nearest.metres - begin) / volume.voxel;
+        uint span = 0;
+        float from = spans.spans.x;
+        float to = min(spans.spans.y, limit);
+        int fromAxis = spans.axes.x;
+        float fromEdge = spans.edges.x;
+        [loop]
+        for (uint part = 0; part < 64; part++)
         {
-            glass.glassT = hit.glassT;
-            glass.glassMetres = begin + hit.glassT * volume.voxel;
-            glass.glassAxis = hit.glassAxis;
-            glass.glassVolume = v;
-            glass.glassColour = hit.glassColour;
-        }
-        if (met)
-        {
-            hit.metres = begin + hit.t * volume.voxel;
-            hit.volume = v;
-            hit.steps = nearest.steps;
-            nearest = hit;
-            found = true;
+            if (from >= to)
+            {
+                if (span == 1u)
+                {
+                    break;
+                }
+                span = 1u;
+                from = spans.spans.z;
+                to = min(spans.spans.w, limit);
+                fromAxis = spans.axes.y;
+                fromEdge = spans.edges.y;
+                if (from >= to)
+                {
+                    break;
+                }
+            }
+            VoxelRun run = voxelRingOpen(volumes, v, o, dv, from, to, 0.0, cover, fromAxis, fromEdge);
+            from = run.stop;
+            fromAxis = run.stopAxis;
+            fromEdge = run.stopEdge;
+            float skip = run.start;
+            float far = run.stop;
+            if (far <= skip)
+            {
+                continue;
+            }
+            int axis = run.axis;
+            float3 at = o + dv * skip;
+            if (axis >= 0)
+            {
+                at[axis] = run.edge;
+            }
+            VoxelHit hit;
+            bool met = voxelTrace(volume, at, dv, far - skip, (foot0 + (begin + skip * volume.voxel) * footScale) / volume.voxel, footScale, hit, false, throughFoliage, leavesAsGroups);
+            nearest.steps += hit.steps;
+            foliage += hit.foliage;
+            if (hit.glassT >= 0.0 && begin + (skip + hit.glassT) * volume.voxel < glass.glassMetres)
+            {
+                glass.glassT = skip + hit.glassT;
+                glass.glassMetres = begin + (skip + hit.glassT) * volume.voxel;
+                glass.glassAxis = hit.glassAxis;
+                glass.glassVolume = v;
+                glass.glassColour = hit.glassColour;
+            }
+            if (met)
+            {
+                hit.t += skip;
+                hit.metres = begin + hit.t * volume.voxel;
+                hit.volume = v;
+                hit.steps = nearest.steps;
+                nearest = hit;
+                found = true;
+                break;
+            }
         }
     }
     bool before = glass.glassT >= 0.0 && glass.glassMetres < nearest.metres;
@@ -2164,7 +2421,8 @@ VoxelLightGrid* voxelLightGrid()
 }
 
 // Whether a ring of an endless volume leaves the column at `middle` to another: in its hole, which the finer ring
-// draws, or past its outer box.
+// draws, or past its outer box. Near the camera, where the light is kept, the finest ring has placed all its columns
+// but straight after a jump, so the columns the finer ring has placed past its hole are not looked for.
 bool voxelRingLeaves(VoxelVolume volume, float3 middle)
 {
     float2 at = (middle.xz - volume.corner.xz) / volume.voxel;

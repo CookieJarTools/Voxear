@@ -4979,6 +4979,29 @@ horizon, editable a voxel at a time. Research, measurements and the plan:
   - **Left.** Nearly every ground brick near the camera holds a tuft or a stone (97% of the finest ring's made
     bricks), each worked out a voxel at a time. Keeping a print's bricks in the group's memory and looking at its
     eight corners side by side made no measurable difference.
+- **Rings never blank (2026-12-02).** After a jump, or with a ring made again, the ground went flat beige for 15–25 s
+  where the sky showed below the horizon: a ring not yet made claimed its whole window as drawn, so the ring round it
+  drew nothing there either.
+  - **Each column placed is noted on the GPU.** Each ring keeps the column each slot of its window has placed, written
+    as its sectors are. A ring draws the columns it has placed; the ring round it draws the rest, and passes over whole
+    only the box the ring inside it has placed all of. A ring made again shows the ring round it until each of its
+    columns is back, and a ring makes the columns under the ring inside it too, after all its others.
+  - **Every walk keeps to the rings.** The depth pass, the lit pass's plain walk and shadow rays walk each ring only
+    inside its outer box and out of what the rings inside it draw, so none meets a coarse copy of a finer ring's trees
+    under its ground. The columns passed over are looked for along the ray before the walk, not in it: in the walk
+    they cost 1.4 ms a frame.
+  - **Measured** (Greywater Basin, 1080p, 220 m up straight after a jump, `--wait 0 --real-time`): ground missing
+    98% → 40% of the view at 1 s, 73% → 8% at 4 s, none from 7 s, where master still missed 4% at 25 s. What is left
+    in the first seconds is ground no ring has made yet. The GPU frame, least of 60 after 900 frames: 8.60 → 7.99 ms
+    at eye height, 10.84 → 10.28 ms under a great tree, 4.66 → 4.87 ms from 220 m up; the lit pass is cheaper, its
+    plain walk no longer going through coarse ground under the finer rings. The voxel world keeps 1,962 → 2,267 MB
+    and a level's ground takes 1.1–1.5 s longer to make, for the columns under the finer rings, which master too
+    makes once they come into a window in play.
+  - **No sector left out.** The great Shield Trees' columns left 94 sectors out, a 4 m slice of a trunk missing: a
+    slot had pages for 4,096 bricks, as many as a job keeps, but no room left for its sectors' entries. Slots have 68
+    pages now. `vox render` says how many sectors a ring left out, and for want of which room.
+  - Not reproduced on master: a coarse shell round a near tree, 15 m from a Young Tree, loaded or straight after a
+    jump. The likely cause, the lit pass's plain walk meeting a coarse ring's copy, is gone.
 - **Stage 6 begun (2026-11-26): shadows, light indoors and glass.**
   - **Voxels shadow everything.** After the depth passes, **Voxel shadows** traces a ray towards the sun from each
     pixel, through the voxels, whatever is drawn there. Models, blocks, terrain and grass take it with the contact

@@ -119,6 +119,7 @@ pub fn retarget(source: &Skeleton, clip: &Clip, target: &Skeleton) -> Clip {
             let grown = Vec3::select(was.abs().cmpgt(Vec3::splat(1e-6)), pose.scale / was, Vec3::ONE);
             BonePose { translation, rotation: pose.rotation, scale: at_rest.scale * grown }
         }));
+        keep_signs(&mut poses, frame, rest.len());
     }
     Clip { name: clip.name.clone(), frames: clip.frames, poses, glow: clip.glow.clone() }
 }
@@ -243,8 +244,23 @@ fn by_parts(source: &Skeleton, clip: &Clip, target: &Skeleton, pairs: &[Pair]) -
             placed.push(parent * local.matrix());
             poses.push(local);
         }
+        keep_signs(&mut poses, frame, rest.len());
     }
     Clip { name: clip.name.clone(), frames: clip.frames, poses, glow: clip.glow.clone() }
+}
+
+/// Each bone's turn at frame `frame` of `poses`, `bones` a frame, written
+/// with the same sign as at the frame before: `q` and `-q` are the same
+/// turn, and a clip whose frames flip between them turns the long way round
+/// between those frames wherever its sampling trusts the signs as stored.
+fn keep_signs(poses: &mut [BonePose], frame: usize, bones: usize) {
+    let Some(before) = frame.checked_sub(1) else { return };
+    let (earlier, now) = poses.split_at_mut(frame * bones);
+    for (pose, was) in now[..bones].iter_mut().zip(&earlier[before * bones..]) {
+        if pose.rotation.dot(was.rotation) < 0.0 {
+            pose.rotation = -pose.rotation;
+        }
+    }
 }
 
 /// The first bone whose name holds any of `parts`, ignoring case.
@@ -390,6 +406,72 @@ mod tests {
                 target.bones[target_bone].name,
                 source.bones[source_bone].name
             );
+        }
+    }
+
+    /// A walk on `source`, a step every 48 frames, whose turns are
+    /// written with the sign flipped every other frame, as a file may give
+    /// them.
+    fn walk_flipping_signs(source: &Skeleton) -> Clip {
+        use crate::animation::rig::Rig;
+        let rig = Rig::find(source).unwrap();
+        let legs = rig.legs.clone().unwrap();
+        let frames = 96;
+        let mut poses = Vec::with_capacity(frames * source.bones.len());
+        for frame in 0..frames {
+            let swing = (frame as f32 / 48.0 * std::f32::consts::PI).sin();
+            let mut pose = source.rest();
+            for (side, leg) in [1.0, -1.0].into_iter().zip(&legs) {
+                pose[leg.thigh].rotation = Quat::from_rotation_x(0.6 * swing * side);
+                pose[leg.shin].rotation = Quat::from_rotation_x(0.5 + 0.4 * swing * side);
+            }
+            for (side, arm) in [-1.0, 1.0].into_iter().zip(&rig.arms) {
+                pose[arm.upper].rotation =
+                    Quat::from_rotation_z(1.2 * side) * Quat::from_rotation_x(0.4 * swing * side);
+            }
+            pose[rig.hips].translation += Vec3::new(0.0, 0.03 * swing.abs(), frame as f32 * 0.02);
+            if frame % 2 == 1 {
+                pose.iter_mut().for_each(|bone| bone.rotation = -bone.rotation);
+            }
+            poses.extend(pose);
+        }
+        Clip { name: "Walk".into(), frames, poses, glow: Vec::new() }
+    }
+
+    /// A walk fitted to a humanoid, by name and by parts, keeps each bone's
+    /// turn on one side from frame to frame, and sampled 120 times a second
+    /// no bone moves more than a few centimetres a step.
+    #[test]
+    fn a_fitted_walk_turns_its_bones_the_short_way_between_frames() {
+        use crate::animation::rig::tests::body;
+        let (source, target) = renamed_and_turned();
+        let walk = walk_flipping_signs(&source);
+        let bigger = body(|part, side| match side {
+            Some(left) => format!("DEF-{part}.{}", if left { "L" } else { "R" }),
+            None => format!("DEF-{part}"),
+        });
+        for (how, target) in [("by name", &bigger), ("by parts", &target)] {
+            let fitted = retarget(&source, &walk, target);
+            for frame in 1..fitted.frames {
+                for (bone, (was, now)) in fitted.frame(frame - 1).iter().zip(fitted.frame(frame)).enumerate() {
+                    assert!(
+                        was.rotation.dot(now.rotation) >= 0.0,
+                        "{how}: {} flips sign at frame {frame}",
+                        target.bones[bone].name
+                    );
+                }
+            }
+            let mut pose = target.rest();
+            let mut was: Option<Vec<Vec3>> = None;
+            for step in 0..=(fitted.duration() * 120.0).round() as usize {
+                fitted.sample(step as f32 / 120.0, false, &mut pose);
+                let now: Vec<Vec3> = target.model_matrices(&pose).iter().map(|m| m.w_axis.truncate()).collect();
+                for (bone, (a, b)) in was.iter().flatten().zip(&now).enumerate() {
+                    let moved = a.distance(*b);
+                    assert!(moved < 0.05, "{how}: {} moved {moved} m at step {step}", target.bones[bone].name);
+                }
+                was = Some(now);
+            }
         }
     }
 

@@ -201,6 +201,23 @@ pub struct ModelAnimation {
 mod tests {
     use super::*;
 
+    /// `q` and `-q` are the same turn: between a frame written one way and
+    /// the next written the other, a pose takes the short way, not the long
+    /// way round through every other turn.
+    #[test]
+    fn between_frames_whose_turns_flip_sign_a_pose_goes_the_short_way() {
+        let turn = Quat::from_rotation_x(0.4);
+        let (a, b) =
+            (BonePose { rotation: turn, ..BonePose::default() }, BonePose { rotation: -turn, ..BonePose::default() });
+        for t in [0.25, 0.5, 0.75] {
+            let between = a.lerp(&b, t).rotation;
+            assert!(between.angle_between(turn) < 1e-3, "{t} of the way: {between}");
+        }
+        let later = BonePose { rotation: -Quat::from_rotation_x(0.6), ..BonePose::default() };
+        let halfway = a.lerp(&later, 0.5).rotation;
+        assert!(halfway.angle_between(Quat::from_rotation_x(0.5)) < 1e-3, "halfway: {halfway}");
+    }
+
     fn arm() -> Skeleton {
         let at = |x: f32| BonePose { translation: Vec3::new(x, 0.0, 0.0), ..BonePose::default() };
         Skeleton {

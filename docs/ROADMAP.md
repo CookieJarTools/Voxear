@@ -2163,6 +2163,12 @@ The sea, lakes, rivers and lava, built in. Manual: `manual/Water`.
 - [ ] GPU crowd search
 - [x] crowds of box characters posed by their bones where they are drawn, and characters animated less often
   further from the camera (see Crowds under M9)
+- **Clips that threw a limb out (2026-12-02).** An FBX walk fitted to a box character swung a leg out for a frame,
+  twice a loop: a thigh's angle keyed from 177° to -179° was read angle by angle, nearly a whole turn between two
+  keys. Across such keys the importer now turns the short way between them (`fbx_import::wrapped_spans`), and
+  `COOKED_VERSION` 21 cooks such clips again. A fitted clip keeps each bone's turn on one side from frame to frame
+  (`retarget::keep_signs`), and sampling between frames already took the short way. Tests: a turn keyed across the
+  half turn, a fitted walk whose frames flip sign, a pose between flipped frames.
 - **Box models**, for the blocky characters of block worlds, in parts: the asset; a window to build and paint one
   in; bones made from its shape; motion made from how it moves; a raised second layer; walking in a block world;
   clips keyed on a timeline.

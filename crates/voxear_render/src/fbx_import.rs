@@ -401,14 +401,48 @@ fn read_animation(scene: &ufbx::Scene, space: Mat4, size: f32) -> (Option<ModelA
     let clips = scene.anim_stacks.iter().map(|stack| {
         let frames = ((stack.time_end - stack.time_begin).max(0.0) * f64::from(CLIP_RATE)).round() as usize + 1;
         let mut poses = Vec::with_capacity(frames * rest.len());
+        let wrapped: Vec<Vec<(f64, f64)>> = nodes.iter().map(|node| wrapped_spans(&stack.anim, node)).collect();
         for frame in 0..frames {
             let time = stack.time_begin + frame as f64 / f64::from(CLIP_RATE);
-            poses.extend(nodes.iter().map(|node| pose(&ufbx::evaluate_transform(&stack.anim, node, time))));
+            poses.extend(nodes.iter().zip(&wrapped).map(|(node, wrapped)| {
+                let at = |time: f64| pose(&ufbx::evaluate_transform(&stack.anim, node, time));
+                let mut posed = at(time);
+                if let Some(&(from, to)) = wrapped.iter().find(|(from, to)| *from < time && time < *to) {
+                    let t = ((time - from) / (to - from)) as f32;
+                    posed.rotation = at(from).rotation.slerp(at(to).rotation, t).normalize();
+                }
+                posed
+            }));
         }
         Clip { name: clip_name(&stack.element.name), frames, poses, glow: Vec::new() }
     });
     let clips = clips.collect();
     (Some(ModelAnimation { skeleton, skins, clips }), skin_of)
+}
+
+/// The spans between two keys of a node's turn over which one of its angles
+/// crosses a half turn, as from 177° to -179°. Read angle by angle, the
+/// turn between them goes nearly all the way round and throws the limb out,
+/// so over these spans it is taken the short way between the two keys'
+/// turns instead.
+fn wrapped_spans(anim: &ufbx::Anim, node: &ufbx::Node) -> Vec<(f64, f64)> {
+    let mut spans = Vec::new();
+    for layer in anim.layers.iter() {
+        let turns = layer
+            .anim_props
+            .iter()
+            .filter(|prop| prop.element.element_id == node.element.element_id && &*prop.prop_name == "Lcl Rotation");
+        for curve in turns.flat_map(|prop| prop.anim_value.curves.iter().flatten()) {
+            for keys in curve.keyframes.windows(2) {
+                let (a, b) = (&keys[0], &keys[1]);
+                let eased = matches!(a.interpolation, ufbx::Interpolation::Linear | ufbx::Interpolation::Cubic);
+                if eased && b.time > a.time && (b.value - a.value).abs() > 180.0 {
+                    spans.push((a.time, b.time));
+                }
+            }
+        }
+    }
+    spans
 }
 
 /// A node's place under its parent in Voxear's space: the same turn on both
@@ -804,6 +838,125 @@ Connections:  {
         clip.sample(1.0, false, &mut pose);
         let root = pose[0].translation;
         assert!(root.distance(Vec3::new(0.0, 0.0, 1.5)) < 1e-3, "to the front, a metre and a half: {root}");
+    }
+
+    /// A hip, a thigh under it and a shin 45 centimetres below that, with
+    /// one clip at 30 frames a second turning the thigh about X from 170°
+    /// to 177°, then -179° and -175°: four degrees a frame, but crossing
+    /// the half turn between the second key and the third.
+    const KICK: &str = r#"; FBX 7.4.0 project file
+FBXHeaderExtension:  {
+	FBXHeaderVersion: 1003
+	FBXVersion: 7400
+}
+GlobalSettings:  {
+	Version: 1000
+	Properties70:  {
+		P: "UpAxis", "int", "Integer", "",2
+		P: "UpAxisSign", "int", "Integer", "",1
+		P: "FrontAxis", "int", "Integer", "",1
+		P: "FrontAxisSign", "int", "Integer", "",-1
+		P: "CoordAxis", "int", "Integer", "",0
+		P: "CoordAxisSign", "int", "Integer", "",1
+		P: "UnitScaleFactor", "double", "Number", "",1
+	}
+}
+Objects:  {
+	NodeAttribute: 11, "NodeAttribute::hips", "LimbNode" {
+		TypeFlags: "Skeleton"
+	}
+	NodeAttribute: 12, "NodeAttribute::thigh", "LimbNode" {
+		TypeFlags: "Skeleton"
+	}
+	NodeAttribute: 13, "NodeAttribute::shin", "LimbNode" {
+		TypeFlags: "Skeleton"
+	}
+	Model: 1, "Model::hips", "LimbNode" {
+		Version: 232
+		Properties70:  {
+			P: "Lcl Translation", "Lcl Translation", "", "A",0,0,90
+		}
+	}
+	Model: 2, "Model::thigh", "LimbNode" {
+		Version: 232
+	}
+	Model: 3, "Model::shin", "LimbNode" {
+		Version: 232
+		Properties70:  {
+			P: "Lcl Translation", "Lcl Translation", "", "A",0,0,-45
+		}
+	}
+	AnimationStack: 20, "AnimStack::Kick", "" {
+		Properties70:  {
+			P: "LocalStart", "KTime", "Time", "",0
+			P: "LocalStop", "KTime", "Time", "",4618615800
+		}
+	}
+	AnimationLayer: 21, "AnimLayer::BaseLayer", "" {
+	}
+	AnimationCurveNode: 22, "AnimCurveNode::R", "" {
+		Properties70:  {
+			P: "d|X", "Number", "", "A",170
+			P: "d|Y", "Number", "", "A",0
+			P: "d|Z", "Number", "", "A",0
+		}
+	}
+	AnimationCurve: 23, "AnimCurve::", "" {
+		Default: 170
+		KeyVer: 4009
+		KeyTime: *4 {
+			a: 0,1539538600,3079077200,4618615800
+		}
+		KeyValueFloat: *4 {
+			a: 170,177,-179,-175
+		}
+		KeyAttrFlags: *1 {
+			a: 4
+		}
+		KeyAttrDataFloat: *4 {
+			a: 0,0,0,0
+		}
+		KeyAttrRefCount: *1 {
+			a: 4
+		}
+	}
+}
+Connections:  {
+	C: "OO",1,0
+	C: "OO",2,1
+	C: "OO",3,2
+	C: "OO",11,1
+	C: "OO",12,2
+	C: "OO",13,3
+	C: "OO",21,20
+	C: "OO",22,21
+	C: "OP",22,2, "Lcl Rotation"
+	C: "OP",23,22, "d|X"
+}
+"#;
+
+    /// An angle keyed across the half turn, as files exported from a turn
+    /// often are, turns the short way between its keys: sampled 120 times a
+    /// second, the shin's end never moves more than three centimetres a step.
+    #[test]
+    fn a_turn_keyed_across_the_half_turn_goes_the_short_way() {
+        let model = floor(KICK, &[]);
+        let animation = model.animation.expect("its bones");
+        let clip = &animation.clips[0];
+        let mut pose = animation.skeleton.rest();
+        let mut was: Option<Vec<Vec3>> = None;
+        for step in 0..=(clip.duration() * 120.0).round() as usize {
+            clip.sample(step as f32 / 120.0, false, &mut pose);
+            let now: Vec<Vec3> = animation.skeleton.model_matrices(&pose).iter().map(|m| m.w_axis.truncate()).collect();
+            if let Some(was) = &was {
+                for (bone, (a, b)) in was.iter().zip(&now).enumerate() {
+                    let moved = a.distance(*b);
+                    let name = &animation.skeleton.bones[bone].name;
+                    assert!(moved < 0.03, "{name} moved {moved} m in the 1/120 s to step {step}");
+                }
+            }
+            was = Some(now);
+        }
     }
 
     /// Reads the FBX at `VOXEAR_TEST_MODEL` and the same character as glTF

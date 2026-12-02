@@ -377,6 +377,9 @@ pub struct Editor {
     /// The selected Foliage's brush (see `plants_tools`).
     plants_tools: crate::plants_tools::PlantsTools,
     field_drag_start: Option<ObjState>,
+    /// The Voxel Volume a brush stroke is changing, as it was before the
+    /// stroke, and how many edits its scene kept then.
+    voxel_stroke_start: Option<(Entity, voxear_render::VoxelVolume, usize)>,
     /// The handles behaviours' gizmos show for tools of their own.
     script_handles: ScriptHandles,
     /// The Obj under the pointer in the Scene view in use, for gizmos.
@@ -797,6 +800,7 @@ impl Editor {
             block_tools: Default::default(),
             plants_tools: Default::default(),
             field_drag_start: None,
+            voxel_stroke_start: None,
             script_handles: ScriptHandles::default(),
             hovered_obj: None,
             vehicle_debug_shown: false,
@@ -1977,9 +1981,10 @@ impl Editor {
                     self.field_drag_start = before;
                 }
             } else if let Some(entity) = editing.filter(|_| self.voxel_tools.is_hovered()) {
-                let before = ObjState::of(world, entity);
+                // Only what the stroke changes is kept to undo: a whole snapshot would copy every edit.
+                let before = crate::history::VoxelStroke::start(world, entity);
                 if self.voxel_tools.begin(&mut self.game, &camera, entity, point, self.shift) {
-                    self.field_drag_start = before;
+                    self.voxel_stroke_start = before;
                 }
             } else if let Some(entity) = selected.filter(|_| self.block_tools.is_hovered()) {
                 self.block_tools.set_control(self.control);
@@ -2183,7 +2188,14 @@ impl Editor {
         let held = self.field_handles.end().or_else(|| self.script_handles.end()).or_else(|| self.path_handles.end());
         let held = held.or_else(|| self.road_handles.end());
         let held = held.or_else(|| self.terrain_tools.end()).or_else(|| self.block_tools.end());
-        let held = held.or_else(|| self.voxel_tools.end(&mut self.game));
+        if let Some(entity) = self.voxel_tools.end(&mut self.game) {
+            let start = self.voxel_stroke_start.take().filter(|(started, ..)| *started == entity);
+            let stroke = start.and_then(|start| crate::history::VoxelStroke::of(&self.game.engine.world, start));
+            if let Some(stroke) = stroke.filter(|_| !self.is_playing()) {
+                self.history.record_step(Edit::VoxelStroke(Box::new(stroke)));
+                self.unsaved = true;
+            }
+        }
         // A map brush's stroke: the world's painted maps before and after it, one step to undo.
         if let Some((world, before)) = self.block_tools.take_painted()
             && let Some(painted) = self.game.content.painted(world, false)

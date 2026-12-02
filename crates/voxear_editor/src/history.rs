@@ -449,6 +449,58 @@ pub enum Edit {
     /// The active scene's own lighting changed, as the Lighting page changes
     /// it while the scene names no lighting settings: before and after.
     OwnLighting { before: voxear_engine::lighting::LightingFile, after: voxear_engine::lighting::LightingFile },
+    /// A Voxel Volume changed by a stroke of its brush: the volume before
+    /// and after, which share their edits and changes with it, how many
+    /// edits its scene kept before, and those the stroke added. A whole
+    /// snapshot of the Obj copies every edit its scene keeps, tens of
+    /// thousands in a large level.
+    VoxelStroke(Box<VoxelStroke>),
+}
+
+/// A Voxel Volume's stroke, as [`Edit::VoxelStroke`] keeps it.
+#[derive(Debug)]
+pub struct VoxelStroke {
+    pub entity: Entity,
+    pub before: voxear_render::VoxelVolume,
+    pub after: voxear_render::VoxelVolume,
+    pub kept: usize,
+    pub added: Vec<voxear_engine::voxel_volumes::VoxelEditData>,
+}
+
+impl VoxelStroke {
+    /// Notes the volume of `entity` before a stroke: none where it has none.
+    pub fn start(world: &World, entity: Entity) -> Option<(Entity, voxear_render::VoxelVolume, usize)> {
+        let volume = world.get::<voxear_render::VoxelVolume>(entity)?.clone();
+        let kept = world
+            .get::<voxear_engine::voxel_volumes::VoxelVolumeSource>(entity)
+            .map_or(0, |source| source.0.edits.len());
+        Some((entity, volume, kept))
+    }
+
+    /// The stroke from `start` to the volume as it is now: none where it
+    /// changed nothing.
+    pub fn of(world: &World, (entity, before, kept): (Entity, voxear_render::VoxelVolume, usize)) -> Option<Self> {
+        let after = world.get::<voxear_render::VoxelVolume>(entity)?.clone();
+        let source = world.get::<voxear_engine::voxel_volumes::VoxelVolumeSource>(entity);
+        let added = source.map(|source| source.0.edits.get(kept..).unwrap_or_default().to_vec()).unwrap_or_default();
+        let same = std::sync::Arc::ptr_eq(&before.edits, &after.edits)
+            && std::sync::Arc::ptr_eq(&before.changes, &after.changes)
+            && added.is_empty();
+        (!same).then_some(Self { entity, before, after, kept, added })
+    }
+
+    /// Puts the volume back as it was before the stroke, or after it.
+    fn apply(&self, world: &mut World, undo: bool) {
+        if let Some(volume) = world.get_mut::<voxear_render::VoxelVolume>(self.entity) {
+            *volume = if undo { self.before.clone() } else { self.after.clone() };
+        }
+        if let Some(source) = world.get_mut::<voxear_engine::voxel_volumes::VoxelVolumeSource>(self.entity) {
+            source.0.edits.truncate(self.kept);
+            if !undo {
+                source.0.edits.extend(self.added.iter().cloned());
+            }
+        }
+    }
 }
 
 /// An Obj's link to a prefab instance, before and after: the instance it
@@ -532,6 +584,10 @@ impl Edit {
                 }
                 (None, HashMap::new())
             }
+            Edit::VoxelStroke(stroke) => {
+                stroke.apply(&mut game.engine.world, undo);
+                (Some(stroke.entity), HashMap::new())
+            }
             Edit::OwnLighting { before, after } => {
                 let own = if undo { &*before } else { &*after };
                 if let Err(error) = game.levels.set_own_lighting(&mut game.engine, own) {
@@ -580,6 +636,7 @@ impl Edit {
             }
             Edit::Group(edits) => edits.iter_mut().for_each(|edit| edit.remap(renamed)),
             Edit::Linked(links) => links.iter_mut().for_each(|link| link.remap(renamed)),
+            Edit::VoxelStroke(stroke) => follow(&mut stroke.entity),
             Edit::File { .. } | Edit::OwnLighting { .. } | Edit::Painted { .. } => {}
         }
     }
@@ -732,6 +789,43 @@ mod tests {
         assert!(history.undo(&mut game, None).is_none(), "nothing more to undo");
         moved(&mut game, entity, 3.0, &mut history);
         assert!(history.redo(&mut game, None).is_none(), "a new edit leaves nothing to redo");
+    }
+
+    #[test]
+    fn a_voxel_stroke_undoes_and_redoes_its_edits_and_keeps_only_those_it_added() {
+        use voxear_engine::voxel_volumes::{VoxelEditData, VoxelVolumeSource};
+        let (_dir, mut game) = game();
+        let entity = named(&game, "Crate").unwrap();
+        let world = &mut game.engine.world;
+        let kept = vec![VoxelEditData::ball([1.0, 2.0, 3.0], 1.0, None); 3];
+        let size = voxear_core::math::Vec3::new(16.0, 100.0, 16.0);
+        let volume = voxear_render::VoxelVolume { endless: true, size, ..voxear_render::VoxelVolume::default() };
+        let at = world.get::<Transform>(entity).unwrap().position + voxear_core::math::Vec3::Y;
+        let data = voxear_engine::voxel_volumes::VoxelVolumeData { edits: kept, ..Default::default() };
+        world.insert(entity, (volume, VoxelVolumeSource(data)));
+        let edits = |game: &Game| {
+            let world = &game.engine.world;
+            (
+                world.get::<voxear_render::VoxelVolume>(entity).unwrap().edits.len(),
+                world.get::<VoxelVolumeSource>(entity).unwrap().0.edits.len(),
+            )
+        };
+        let start = VoxelStroke::start(&game.engine.world, entity).unwrap();
+        for k in 0..2 {
+            let data = VoxelEditData::ball((at + voxear_core::math::Vec3::X * k as f32).to_array(), 0.5, None);
+            voxear_engine::voxel_volumes::shape_edit(&mut game.engine.world, &data, Some(entity));
+        }
+        let stroke = VoxelStroke::of(&game.engine.world, start).expect("the stroke changed it");
+        assert_eq!(stroke.added.len(), 2, "only what the stroke added is kept");
+        let mut history = History::default();
+        history.record_step(Edit::VoxelStroke(Box::new(stroke)));
+        assert_eq!(edits(&game), (2, 5));
+        assert_eq!(history.undo(&mut game, None), Some(Some(entity)));
+        assert_eq!(edits(&game), (0, 3), "as before the stroke");
+        assert_eq!(history.redo(&mut game, None), Some(Some(entity)));
+        assert_eq!(edits(&game), (2, 5), "as after it");
+        let unchanged = VoxelStroke::start(&game.engine.world, entity).unwrap();
+        assert!(VoxelStroke::of(&game.engine.world, unchanged).is_none(), "a stroke that changed nothing is no step");
     }
 
     #[test]

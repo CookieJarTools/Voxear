@@ -24,6 +24,7 @@ mod changes;
 mod collapse;
 mod strain;
 mod edit;
+mod edit_index;
 mod endless;
 mod fell;
 mod finds;
@@ -945,51 +946,112 @@ pub(crate) struct VoxelVolumes {
     /// (`MakingCost`); the columns and prints picked this frame, and those
     /// each frame slot made, put by until its time comes back.
     making_cost: MakingCost,
-    making_now: [f32; 2],
-    made_in_slot: Vec<Option<[f32; 2]>>,
+    making_now: MadeNow,
+    made_in_slot: Vec<Option<MadeNow>>,
 }
 
-/// What making a column takes on the GPU, in milliseconds: so much a column
-/// and so much for each Voxel Print reaching it. Fitted by least squares to
-/// the making pass's times against the columns and prints each frame made,
-/// the older frames counting less and less (`FIT_KEEPS` a frame).
+/// How many rings' columns the making cost tells apart: a ring further out
+/// is taken as the last.
+const COST_RINGS: usize = 8;
+/// What a frame's making is weighed by: that it made any, how many columns
+/// of each ring, and how many prints reach them.
+const COST_TERMS: usize = COST_RINGS + 2;
+
+/// What making columns takes on the GPU, in milliseconds: so much a frame
+/// that makes any, so much a column of each ring (the finest ring's, with
+/// its grass and flowers, take many times a coarse ring's), and so much for
+/// each Voxel Print reaching a column. Fitted by least squares to the making
+/// pass's times against what each frame made, the older frames counting less
+/// and less (`FIT_KEEPS` a frame), and drawn a little towards what is first
+/// taken (`FIRST_COLUMN_MS`, `FIRST_PRINT_MS`), by `FIT_PRIOR` of a frame of
+/// one and a thousandth of what was measured, so a ring never made still has
+/// a cost.
 #[derive(Clone, Copy, Debug, Default)]
 struct MakingCost {
-    /// The sums over frames, each times the kept share a frame: columns²,
-    /// columns·prints, prints², columns·ms and prints·ms.
-    sums: [f64; 5],
+    /// The sums over frames of each term times each, and of each times the
+    /// milliseconds, each times the kept share a frame.
+    sums: [[f64; COST_TERMS]; COST_TERMS],
+    times: [f64; COST_TERMS],
 }
 
 const FIT_KEEPS: f64 = 0.97;
+const FIT_PRIOR: f64 = 0.5;
 
 impl MakingCost {
-    /// Adds a frame that made `columns` columns reached by `prints` prints in
-    /// `ms` milliseconds.
-    fn add(&mut self, columns: f32, prints: f32, ms: f32) {
-        let (c, p, m) = (f64::from(columns), f64::from(prints), f64::from(ms));
-        let next = [c * c, c * p, p * p, c * m, p * m];
-        for (sum, add) in self.sums.iter_mut().zip(next) {
-            *sum = *sum * FIT_KEEPS + add;
+    /// What is first taken, before any frame is measured.
+    fn first() -> [f64; COST_TERMS] {
+        let mut first = [f64::from(FIRST_COLUMN_MS); COST_TERMS];
+        first[0] = 0.0;
+        first[COST_TERMS - 1] = f64::from(FIRST_PRINT_MS);
+        first
+    }
+
+    /// A frame's terms: that it made any, its columns of each ring and its prints.
+    fn terms(made: &MadeNow) -> [f64; COST_TERMS] {
+        let mut terms = [0.0; COST_TERMS];
+        terms[0] = 1.0;
+        for (ring, &columns) in made.columns.iter().enumerate() {
+            terms[1 + ring] = f64::from(columns);
+        }
+        terms[COST_TERMS - 1] = f64::from(made.prints);
+        terms
+    }
+
+    /// Adds a frame that made `made` in `ms` milliseconds.
+    fn add(&mut self, made: &MadeNow, ms: f32) {
+        let terms = Self::terms(made);
+        for (i, row) in self.sums.iter_mut().enumerate() {
+            for (j, sum) in row.iter_mut().enumerate() {
+                *sum = *sum * FIT_KEEPS + terms[i] * terms[j];
+            }
+            self.times[i] = self.times[i] * FIT_KEEPS + terms[i] * f64::from(ms);
         }
     }
 
-    /// The milliseconds a column takes, and a print: as first taken
-    /// (`FIRST_COLUMN_MS`, `FIRST_PRINT_MS`) before any frame made columns,
-    /// and a print as the ratio first taken while none made had prints.
-    fn per(&self) -> (f32, f32) {
-        let [cc, cp, pp, cm, pm] = self.sums;
-        if cc <= 0.0 {
-            return (FIRST_COLUMN_MS, FIRST_PRINT_MS);
+    /// The milliseconds a frame making any takes, a column of each ring, and
+    /// a print.
+    fn per(&self) -> (f32, [f32; COST_RINGS], f32) {
+        let first = Self::first();
+        // The normal equations, drawn towards what is first taken, solved by elimination.
+        let mut a = self.sums;
+        let mut b = self.times;
+        for i in 0..COST_TERMS {
+            // A frame's own cost has nothing first taken to draw it towards.
+            let pull = if i == 0 { 1e-6 } else { FIT_PRIOR * (0.001 * a[i][i] + 1.0) };
+            a[i][i] += pull;
+            b[i] += pull * first[i];
         }
-        let det = cc * pp - cp * cp;
-        if pp <= 0.0 || det <= 1e-6 * cc * pp {
-            let column = (cm / cc).max(0.005) as f32;
-            return (column, column * FIRST_PRINT_MS / FIRST_COLUMN_MS);
+        for k in 0..COST_TERMS {
+            let pivot = (k..COST_TERMS).max_by(|&x, &y| a[x][k].abs().total_cmp(&a[y][k].abs())).unwrap_or(k);
+            a.swap(k, pivot);
+            b.swap(k, pivot);
+            if a[k][k].abs() < 1e-12 {
+                return (0.0, [FIRST_COLUMN_MS; COST_RINGS], FIRST_PRINT_MS);
+            }
+            for i in k + 1..COST_TERMS {
+                let factor = a[i][k] / a[k][k];
+                for j in k..COST_TERMS {
+                    a[i][j] -= factor * a[k][j];
+                }
+                b[i] -= factor * b[k];
+            }
         }
-        let column = (cm * pp - pm * cp) / det;
-        let print = (cc * pm - cp * cm) / det;
-        (column.max(0.005) as f32, print.max(0.0) as f32)
+        let mut x = [0.0; COST_TERMS];
+        for k in (0..COST_TERMS).rev() {
+            let known: f64 = (k + 1..COST_TERMS).map(|j| a[k][j] * x[j]).sum();
+            x[k] = (b[k] - known) / a[k][k];
+        }
+        let rings = std::array::from_fn(|ring| (x[1 + ring].max(0.005)) as f32);
+        (x[0].max(0.0) as f32, rings, x[COST_TERMS - 1].max(0.0) as f32)
     }
+}
+
+/// What a frame picked to make: how many columns of each ring and how many
+/// prints reach them.
+#[derive(Clone, Copy, Debug, Default)]
+struct MadeNow {
+    columns: [f32; COST_RINGS],
+    prints: f32,
 }
 
 /// How long the GPU may spend making columns a frame, in milliseconds: while
@@ -1190,7 +1252,10 @@ impl VoxelVolumes {
                     self.drawn.push((record, at));
                     self.drawn_in.push(dimension);
                 }
-                self.making_now = [self.making_now[0] + picked[0], self.making_now[1] + picked[1]];
+                for (now, more) in self.making_now.columns.iter_mut().zip(picked.columns) {
+                    *now += more;
+                }
+                self.making_now.prints += picked.prints;
                 self.hang_rocks(gpu, frames, (entity, &volume, dimension), (corner, follow), time)?;
                 continue;
             }
@@ -1368,7 +1433,7 @@ impl VoxelVolumes {
     /// of the camera showing nothing), with what a column and a print take
     /// of late; none while a level loads, which makes as many as there is
     /// room for.
-    fn making_budget(&self, (bare, behind): (bool, bool)) -> Option<(f32, (f32, f32))> {
+    fn making_budget(&self, (bare, behind): (bool, bool)) -> Option<(f32, ([f32; COST_RINGS], f32))> {
         // Made beside the frames with time to spare, the more.
         let more = if self.beside_now { self.more.max(1) as f32 } else { 1.0 };
         let ms = match (bare, behind) {
@@ -1376,7 +1441,9 @@ impl VoxelVolumes {
             (false, true) => MAKING_BEHIND_MS,
             (false, false) => MAKING_MS,
         };
-        (!self.loading).then(|| (ms * more, self.making_cost.per()))
+        // What any frame making columns takes comes off the budget first.
+        let (base, rings, print) = self.making_cost.per();
+        (!self.loading).then(|| ((ms * more - base).max(0.0), (rings, print)))
     }
 
     /// Whether any volume is still being made, or an endless one has columns
@@ -1452,12 +1519,13 @@ impl VoxelVolumes {
             self.made_in_slot.resize(slot + 1, None);
         }
         let made_now = std::mem::take(&mut self.making_now);
+        let any = made_now.columns.iter().any(|&columns| columns > 0.0);
         let last = std::mem::replace(
             &mut self.made_in_slot[slot],
-            (made_now[0] > 0.0 && !rings.is_empty() && !self.beside_now).then_some(made_now),
+            (any && !rings.is_empty() && !self.beside_now).then_some(made_now),
         );
-        if let (Some([columns, prints]), Some(ms)) = (last, fg.timing("Voxel world making")) {
-            self.making_cost.add(columns, prints, ms);
+        if let (Some(made), Some(ms)) = (last, fg.timing("Voxel world making")) {
+            self.making_cost.add(&made, ms);
         }
         // A frame's time as the frames come, not its passes' on the GPU, which runs beside the making.
         let now = std::time::Instant::now();
@@ -1670,34 +1738,35 @@ impl VoxelVolumes {
 
 /// Which of the columns every ring of an endless volume wants (`wants`, a
 /// ring's and how many it wants in all) to make this frame: the most wanted
-/// first, as many as take `budget` milliseconds, by what a column and a
-/// print take, the first whatever it takes, and as many as a ring's jobs
+/// first, as many as take `budget` milliseconds, by what a column of each
+/// ring and a print take, the first whatever it takes, and as many as a ring's jobs
 /// have room for; with no budget, as a level loads, as many as there is room
 /// for. Gives how many columns and prints are picked too.
 fn schedule(
     wants: &[(Vec<endless::Want>, usize)],
-    budget: Option<(f32, (f32, f32))>,
-) -> (Vec<Vec<[i32; 2]>>, [f32; 2]) {
+    budget: Option<(f32, ([f32; COST_RINGS], f32))>,
+) -> (Vec<Vec<[i32; 2]>>, MadeNow) {
     let more = |a: &(usize, usize), b: &(usize, usize)| wants[b.0].0[b.1].score.total_cmp(&wants[a.0].0[a.1].score);
     let mut order: Vec<(usize, usize)> =
         wants.iter().enumerate().flat_map(|(k, (wants, _))| (0..wants.len()).map(move |i| (k, i))).collect();
     order.sort_unstable_by(more);
     let mut picks = vec![Vec::new(); wants.len()];
-    let (mut spent, mut picked) = (0.0, [0.0; 2]);
+    let (mut spent, mut picked) = (0.0, MadeNow::default());
     for (k, i) in order {
         let want = &wants[k].0[i];
         if picks[k].len() >= endless::MAX_JOBS {
             continue;
         }
-        if let Some((ms, (column, print))) = budget {
-            let takes = column + print * want.prints as f32;
+        let ring = k.min(COST_RINGS - 1);
+        if let Some((ms, (rings, print))) = budget {
+            let takes = rings[ring] + print * want.prints as f32;
             if spent > 0.0 && spent + takes > ms {
                 break;
             }
             spent += takes;
         }
-        picked[0] += 1.0;
-        picked[1] += want.prints as f32;
+        picked.columns[ring] += 1.0;
+        picked.prints += want.prints as f32;
         picks[k].push(want.column);
     }
     (picks, picked)
@@ -2167,6 +2236,39 @@ mod tests {
         assert_ne!(of(Some(biomes.clone())), of(Some(Arc::new(VoxelBiomes { words: vec![1, 2, 4], ..(*biomes).clone() }))));
         assert_ne!(of(Some(biomes)), of(None));
         assert_eq!(of(None), of(None));
+    }
+
+    #[test]
+    fn what_making_columns_costs_is_found_for_each_ring_from_frames_that_make_several() {
+        // A finest column takes 0.3 ms, the next ring's 0.1, the rest 0.04; a print 0.02 ms more; a frame 0.5 ms.
+        let truth = |made: &MadeNow| {
+            0.5 + made
+                .columns
+                .iter()
+                .enumerate()
+                .map(|(ring, c)| c * [0.3, 0.1, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04][ring])
+                .sum::<f32>()
+                + made.prints * 0.02
+        };
+        let mut cost = MakingCost::default();
+        for frame in 0..300u32 {
+            let mut made = MadeNow::default();
+            for ring in 0..5 {
+                made.columns[ring] = ((frame * (ring as u32 + 3) + ring as u32 * 7) % 17) as f32;
+            }
+            made.prints = (frame * 13 % 41) as f32;
+            cost.add(&made, truth(&made));
+        }
+        let (base, rings, print) = cost.per();
+        eprintln!("base {base}, rings {rings:?}, print {print}");
+        assert!((base - 0.5).abs() < 0.15, "a frame's own: {base}");
+        assert!(
+            (rings[0] - 0.3).abs() < 0.03 && (rings[1] - 0.1).abs() < 0.03 && (rings[3] - 0.04).abs() < 0.03,
+            "{rings:?}"
+        );
+        assert!((print - 0.02).abs() < 0.01, "a print's: {print}");
+        // Never measured, the rings past the fifth keep what is first taken.
+        assert!((rings[6] - FIRST_COLUMN_MS).abs() < 1e-3, "{rings:?}");
     }
 
     #[test]

@@ -2920,7 +2920,8 @@ impl Editor {
         // While the game plays, what a carve cuts off comes loose.
         let settles = fill.is_none() && !self.game.engine.is_edit_mode();
         for entity in volumes {
-            let Some(before) = ObjState::of(&self.game.engine.world, entity) else { continue };
+            // Only what it changes is kept to undo: a whole snapshot would copy every edit the scene keeps.
+            let Some(before) = crate::history::VoxelStroke::start(&self.game.engine.world, entity) else { continue };
             let world = &mut self.game.engine.world;
             let was = world.get::<VoxelVolume>(entity).cloned();
             if voxear_engine::voxel_volumes::edit(world, at, radius, fill, Some(entity)) > 0 {
@@ -2929,7 +2930,10 @@ impl Editor {
                     let (low, high) = (at - radius, at + radius);
                     voxear_engine::voxel_collapse::settle_after(world, entity, was, low, high, voxear_engine::voxel_felling::CutPieces::Fall);
                 }
-                self.record_change(entity, before);
+                if let Some(stroke) = crate::history::VoxelStroke::of(&self.game.engine.world, before) {
+                    self.record(Edit::VoxelStroke(Box::new(stroke)));
+                }
+                self.shown_again();
             }
         }
         done(json!({ "reached": reached }))

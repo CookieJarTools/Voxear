@@ -3096,6 +3096,34 @@ fn a_ring_made_again_in_play_leaves_no_ground_empty_meanwhile() {
 }
 
 #[test]
+fn a_ball_carved_near_the_camera_shows_within_two_frames() {
+    // Rolling Hills in rings, made: a ball carved out of the ground under the camera, as a brush's dab, is on the GPU
+    // two frames later, its column made again before any other.
+    let Some(mut renderer) = renderer() else { return };
+    let mut scene = far_view(48.0, 400.0, 50.0);
+    render(&mut renderer, &scene, 3);
+    let entity = scene.query_ref::<(voxear_ecs::Entity, &VoxelVolume)>().into_iter().next().unwrap().0;
+    // The top voxel of the ground under the camera, at (8, 8).
+    let column: Vec<[i32; 3]> = (0..1024).map(|y| [128, y, 128]).collect();
+    let (found, _) = renderer.voxels_on_gpu(entity, &column).unwrap().expect("an endless volume");
+    let top = found.iter().rposition(|&place| place != 0).expect("ground under the camera") as i32;
+    let middle = [128, top - 8, 128];
+    let (before, _) = renderer.voxels_on_gpu(entity, &[middle]).unwrap().unwrap();
+    assert_ne!(before[0], 0, "solid half a metre into the ground before");
+    let at = Vec3::new(128.5, middle[1] as f32 + 0.5, 128.5) / 16.0;
+    for volume in scene.query::<&mut VoxelVolume>() {
+        Arc::make_mut(&mut volume.edits).push(VoxelEdit::ball(at, 1.0, None));
+    }
+    let mut time = 10.0;
+    for _ in 0..2 {
+        time += 1.0 / 60.0;
+        renderer.render(&scene, time).expect("frame renders");
+    }
+    let (after, _) = renderer.voxels_on_gpu(entity, &[middle]).unwrap().unwrap();
+    assert_eq!(after[0], 0, "carved out two frames later");
+}
+
+#[test]
 fn an_endless_volume_flown_over_in_rings_is_drawn_the_same_made_beside_the_frames() {
     // Columns come into the rings' windows a few a frame at 30 m/s: made in the frames, or beside them and drawn from
     // the frame after, the ring round them drawn there until then. Frame by frame, the two flights look the same but

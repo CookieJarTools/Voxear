@@ -333,6 +333,16 @@ pub fn after_edit(volume: &mut VoxelVolume, edit: &VoxelEdit) -> VoxelPoured {
         return VoxelPoured::default();
     }
     let Some(mut open) = Open::of(volume) else { return VoxelPoured::default() };
+    // Water beside what it opened is within its box or a voxel round it: with none there, as for nearly every dab of
+    // a brush, nothing fills, and its voxels are not looked through one by one.
+    let (round_low, round_high) = (low - 1, high + 1);
+    let placed_round = placed && !volume.changes.water_in(round_low, round_high).is_empty();
+    let river_round = has_rivers
+        && (round_low.z..=round_high.z)
+            .any(|z| (round_low.x..=round_high.x).any(|x| open.river_top(x, z).is_some_and(|top| top >= round_low.y)));
+    if !placed_round && !river_round {
+        return VoxelPoured::default();
+    }
     // What the edit opened beside water still standing, by the level of that water.
     let mut seeds: BTreeMap<i32, Vec<IVec3>> = BTreeMap::new();
     for z in low.z..=high.z {

@@ -59,7 +59,8 @@ pub(crate) const MAX_JOBS: usize = 32;
 /// camera, along the ground, no nearer than `WANT_NEAREST` metres; times `WANT_BARE_WEIGHT` where no ring round it
 /// has made the ground round it either, so nothing shows there, and `WANT_SEEN_WEIGHT` more where that is within the
 /// cone the camera looks along (its middle at a cosine over `WANT_SEEN`) or under it; else times `WANT_ROW_WEIGHT`
-/// in the row round the box it has placed all of; and over `WANT_UNDER_WEIGHT`
+/// in the row round the box it has placed all of; a column made again after an edit comes before all of them
+/// (`WANT_EDITED`); and over `WANT_UNDER_WEIGHT`
 /// where the ring inside it has placed all round it, so it shows only once that ring is made again or moves on.
 const WANT_NEAREST: f32 = 2.0;
 const WANT_SEEN: f32 = 0.35;
@@ -67,6 +68,8 @@ const WANT_SEEN_WEIGHT: f32 = 4.0;
 const WANT_ROW_WEIGHT: f32 = 4.0;
 const WANT_BARE_WEIGHT: f32 = 64.0;
 const WANT_UNDER_WEIGHT: f32 = 1024.0;
+/// What a column made again after an edit is weighed, over the size of its voxels: before every other.
+const WANT_EDITED: f32 = 1.0e9;
 
 /// A column a ring wants made ([`Endless::wanted`]): which, how much making
 /// it matters, how many Voxel Prints reach it, which its cost goes by, and
@@ -430,6 +433,8 @@ pub(crate) struct Endless {
     felled_at: u32,
     cuts_at: u32,
     edit_buffer: Option<Buffer>,
+    /// The edits' words as last written, for edits added after them.
+    written: Written,
     job_edits: Buffer,
     /// How many of its edits are prints reaching each column, by the column, where any are.
     prints_in: std::collections::HashMap<[i32; 2], u32>,
@@ -473,8 +478,11 @@ pub(crate) struct Endless {
     /// The passes' records: one a frame in flight, or a batch made beside
     /// the frames, and one for making columns before the frames start.
     makes: Vec<Buffer>,
-    /// Which column each slot holds, made or asked for.
+    /// Which column each slot holds, made or asked for; and which it has
+    /// placed for the walk, which it keeps drawing while made again after an
+    /// edit, as the GPU's `held` says.
     made: Vec<Option<[i32; 2]>>,
+    placed_columns: Vec<Option<[i32; 2]>>,
     /// The columns made this frame, and their slots.
     jobs: Vec<([i32; 2], u32)>,
     /// The window's least sector, this frame.
@@ -510,6 +518,29 @@ pub(crate) struct Endless {
 
 /// Where a table among the edits' words is not.
 const NO_TABLE: u32 = u32::MAX;
+
+/// How many edits' room is left after the edits at least, for edits added
+/// later (`Endless::add_edits`), and what each holds until then: a ball of
+/// nothing far out of every column (`editReaches` in
+/// `shaders/voxel_world.slang`).
+const EDIT_SPARE: usize = 64;
+const NO_EDIT: [u32; EDIT_WORDS] = {
+    let mut words = [0u32; EDIT_WORDS];
+    words[0] = (-1.0e30f32).to_bits();
+    words[1] = (-1.0e30f32).to_bits();
+    words[2] = (-1.0e30f32).to_bits();
+    words
+};
+
+/// The edits' words as last written: all of them, the room for edits in
+/// them, how many edits they hold, and where each colour table is.
+#[derive(Default)]
+struct Written {
+    words: Vec<u32>,
+    room: usize,
+    edits: usize,
+    placed: std::collections::HashMap<Tinted, u32>,
+}
 
 /// The slot a foot's or a sector column's place hashes to, in a table of
 /// `mask` and one slots (`tableSlot` in `shaders/voxel_world.slang`).
@@ -1400,6 +1431,7 @@ impl Endless {
             felled_at: NO_TABLE,
             cuts_at: NO_TABLE,
             edit_buffer: None,
+            written: Written::default(),
             job_edits,
             prints: Vec::new(),
             tables: std::collections::HashMap::new(),
@@ -1423,6 +1455,7 @@ impl Endless {
             held,
             makes,
             made: vec![None; (window * window) as usize],
+            placed_columns: vec![None; (window * window) as usize],
             jobs: Vec::new(),
             window_sector: [0; 3],
             corner: Vec3::ZERO,
@@ -1502,6 +1535,13 @@ impl Endless {
             }
         }
         self.changes = changes.clone();
+        // Edits only added after the last, as a brush adds them, are written alone where there is room for them.
+        if same == self.edits.len() && same_changes {
+            if let Some(gone) = self.add_edits(gpu, &edits[same..])? {
+                self.edits = edits.clone();
+                return Ok(gone);
+            }
+        }
         let gone = self.write_edits(gpu, edits)?;
         self.edits = edits.clone();
         self.count_prints();
@@ -1523,8 +1563,14 @@ impl Endless {
     /// Counts the prints among its edits that reach each column.
     fn count_prints(&mut self) {
         self.prints_in.clear();
+        let edits = self.edits.clone();
+        self.count_prints_of(&edits);
+    }
+
+    /// Adds the prints among `edits` to those that reach each column.
+    fn count_prints_of(&mut self, edits: &[VoxelEdit]) {
         let metres = sector_metres(&self.from);
-        for edit in self.edits.iter().filter(|edit| edit.print().is_some()) {
+        for edit in edits.iter().filter(|edit| edit.print().is_some()) {
             let (low, high) = edit.reach();
             let (low, high) = ((low / metres).floor(), (high / metres).floor());
             for z in low.z as i32..=high.z as i32 {
@@ -1556,7 +1602,13 @@ impl Endless {
         // to see from as far as it draws.
         let coarser = self.ring();
         let bricks = if coarser { 0 } else { changes.bricks().count() };
-        let mut words = vec![0u32; (edits.len() + bricks) * EDIT_WORDS];
+        // Room for more edits after these, which edits only added fill without the rest moving (`add_edits`): none
+        // reaches anything until then.
+        let room = edits.len() + (edits.len() / 16).max(EDIT_SPARE);
+        let mut words = vec![0u32; (room + bricks) * EDIT_WORDS];
+        for spare in edits.len()..room {
+            words[spare * EDIT_WORDS..][..EDIT_WORDS].copy_from_slice(&NO_EDIT);
+        }
         // Each colour table once, however many edits share it.
         let mut placed: std::collections::HashMap<Tinted, u32> = std::collections::HashMap::new();
         for (i, edit) in edits.iter().enumerate() {
@@ -1630,9 +1682,9 @@ impl Endless {
             edit_words[29] = words.len() as u32;
             words.extend(changed.set.iter().flat_map(|&word| [word as u32, (word >> 32) as u32]));
             words.extend(changed.codes.chunks(4).map(|four| u32::from_le_bytes([four[0], four[1], four[2], four[3]])));
-            words[(edits.len() + i) * EDIT_WORDS..][..EDIT_WORDS].copy_from_slice(&edit_words);
+            words[(room + i) * EDIT_WORDS..][..EDIT_WORDS].copy_from_slice(&edit_words);
         }
-        self.edit_total = (edits.len() + bricks) as u32;
+        self.edit_total = (room + bricks) as u32;
         (self.felled_at, self.cuts_at) = (NO_TABLE, NO_TABLE);
         if changes.all_felled().next().is_some() {
             self.felled_at = words.len() as u32;
@@ -1660,7 +1712,73 @@ impl Endless {
                 gpu.upload_buffer(buffer, (i * (64 << 20)) as u64, piece)?;
             }
         }
+        self.written = Written { words, room, edits: edits.len(), placed };
         Ok(gone)
+    }
+
+    /// Writes `added`, edits added after those it has, into the room left
+    /// after them, their outlines and new colour tables after all the
+    /// words, and uploads only those words: gives back the buffers let go,
+    /// or `None` where there is no room for them, so all are written again.
+    fn add_edits(&mut self, gpu: &Gpu, added: &[VoxelEdit]) -> Result<Option<Vec<Buffer>>> {
+        let first = self.written.edits;
+        if first != self.edits.len() || first + added.len() > self.written.room || self.edit_buffer.is_none() {
+            return Ok(None);
+        }
+        let mut gone = self.add_prints(gpu, added)?;
+        let voxel = self.voxel();
+        let colours_before = self.colours.len();
+        let tail = self.written.words.len();
+        for (k, edit) in added.iter().enumerate() {
+            let (mut edit_words, points) = self.edit_words(edit, voxel);
+            if matches!(edit.shape, VoxelShape::Area { .. } | VoxelShape::Cover { .. }) {
+                edit_words[29] = self.written.words.len() as u32;
+                edit_words[30] = (points.len() / 2) as u32;
+                self.written.words.extend(points);
+            }
+            let tinted = match edit.print() {
+                Some(printed) => Some(Tinted::Print(printed.print.id, edit.tint)),
+                None => edit.fill.zip(edit.tint).map(|(material, tint)| Tinted::Fill(material, tint)),
+            };
+            if let Some(tinted) = tinted {
+                let at = match self.written.placed.get(&tinted) {
+                    Some(&at) => at,
+                    None => {
+                        let table = self.table(&tinted);
+                        let at = self.written.words.len() as u32;
+                        self.written.words.extend_from_slice(&table);
+                        self.written.placed.insert(tinted, at);
+                        at
+                    }
+                };
+                edit_words[21] = at;
+            }
+            self.written.words[(first + k) * EDIT_WORDS..][..EDIT_WORDS].copy_from_slice(&edit_words);
+        }
+        let buffer = self.edit_buffer.as_ref().expect("looked at above");
+        if self.written.words.len() as u64 * 4 > buffer.size {
+            // No room for the outlines and tables: all written again into a larger buffer.
+            self.written.words.truncate(tail);
+            self.written.edits = usize::MAX;
+            gone.extend(self.write_edits(gpu, &self.edits.iter().chain(added).cloned().collect::<Vec<_>>())?);
+            self.count_prints_of(added);
+            return Ok(Some(gone));
+        }
+        let words: &[u8] = bytemuck::cast_slice(&self.written.words);
+        gpu.upload_buffer(
+            buffer,
+            (first * EDIT_WORDS * 4) as u64,
+            &words[first * EDIT_WORDS * 4..(first + added.len()) * EDIT_WORDS * 4],
+        )?;
+        if self.written.words.len() > tail {
+            gpu.upload_buffer(buffer, tail as u64 * 4, &words[tail * 4..])?;
+        }
+        if self.colours.len() != colours_before {
+            gone.push(std::mem::replace(&mut self.palette, palette_buffer(gpu, &self.colours, &self.from.finishes)?));
+        }
+        self.written.edits = first + added.len();
+        self.count_prints_of(added);
+        Ok(Some(gone))
     }
 
     /// The places in the palette a print's colours or a tinted fill's take
@@ -1937,6 +2055,12 @@ impl Endless {
         self.made[self.slot_of(column) as usize] == Some(column)
     }
 
+    /// Whether it draws column `column`: placed, if only as it was before an
+    /// edit made it again.
+    fn shows(&self, column: [i32; 2]) -> bool {
+        self.placed_columns[self.slot_of(column) as usize] == Some(column)
+    }
+
     /// The columns of its window still to make that can be made now, as many
     /// as a frame makes of it at most, the most wanted, each with how much
     /// making it matters and what it costs (`Want`), and how many columns are
@@ -1995,8 +2119,15 @@ impl Endless {
                 let middle = low + Vec3::new(0.5, 0.0, 0.5) * metres - Vec3::new(from.x, 0.0, from.z);
                 let seen =
                     look.is_none_or(|look| away.length() < metres || middle.normalize_or_zero().dot(look) > WANT_SEEN);
+                // Drawn as it was before an edit made it again, it is made first, the finest ring's first and the
+                // nearest: the edit shows as soon as it can.
+                if self.shows(column) {
+                    let score = WANT_EDITED / (voxel * away.length().max(WANT_NEAREST));
+                    wants.push(Want { column, score, prints: 0, bare: false });
+                    continue;
+                }
                 let bare =
-                    !coarser.iter().enumerate().any(|(k, ring)| ring.holds(column.map(|a| a.div_euclid(2 << k))));
+                    !coarser.iter().enumerate().any(|(k, ring)| ring.shows(column.map(|a| a.div_euclid(2 << k))));
                 // Where something already shows, columns are made round the camera alike, and the row round the box it
                 // has placed all of first: the box grows whole, which the ring round it passes over whole.
                 let mut score = error;
@@ -2071,6 +2202,7 @@ impl Endless {
         for &column in picked {
             let slot = self.slot_of(column);
             self.made[slot as usize] = Some(column);
+            self.placed_columns[slot as usize] = Some(column);
             self.jobs.push((column, slot));
             self.lay_water(column, slot);
         }
@@ -2298,6 +2430,10 @@ impl Endless {
                 let slot = words[POOL_SHORTS + 1 + n as usize % MOST_SHORTS] as usize;
                 if let Some(made) = self.made.get_mut(slot) {
                     *made = None;
+                }
+                // The GPU placed nothing of it.
+                if let Some(placed) = self.placed_columns.get_mut(slot) {
+                    *placed = None;
                 }
             }
         }

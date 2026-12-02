@@ -17,8 +17,9 @@ use std::{
 use voxear_core::math::{IVec3, Vec3};
 
 use super::{
-    MOST_VOXELS_A_METRE, VoxelEdit, VoxelGround, VoxelHeld, VoxelShape, VoxelVolume,
+    MOST_VOXELS_A_METRE, VoxelGround, VoxelHeld, VoxelVolume,
     edit::Fixed,
+    edit_index::{self, EditIndex},
     growth::{self, Growth},
     rivers::{self, RiverLayer},
     trees::{self, AIR, GROUND, LOG, Tree, Woods},
@@ -31,8 +32,9 @@ pub(super) const SAND: u32 = 2;
 pub(super) const SNOW: u32 = 3;
 pub(super) const GRAVEL: u32 = 4;
 
-/// How far a ray's step looks for trees, in voxels.
+/// How far a ray's step looks for trees, in voxels, and for edits filled, in metres.
 const TREE_LOOK: f32 = 96.0;
+const FILL_LOOK: f32 = 16.0;
 
 /// A generator's Volume where the GPU runs it: none where it leaves it out,
 /// as the ground is then its height made solid.
@@ -84,6 +86,8 @@ pub(super) struct Ground<'a> {
     fixed: HashMap<usize, Fixed>,
     /// The World Areas its trees keep within or out of, where any does.
     growth: Option<Growth>,
+    /// Its edits by where they reach.
+    index: Arc<EditIndex>,
 }
 
 /// The tree each cell holds, where it has one.
@@ -115,6 +119,7 @@ impl<'a> Ground<'a> {
             growth: growth::growing(&volume.trees)
                 .any(|kind| !kind.areas.within.is_empty() || !kind.areas.never.is_empty())
                 .then(|| Growth::new(&volume.areas, &volume.trees, &volume.cover, voxel)),
+            index: edit_index::index_of(&volume.edits),
         }
     }
 
@@ -632,13 +637,7 @@ impl<'a> Ground<'a> {
     /// `low` to `high`.
     pub fn edits_near(&self, low: IVec3, high: IVec3) -> Vec<usize> {
         let v = self.voxel;
-        let (low, high) = (low.as_vec3() * v - v, (high + 1).as_vec3() * v + v);
-        let edits = self.volume.edits.iter().enumerate();
-        let near = edits.filter(|(_, edit)| {
-            let (least, most) = edit.reach();
-            least.cmple(high).all() && most.cmpge(low).all()
-        });
-        near.map(|(e, _)| e).collect()
+        self.index.near(low.as_vec3() * v - v, (high + 1).as_vec3() * v + v)
     }
 
     /// How far point `p` (in voxels) surely is from anything solid, in
@@ -653,9 +652,8 @@ impl<'a> Ground<'a> {
             Some(density) => -density / self.voxel * super::ray::DENSITY_STEP,
             None => (p.y - (self.height(c.x, c.z) + 1) as f32) * super::ray::HEIGHT_STEP,
         };
-        let world = p * self.voxel;
-        let fills = self.volume.edits.iter().filter(|edit| edit.fills());
-        let near = fills.map(|edit| distance_to(edit, world) / self.voxel).fold(f32::MAX, f32::min);
+        // The edits filled are looked for within a few metres: a step goes no further than that.
+        let near = self.index.fill_distance(&self.volume.edits, p * self.voxel, FILL_LOOK) / self.voxel;
         let mut clear = ground.min(near - 1.0).min(p.y);
         // Voxels placed one at a time, in the columns of bricks round it.
         if !self.volume.changes.is_empty() && clear > 0.0 {
@@ -885,16 +883,6 @@ impl VoxelSolids {
         });
         Some(boxes.chain(changes).collect())
     }
-}
-
-/// How far point `p` (in metres) is from what edit `edit` may fill, in
-/// metres: from a ball's sphere, else from the box it reaches.
-fn distance_to(edit: &VoxelEdit, p: Vec3) -> f32 {
-    if let VoxelShape::Ball { at, radius } = edit.shape {
-        return p.distance(at) - radius;
-    }
-    let (low, high) = edit.reach();
-    (low - p).max(p - high).max(Vec3::ZERO).length()
 }
 
 #[cfg(test)]

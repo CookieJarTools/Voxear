@@ -141,7 +141,11 @@ const MOST_SHORTS: usize = 64;
 /// materials, of the slot's pages, and under the band of sectors kept
 /// (`POOL_DROPPED` in `shaders/voxel_world.slang`).
 const POOL_DROPPED: usize = POOL_SHORTS + 1 + MOST_SHORTS;
-const POOL_WORDS: usize = POOL_DROPPED + 6;
+/// Where in the pool the times the room has grown are counted, as the GPU
+/// put each growth's pages on the free ones (`POOL_GROWN` in
+/// `shaders/voxel_world.slang`).
+const POOL_GROWN: usize = POOL_DROPPED + 6;
+const POOL_WORDS: usize = POOL_GROWN + 1;
 /// What a slot of the held buffer holds before any column is placed in it:
 /// no column's place.
 const HELD_NONE: i32 = i32::MIN;
@@ -363,6 +367,12 @@ struct GpuWorldMake {
     ring_carried_words: u32,
     ring_outs: [u32; 4],
     ring_carried_slots: [u32; MOST_CARRIED],
+    /// The pages of bricks and of materials the room last grew by, the first
+    /// and how many of each, and how many times it has grown, which the free
+    /// pass puts on the free pages (`growBricks` and on).
+    grow: [u32; 4],
+    grown: u32,
+    grow_pad: u32,
     jobs: [GpuWorldJob; MAX_JOBS],
 }
 
@@ -464,6 +474,11 @@ pub(crate) struct Endless {
     reserved: [u32; 2],
     sparse: bool,
     shorts_seen: u32,
+    /// How many times its room has grown, and the pages of bricks and of
+    /// materials it last grew by, the first and how many of each, for the
+    /// GPU to put on the free ones.
+    grows: u32,
+    grow_pages: [u32; 4],
     pages: Buffer,
     material_pages: Buffer,
     slot_counts: Buffer,
@@ -1445,6 +1460,8 @@ impl Endless {
             reserved,
             sparse,
             shorts_seen: 0,
+            grows: 0,
+            grow_pages: [0; 4],
             pages,
             material_pages,
             slot_counts,
@@ -2396,14 +2413,23 @@ impl Endless {
         bytemuck::pod_read_unaligned(&self.pool.read()[..POOL_WORDS * 4])
     }
 
-    /// Binds more memory to its room where it is filling, the GPU idle
-    /// meanwhile, and has the columns that ran short of it made again. Gives
-    /// how many times what its columns keep on average it has room for where
-    /// it ran short and can grow no more, so it must be made again larger.
+    /// Binds more memory to its room where it is filling, with the GPU
+    /// going on meanwhile: the frames after wait until it is bound, and the
+    /// first that makes columns puts its pages on the free ones. Has the
+    /// columns that ran short of it made again. Gives how many times what
+    /// its columns keep on average it has room for where it ran short and
+    /// can grow no more, so it must be made again larger.
     pub fn grow_room(&mut self, gpu: &Gpu) -> Result<Option<f64>> {
         let words = self.pool_words();
+        // Until the GPU has put the last growth's pages on the free ones, the pool counts what it had before.
+        if words[POOL_GROWN] != self.grows {
+            return Ok(None);
+        }
+        self.make_short_again(&words);
         let short = words[2] != 0;
-        let low = words[0] < FREE_BRICK_PAGES || words[1] < FREE_MATERIAL_PAGES;
+        let free = [words[0], words[1]];
+        let least = [FREE_BRICK_PAGES, FREE_MATERIAL_PAGES];
+        let low = free[0] < least[0] || free[1] < least[1];
         let room = [self.room.brick_pages, self.room.material_pages];
         let can = self.sparse && (self.bound[0] < room[0] || self.bound[1] < room[1]);
         if !(short || low) {
@@ -2412,37 +2438,36 @@ impl Endless {
         if !can {
             return Ok(short.then_some(self.grow));
         }
-        // Nothing may take pages, or read what is bound, while it grows.
-        unsafe { gpu.device.device_wait_idle()? };
-        let words = self.pool_words();
-        let free = [words[0], words[1]];
-        let least = [FREE_BRICK_PAGES, FREE_MATERIAL_PAGES];
+        // Where it ran short with as many pages free as it keeps, as the pool says now, it grows by none; the GPU
+        // still forgets its running short.
         let to: [u32; 2] = std::array::from_fn(|k| grown_to(self.bound[k], free[k], least[k], room[k]));
         let page_bytes = [PAGE_BRICKS * BRICK_BYTES, MATERIAL_PAGE];
         let names = ["voxel world bricks", "voxel world materials"];
         for (k, buffer) in [&mut self.bricks, &mut self.materials].into_iter().enumerate() {
-            gpu.bind_sparse(buffer, names[k], u64::from(self.reserved[k] + to[k]) * page_bytes[k])?;
+            gpu.bind_sparse_queued(buffer, names[k], u64::from(self.reserved[k] + to[k]) * page_bytes[k])?;
         }
-        // The pages given memory put on the free ones, after those there are.
-        let added: [Vec<u32>; 2] =
-            std::array::from_fn(|k| (self.reserved[k] + self.bound[k]..self.reserved[k] + to[k]).collect());
-        let places = [u64::from(free[0]) * 4, u64::from(room[0] + free[1]) * 4];
-        let free_pages = self.free_pages.handle;
-        gpu.immediate(|cmd| {
-            for (pages, at) in added.iter().zip(places) {
-                for (i, piece) in bytemuck::cast_slice::<u32, u8>(pages).chunks(65536).enumerate() {
-                    unsafe { gpu.device.cmd_update_buffer(cmd, free_pages, at + (i * 65536) as u64, piece) };
-                }
-            }
-        })?;
-        self.pool.write(0, &[free[0] + added[0].len() as u32, free[1] + added[1].len() as u32, 0]);
+        let first: [u32; 2] = std::array::from_fn(|k| self.reserved[k] + self.bound[k]);
+        self.grow_pages = [first[0], to[0] - self.bound[0], first[1], to[1] - self.bound[1]];
+        self.grows += 1;
         self.bound = to;
-        // The columns that ran short made again, all of them where more ran short than were noted. The GPU placed none
-        // of them, so the box it has placed all of starts again.
+        tracing::debug!(
+            "an endless ring of {} m voxels grew its room to {} MB of bricks and {} MB of materials",
+            self.voxel(),
+            u64::from(to[0]) * page_bytes[0] >> 20,
+            u64::from(to[1]) * page_bytes[1] >> 20
+        );
+        Ok(None)
+    }
+
+    /// Has the columns that ran short of room since it last looked made
+    /// again, all of them where more ran short than were noted. The GPU
+    /// placed none of them, so the box it has placed all of starts again.
+    fn make_short_again(&mut self, words: &[u32; POOL_WORDS]) {
         let shorts = words[POOL_SHORTS];
-        if shorts != self.shorts_seen {
-            self.settled = None;
+        if shorts == self.shorts_seen {
+            return;
         }
+        self.settled = None;
         if shorts.wrapping_sub(self.shorts_seen) as usize > MOST_SHORTS {
             self.made.iter_mut().for_each(|made| *made = None);
         } else {
@@ -2458,13 +2483,6 @@ impl Endless {
             }
         }
         self.shorts_seen = shorts;
-        tracing::debug!(
-            "an endless ring of {} m voxels grew its room to {} MB of bricks and {} MB of materials",
-            self.voxel(),
-            u64::from(to[0]) * page_bytes[0] >> 20,
-            u64::from(to[1]) * page_bytes[1] >> 20
-        );
-        Ok(None)
     }
 
     /// How many sectors up the walk goes: to the top of the highest
@@ -2669,6 +2687,9 @@ impl Endless {
             ring_carried_words: 0,
             ring_outs: ring_of.map_or([0; 4], |(_, _, made)| made.outs),
             ring_carried_slots: [0; MOST_CARRIED],
+            grow: self.grow_pages,
+            grown: self.grows,
+            grow_pad: 0,
             spread_words: 0,
             spread_count: 0,
             spread_slots: [0; MOST_SPREAD],

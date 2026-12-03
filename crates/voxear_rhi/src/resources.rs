@@ -274,6 +274,30 @@ impl Gpu {
     /// ends to at least `to` bytes from its start (at most its size), and
     /// waits until it is bound. Nothing may use the buffer meanwhile.
     pub fn bind_sparse(&self, buffer: &mut Buffer, name: &str, to: u64) -> Result<()> {
+        self.bind_sparse_piece(buffer, name, to, true)
+    }
+
+    /// Binds memory to sparse buffer `buffer` as [`Gpu::bind_sparse`] does,
+    /// without waiting: what is submitted to the frames' queue after it
+    /// waits until it is bound ([`Gpu::sparse_waits`]). The GPU may use the
+    /// memory already bound meanwhile, never the memory being bound.
+    pub fn bind_sparse_queued(&self, buffer: &mut Buffer, name: &str, to: u64) -> Result<()> {
+        self.bind_sparse_piece(buffer, name, to, false)
+    }
+
+    /// What a submit to the frames' queue waits on: the last bind of memory
+    /// to a sparse buffer queued, where there was one.
+    pub fn sparse_waits(&self) -> Option<vk::SemaphoreSubmitInfo<'static>> {
+        let binds = self.sparse_binds.load(std::sync::atomic::Ordering::Acquire);
+        (binds > 0).then(|| {
+            vk::SemaphoreSubmitInfo::default()
+                .semaphore(self.sparse_bound)
+                .value(binds)
+                .stage_mask(vk::PipelineStageFlags2::ALL_COMMANDS)
+        })
+    }
+
+    fn bind_sparse_piece(&self, buffer: &mut Buffer, name: &str, to: u64, wait: bool) -> Result<()> {
         let requirements = unsafe { self.device.get_buffer_memory_requirements(buffer.handle) };
         let alignment = requirements.alignment.max(1);
         let to = to.min(requirements.size).next_multiple_of(alignment).min(requirements.size);
@@ -303,6 +327,24 @@ impl Gpu {
             .memory(unsafe { piece.memory() })
             .memory_offset(piece.offset())];
         let buffers = [vk::SparseBufferMemoryBindInfo::default().buffer(buffer.handle).binds(&binds)];
+        if !wait {
+            let binds = self.sparse_binds.load(std::sync::atomic::Ordering::Acquire) + 1;
+            let signals = [self.sparse_bound];
+            let values = [binds];
+            let mut timeline = vk::TimelineSemaphoreSubmitInfo::default().signal_semaphore_values(&values);
+            let info = vk::BindSparseInfo::default()
+                .buffer_binds(&buffers)
+                .signal_semaphores(&signals)
+                .push_next(&mut timeline);
+            if let Err(error) = unsafe { self.device.queue_bind_sparse(self.queue, &[info], vk::Fence::null()) } {
+                let _ = self.allocator.lock().expect("allocator poisoned").free(piece);
+                return Err(error).with_context(|| format!("binding {size} bytes to {name}"));
+            }
+            self.sparse_binds.store(binds, std::sync::atomic::Ordering::Release);
+            buffer.pieces.push(piece);
+            buffer.bound = to;
+            return Ok(());
+        }
         let info = vk::BindSparseInfo::default().buffer_binds(&buffers);
         unsafe {
             let fence = self.device.create_fence(&vk::FenceCreateInfo::default(), None)?;
@@ -524,7 +566,8 @@ impl Gpu {
             self.device.end_command_buffer(cmd)?;
             let fence = self.device.create_fence(&vk::FenceCreateInfo::default(), None)?;
             let commands = [vk::CommandBufferSubmitInfo::default().command_buffer(cmd)];
-            let submit = vk::SubmitInfo2::default().command_buffer_infos(&commands);
+            let waits: Vec<_> = self.sparse_waits().into_iter().collect();
+            let submit = vk::SubmitInfo2::default().wait_semaphore_infos(&waits).command_buffer_infos(&commands);
             self.device.queue_submit2(self.queue, &[submit], fence)?;
             self.device.wait_for_fences(&[fence], true, u64::MAX)?;
             self.device.destroy_fence(fence, None);

@@ -94,6 +94,12 @@ pub struct Gpu {
     /// ([`Gpu::create_sparse_buffer`]): where the GPU binds sparse buffers on
     /// the frames' queue and `VOXEAR_SPARSE` is not `0`.
     pub sparse: bool,
+    /// Counts the memory bound to sparse buffers without waiting
+    /// ([`Gpu::bind_sparse_queued`]): every submit to the frames' queue
+    /// waits until it reaches [`Gpu::sparse_waits`]'s value, so nothing
+    /// submitted after a bind runs before it.
+    pub(crate) sparse_bound: vk::Semaphore,
+    pub(crate) sparse_binds: std::sync::atomic::AtomicU64,
 }
 
 /// A window to present to.
@@ -214,6 +220,9 @@ impl Gpu {
             tracing::info!("ray tracing: on");
         }
         let pipeline_cache = unsafe { device.create_pipeline_cache(&vk::PipelineCacheCreateInfo::default(), None)? };
+        let mut timeline = vk::SemaphoreTypeCreateInfo::default().semaphore_type(vk::SemaphoreType::TIMELINE);
+        let sparse_bound =
+            unsafe { device.create_semaphore(&vk::SemaphoreCreateInfo::default().push_next(&mut timeline), None)? };
         let gpu = Self {
             debug_utils: debug_utils.then(|| ext::debug_utils::Device::new(&instance, &device)),
             decompression: decompress.then(|| nv::memory_decompression::Device::new(&instance, &device)),
@@ -237,6 +246,8 @@ impl Gpu {
             batch: Mutex::default(),
             pipeline_cache,
             sparse,
+            sparse_bound,
+            sparse_binds: std::sync::atomic::AtomicU64::new(0),
         };
         Ok((gpu, surface))
     }
@@ -298,6 +309,7 @@ impl Drop for Gpu {
             self.wait_idle();
             ManuallyDrop::drop(&mut self.allocator);
             self.device.destroy_pipeline_cache(self.pipeline_cache, None);
+            self.device.destroy_semaphore(self.sparse_bound, None);
             self.device.destroy_device(None);
             if let Some((loader, messenger)) = self.messenger.take() {
                 loader.destroy_debug_utils_messenger(messenger, None);

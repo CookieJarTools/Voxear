@@ -124,6 +124,9 @@ static const uint MOST_SHORTS = 64;
 // Where in the pool the sectors a column's caps left out are counted, then the last column that left one out (POOL_DROPPED
 // in src/voxel_volume/endless.rs).
 static const uint POOL_DROPPED = POOL_SHORTS + 1 + MOST_SHORTS;
+// Where in the pool the times the room has grown are counted, as the GPU has put each growth's pages on the free ones
+// (POOL_GROWN in src/voxel_volume/endless.rs).
+static const uint POOL_GROWN = POOL_DROPPED + 6;
 // What a slot holds placed before any column, and while the column it is given runs short: no column's place.
 static const int HELD_NONE = int(0x80000000u);
 // Where among a job's counters it is noted that its column ran short of the shared room.
@@ -273,6 +276,14 @@ struct WorldMake
     uint ringCarriedWords;
     uint4 ringOuts;
     uint4 ringCarriedSlots[6];
+    // The pages of bricks and of materials the room last grew by, the first and how many of each, and how many times
+    // it has grown: the free pass puts them on the free ones where the pool has counted fewer growths.
+    uint growBricks;
+    uint growBrickCount;
+    uint growMaterials;
+    uint growMaterialCount;
+    uint grown;
+    uint growPad;
     WorldJob jobs[MAX_JOBS];
 };
 
@@ -4186,6 +4197,27 @@ void voxelWorldFree(uint3 id: SV_DispatchThreadID)
 {
     WorldMake* make = push.make;
     uint job = id.x;
+    // Pages the room has grown by since the pass last ran are put on the free ones first, and its running short
+    // forgotten: the pack pass after it counts the growth.
+    if (make->grown != make->pool[POOL_GROWN])
+    {
+        for (uint i = id.x; i < make->growBrickCount; i += 64u)
+        {
+            uint at;
+            InterlockedAdd(make->pool[0], 1u, at);
+            make->freePages[at] = make->growBricks + i;
+        }
+        for (uint i = id.x; i < make->growMaterialCount; i += 64u)
+        {
+            uint at;
+            InterlockedAdd(make->pool[1], 1u, at);
+            make->freePages[make->brickPages + at] = make->growMaterials + i;
+        }
+        if (id.x == 0u)
+        {
+            make->pool[2] = 0u;
+        }
+    }
     if (job >= make->jobCount)
     {
         return;
@@ -4231,6 +4263,10 @@ void voxelWorldPack(uint3 id: SV_DispatchThreadID)
 {
     WorldMake* make = push.make;
     uint job = id.x;
+    if (id.x == 0u && make->grown != make->pool[POOL_GROWN])
+    {
+        make->pool[POOL_GROWN] = make->grown;
+    }
     if (job >= make->jobCount)
     {
         return;

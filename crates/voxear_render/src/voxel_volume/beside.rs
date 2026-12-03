@@ -157,10 +157,11 @@ impl Beside {
             endless::record_stages(gpu, cmd, made, &rings, PLACING..STAGES);
             gpu.end_label(cmd);
             gpu.device.end_command_buffer(cmd)?;
-            let waits = [vk::SemaphoreSubmitInfo::default()
+            let made = vk::SemaphoreSubmitInfo::default()
                 .semaphore(self.made)
                 .value(batch)
-                .stage_mask(vk::PipelineStageFlags2::ALL_COMMANDS)];
+                .stage_mask(vk::PipelineStageFlags2::ALL_COMMANDS);
+            let waits: Vec<_> = std::iter::once(made).chain(gpu.sparse_waits()).collect();
             let signals = [vk::SemaphoreSubmitInfo::default()
                 .semaphore(self.placed)
                 .value(batch)

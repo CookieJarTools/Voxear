@@ -136,6 +136,7 @@ impl Frames {
         let waits: Vec<_> = presents
             .iter()
             .map(|(_, acquired)| vk::SemaphoreSubmitInfo::default().semaphore(acquired.ready).stage_mask(stage))
+            .chain(gpu.sparse_waits())
             .collect();
         let present_ready: Vec<_> =
             presents.iter().map(|(swapchain, acquired)| swapchain.present_ready[acquired.index as usize]).collect();

@@ -36,7 +36,7 @@
 
 use std::sync::Arc;
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use voxear_core::math::{IVec3, Vec3};
 use voxear_rhi::{Bindless, Buffer, Gpu, MemoryLocation, vk};
 use voxear_terrain::generate::{BETWEEN_ROW, GpuProgram, GpuVolume, WorldGen};
@@ -124,6 +124,10 @@ const ENTRY_BRICKS: f64 = 12.0;
 const START_SHARE: f64 = 0.4;
 const MOST_GROWN: f64 = 2.0;
 const FREE_BRICK_PAGES: u32 = 1024;
+
+/// How much of the GPU's memory a ring's room growing leaves free at the
+/// least, for the rest of what is drawn, in bytes.
+const MEMORY_KEPT_FREE: u64 = 512 << 20;
 const FREE_MATERIAL_PAGES: u32 = 2048;
 /// The most pages of bricks and of materials a room may have: a brick's
 /// words and a material's byte are found by 32-bit numbers.
@@ -478,6 +482,10 @@ pub(crate) struct Endless {
     /// materials it last grew by, the first and how many of each, for the
     /// GPU to put on the free ones.
     grows: u32,
+    /// Whether its room grows only while it leaves [`MEMORY_KEPT_FREE`] of
+    /// the GPU's memory, as rings that can be made smaller do: past that it
+    /// fails as if the memory had run out.
+    pub keep_free: bool,
     grow_pages: [u32; 4],
     pages: Buffer,
     material_pages: Buffer,
@@ -1461,6 +1469,7 @@ impl Endless {
             sparse,
             shorts_seen: 0,
             grows: 0,
+            keep_free: false,
             grow_pages: [0; 4],
             pages,
             material_pages,
@@ -2442,6 +2451,12 @@ impl Endless {
         // still forgets its running short.
         let to: [u32; 2] = std::array::from_fn(|k| grown_to(self.bound[k], free[k], least[k], room[k]));
         let page_bytes = [PAGE_BRICKS * BRICK_BYTES, MATERIAL_PAGE];
+        // Never so much that the rest of what is drawn would find the GPU's memory gone: as if it had run out.
+        let more: u64 = (0..2).map(|k| u64::from(to[k] - self.bound[k]) * page_bytes[k]).sum();
+        if self.keep_free && gpu.memory_left().is_some_and(|left| left < more + MEMORY_KEPT_FREE) {
+            return Err(anyhow::Error::new(vk::Result::ERROR_OUT_OF_DEVICE_MEMORY))
+                .context(format!("growing an endless ring of {} m voxels by {} MB", self.voxel(), more >> 20));
+        }
         let names = ["voxel world bricks", "voxel world materials"];
         for (k, buffer) in [&mut self.bricks, &mut self.materials].into_iter().enumerate() {
             gpu.bind_sparse_queued(buffer, names[k], u64::from(self.reserved[k] + to[k]) * page_bytes[k])?;

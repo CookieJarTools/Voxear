@@ -37,6 +37,9 @@ pub struct GpuInfo {
     /// Storage images read and written without a format in the shader,
     /// which the FSR upscaler's passes need.
     pub storage_without_format: bool,
+    /// `VK_EXT_memory_budget`, for how much of the GPU's memory is left to
+    /// take, other programs' share counted ([`Gpu::memory_left`]).
+    pub memory_budget: bool,
     /// Nanoseconds per timestamp tick.
     pub timestamp_period: f32,
     /// Why the GPU cannot run Voxear, if it cannot.
@@ -187,6 +190,7 @@ impl Gpu {
             hdr_metadata,
             storage_without_format,
             sparse,
+            memory_budget: info.memory_budget,
         };
         let beside = compute_family(&instance, physical).filter(|_| wanted("VOXEAR_ASYNC_COMPUTE", true));
         let device = create_device(&instance, physical, queue_family, beside, optional)?;
@@ -250,6 +254,23 @@ impl Gpu {
             sparse_binds: std::sync::atomic::AtomicU64::new(0),
         };
         Ok((gpu, surface))
+    }
+
+    /// How many bytes more of the GPU's own memory it may take, as the
+    /// driver reckons it, what other programs hold counted: of its largest
+    /// heap on the GPU. None where the GPU does not say.
+    pub fn memory_left(&self) -> Option<u64> {
+        if !self.info.memory_budget {
+            return None;
+        }
+        let mut budget = vk::PhysicalDeviceMemoryBudgetPropertiesEXT::default();
+        let mut properties = vk::PhysicalDeviceMemoryProperties2::default().push_next(&mut budget);
+        unsafe { self.instance.get_physical_device_memory_properties2(self.physical, &mut properties) };
+        let heaps = properties.memory_properties.memory_heaps_as_slice();
+        let largest = (0..heaps.len())
+            .filter(|&i| heaps[i].flags.contains(vk::MemoryHeapFlags::DEVICE_LOCAL))
+            .max_by_key(|&i| heaps[i].size)?;
+        Some(budget.heap_budget[largest].saturating_sub(budget.heap_usage[largest]))
     }
 
     /// A surface for another window on the display the device was made
@@ -482,6 +503,7 @@ fn describe(instance: &ash::Instance, physical: vk::PhysicalDevice) -> GpuInfo {
             && supports_ray_tracing(instance, physical),
         memory_decompression: has(nv::memory_decompression::NAME) && supports_decompression(instance, physical),
         hdr_metadata: has(ext::hdr_metadata::NAME),
+        memory_budget: has(ext::memory_budget::NAME),
         storage_without_format: {
             let features = Features::query(instance, physical).core.features;
             features.shader_storage_image_read_without_format == vk::TRUE
@@ -767,6 +789,7 @@ struct Optional {
     hdr_metadata: bool,
     storage_without_format: bool,
     sparse: bool,
+    memory_budget: bool,
 }
 
 fn create_device(
@@ -774,7 +797,15 @@ fn create_device(
     physical: vk::PhysicalDevice,
     queue_family: u32,
     beside: Option<u32>,
-    Optional { decompression, mesh_shaders, ray_tracing, hdr_metadata, storage_without_format, sparse }: Optional,
+    Optional {
+        decompression,
+        mesh_shaders,
+        ray_tracing,
+        hdr_metadata,
+        storage_without_format,
+        sparse,
+        memory_budget,
+    }: Optional,
 ) -> Result<ash::Device> {
     let priorities = [1.0];
     let mut queues =
@@ -819,6 +850,9 @@ fn create_device(
     if hdr_metadata {
         extensions.push(ext::hdr_metadata::NAME.as_ptr());
     }
+    if memory_budget {
+        extensions.push(ext::memory_budget::NAME.as_ptr());
+    }
     let info = vk::DeviceCreateInfo::default()
         .queue_create_infos(&queues)
         .enabled_extension_names(&extensions)
@@ -862,4 +896,18 @@ pub fn gpu_choices() -> GpuChoices {
 /// where it is set, `0` for no, or else `default`.
 pub fn wanted(name: &str, default: bool) -> bool {
     std::env::var(name).map(|v| v != "0").unwrap_or(default)
+}
+
+/// Whether `error` came of the GPU's memory running out: the driver's, or
+/// the allocator's finding no more.
+pub fn out_of_memory(error: &anyhow::Error) -> bool {
+    error.chain().any(|cause| {
+        let driver = cause.downcast_ref::<vk::Result>().is_some_and(|result| {
+            matches!(*result, vk::Result::ERROR_OUT_OF_DEVICE_MEMORY | vk::Result::ERROR_OUT_OF_HOST_MEMORY)
+        });
+        let allocator = cause
+            .downcast_ref::<gpu_allocator::AllocationError>()
+            .is_some_and(|error| matches!(error, gpu_allocator::AllocationError::OutOfMemory));
+        driver || allocator
+    })
 }

@@ -5095,6 +5095,10 @@ horizon, editable a voxel at a time. Research, measurements and the plan:
   - **Ring sizes.** Ring size 1.5 takes 5.2–5.5 GB of the GPU on its own, too much beside the editor's 2.4 GB on 8 GB;
     ring size 2 runs out. Each ring's room for making columns (staging, loose bricks: about 145 MB in all) is not
     shared, since the rings make their columns side by side.
+- **Ring sizes that do not fit step down (2026-12-03).** Rings larger than size 1 keep 512 MB of the GPU free, by the
+  driver's memory budget. Where they would take more, or the GPU's memory runs out while they are made, they are made
+  again half a size smaller, down to 1, with a warning, in place of failing. Greywater Basin at ring size 2 under its
+  great tree failed with no memory for the GI's rays; it now steps to 1.5 and draws, 2.9 GB the voxel world's.
 - **Stage 6 begun (2026-11-26): shadows, light indoors and glass.**
   - **Voxels shadow everything.** After the depth passes, **Voxel shadows** traces a ray towards the sun from each
     pixel, through the voxels, whatever is drawn there. Models, blocks, terrain and grass take it with the contact

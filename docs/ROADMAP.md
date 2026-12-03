@@ -5080,6 +5080,11 @@ horizon, editable a voxel at a time. Research, measurements and the plan:
   - **Left.** Making the columns on the GPU is now nearly all of the load: about 0.1 ms a column, 1.65 s for the
     finest ring and 0.5–1.2 s for each coarser one. The finest ring's rivers take 0.5 s to set up. Keeping made
     rings on disk, and a horizon of heights past the last ring, are not built.
+- **Under the water of Voxel Volumes (2026-12-03).** The view under water, the waterline and the wet lens came only
+  from the sea and Pools, so a Voxel Volume's rivers, lakes and placed water showed the air under them, in either
+  water look. A camera in that water, or up to 2 m over it, now has a body of water round it level with the water's
+  top, in the colour the water is drawn in, as a world of blocks' water has. In Greywater Basin's creek the view
+  under it is green and murky with drifting specks. The body is a 32 m square, not cut at the banks.
 - **Stage 6 begun (2026-11-26): shadows, light indoors and glass.**
   - **Voxels shadow everything.** After the depth passes, **Voxel shadows** traces a ray towards the sun from each
     pixel, through the voxels, whatever is drawn there. Models, blocks, terrain and grass take it with the contact

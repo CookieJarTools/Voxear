@@ -5085,6 +5085,10 @@ horizon, editable a voxel at a time. Research, measurements and the plan:
   water look. A camera in that water, or up to 2 m over it, now has a body of water round it level with the water's
   top, in the colour the water is drawn in, as a world of blocks' water has. In Greywater Basin's creek the view
   under it is green and murky with drifting specks. The body is a 32 m square, not cut at the banks.
+  - **Deep down with the GI (2026-12-03).** With the GI on, the water's own light under it was taken from the GI's
+    probes at the camera, which under the water hold little light, so a metre or two down the view went black, as if
+    the water were gone. It is now taken at the water's top over the camera, the light that falls into it, and faded
+    with the depth as before. In Greywater Basin's reservoir the view stays green to its bed, as with the GI off.
 - **Voxel Volume rooms grow without a hitch (2026-12-03).** A ring whose memory ran low stopped the CPU until the
   GPU was idle to take more: 13–19 ms a time while a level loads, up to 54 ms after a jump.
   - **Bound on the queue.** The memory is now bound on the GPU's queue without waiting, and the frames after it wait

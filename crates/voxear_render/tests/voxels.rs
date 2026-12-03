@@ -4805,3 +4805,24 @@ fn an_endless_volumes_horizon_carries_its_rivers_and_lakes_past_its_last_ring() 
     eprintln!("water {water:.1} m high at {x} {z}: {} pixels bluer with the rivers", bluer.len());
     assert!(bluer.len() > 600, "the horizon shows the water: {} pixels", bluer.len());
 }
+
+#[test]
+fn deep_in_an_endless_volumes_river_its_water_is_as_lit_with_the_gi_as_without() {
+    let Some(mut renderer) = renderer() else { return };
+    let rivered = Arc::new(starter("Rolling Hills"));
+    let ([x, z], water, bed) = river_in(&rivered, 2.0);
+    // Looking level from just over the river's bed, two metres and more under its top.
+    let lit = [false, true].map(|gi| {
+        let mut scene = generated_view(rivered.clone(), x, z, 0.3, 0.0);
+        let anti_aliasing = AntiAliasing { mode: AntiAliasingMode::Off, ..AntiAliasing::default() };
+        let global_illumination = GlobalIllumination { enabled: gi, ..Default::default() };
+        scene.insert_resource(PostProcess { anti_aliasing, global_illumination, ..PostProcess::neutral() });
+        let pixels = render(&mut renderer, &scene, 60);
+        keep_image(&format!("deep in a river, gi {gi}.png"), &pixels);
+        pixels.chunks(4).map(|p| f64::from(p[0]) + f64::from(p[1]) + f64::from(p[2])).sum::<f64>()
+            / (pixels.len() / 4) as f64
+    });
+    eprintln!("{:.2} m under the river's top: {:.1} without the GI, {:.1} with it", water - bed - 0.3, lit[0], lit[1]);
+    // The GI's probes under the water hold little light; the water's own is the light falling on its top.
+    assert!(lit[1] > lit[0] * 0.6, "{:.1} with the GI against {:.1} without", lit[1], lit[0]);
+}

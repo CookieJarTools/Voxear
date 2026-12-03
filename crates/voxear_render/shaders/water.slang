@@ -5119,6 +5119,15 @@ float waterlineAt(Frame* frame, float2 pixel, out float3 near, out float surface
     return near.y - surface;
 }
 
+// The light from all round falling on the water's top over `world`, the
+// light that comes down into it: taken at the surface, not at `world` under
+// it, as the GI's probes under the water hold only what little reaches them,
+// and the water's own light already fades it with the depth.
+float3 ambientIntoWater(Frame* frame, float3 world, float surface, Surface s, float3 sunLight, bool atmosphere)
+{
+    return ambientLight(frame, float3(world.x, max(world.y, surface + 0.1), world.z), s, sunLight, atmosphere);
+}
+
 // The view under water at `pixel`; with `wedge`, as if under water just
 // above the waterline too, as the water clinging to the lens there is.
 Under underwaterAt(Frame* frame, float2 pixel, bool wedge = false)
@@ -5188,7 +5197,7 @@ Under underwaterAt(Frame* frame, float2 pixel, bool wedge = false)
     s.roughness = 1.0;
     s.diffuse = 0.0;
     s.f0 = 0.02;
-    float3 ambient = ambientLight(frame, near, s, sunLight, atmosphere);
+    float3 ambient = ambientIntoWater(frame, near, surface, s, sunLight, atmosphere);
     // The water's own light along the view, as far as it goes or, looking up, to the surface: darker the deeper it
     // goes, brighter looking up and towards the sun. The sun's nearer than the shafts reach is theirs.
     float reach = u.view.y > 1e-4 ? min(u.distance, u.depth / u.view.y) : u.distance;
@@ -5492,7 +5501,7 @@ float4 underwaterFragment(UnderOut input) : SV_Target0
             up.diffuse = 0.0;
             up.f0 = 0.02;
             float3 sun = lit ? sunThroughAtmosphere(frame) : frame->sunColor;
-            color += waterSpecks(frame, u, min(u.distance, 8.0), sun, ambientLight(frame, frame->cameraPosition, up, sun, lit));
+            color += waterSpecks(frame, u, min(u.distance, 8.0), sun, ambientIntoWater(frame, frame->cameraPosition, u.surface, up, sun, lit));
         }
     }
     else if (above < 6.0)

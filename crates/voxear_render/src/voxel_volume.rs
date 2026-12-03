@@ -2173,8 +2173,8 @@ fn fit(
 }
 
 /// Where the camera endless volumes are made round is in `world`: the Obj
-/// `looking` names where it is one, else the first camera drawn on the
-/// display, else the first camera there is.
+/// `looking` names where it is one, else the game's camera the player sees
+/// ([`crate::seen_camera`]), else the first camera there is.
 fn camera_of(world: &World, looking: Option<Entity>) -> Option<(Option<Entity>, Vec3)> {
     let place = |entity: Entity| {
         let placed = world.get::<voxear_scene::WorldTransform>(entity).map(|placed| placed.0.w_axis.truncate());
@@ -2183,10 +2183,7 @@ fn camera_of(world: &World, looking: Option<Entity>) -> Option<(Option<Entity>, 
     if let Some(at) = looking.and_then(place) {
         return Some(at);
     }
-    let drawn = crate::camera::camera_views(world, (1, 1))
-        .into_iter()
-        .find(|view| matches!(view.target, crate::camera::CameraTarget::Display { .. }))
-        .and_then(|view| place(view.camera));
+    let drawn = crate::seen_camera(world).and_then(place);
     drawn.or_else(|| {
         world
             .query_ref::<(Entity, &crate::Camera, &voxear_scene::Transform, Option<&voxear_scene::WorldTransform>)>()

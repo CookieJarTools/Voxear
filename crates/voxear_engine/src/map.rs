@@ -18,8 +18,8 @@ use std::{
 
 use voxear_core::math::{Vec2, Vec3};
 use voxear_ecs::{Entity, World};
-use voxear_render::{Camera, GpuMapColumn, MAP_LEAST_TILT, MapCamera, MapDraw, MapId, MapLook, Renderer};
-use voxear_scene::{Destroying, EditorOnly, Transform, WorldTransform};
+use voxear_render::{GpuMapColumn, MAP_LEAST_TILT, MapCamera, MapDraw, MapId, MapLook, Renderer};
+use voxear_scene::{Destroying, Transform, WorldTransform};
 use voxear_terrain::blocks::{
     BlockFaces, BlockMap, BlockWorld,
     edits::BlockEdits,
@@ -308,17 +308,11 @@ fn corner(world: &World) -> Option<Vec3> {
     first.map(|(_, _, local, placed)| voxear_terrain::corner(local, placed))
 }
 
-/// Where the game is seen from and the way it looks: the first camera
-/// switched on, of the game's own.
+/// Where the game is seen from and the way it looks: the game's camera the
+/// player sees (`voxear_render::seen_camera`).
 fn camera(world: &World) -> Option<MapViewer> {
-    world
-        .query_ref::<(Entity, &Camera, &Transform, Option<&WorldTransform>)>()
-        .without::<EditorOnly>()
-        .without::<Destroying>()
-        .into_iter()
-        .filter(|(entity, ..)| voxear_scene::is_on(world, *entity, voxear_scene::Switch::Camera))
-        .min_by_key(|(entity, ..)| entity.index())
-        .map(|(_, _, local, placed)| viewer_of(local, placed))
+    let entity = voxear_render::seen_camera(world)?;
+    Some(viewer_of(world.get::<Transform>(entity)?, world.get::<WorldTransform>(entity)))
 }
 
 fn viewer_of(local: &Transform, placed: Option<&WorldTransform>) -> MapViewer {

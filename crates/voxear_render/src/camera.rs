@@ -249,6 +249,39 @@ pub fn camera_views(world: &World, size: (u32, u32)) -> Vec<CameraView> {
     views
 }
 
+/// The game's camera a player sees: of the views on the first display, the
+/// one filling most of it, and where several fill as much, the one of the
+/// highest priority, drawn over the rest. Where no camera draws on a
+/// display, the first of the game's cameras switched on. Ground made round
+/// the camera, the world's middle and the dimension seen follow it, so an
+/// overview camera under the player's is never what they are made round.
+pub fn seen_camera(world: &World) -> Option<Entity> {
+    let views = camera_views(world, (1024, 1024));
+    let shown = || {
+        views.iter().filter(|view| !view.over).filter_map(|view| match view.target {
+            CameraTarget::Display { display } => Some((display, view)),
+            CameraTarget::Picture { .. } => None,
+        })
+    };
+    let first = shown().map(|(display, _)| display).min();
+    // `max_by_key` keeps the last of equals: the highest priority, as the views go lowest first.
+    let seen = shown()
+        .filter(|(display, _)| Some(*display) == first)
+        .max_by_key(|(_, view)| u64::from(view.rect[2]) * u64::from(view.rect[3]))
+        .map(|(_, view)| view.camera);
+    seen.or_else(|| {
+        let switched = voxear_scene::Switched::of(world);
+        world
+            .query_ref::<(Entity, &Camera)>()
+            .without::<voxear_scene::Destroying>()
+            .without::<voxear_scene::EditorOnly>()
+            .into_iter()
+            .map(|(entity, _)| entity)
+            .filter(|entity| switched.is_on(world, *entity, voxear_scene::Switch::Camera))
+            .min_by_key(|entity| entity.index())
+    })
+}
+
 fn target_order(target: CameraTarget) -> (u8, u8) {
     match target {
         // Pictures first, so a camera on screen shows this frame's.
@@ -395,6 +428,31 @@ mod tests {
         assert_eq!(views[0].rect, [0, 0, 256, 128]);
         assert_eq!(views[3].rect, views[2].rect, "a stacked camera draws where its base does");
         assert!(views[3].over && !views[2].over && !views[1].over);
+    }
+
+    #[test]
+    fn the_camera_seen_is_the_one_drawn_over_the_screen_not_the_first_made() {
+        let mut world = World::new();
+        let place = voxear_scene::Transform::IDENTITY;
+        assert_eq!(seen_camera(&world), None);
+        // An overview camera made first, and the player's of a higher priority drawn over it.
+        let overview = world.spawn((Camera::default(), place));
+        assert_eq!(seen_camera(&world), Some(overview));
+        let player = world.spawn((Camera { priority: 1, ..Camera::default() }, place));
+        assert_eq!(seen_camera(&world), Some(player));
+        // Neither a corner map of a higher priority, nor hands stacked over it, nor a mirror's picture.
+        let map = Camera { viewport: [0.75, 0.75, 0.25, 0.25], priority: 4, ..Camera::default() };
+        world.spawn((map, place));
+        let hands = world.spawn((Camera { priority: 5, background: Background::Nothing, ..Camera::default() }, place));
+        world.insert(hands, CameraOver(player));
+        let mirror =
+            Camera { target: CameraTarget::Picture { width: 256, height: 128 }, priority: 9, ..Camera::default() };
+        world.spawn((mirror, place));
+        assert_eq!(seen_camera(&world), Some(player));
+        // With only a picture's camera, that one.
+        let mut pictures = World::new();
+        let only = pictures.spawn((mirror, place));
+        assert_eq!(seen_camera(&pictures), Some(only));
     }
 
     #[test]

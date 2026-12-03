@@ -2902,15 +2902,13 @@ impl Editor {
         gizmos::culling_frustum(&self.game.engine.world, camera, culler, aspect)
     }
 
-    /// The camera the game looks through: the level's first that is switched
-    /// on, as the game itself picks it. One a script switched off as play
-    /// began, for its own to take over, is not looked through: asked to, the
-    /// renderer would look from nowhere in particular.
+    /// The camera the game looks through: the one switched on that the
+    /// player sees, the highest priority filling the screen, as the game
+    /// itself draws it (`voxear_render::seen_camera`). One a script switched
+    /// off as play began, for its own to take over, is not looked through:
+    /// asked to, the renderer would look from nowhere in particular.
     fn game_camera(&self) -> Option<Entity> {
-        let world = &self.game.engine.world;
-        let cameras = world.query_ref::<(Entity, &Camera)>().without::<EditorOnly>().into_iter();
-        let on = cameras.filter(|(entity, _)| voxear_scene::is_on(world, *entity, voxear_scene::Switch::Camera));
-        on.map(|(entity, _)| entity).min_by_key(|entity| entity.index())
+        voxear_render::seen_camera(&self.game.engine.world)
     }
 
     /// Gives the UI a window event; returns whether it used it. Ctrl+K goes

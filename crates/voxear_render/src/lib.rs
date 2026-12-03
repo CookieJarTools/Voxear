@@ -218,7 +218,7 @@ pub use ocean::{Ocean, OceanSampler, SeaEasing, SeaNow, SeaState, Weather, WindS
 pub use water_bodies::{DryArea, DryShape, Liquid, Pool, Stream, StreamPoint, stream_over};
 pub use camera::{
     Background, CameraFinish, CameraOver, CameraScreen, CameraTarget, CameraView, EVERY_LAYER, FovAxis, GateFit,
-    PhysicalLens, camera_views, far_plane, sees_layer, viewport_rect,
+    PhysicalLens, camera_views, far_plane, sees_layer, seen_camera, viewport_rect,
 };
 pub use lens::{Lens, ORTHO_DEPTH, Projection};
 pub use scene::{
@@ -1235,7 +1235,8 @@ impl Renderer {
         self.voxels.held = !self.pipelines.voxel_world_made;
         let made = loop {
             let time = particles::time_of(world, 0.0);
-            self.voxels.prepare(&self.gpu, &mut self.frames, world, self.views[0].options.camera, time)?;
+            let looking = self.made_round(world);
+            self.voxels.prepare(&self.gpu, &mut self.frames, world, looking, time)?;
             // Endless volumes' columns round the camera made now, outside the frames.
             let made_any = self.voxels.make_endless_now(&self.gpu, (&self.pipelines, &self.bindless))?;
             if !self.voxels.making() {
@@ -1296,6 +1297,22 @@ impl Renderer {
         let full = self.output_size(output).is_some_and(|(width, height)| rect == [0, 0, width, height]);
         (self.views[0].output, self.views[0].rect, self.views[0].options) = (output, (!full).then_some(rect), options);
         self.set_more_views_in(more)
+    }
+
+    /// The camera endless Voxel Volumes are made round: the first view's,
+    /// unless that is one of the game's cameras drawn among others, as the
+    /// views of every camera of a level go lowest priority first; then the one
+    /// the player sees (`seen_camera`), not an overview drawn under it. A
+    /// camera named to look through, or the editor's own, is kept.
+    fn made_round(&self, world: &voxear_ecs::World) -> Option<voxear_ecs::Entity> {
+        let first = self.views[0].options.camera;
+        let game = first.is_some_and(|camera| world.get::<voxear_scene::EditorOnly>(camera).is_none());
+        let seen =
+            crate::seen_camera(world).filter(|seen| self.views.iter().any(|view| view.options.camera == Some(*seen)));
+        match (game, seen) {
+            (true, Some(seen)) => Some(seen),
+            _ => first,
+        }
     }
 
     /// The views the level's cameras draw, as `look_through_cameras` draws
@@ -2373,7 +2390,8 @@ impl Renderer {
         self.blocks.prepare(&self.gpu, assets, &mut self.frames, world, (frame_index, camera))?;
         // Voxel Volumes made again where they changed, on threads of their own, and brought up once made.
         self.voxels.held = !self.pipelines.voxel_world_made;
-        self.voxels.prepare(&self.gpu, &mut self.frames, world, self.views[0].options.camera, particles::time_of(world, time))?;
+        let looking = self.made_round(world);
+        self.voxels.prepare(&self.gpu, &mut self.frames, world, looking, particles::time_of(world, time))?;
         // Every simulated particle's step, for all the views.
         let stepping = (particles::time_of(world, time), (frame_index, frame.slot));
         self.particle_sim.prepare(&self.gpu, &mut self.frames, world, stepping.0, stepping.1)?;

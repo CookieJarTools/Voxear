@@ -33,10 +33,10 @@ use serde::{Deserialize, Serialize};
 use voxear_assets::AssetGuid;
 use voxear_ecs::{Entity, World};
 use voxear_render::{
-    Camera, PostProcess, Sky, SunLook,
+    PostProcess, Sky, SunLook,
     weather::{Weather, WeatherPlaces},
 };
-use voxear_scene::{Destroying, EditorOnly, Parent, ScenePersistence, Switch};
+use voxear_scene::{Parent, ScenePersistence};
 pub use voxear_scene::{DimensionId, Dimensioned, InDimension, dimension_of, set_dimension};
 
 use crate::scene_file::{LightingPost, PostTable, SceneFile, SceneLighting, SkyFromLook};
@@ -444,20 +444,14 @@ pub fn current(world: &World) -> DimensionId {
 pub struct ViewerDimension(pub DimensionId);
 
 /// The dimension the game is seen from: the editor's Scene view's while it
-/// has one, or else that of the game's first camera switched on, or the one
-/// a Portal it looks through is in.
+/// has one, or else that of the game's camera the player sees
+/// (`voxear_render::seen_camera`), or the one a Portal it looks through is in.
 pub fn seen_from(world: &World) -> DimensionId {
     if world.resource::<crate::terrain::TerrainViewer>().is_some() {
         return world.resource::<ViewerDimension>().map_or(DimensionId::LEVEL, |viewer| viewer.0);
     }
-    world
-        .query_ref::<(Entity, &Camera)>()
-        .without::<EditorOnly>()
-        .without::<Destroying>()
-        .into_iter()
-        .filter(|(entity, _)| voxear_scene::is_on(world, *entity, Switch::Camera))
-        .min_by_key(|(entity, _)| entity.index())
-        .map_or(DimensionId::LEVEL, |(entity, _)| voxear_render::ViewCarry::dimension(world, entity))
+    voxear_render::seen_camera(world)
+        .map_or(DimensionId::LEVEL, |entity| voxear_render::ViewCarry::dimension(world, entity))
 }
 
 /// Makes a dimension of `settings` with nothing in it yet, for code to fill:
@@ -832,7 +826,7 @@ mod tests {
         let level_sky = Sky { haze: 2.0, ..Sky::default() };
         world.insert_resource(level_sky);
         world.insert_resource(Weather::of(voxear_render::weather::WeatherKind::Rain));
-        let camera = world.spawn((voxear_scene::Transform::default(), Camera::default()));
+        let camera = world.spawn((voxear_scene::Transform::default(), voxear_render::Camera::default()));
         let caves = make_empty(&mut world, DimensionSettings::of(DimensionKind::Caves), None, None).unwrap();
         assert_ne!(caves, DimensionId::LEVEL);
         assert!(update(&mut world, None).is_empty());

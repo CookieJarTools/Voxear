@@ -18,8 +18,7 @@ use anyhow::{Context, Result};
 use voxear_assets::AssetGuid;
 use voxear_core::math::Vec3;
 use voxear_ecs::{Component, Entity, World};
-use voxear_render::Camera;
-use voxear_scene::{Destroying, EditorOnly, Switch, Transform, WorldTransform};
+use voxear_scene::{Destroying, Transform, WorldTransform};
 use voxear_terrain::{
     Terrain,
     endless::{Making, Streamer},
@@ -106,21 +105,14 @@ pub(crate) fn viewer(world: &World) -> Option<Vec3> {
     world.resource::<TerrainViewer>().map(|viewer| viewer.0).or_else(|| camera_position(world))
 }
 
-/// Where the game looks from: the first camera switched on, of the game's
-/// own, not the editor's.
+/// Where the game looks from: the game's camera the player sees, not the
+/// editor's (`voxear_render::seen_camera`).
 fn camera_position(world: &World) -> Option<Vec3> {
-    world
-        .query_ref::<(Entity, &Camera, &Transform, Option<&WorldTransform>)>()
-        .without::<EditorOnly>()
-        .without::<Destroying>()
-        .into_iter()
-        .filter(|(entity, ..)| voxear_scene::is_on(world, *entity, Switch::Camera))
-        .min_by_key(|(entity, ..)| entity.index())
-        .map(|(entity, _, local, placed)| {
-            let position = placed.map_or(local.position, |placed| placed.0.w_axis.truncate());
-            // A camera whose view a Portal carries looks from the other side of it.
-            voxear_render::ViewCarry::of(world, entity, position, local.rotation).0
-        })
+    let entity = voxear_render::seen_camera(world)?;
+    let local = world.get::<Transform>(entity)?;
+    let position = world.get::<WorldTransform>(entity).map_or(local.position, |placed| placed.0.w_axis.truncate());
+    // A camera whose view a Portal carries looks from the other side of it.
+    Some(voxear_render::ViewCarry::of(world, entity, position, local.rotation).0)
 }
 
 /// Brings each terrain without end's ground round where it is seen from:

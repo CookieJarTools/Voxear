@@ -1701,13 +1701,9 @@ pub fn stream(world: &mut World, content: &mut Content) {
     // The far sides of the Portals near enough to show them are made too, less far.
     let exits = crate::portals::exits(world);
     // How high the game's camera sees, which how large far blocks show depends on.
-    let fov = world
-        .query_ref::<(voxear_ecs::Entity, &voxear_render::Camera)>()
-        .without::<voxear_scene::EditorOnly>()
-        .without::<Destroying>()
-        .into_iter()
-        .min_by_key(|(entity, _)| entity.index())
-        .map_or(60.0f32, |(_, camera)| camera.fov_y_degrees)
+    let fov = voxear_render::seen_camera(world)
+        .and_then(|entity| world.get::<voxear_render::Camera>(entity))
+        .map_or(60.0f32, |camera| camera.fov_y_degrees)
         .to_radians();
     drop(finding);
     let mut streams = world.remove_resource::<Streams>().unwrap_or_default();

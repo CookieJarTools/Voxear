@@ -698,6 +698,27 @@ const FIXED: &[Setting] = &[
         "How many vertices skinned characters' poses may hold between them, 52 bytes each: three times each part's. A part there is no room for is posed where it is drawn, which costs more in each pass. Box models need none.",
     )
     .advanced(),
+    Setting::new(
+        ("Quality", "GPU Memory"),
+        "quality.gpu_memory",
+        "GPU memory",
+        Kind::Info,
+        "The GPU's memory the editor and game use, of what the driver lets them take with other programs counted, or of the cap VOXEAR_GPU_MEMORY sets.",
+    ),
+    Setting::new(
+        ("Quality", "GPU Memory"),
+        "quality.voxel_memory",
+        "Voxel world",
+        Kind::Info,
+        "What the voxel world's rings, pools and making hold of the GPU's memory.",
+    ),
+    Setting::new(
+        ("Quality", "GPU Memory"),
+        "quality.memory_cuts",
+        "Cut to fit",
+        Kind::Info,
+        "What was cut when the GPU's memory ran out, in order: the voxel world's rings, then shadows and probes, then the render scale.",
+    ),
     // Scripts
     Setting::new(
         ("Scripts", "C#"),
@@ -1071,6 +1092,16 @@ pub fn values(game: &Game) -> Values {
                 (label(budget.quality), label(WorldQuality::default()))
             }
             ("world", field) => (rounded(&budget_json[field]), rounded(&default_budget[field])),
+            ("quality", "gpu_memory" | "voxel_memory" | "memory_cuts") => {
+                let memory = world.resource::<voxear_render::memory_fit::MemoryUse>();
+                let shown = memory.map(|memory| match name {
+                    "gpu_memory" => memory.describe_gpu(),
+                    "voxel_memory" => memory.describe_voxels(),
+                    _ if memory.cuts.is_empty() => "Nothing".to_string(),
+                    _ => memory.cuts.join("; "),
+                });
+                (json!(shown.unwrap_or_else(|| "–".into())), Json::Null)
+            }
             ("project", "scripts") => {
                 let shown = game.project.file.project.scripts.as_ref().map(|path| path.display().to_string());
                 (json!(shown.unwrap_or_else(|| "None".into())), Json::Null)

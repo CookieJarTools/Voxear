@@ -1455,6 +1455,12 @@ impl Game {
         }
         let mouse = self.input.devices().mouse().delta;
         self.engine.world.insert_resource(crate::first_person::MouseLook { delta: mouse.into() });
+        // The GPU's memory as the renderer takes it, about once a second, for Project Settings and scripts to read.
+        if let Some(renderer) = renderer.as_deref()
+            && self.engine.time().frame % 60 == 0
+        {
+            self.engine.world.insert_resource(renderer.memory_use());
+        }
         // The world's sky and weather are those of the dimension the camera is in, before anything reads them.
         let doomed = crate::dimensions::update(&mut self.engine.world, self.levels.current());
         if !doomed.is_empty() {

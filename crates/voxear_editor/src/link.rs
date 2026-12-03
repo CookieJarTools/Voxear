@@ -1657,6 +1657,13 @@ pub const CALLS: &[CallInfo] = &[
         returns: "{ frames: [{ frame, frame_ms, cpu_ms, gpu_ms, gpu_frame_ms, blocks: { draws, triangles, shadow_draws }, mesh_pool: { … as mesh_pool.get }, posed: { skinned, by_bones, weighted, unseen, shared, baked, at_rest }, samples: [{ name, depth, ms, self_ms, calls, alloc? }], gpu: [{ pass, ms }] }], next }",
     },
     CallInfo {
+        name: "gpu_memory.get",
+        about: "The GPU's memory against its budget: bytes this program uses and may use (the driver's budget with other programs counted, or the cap VOXEAR_GPU_MEMORY sets), the GPU's own memory in all, what Voxear's allocations hold, the voxel world's share, and what was cut when the memory ran out, in order (the voxel world's rings, then shadows and probes, then the render scale).",
+        args: &[],
+        changes: false,
+        returns: "{ used, budget, left, total, held, capped, voxel_world, cuts: [text] }",
+    },
+    CallInfo {
         name: "crowds.get",
         about: "The crowd as the game plays: whether tiers are on, the Near, Middle and Records beyond distances (Project Settings ▸ Crowds), how many characters are near, middle and far this frame and kept as records far off, and how the renderer posed models' parts (skinned, by their bones where drawn, where drawn for want of room, unseen, sharing a pose, from baked clips, at rest).",
         args: &[],

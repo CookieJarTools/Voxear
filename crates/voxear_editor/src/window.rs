@@ -551,7 +551,12 @@ impl ApplicationHandler for App {
                 if !std::mem::replace(&mut self.drawn, true)
                     && let Err(error) = self.frame()
                 {
-                    self.error = Some(error);
+                    // Out of the GPU's memory, the next thing is cut and the editor goes on without it.
+                    match self.renderer.as_mut().map(|renderer| renderer.fit_after(&error)) {
+                        Some(Ok(true)) => return,
+                        Some(Err(none_left)) => self.error = Some(error.context(none_left.to_string())),
+                        _ => self.error = Some(error),
+                    }
                     event_loop.exit();
                 }
                 return;

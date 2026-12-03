@@ -131,7 +131,7 @@ const FREE_BRICK_PAGES: u32 = 1024;
 
 /// How much of the GPU's memory a ring's room growing leaves free at the
 /// least, for the rest of what is drawn, in bytes.
-const MEMORY_KEPT_FREE: u64 = 512 << 20;
+pub(crate) const MEMORY_KEPT_FREE: u64 = 512 << 20;
 const FREE_MATERIAL_PAGES: u32 = 2048;
 /// The most pages of bricks and of materials a room may have: a brick's
 /// words and a material's byte are found by 32-bit numbers.
@@ -504,9 +504,12 @@ pub(crate) struct Endless {
     /// GPU to put on the free ones.
     grows: u32,
     /// Whether its room grows only while it leaves [`MEMORY_KEPT_FREE`] of
-    /// the GPU's memory, as rings that can be made smaller do: past that it
+    /// the GPU's memory, as every ring's does: past that it
     /// fails as if the memory had run out.
     pub keep_free: bool,
+    /// The bytes of the GPU's memory it took when made, which a ring made
+    /// beside it is reckoned to take too.
+    pub made_bytes: u64,
     grow_pages: [u32; 4],
     pages: Buffer,
     material_pages: Buffer,
@@ -1509,6 +1512,7 @@ impl Endless {
             shorts_seen: 0,
             grows: 0,
             keep_free: false,
+            made_bytes: 0,
             grow_pages: [0; 4],
             pages,
             material_pages,

@@ -103,6 +103,13 @@ pub struct Gpu {
     /// submitted after a bind runs before it.
     pub(crate) sparse_bound: vk::Semaphore,
     pub(crate) sparse_binds: std::sync::atomic::AtomicU64,
+    /// This device's number among those the program made, which what it
+    /// makes carries (see `memory::Dropped`).
+    pub(crate) serial: u64,
+    /// The cap on the memory Voxear may take, 0 for none, and the bytes it
+    /// holds (see [`Gpu::memory_budget`]).
+    pub(crate) memory_cap: std::sync::atomic::AtomicU64,
+    pub(crate) memory_held: std::sync::atomic::AtomicU64,
 }
 
 /// A window to present to.
@@ -252,25 +259,20 @@ impl Gpu {
             sparse,
             sparse_bound,
             sparse_binds: std::sync::atomic::AtomicU64::new(0),
+            serial: crate::memory::next_gpu(),
+            memory_cap: std::sync::atomic::AtomicU64::new(crate::memory::cap_from_environment()),
+            memory_held: std::sync::atomic::AtomicU64::new(0),
         };
         Ok((gpu, surface))
     }
 
     /// How many bytes more of the GPU's own memory it may take, as the
-    /// driver reckons it, what other programs hold counted: of its largest
-    /// heap on the GPU. None where the GPU does not say.
+    /// driver reckons it, what other programs hold counted, or as far as
+    /// the cap where one is set: of its largest heap on the GPU. None where
+    /// the GPU does not say and no cap is set.
     pub fn memory_left(&self) -> Option<u64> {
-        if !self.info.memory_budget {
-            return None;
-        }
-        let mut budget = vk::PhysicalDeviceMemoryBudgetPropertiesEXT::default();
-        let mut properties = vk::PhysicalDeviceMemoryProperties2::default().push_next(&mut budget);
-        unsafe { self.instance.get_physical_device_memory_properties2(self.physical, &mut properties) };
-        let heaps = properties.memory_properties.memory_heaps_as_slice();
-        let largest = (0..heaps.len())
-            .filter(|&i| heaps[i].flags.contains(vk::MemoryHeapFlags::DEVICE_LOCAL))
-            .max_by_key(|&i| heaps[i].size)?;
-        Some(budget.heap_budget[largest].saturating_sub(budget.heap_usage[largest]))
+        let capped = self.memory_cap.load(std::sync::atomic::Ordering::Relaxed) > 0;
+        (self.info.memory_budget || capped).then(|| self.memory_budget().left())
     }
 
     /// A surface for another window on the display the device was made
@@ -328,6 +330,7 @@ impl Drop for Gpu {
     fn drop(&mut self) {
         unsafe {
             self.wait_idle();
+            self.free_dropped();
             ManuallyDrop::drop(&mut self.allocator);
             self.device.destroy_pipeline_cache(self.pipeline_cache, None);
             self.device.destroy_semaphore(self.sparse_bound, None);

@@ -29,6 +29,7 @@ mod glass;
 mod gltf_import;
 mod gpu;
 mod ddgi;
+pub mod memory_fit;
 pub mod display;
 mod graph;
 mod hot_reload;
@@ -109,7 +110,7 @@ mod wind;
 
 use std::{collections::HashMap, mem::ManuallyDrop, path::PathBuf, sync::Arc};
 
-use anyhow::{Result, ensure};
+use anyhow::{Result, bail, ensure};
 use voxear_core::{profile_marker, profile_scope};
 use voxear_ecs::World;
 use voxear_rhi::{
@@ -723,6 +724,10 @@ pub struct Renderer {
     /// ray tracing, which it lacks or the settings turn off.
     software_rays: bool,
     show_capture: bool,
+    /// What is cut to fit the GPU's memory after the voxel world's rings,
+    /// and everything cut so far, in order, for the Console's last word.
+    memory_fit: memory_fit::MemoryFit,
+    memory_cuts: Vec<String>,
     /// Shared with the threads that make pipelines while it draws (see `PipelinesBuild`).
     gpu: Arc<Gpu>,
     /// What it draws into, the one it was made with first.
@@ -971,6 +976,8 @@ impl Renderer {
             software_rays,
             renderdoc,
             show_capture: false,
+            memory_fit: memory_fit::MemoryFit::default(),
+            memory_cuts: Vec::new(),
             gpu,
             outputs: vec![main],
             next_output: 1,
@@ -1152,6 +1159,11 @@ impl Renderer {
     /// their own; the last made of it is drawn until they are.
     pub fn voxel_volumes_making(&self) -> bool {
         self.voxels.making()
+    }
+
+    /// How many rings every endless Voxel Volume has made between them.
+    pub fn voxel_ring_count(&self) -> usize {
+        self.voxels.ring_count()
     }
 
     /// Makes ring `ring` of every endless Voxel Volume again from nothing in
@@ -2360,6 +2372,100 @@ impl Renderer {
 
     /// Draws the world's cameras, lights and mesh renderers, into each output.
     pub fn render(&mut self, world: &World, time: f32) -> Result<()> {
+        let mut acquired = Vec::new();
+        let drawn = self.render_frame(world, time, &mut acquired);
+        // Failed once the windows' images were taken, as when the GPU's memory ran out, those are given back black.
+        if drawn.is_err() && acquired.iter().any(Option::is_some) {
+            let mut presents = Vec::new();
+            for (output, acquired) in self.outputs.iter().zip(acquired) {
+                if let (Target::Window(swapchain), Some(acquired)) = (&output.target, acquired) {
+                    presents.push((swapchain, acquired));
+                }
+            }
+            if let Err(error) = self.frames.abandon(&self.gpu, presents) {
+                tracing::warn!("giving up a frame that failed: {error:#}");
+            }
+        }
+        // Out of the GPU's memory, the next thing is cut and the next frame drawn without it.
+        match drawn {
+            Err(error) if voxear_rhi::out_of_memory(&error) => match self.fit_memory() {
+                Ok(_) => Ok(()),
+                Err(none_left) => Err(error.context(none_left.to_string())),
+            },
+            drawn => drawn,
+        }
+    }
+
+    /// Fits what is drawn to the GPU's memory after `error`, where the
+    /// memory ran out outside [`render`](Self::render), as making a view's
+    /// pictures: true where something was cut to try again with, false
+    /// where the error was another, and an error where nothing is left to
+    /// cut.
+    pub fn fit_after(&mut self, error: &anyhow::Error) -> Result<bool> {
+        if !voxear_rhi::out_of_memory(error) {
+            return Ok(false);
+        }
+        self.fit_memory().map(|_| true)
+    }
+
+    /// Frees some of the GPU's memory after drawing failed for want of it,
+    /// cutting the next thing in a fixed order (see `memory_fit`): endless
+    /// Voxel Volumes' rings, then shadows and probes, then the render
+    /// scale. Gives what it cut, which the next frame draws without, or an
+    /// error saying what was cut where nothing is left to cut.
+    pub fn fit_memory(&mut self) -> Result<String> {
+        self.gpu.wait_idle();
+        self.frames.free_retired(&self.gpu);
+        self.gpu.free_dropped();
+        let cut = match self.voxels.cut_memory(&mut self.frames) {
+            Some(cut) => cut,
+            None => match self.memory_fit.next() {
+                Some(next) => self.memory_fit.cut(next),
+                None => {
+                    let budget = self.gpu.memory_budget();
+                    bail!(
+                        "the GPU's memory ran out with all that can be cut cut ({}): {} of {} MB used. Close other programs using the GPU, or draw less: a shorter voxel world, fewer lights",
+                        self.memory_cuts.join("; "),
+                        budget.used >> 20,
+                        budget.budget >> 20
+                    );
+                }
+            },
+        };
+        self.frames.free_retired(&self.gpu);
+        tracing::warn!("the GPU's memory ran out: cut {cut}");
+        self.memory_cuts.push(cut.clone());
+        Ok(cut)
+    }
+
+    /// What has been cut to fit the GPU's memory, in the order cut.
+    pub fn memory_cuts(&self) -> &[String] {
+        &self.memory_cuts
+    }
+
+    /// Caps the GPU memory the renderer may take, as `VOXEAR_GPU_MEMORY`
+    /// does; none to take what the driver allows. Past it, an allocation
+    /// fails as if the GPU had run out.
+    pub fn set_memory_cap(&self, cap: Option<u64>) {
+        self.gpu.set_memory_cap(cap);
+    }
+
+    /// The GPU's memory against what Voxear may take of it.
+    pub fn memory_budget(&self) -> voxear_rhi::MemoryBudget {
+        self.gpu.memory_budget()
+    }
+
+    /// The GPU's memory as the renderer takes it: against the budget, the
+    /// voxel world's share, and what was cut to fit.
+    pub fn memory_use(&self) -> memory_fit::MemoryUse {
+        memory_fit::MemoryUse {
+            budget: self.gpu.memory_budget(),
+            voxel_world: self.gpu.memory_of("voxel world"),
+            cuts: self.memory_cuts.clone(),
+        }
+    }
+
+    fn render_frame(&mut self, world: &World, time: f32, held: &mut Vec<Option<Acquired>>) -> Result<()> {
         if let Some(splash) = self.splash.take() {
             splash.retire(&mut self.frames);
         }
@@ -2420,7 +2526,7 @@ impl Renderer {
         let counters = bytemuck::cast_slice(&first.buffers[frame.slot].stats_readback.read()[..stat::COUNT * 4]);
         let exposure = bytemuck::cast_slice(first.exposure.read());
         self.stats = RenderStats::read(counters, exposure);
-        let acquired = {
+        *held = {
             // Acquiring the next image waits for the display, as vsync paces the frames.
             profile_scope!("Wait for Display");
             let waiting = std::time::Instant::now();
@@ -2432,6 +2538,7 @@ impl Renderer {
             }
             acquired
         };
+        let acquired = &*held;
 
         let delta_time = self.last_time.map_or(0.0, |last| (time - last).clamp(0.0, 0.25));
         self.last_time = Some(time);
@@ -2452,7 +2559,10 @@ impl Renderer {
         // Voxel Volumes made again where they changed, on threads of their own, and brought up once made.
         self.voxels.held = !self.pipelines.voxel_world_made;
         let looking = self.made_round(world);
-        self.voxels.prepare(&self.gpu, &mut self.frames, world, looking, particles::time_of(world, time))?;
+        let voxels_made =
+            self.voxels.prepare(&self.gpu, &mut self.frames, world, looking, particles::time_of(world, time));
+        self.memory_cuts.append(&mut self.voxels.memory_cuts);
+        voxels_made?;
         // An endless Voxel Volume being baked takes a share of each frame.
         let made = (&self.pipelines, &self.bindless);
         self.voxels.bake_step(&self.gpu, &mut self.frames, world, made, VOXEL_BAKE_SHARE);
@@ -2494,6 +2604,7 @@ impl Renderer {
             bake_pace,
             baked_textures,
             shader_pack,
+            memory_fit,
             ..
         } = self;
         let assets = assets.as_ref().expect("assets live until drop");
@@ -2535,7 +2646,7 @@ impl Renderer {
         // Each output drawn this frame, as the graph knows it.
         let images: Vec<Option<(ImageId, ImageDesc)>> = outputs
             .iter()
-            .zip(&acquired)
+            .zip(acquired.iter())
             .zip(&drawn)
             .map(|((output, acquired), &drawn)| {
                 let full = output.extent();
@@ -2641,6 +2752,7 @@ impl Renderer {
                 voxel_pools: voxel_pools.clone(),
                 voxel_light,
                 voxel_horizon,
+                memory_fit: *memory_fit,
                 voxel_water,
                 probes: probes.map(|probes| reflection_probes::ProbeFrame { job: probes.job.filter(|_| !probe_job_done), ..probes }),
                 sound: sound.filter(|_| !sound_done),
@@ -2752,7 +2864,7 @@ impl Renderer {
             fg.add_pass("Encode", &passes, &[], move |ctx| post_passes::draw(ctx, encode, &push, target, false));
         }
         let images = windows;
-        for ((image, acquired), output) in images.iter().zip(&acquired).zip(outputs.iter()) {
+        for ((image, acquired), output) in images.iter().zip(acquired.iter()).zip(outputs.iter()) {
             match (image, acquired) {
                 (Some((image, _)), None) if output.picture.is_some() => fg.transition(*image, ImageAccess::Sampled),
                 (Some((output, _)), Some(_)) => fg.transition(*output, ImageAccess::Present),
@@ -2772,7 +2884,7 @@ impl Renderer {
         profile_scope!("Submit");
         let mut presents = Vec::new();
         let mut presented = Vec::new();
-        for ((index, output), acquired) in self.outputs.iter().enumerate().zip(acquired) {
+        for ((index, output), acquired) in self.outputs.iter().enumerate().zip(held.iter_mut().map(Option::take)) {
             if let (Target::Window(swapchain), Some(acquired)) = (&output.target, acquired) {
                 presents.push((swapchain, acquired));
                 presented.push(index);
@@ -3232,6 +3344,8 @@ struct ViewSetup {
     /// The ground past the last ring, which views of its dimension draw: its
     /// address, and the dimension.
     voxel_horizon: Option<(u64, voxear_scene::DimensionId)>,
+    /// What is cut to fit the GPU's memory.
+    memory_fit: memory_fit::MemoryFit,
     /// The water over endless volumes' rivers and lakes: its buffer's
     /// address, and how many squares it has, then of waterfalls and of their
     /// lips after.
@@ -3778,15 +3892,17 @@ impl View {
         // Where the view's own space has its middle: the world's, but for a view through a Portal.
         let offset = through.map_or(voxear_core::math::Vec3::ZERO, |through| through.offset);
         let extracting = profile_marker!("Extract").scope();
+        let options = setup.memory_fit.options(&self.options);
         let mut extracted = scene::extract(
             world,
             (extent.width, extent.height),
             (setup.time, setup.frame_index),
-            &self.options,
+            &options,
             &|mesh| assets.mesh_sphere(mesh),
             through.as_ref(),
             setup.cull.and_then(|source| source.size),
         );
+        setup.memory_fit.extracted(&mut extracted);
         // Culled from another view's camera, it reads that view's depth pyramid rather than its own.
         let cull_pyramid = setup.cull.and_then(|source| source.pyramid).filter(|_| extracted.frame.cull.borrowed != 0);
         let borrows = extracted.frame.cull.borrowed != 0;

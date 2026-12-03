@@ -1300,6 +1300,14 @@ fn render(path: &Path, shot: Shot, prepare: Prepare, renderdoc: bool) -> Result<
         megabytes(held(&|name| name.starts_with("voxel world"))),
         megabytes(voxear_core::memory::heap().0)
     );
+    let memory = renderer.memory_use();
+    println!(
+        "GPU memory: {} ({} MB held), the voxel world {}; cut to fit: {}",
+        memory.describe_gpu(),
+        memory.budget.held >> 20,
+        memory.describe_voxels(),
+        if memory.cuts.is_empty() { "nothing".to_string() } else { memory.cuts.join("; ") }
+    );
     println!("mesh space: {}", renderer.mesh_pool().describe());
     for (voxel, [all, job, slot, band], [x, z]) in renderer.voxel_sectors_dropped() {
         println!(

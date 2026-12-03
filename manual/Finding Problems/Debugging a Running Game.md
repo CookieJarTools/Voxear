@@ -31,7 +31,25 @@ Press F2 to F5 again to go back to the normal picture.
 
 ## The stats panel
 
-F1 shows a panel with the frame rate, how long each frame takes on the processor and the graphics card, a graph of recent frames, how many things were drawn and skipped, and the camera's exposure. Click its title to fold it away. `vox run MyGame --stats` starts with it showing.
+F1 shows a panel with the frame rate, how long each frame takes on the processor and the graphics card, a graph of recent frames, how many things were drawn and skipped, the camera's exposure, and the GPU's memory: what the game uses of what it may take (**GPU memory**, as `4.3 / 6.1 GB`), and the voxel world's share (**Voxel world**). Click its title to fold it away. `vox run MyGame --stats` starts with it showing.
+
+## When the GPU's memory runs out
+
+The memory a game may take is what the graphics card has less what other programs hold, so it changes while the game runs. When it runs out, the game cuts what it draws, one thing at a time and always in the same order, and goes on:
+
+1. **Voxel Volumes' rings**: half a ring size smaller at a time down to 1, then a ring fewer at a time down to the one. A ring that would leave less than 512 MB free is never made in the first place.
+2. **Shadows and probes**: the sun's shadows as cascades, lamps' in the atlas, and no probe GI.
+3. **The render scale**: a quarter smaller at a time, down to a half (with temporal anti-aliasing).
+
+Each cut is a warning in the Console. Only when all three are cut and the memory still runs out does the game stop, with a message saying what it cut and how much memory it had.
+
+**What it uses.** The stats panel shows it, and so do **Project Settings ▸ Quality ▸ GPU Memory** in the editor and `vox editor call gpu_memory.get`, which also lists what was cut. `vox render` prints it after its picture.
+
+**Trying a smaller card.** `VOXEAR_GPU_MEMORY=3G` caps what the game or editor may take, as `3G`, `2500M` or a number of bytes: past it, the memory runs out as if the card were that small.
+
+```bash
+VOXEAR_GPU_MEMORY=3G vox run MyGame --stats
+```
 
 ## Flying the camera
 

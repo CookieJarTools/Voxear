@@ -27,6 +27,10 @@
             <Panel class="divider" />
             <Panel class="row"><Label>Lights per cluster</Label><Label name="lights" class="value">–</Label></Panel>
             <Panel class="row"><Label>Exposure</Label><Label name="exposure" class="value">–</Label></Panel>
+            <Panel class="divider" />
+            <!-- The GPU's memory this program uses, of what the driver, or a cap, lets it take; and the voxel world's. -->
+            <Panel class="row"><Label>GPU memory</Label><Label name="gpu-memory" class="value">–</Label></Panel>
+            <Panel class="row"><Label>Voxel world</Label><Label name="voxel-memory" class="value">–</Label></Panel>
             <!-- While networked: the session, its round trip and loss, and what goes each way. -->
             <Panel name="network" class="network">
                 <Panel class="divider" />

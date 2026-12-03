@@ -491,7 +491,12 @@ impl ApplicationHandler for App {
             WindowEvent::RedrawRequested if self.starting.is_some() => {}
             WindowEvent::RedrawRequested => {
                 if let Err(error) = self.frame(event_loop) {
-                    self.fail(event_loop, error);
+                    // Out of the GPU's memory, the next thing is cut and the game goes on without it.
+                    match self.renderer.as_mut().map(|renderer| renderer.fit_after(&error)) {
+                        Some(Ok(true)) => {}
+                        Some(Err(none_left)) => self.fail(event_loop, error.context(none_left.to_string())),
+                        _ => self.fail(event_loop, error),
+                    }
                 }
             }
             _ => {}

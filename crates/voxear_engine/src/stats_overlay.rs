@@ -34,7 +34,7 @@ pub(crate) const SHEET: &str = include_str!("../ui/StatsOverlay.vss");
 /// The labels the numbers go in, by name, in the order [`refresh`] fills them.
 ///
 /// [`refresh`]: StatsOverlay::refresh
-const VALUES: [&str; 12] = [
+const VALUES: [&str; 14] = [
     "fps",
     "frame",
     "gpu",
@@ -47,6 +47,8 @@ const VALUES: [&str; 12] = [
     "particles",
     "lights",
     "exposure",
+    "gpu-memory",
+    "voxel-memory",
 ];
 
 pub struct StatsOverlay {
@@ -199,6 +201,7 @@ impl StatsOverlay {
         let (frames, seconds) = (self.frames.max(1) as f32, self.seconds.max(1e-6));
         let gpu_ms = renderer.gpu_frame_ms();
         let stats = renderer.stats();
+        let memory = renderer.memory_use();
         let exposure =
             if stats.average_luminance > 0.0 { format!("{:+.1} EV", stats.exposure_ev) } else { "fixed".into() };
         let texts = [
@@ -216,6 +219,8 @@ impl StatsOverlay {
             format!("{} / {}", grouped(u64::from(stats.particles.alive)), grouped(u64::from(stats.particles.budget))),
             grouped(u64::from(stats.cluster_max_lights)),
             exposure,
+            memory.describe_gpu_short(),
+            memory.describe_voxels(),
         ];
         for (node, text) in self.values.iter().zip(&texts) {
             self.ui.set_text(*node, text);

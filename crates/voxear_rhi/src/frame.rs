@@ -170,6 +170,78 @@ impl Frames {
         Ok(recreate)
     }
 
+    /// Destroys what every slot retired: only once the GPU is idle
+    /// ([`Gpu::wait_idle`]), as to free memory at once.
+    pub fn free_retired(&mut self, gpu: &Gpu) {
+        for slot in &mut self.slots {
+            for resource in slot.retired.drain(..) {
+                gpu.destroy(resource);
+            }
+        }
+    }
+
+    /// Gives up the frame being recorded, as when making it failed: what was
+    /// recorded is dropped, and each swapchain image acquired for it is
+    /// cleared to black and presented, so the windows' images and
+    /// semaphores are as they were before it began.
+    pub fn abandon(&mut self, gpu: &Gpu, presents: Vec<(&Swapchain, Acquired)>) -> Result<Vec<bool>> {
+        let slot = &self.slots[self.current];
+        unsafe {
+            gpu.device.reset_command_pool(slot.pool, vk::CommandPoolResetFlags::empty())?;
+            let begin = vk::CommandBufferBeginInfo::default().flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT);
+            gpu.device.begin_command_buffer(slot.cmd, &begin)?;
+        }
+        let range = vk::ImageSubresourceRange::default()
+            .aspect_mask(vk::ImageAspectFlags::COLOR)
+            .level_count(1)
+            .layer_count(1);
+        for (_, acquired) in &presents {
+            let barrier = |old, new, src: vk::PipelineStageFlags2, dst: vk::PipelineStageFlags2| {
+                vk::ImageMemoryBarrier2::default()
+                    .src_stage_mask(src)
+                    .dst_stage_mask(dst)
+                    .src_access_mask(if old == vk::ImageLayout::UNDEFINED {
+                        vk::AccessFlags2::NONE
+                    } else {
+                        vk::AccessFlags2::TRANSFER_WRITE
+                    })
+                    .dst_access_mask(if new == vk::ImageLayout::PRESENT_SRC_KHR {
+                        vk::AccessFlags2::NONE
+                    } else {
+                        vk::AccessFlags2::TRANSFER_WRITE
+                    })
+                    .old_layout(old)
+                    .new_layout(new)
+                    .image(acquired.image)
+                    .subresource_range(range)
+            };
+            let to_clear = [barrier(
+                vk::ImageLayout::UNDEFINED,
+                vk::ImageLayout::TRANSFER_DST_OPTIMAL,
+                vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT,
+                vk::PipelineStageFlags2::CLEAR,
+            )];
+            let to_present = [barrier(
+                vk::ImageLayout::TRANSFER_DST_OPTIMAL,
+                vk::ImageLayout::PRESENT_SRC_KHR,
+                vk::PipelineStageFlags2::CLEAR,
+                vk::PipelineStageFlags2::BOTTOM_OF_PIPE,
+            )];
+            unsafe {
+                let cmd = slot.cmd;
+                let barrier = vk::DependencyInfo::default().image_memory_barriers(&to_clear);
+                gpu.device.cmd_pipeline_barrier2(cmd, &barrier);
+                let black = vk::ClearColorValue { float32: [0.0, 0.0, 0.0, 1.0] };
+                let layout = vk::ImageLayout::TRANSFER_DST_OPTIMAL;
+                gpu.device.cmd_clear_color_image(cmd, acquired.image, layout, &black, &[range]);
+                let barrier = vk::DependencyInfo::default().image_memory_barriers(&to_present);
+                gpu.device.cmd_pipeline_barrier2(cmd, &barrier);
+            }
+        }
+        let frame = Frame { cmd: slot.cmd, slot: self.current, number: self.number };
+        self.submit_presenting(gpu, frame, presents)
+    }
+
     pub fn destroy(&mut self, gpu: &Gpu) {
         gpu.wait_idle();
         unsafe {

@@ -888,9 +888,13 @@ pub(crate) struct VoxelVolumes {
     /// in the camera's dimension, else where the Portal into its own that the
     /// camera is nearest would take the camera.
     followed: HashMap<Entity, Vec3>,
-    /// The ring size each endless volume asked for and the size its rings
-    /// are made at, where those were found not to fit in the GPU's memory.
-    ring_sizes: HashMap<Entity, (f32, f32)>,
+    /// How each endless volume's rings are made: as large and as far as it
+    /// asks, or smaller and fewer where those were found not to fit in the
+    /// GPU's memory.
+    ring_fits: HashMap<Entity, RingFit>,
+    /// What its rings were cut to as they were made, to fit the GPU's
+    /// memory, for the renderer to gather.
+    pub(crate) memory_cuts: Vec<String>,
     /// The ground past the last ring of the first endless volume that asks
     /// for it, and where it is laid this frame: its volume, its place, the
     /// camera it is laid round and the dimension it is in.
@@ -981,6 +985,52 @@ const HORIZON_OVERLAP: f32 = 0.97;
 /// How much smaller an endless volume's ring size is made each time its
 /// rings are found not to fit in the GPU's memory.
 const RING_SIZE_STEP: f32 = 0.5;
+
+/// How an endless volume's rings are made: the ring size and distance it
+/// asked for, the size and distance they are made at, and how far each of
+/// those rings reaches.
+#[derive(Clone, Debug, PartialEq)]
+struct RingFit {
+    asked: (f32, f32),
+    size: f32,
+    distance: f32,
+    reaches: Vec<f32>,
+}
+
+impl RingFit {
+    /// The next smaller way to make them, to fit in less of the GPU's
+    /// memory: half a ring size smaller down to 1, then a ring fewer down
+    /// to the one. None at the least.
+    fn smaller(&self) -> Option<Self> {
+        let size = self.size.clamp(1.0, 4.0);
+        if size > 1.0 {
+            return Some(Self { size: (size - RING_SIZE_STEP).max(1.0), ..self.clone() });
+        }
+        let rings = self.reaches.len();
+        (rings > 1).then(|| Self {
+            size,
+            distance: self.reaches[rings - 2],
+            reaches: self.reaches[..rings - 1].to_vec(),
+            ..self.clone()
+        })
+    }
+
+    /// What making them `smaller` cuts, for the Console.
+    fn cut_to(&self, smaller: &Self) -> String {
+        match smaller.size < self.size {
+            true => format!(
+                "an endless Voxel Volume's rings of size {} do not fit in the GPU's memory: made at {}",
+                self.size, smaller.size
+            ),
+            false => format!(
+                "an endless Voxel Volume's {} rings do not fit in the GPU's memory: made {} rings, to {:.0} m",
+                self.reaches.len(),
+                smaller.reaches.len(),
+                smaller.distance
+            ),
+        }
+    }
+}
 
 /// How many rings' columns the making cost tells apart: a ring further out
 /// is taken as the last.
@@ -1161,6 +1211,29 @@ impl VoxelVolumes {
     /// one, as `vox render --camera` and the editor's Scene view tell it:
     /// endless volumes are made round it.
     /// `time` is the game's, in seconds, which floating rocks drift by.
+    /// Makes every endless volume's rings the next smaller way, to free the
+    /// GPU's memory something else ran out of: what was cut, for the
+    /// Console, or none where every volume's rings are at their least.
+    pub fn cut_memory(&mut self, frames: &mut Frames) -> Option<String> {
+        let mut entities: Vec<Entity> = self.ring_fits.keys().copied().collect();
+        entities.sort_by_key(|entity| entity.to_bits());
+        let mut cuts = Vec::new();
+        for entity in entities {
+            let fit = &self.ring_fits[&entity];
+            let Some(smaller) = fit.smaller() else { continue };
+            cuts.push(fit.cut_to(&smaller));
+            // Smaller rings are made again from nothing; fewer let the last go.
+            let made = self.endless.entry(entity).or_default();
+            let keep = if smaller.size != fit.size { 0 } else { smaller.reaches.len() };
+            for old in made.drain(keep.min(made.len())..) {
+                old.into_buffers().into_iter().for_each(|buffer| frames.retire(Retired::Buffer(buffer)));
+            }
+            self.ring_fits.insert(entity, smaller);
+            self.made_over += 1;
+        }
+        (!cuts.is_empty()).then(|| cuts.join("; "))
+    }
+
     pub fn prepare(&mut self, gpu: &Gpu, frames: &mut Frames, world: &World, looking: Option<Entity>, time: f32) -> Result<()> {
         voxear_core::profile_scope!("Voxel Volumes");
         self.drawn.clear();
@@ -1229,12 +1302,17 @@ impl VoxelVolumes {
                 if before.is_none_or(|before| before.distance(follow) > 50.0) {
                     tracing::debug!("endless volume {entity:?} in {dimension:?} made round {follow}, the camera seeing {seen_dimension:?} at {camera:?}");
                 }
-                // As large rings as it asks for, or as were found to fit in the GPU's memory.
-                let size = match self.ring_sizes.get(&entity) {
-                    Some(&(asked, fits)) if asked == volume.ring_size => fits,
-                    _ => volume.ring_size,
+                // As large and as many rings as it asks for, or as were found to fit in the GPU's memory.
+                let asked = (volume.ring_size, volume.distance);
+                let ring_fit = match self.ring_fits.get(&entity) {
+                    Some(fit) if fit.asked == asked => fit.clone(),
+                    _ => RingFit { asked, size: volume.ring_size, distance: volume.distance, reaches: Vec::new() },
                 };
-                let rings = rings_of(&VoxelVolume { ring_size: size, ..volume.clone() });
+                let volume = VoxelVolume { ring_size: ring_fit.size, distance: ring_fit.distance, ..volume };
+                let size = volume.ring_size;
+                let rings = rings_of(&volume);
+                let ring_fit = RingFit { reaches: rings.iter().map(|ring| ring.reach).collect(), ..ring_fit };
+                self.ring_fits.insert(entity, ring_fit.clone());
                 let budgets = [false, true].map(|bare| [false, true].map(|behind| self.making_budget((bare, behind))));
                 let made = self.endless.entry(entity).or_default();
                 // Rings no longer wanted are let go.
@@ -1243,14 +1321,26 @@ impl VoxelVolumes {
                 }
                 let ringed = rings.len() > 1;
                 let mut failed = None;
+                let mut fewer = None;
                 for (k, ring) in rings.iter().enumerate() {
+                    // A ring takes about as much as the one inside it did when made: one that would leave too little of
+                    // the GPU's memory is not made, and the rings end with the one inside it.
+                    if made.len() == k && k > 0 {
+                        let needs = made[k - 1].made_bytes + endless::MEMORY_KEPT_FREE;
+                        if let Some(left) = gpu.memory_left().filter(|&left| left < needs) {
+                            fewer = Some((k, left));
+                            break;
+                        }
+                    }
                     let fitted = (|| -> Result<u64> {
                         let mut over = 0;
                         if made.len() <= k {
+                            let held = gpu.memory_budget().held;
                             made.push(endless::Endless::new(gpu, ring, volume.voxels_per_metre)?);
+                            made[k].made_bytes = gpu.memory_budget().held.saturating_sub(held);
                             over += 1;
                         }
-                        made[k].keep_free = size > 1.0;
+                        made[k].keep_free = true;
                         made[k].kept_in.clone_from(&self.kept_in);
                         if fit(gpu, frames, &mut made[k], ring, (volume.voxels_per_metre, self.beside.as_ref()))? {
                             over += 1;
@@ -1259,7 +1349,8 @@ impl VoxelVolumes {
                             if let Some(beside) = self.beside.as_ref() {
                                 beside.idle(gpu)?;
                             }
-                            let again = endless::Endless::new(gpu, ring, volume.voxels_per_metre)?;
+                            let mut again = endless::Endless::new(gpu, ring, volume.voxels_per_metre)?;
+                            again.made_bytes = made[k].made_bytes;
                             let old = std::mem::replace(&mut made[k], again);
                             old.into_buffers().into_iter().for_each(|buffer| frames.retire(Retired::Buffer(buffer)));
                             over += 1;
@@ -1277,19 +1368,33 @@ impl VoxelVolumes {
                         made[k].move_to(corner, follow);
                     }
                 }
-                // Out of the GPU's memory, its rings are made again smaller, down to their least; past that it fails.
-                if let Some(error) = failed {
-                    if !voxear_rhi::out_of_memory(&error) || size <= 1.0 {
-                        return Err(error);
-                    }
-                    let smaller = (size - RING_SIZE_STEP).max(1.0);
-                    tracing::warn!(
-                        "an endless Voxel Volume's rings of size {size} do not fit in the GPU's memory ({error:#}): made at {smaller}"
+                // Too many rings for what is left of the GPU's memory, they end where those made end.
+                if let Some((k, left)) = fewer {
+                    let distance = rings[k - 1].reach;
+                    let cut = format!(
+                        "an endless Voxel Volume's rings do not fit in the GPU's memory ({} MB left): {k} of {} rings made, to {distance:.0} m",
+                        left >> 20,
+                        rings.len()
                     );
-                    self.ring_sizes.insert(entity, (volume.ring_size, smaller));
-                    for old in made.drain(..) {
-                        old.into_buffers().into_iter().for_each(|buffer| frames.retire(Retired::Buffer(buffer)));
+                    tracing::warn!("{cut}");
+                    self.memory_cuts.push(cut);
+                    self.ring_fits.insert(entity, RingFit { distance, ..ring_fit });
+                    continue;
+                }
+                // Out of the GPU's memory, its rings are made again smaller, then fewer, down to the one; past that it
+                // fails.
+                if let Some(error) = failed {
+                    let smaller = ring_fit.smaller().filter(|_| voxear_rhi::out_of_memory(&error));
+                    let Some(smaller) = smaller else { return Err(error) };
+                    let cut = ring_fit.cut_to(&smaller);
+                    tracing::warn!("{cut} ({error:#})");
+                    self.memory_cuts.push(cut);
+                    if smaller.size != size {
+                        for old in made.drain(..) {
+                            old.into_buffers().into_iter().for_each(|buffer| frames.retire(Retired::Buffer(buffer)));
+                        }
                     }
+                    self.ring_fits.insert(entity, smaller);
                     self.made_over += 1;
                     continue;
                 }
@@ -1390,7 +1495,7 @@ impl VoxelVolumes {
         self.make_again = None;
         let gone: Vec<Entity> = self.endless.keys().filter(|entity| !seen.contains(entity)).copied().collect();
         for entity in gone {
-            self.ring_sizes.remove(&entity);
+            self.ring_fits.remove(&entity);
             for made in self.endless.remove(&entity).into_iter().flatten() {
                 made.into_buffers().into_iter().for_each(|buffer| frames.retire(Retired::Buffer(buffer)));
             }
@@ -1561,6 +1666,11 @@ impl VoxelVolumes {
 
     /// Whether any volume is still being made, or an endless one has columns
     /// round the camera still to make.
+    /// How many rings every endless volume has made between them.
+    pub fn ring_count(&self) -> usize {
+        self.endless.values().map(Vec::len).sum()
+    }
+
     pub fn making(&self) -> bool {
         !self.making.is_empty()
             || self.beside.as_ref().is_some_and(beside::Beside::unplaced)

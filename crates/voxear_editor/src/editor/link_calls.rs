@@ -728,6 +728,20 @@ impl Editor {
             }
             "capture" => self.capture(args),
             "mesh_pool.get" => done(serde_json::to_value(renderer.mesh_pool()).unwrap_or_default()),
+            "gpu_memory.get" => {
+                let memory = renderer.memory_use();
+                let budget = memory.budget;
+                done(json!({
+                    "used": budget.used,
+                    "budget": budget.budget,
+                    "left": budget.left(),
+                    "total": budget.total,
+                    "held": budget.held,
+                    "capped": budget.capped,
+                    "voxel_world": memory.voxel_world,
+                    "cuts": memory.cuts,
+                }))
+            }
             "crowds.get" => {
                 let world = &self.game.engine.world;
                 let settings = world.resource::<voxear_engine::crowds::CrowdSettings>().cloned().unwrap_or_default();

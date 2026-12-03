@@ -20,6 +20,20 @@ pub struct Buffer {
     /// ([`Gpu::bind_sparse`]), and how far it reaches.
     pieces: Vec<Allocation>,
     bound: u64,
+    /// The device that made it (see `memory::Dropped`).
+    gpu: u64,
+}
+
+impl Drop for Buffer {
+    /// Dropped without [`Gpu::destroy_buffer`], as when a failed path drops
+    /// what it made, its memory is let go once the GPU is idle.
+    fn drop(&mut self) {
+        if self.handle == vk::Buffer::null() {
+            return;
+        }
+        let memory = self.allocation.take().into_iter().chain(self.pieces.drain(..)).collect();
+        crate::memory::dropped(crate::memory::Dropped::Buffer { gpu: self.gpu, handle: self.handle, memory });
+    }
 }
 
 // Mapped pointers are only written from the thread that owns the renderer.
@@ -184,6 +198,21 @@ pub struct Image {
     pub mip_views: Vec<vk::ImageView>,
     pub desc: ImageDesc,
     allocation: Option<Allocation>,
+    /// The device that made it (see `memory::Dropped`).
+    gpu: u64,
+}
+
+impl Drop for Image {
+    /// Dropped without [`Gpu::destroy_image`], its memory is let go once the
+    /// GPU is idle.
+    fn drop(&mut self) {
+        if self.handle == vk::Image::null() {
+            return;
+        }
+        let views = std::iter::once(self.view).chain(self.mip_views.drain(..)).collect();
+        let memory = self.allocation.take();
+        crate::memory::dropped(crate::memory::Dropped::Image { gpu: self.gpu, handle: self.handle, views, memory });
+    }
 }
 
 /// A GPU object waiting until the GPU can no longer be using it.
@@ -228,23 +257,29 @@ impl Gpu {
         };
         let handle = unsafe { self.device.create_buffer(&info, None)? };
         let requirements = unsafe { self.device.get_buffer_memory_requirements(handle) };
-        let allocation = self
-            .allocator
-            .lock()
-            .expect("allocator poisoned")
-            .allocate(&AllocationCreateDesc {
-                name,
-                requirements,
-                location,
-                linear: true,
-                allocation_scheme: AllocationScheme::GpuAllocatorManaged,
-            })
-            .with_context(|| format!("allocating {size} bytes for {name}"))?;
-        unsafe { self.device.bind_buffer_memory(handle, allocation.memory(), allocation.offset())? };
-        let address =
+        let desc = AllocationCreateDesc {
+            name,
+            requirements,
+            location,
+            linear: true,
+            allocation_scheme: AllocationScheme::GpuAllocatorManaged,
+        };
+        let allocation = match self.allocate(&mut self.allocator.lock().expect("allocator poisoned"), &desc) {
+            Ok(allocation) => allocation,
+            Err(error) => {
+                unsafe { self.device.destroy_buffer(handle, None) };
+                return Err(error).with_context(|| format!("allocating {size} bytes for {name}"));
+            }
+        };
+        let (address, gpu) = (0, self.serial);
+        let allocation = Some(allocation);
+        let mut buffer = Buffer { handle, size, address, allocation, pieces: Vec::new(), bound: 0, gpu };
+        let memory = buffer.allocation.as_ref().expect("just allocated");
+        unsafe { self.device.bind_buffer_memory(handle, memory.memory(), memory.offset())? };
+        buffer.address =
             unsafe { self.device.get_buffer_device_address(&vk::BufferDeviceAddressInfo::default().buffer(handle)) };
         self.set_name(handle, name);
-        Ok(Buffer { handle, size, address, allocation: Some(allocation), pieces: Vec::new(), bound: 0 })
+        Ok(buffer)
     }
 
     /// A buffer of GPU memory `size` bytes long with none of it bound yet:
@@ -267,7 +302,7 @@ impl Gpu {
         let address =
             unsafe { self.device.get_buffer_device_address(&vk::BufferDeviceAddressInfo::default().buffer(handle)) };
         self.set_name(handle, name);
-        Ok(Buffer { handle, size, address, allocation: None, pieces: Vec::new(), bound: 0 })
+        Ok(Buffer { handle, size, address, allocation: None, pieces: Vec::new(), bound: 0, gpu: self.serial })
     }
 
     /// Binds memory to sparse buffer `buffer` from where its bound memory
@@ -305,21 +340,15 @@ impl Gpu {
             return Ok(());
         }
         let size = to - buffer.bound;
+        let desc = AllocationCreateDesc {
+            name,
+            requirements: vk::MemoryRequirements { size, alignment, memory_type_bits: requirements.memory_type_bits },
+            location: MemoryLocation::GpuOnly,
+            linear: true,
+            allocation_scheme: AllocationScheme::GpuAllocatorManaged,
+        };
         let piece = self
-            .allocator
-            .lock()
-            .expect("allocator poisoned")
-            .allocate(&AllocationCreateDesc {
-                name,
-                requirements: vk::MemoryRequirements {
-                    size,
-                    alignment,
-                    memory_type_bits: requirements.memory_type_bits,
-                },
-                location: MemoryLocation::GpuOnly,
-                linear: true,
-                allocation_scheme: AllocationScheme::GpuAllocatorManaged,
-            })
+            .allocate(&mut self.allocator.lock().expect("allocator poisoned"), &desc)
             .with_context(|| format!("allocating {size} bytes for {name}"))?;
         let binds = [vk::SparseMemoryBind::default()
             .resource_offset(buffer.bound)
@@ -337,7 +366,7 @@ impl Gpu {
                 .signal_semaphores(&signals)
                 .push_next(&mut timeline);
             if let Err(error) = unsafe { self.device.queue_bind_sparse(self.queue, &[info], vk::Fence::null()) } {
-                let _ = self.allocator.lock().expect("allocator poisoned").free(piece);
+                self.release(&mut self.allocator.lock().expect("allocator poisoned"), piece);
                 return Err(error).with_context(|| format!("binding {size} bytes to {name}"));
             }
             self.sparse_binds.store(binds, std::sync::atomic::Ordering::Release);
@@ -352,7 +381,7 @@ impl Gpu {
             let waited = bound.and_then(|()| self.device.wait_for_fences(&[fence], true, u64::MAX));
             self.device.destroy_fence(fence, None);
             if let Err(error) = waited {
-                let _ = self.allocator.lock().expect("allocator poisoned").free(piece);
+                self.release(&mut self.allocator.lock().expect("allocator poisoned"), piece);
                 return Err(error).with_context(|| format!("binding {size} bytes to {name}"));
             }
         }
@@ -375,29 +404,34 @@ impl Gpu {
             .initial_layout(vk::ImageLayout::UNDEFINED);
         let handle = unsafe { self.device.create_image(&info, None)? };
         let requirements = unsafe { self.device.get_image_memory_requirements(handle) };
-        let allocation = self
-            .allocator
-            .lock()
-            .expect("allocator poisoned")
-            .allocate(&AllocationCreateDesc {
-                name,
-                requirements,
-                location: MemoryLocation::GpuOnly,
-                linear: false,
-                allocation_scheme: AllocationScheme::GpuAllocatorManaged,
-            })
-            .with_context(|| format!("allocating image {name}"))?;
-        unsafe { self.device.bind_image_memory(handle, allocation.memory(), allocation.offset())? };
+        let wanted = AllocationCreateDesc {
+            name,
+            requirements,
+            location: MemoryLocation::GpuOnly,
+            linear: false,
+            allocation_scheme: AllocationScheme::GpuAllocatorManaged,
+        };
+        let allocation = match self.allocate(&mut self.allocator.lock().expect("allocator poisoned"), &wanted) {
+            Ok(allocation) => allocation,
+            Err(error) => {
+                unsafe { self.device.destroy_image(handle, None) };
+                return Err(error).with_context(|| format!("allocating image {name}"));
+            }
+        };
+        let view = vk::ImageView::null();
+        let allocation = Some(allocation);
+        let mut image = Image { handle, view, mip_views: Vec::new(), desc, allocation, gpu: self.serial };
+        let memory = image.allocation.as_ref().expect("just allocated");
+        unsafe { self.device.bind_image_memory(handle, memory.memory(), memory.offset())? };
         self.set_name(handle, name);
 
-        let view = self.create_view(handle, desc, 0, desc.mip_levels)?;
-        let mut mip_views = Vec::new();
+        image.view = self.create_view(handle, desc, 0, desc.mip_levels)?;
         if desc.mip_levels > 1 && desc.usage.contains(vk::ImageUsageFlags::STORAGE) {
             for mip in 0..desc.mip_levels {
-                mip_views.push(self.create_view(handle, desc, mip, 1)?);
+                image.mip_views.push(self.create_view(handle, desc, mip, 1)?);
             }
         }
-        Ok(Image { handle, view, mip_views, desc, allocation: Some(allocation) })
+        Ok(image)
     }
 
     /// A view of `mips` mips from `base_mip`: of a cube array, all its cubes
@@ -431,10 +465,10 @@ impl Gpu {
     }
 
     pub fn destroy_buffer(&self, mut buffer: Buffer) {
-        unsafe { self.device.destroy_buffer(buffer.handle, None) };
+        unsafe { self.device.destroy_buffer(std::mem::take(&mut buffer.handle), None) };
         let mut allocator = self.allocator.lock().expect("allocator poisoned");
         for allocation in buffer.allocation.take().into_iter().chain(buffer.pieces.drain(..)) {
-            let _ = allocator.free(allocation);
+            self.release(&mut allocator, allocation);
         }
     }
 
@@ -444,10 +478,10 @@ impl Gpu {
                 self.device.destroy_image_view(view, None);
             }
             self.device.destroy_image_view(image.view, None);
-            self.device.destroy_image(image.handle, None);
+            self.device.destroy_image(std::mem::take(&mut image.handle), None);
         }
         if let Some(allocation) = image.allocation.take() {
-            let _ = self.allocator.lock().expect("allocator poisoned").free(allocation);
+            self.release(&mut self.allocator.lock().expect("allocator poisoned"), allocation);
         }
     }
 

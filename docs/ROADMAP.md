@@ -5157,6 +5157,22 @@ horizon, editable a voxel at a time. Research, measurements and the plan:
     column, not by making them: kept, it is 0.5 s quicker. The first time a column is made, keeping it costs a little:
     the first load took 5.1 s. Each ring keeps about 20 MB of the CPU's memory and 4 MB of the GPU's for columns on
     their way to and from disk.
+- **Fitted to the GPU's memory (2026-12-03).** The editor crashed opening Greywater Basin while other programs held
+  the GPU: making a ring's materials and prints ran out of memory, and at Ring Size 1 there was nothing left to try.
+  - **Fewer rings before the memory runs out.** A ring is made only while the one before it would fit again with
+    512 MB left over. Past that the volume stops at the rings it has, with one Console warning, and the horizon
+    starts where they end.
+  - **On running out, cuts in a fixed order.** First the rings get smaller, then fewer, down to one. Then shadows
+    become cascades and the atlas, and the probe GI is turned off. Then the render scale goes down to 0.75 and 0.5. Past
+    that, a clear error says what was cut. Each cut is said in the Console. A frame given up halfway hands its window
+    images back, and what a failed attempt made is freed once the GPU is idle; before, it leaked.
+  - **Shown.** GPU memory against the budget, and the voxel world's share, in the stats panel, Project Settings ▸
+    Quality ▸ GPU Memory, `gpu_memory.get` (and `vox mcp`) and `vox render`'s printout.
+  - **Capped for testing.** `VOXEAR_GPU_MEMORY=3G` makes allocations past 3 GB fail as if the GPU had run out.
+    Under it, Basin opens with 1 of 5 rings (2.5 of 3.0 GB, the voxel world 1.09 GB, against 2.84 GB uncapped)
+    and looks the same from the start.
+  - **Left.** A ring's size is guessed from the ring before it, and the first ring is the largest, so a cap stops
+    one or two rings sooner than it needs to. The render-scale cut works only where TAA upscales.
 - **Stage 6 begun (2026-11-26): shadows, light indoors and glass.**
   - **Voxels shadow everything.** After the depth passes, **Voxel shadows** traces a ray towards the sun from each
     pixel, through the voxels, whatever is drawn there. Models, blocks, terrain and grass take it with the contact

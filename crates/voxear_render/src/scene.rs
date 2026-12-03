@@ -446,6 +446,9 @@ pub struct ViewOptions {
     /// Draws the scene at this share of the view's size, whatever its
     /// post-processing says, as `vox render --render-scale` does.
     pub render_scale: Option<f32>,
+    /// The most of the view's size the scene is drawn at, whatever else
+    /// says, as when the GPU's memory runs short (see `memory_fit`).
+    pub most_scale: f32,
     /// The size the scene is drawn at, whatever its post-processing says: a
     /// view through a Portal draws into the picture of the view it is seen
     /// in, at the size that one was drawn at, though the dimension it shows
@@ -486,6 +489,7 @@ impl Default for ViewOptions {
             gizmos: true,
             meshlet_culling: true,
             render_scale: None,
+            most_scale: 1.0,
             drawn_size: None,
             upscaler: None,
             local_shadow_cache: true,
@@ -870,7 +874,10 @@ pub fn extract(
     let taa = post.anti_aliasing.mode == AntiAliasingMode::Taa;
     let scale = match (taa, options.drawn_size) {
         (_, Some(drawn)) => drawn.1 as f32 / height.max(1) as f32,
-        (true, None) => options.render_scale.map_or_else(|| post.anti_aliasing.drawn_scale(), |scale| scale.clamp(0.25, 1.0)),
+        (true, None) => options
+            .render_scale
+            .map_or_else(|| post.anti_aliasing.drawn_scale(), |scale| scale.clamp(0.25, 1.0))
+            .min(options.most_scale),
         (false, None) => 1.0,
     };
     let (width, height) = match (&grid, options.drawn_size) {

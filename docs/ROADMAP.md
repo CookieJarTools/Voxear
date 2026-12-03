@@ -5126,6 +5126,37 @@ horizon, editable a voxel at a time. Research, measurements and the plan:
   old overview camera 1 km off, under the player's of a higher priority, so the full detail was made round it and the
   player stood in 1/8 m voxels. They now follow the camera the player sees: the one filling the screen, the highest
   priority where several do (`seen_camera`). A camera named to look through, and the editor's Scene view, are kept.
+- **Columns kept on disk and baked (2026-12-03).** Every column an endless Voxel Volume makes, in the full detail
+  and every ring, is kept on disk once made and put back the next time it comes into view, in place of being made
+  again from the generator and every edit reaching it. Greywater Basin's 52,000 edits made each column cost the GPU
+  that again every time.
+  - **What is kept.** A column's job output just before it is placed: its bricks, their materials, each sector's
+    counts and which of its bricks are where, about 16 KB, 3 KB packed. A GPU pass keeps it for the CPU after the
+    column is made; another puts a kept one back in its job's room, and only the passes that place a column run on
+    it. Kept in the project's `.voxear/VoxelColumns` (a built game's beside its saves), eight by eight columns to a
+    file, by the ring's ground and the hash of the edits reaching each column: an edit makes only the columns it
+    reaches again. The edits stay what is saved and sent to players.
+  - **Bake.** The Inspector's Bake button, `voxels.bake`, `vox mcp`, or saving a level baked before, makes every
+    column of the rings from the second out over the volume's edits and 256 m round them. A game's build takes the
+    bake with it.
+  - **Greywater Basin** (1080p, RTX 3070, the GPU shared at times), against master:
+
+    | | master | kept |
+    |---|---|---|
+    | level load ("made the Voxel Volumes") | 4.0–4.4 s | 3.4–3.7 s (5.1 s the first time) |
+    | a jump back to a place seen, `--wait 0`: making in all, until done | 3.5 s, still making at frame 887 | 0.30 s, done by frame 439 |
+    | the same, GPU median / p99 | 19.8 / 63.8 ms | 9.2 / 47.3 ms |
+    | flying 10 m/s over ground seen: making in all, worst frame | 0.84 s, 11.1 ms | 0.08 s, 1.6 ms |
+    | flying 30 m/s over ground seen | 1.94 s, 10.9 ms; GPU p99 30.2 ms | 0.21 s, 1.7 ms; GPU p99 26.1 ms |
+    | baked from ring 1, a jump to a place never seen: making in all, worst frame | 2.15 s, 11.8 ms | 0.23 s, 0.9 ms |
+
+    Baking the Basin from ring 1 (6.4 × 6.8 km, 903,714 columns of rings 1 to 4) took 6 minutes in a headless editor
+    and 2.8 GB on disk, nearly all of it ring 1's 8 m columns; from ring 3 it is 53,500 columns, 35 s and 260 MB.
+
+  - **Left.** A level's load is bound by making its rings (1.8 s, half of it the prints going up) and by placing each
+    column, not by making them: kept, it is 0.5 s quicker. The first time a column is made, keeping it costs a little:
+    the first load took 5.1 s. Each ring keeps about 20 MB of the CPU's memory and 4 MB of the GPU's for columns on
+    their way to and from disk.
 - **Stage 6 begun (2026-11-26): shadows, light indoors and glass.**
   - **Voxels shadow everything.** After the depth passes, **Voxel shadows** traces a ray towards the sun from each
     pixel, through the voxels, whatever is drawn there. Models, blocks, terrain and grass take it with the contact

@@ -111,6 +111,24 @@ distance = 24576.0
 ring_size = 1.5
 ```
 
+### Kept on disk and baked
+
+Each column an endless volume makes, in the full detail and every ring, is kept on disk once made, and read back the next time it comes into view in place of being made again from the generator and every edit that reaches it. So ground seen once comes back at once: flying back over it, jumping back to a place, or loading the level again.
+
+- **Where.** The editor, `vox render` and `vox run` keep them in the project's `.voxear/VoxelColumns`, a folder for each ring's ground by what makes it; a built game beside its saves. They are a copy made from the volume, never saved with the scene or sent to other players: the edits stay what is saved and sent. The folder can be deleted at any time; what is in it is made again.
+- **Kept by what made them.** A column is kept with a hash of the edits that reach it. An edit, or a print set down, changes that hash for the columns it reaches alone: those are made again at once, as before, and kept afresh once the brush has moved on. Every other column is still read. Changing the volume's ground, generator, trees, cover or World Areas, or a newer Voxear, starts a new folder; one no volume has used for two weeks is deleted when the editor opens the project. Columns that changes made in play reach (felled trees, cut grass, voxels set one at a time) are made, not kept.
+- **What it takes.** About 16 KB a column before it is packed and 3 KB after, kept eight by eight columns to a file. Greywater Basin's five rings round one place take about 200 MB. Baked from the second ring out over its 6.4 by 6.8 km, it is 903,714 columns, 2.8 GB, made in 6 minutes on an RTX 3070; from the fourth ring out, 53,500 columns, 260 MB, in 35 seconds. A jump anywhere in it then makes only the full detail's columns: a tenth of the GPU's making that a jump took before.
+
+**Bake** in the Inspector, or `vox editor call voxels.bake`, makes every column of the volume's rings from the second out over its whole area and keeps them, the coarsest ring first, a share of each frame; the button shows how far it has got, and a click stops it. Started again, it goes on where it was. An endless volume's area is where its edits are and 256 m round them, or `least` and `most` given to the call, in metres from its corner; `from` picks the first ring, 0 the full detail. Saving the level bakes a volume baked before again, which makes only the columns its edits changed since. A game's build takes the baked folders with it, so its players' far view is read, not made.
+
+```sh
+vox editor call voxels.bake from=3
+vox editor call voxels.bake_status
+vox editor call voxels.bake_stop
+```
+
+`VOXEAR_VOXEL_COLUMNS=off` keeps and reads none, to measure making them.
+
 ## Ground from a world generator
 
 An endless volume can take its ground from one of the project's [[Generator Graphs|world generators]]: pick it as its **Generator**. The generator's graph runs on the GPU, a voxel column at a time, and the volume shows that graph's land in small voxels, its hills, valleys and gullies to the voxel. The generator's ground at a place is the CPU's to within a millimetre or so.
@@ -894,7 +912,7 @@ The Profiler's **Voxel coarse rays**, **Depth (voxels)**, **Voxel shadows**, **O
 - Only the first 24 lamps whose light reaches a pixel are looked for behind voxels. Past the fourth pane of glass in a pixel, what is behind shows untinted. Lamps whose light reaches a pixel through glass all take the colour of the first one's glass. Glass meshes don't take the voxels' shadows.
 - Fog, particles and water take the voxels' shadows from a map 64 m across round the camera, a texel 25 cm; past it, none.
 - It isn't scaled with its Obj. One of a set size turns with its Obj, about its corner; an endless one doesn't turn. A view draws up to 64 volumes, a felled piece one each.
-- One of a set size is drawn whole, however far away it is. An endless one's rings are made again whenever they come into view, not kept on disk. Smooth water is laid over the full detail's rivers alone: further out, their beds are dry unless the water is of voxels.
+- One of a set size is drawn whole, however far away it is. Smooth water is laid over the full detail's rivers alone: further out, their beds are dry unless the water is of voxels.
 - An endless one made by a generator has no Cave Network halls yet. Water placed, and the rivers' water in a pit dug beside them, lies still: it doesn't flow on while the game plays, nor drain when a bank holding it is dug away. Water placed far from the camera isn't drawn in the rings past its reach. Its sea is under the ground inland too, so a cave dug below the sea's level is under water; turn the volume's Sea off where there is no coast.
 - Every tree of a kind is one of four plants. A felled tree lying as a body isn't kept when the level is left: only one stamped back is. A felled piece waits about a second before it falls, while collision round it is made, and felling a tree takes a few tenths of a second on the CPU. Its crops can't be harvested. Grass blades short enough to stand wholly in the half-metre brick with their soil keep still in the wind.
 - A volume of a set size can't be changed yet, only an endless one. A volume of a set size doesn't collide yet; an endless one does.

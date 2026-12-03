@@ -5121,6 +5121,11 @@ horizon, editable a voxel at a time. Research, measurements and the plan:
     now shows 5 km off, past the rings, where its bowl was bare ground; nothing more a frame on the GPU.
   - **Left.** It has no trees, prints, edits or caves of its own, rivers narrower than its points are apart are
     lost, and where it meets the last ring the voxels' grain gives way to smooth colour.
+- **Ground made round the camera the player sees (2026-12-03).** Endless ground, Voxel Volumes, the world's middle,
+  the dimension seen, maps and the editor's Game view all followed the level's first camera. Greywater Basin kept an
+  old overview camera 1 km off, under the player's of a higher priority, so the full detail was made round it and the
+  player stood in 1/8 m voxels. They now follow the camera the player sees: the one filling the screen, the highest
+  priority where several do (`seen_camera`). A camera named to look through, and the editor's Scene view, are kept.
 - **Stage 6 begun (2026-11-26): shadows, light indoors and glass.**
   - **Voxels shadow everything.** After the depth passes, **Voxel shadows** traces a ray towards the sun from each
     pixel, through the voxels, whatever is drawn there. Models, blocks, terrain and grass take it with the contact

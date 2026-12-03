@@ -73,7 +73,7 @@ Voxels.SetFinish(VoxelMaterial.Snow, VoxelFinish.Matte);
 
 ## Endless ground
 
-With **Endless** on, the volume's own ground goes on without end. It is made on the GPU round the camera, the one looked through where a level has several, as far as **Reach** metres each way, and made again ahead as the camera moves, the nearest first. The volume's size then says only how tall it is. Its Obj's place is where the ground's pattern starts, so the same settings always make the same ground. The ground is drawn as cleanly tens of kilometres from the Obj as beside it: the Obj need not follow the player round a world 51 km across. An endless volume has no stamps yet.
+With **Endless** on, the volume's own ground goes on without end. It is made on the GPU round the camera the player sees: where a level has several, the one of the highest priority filling the screen (see Cameras), as far as **Reach** metres each way, and made again ahead as the camera moves, the nearest first. The volume's size then says only how tall it is. Its Obj's place is where the ground's pattern starts, so the same settings always make the same ground. The ground is drawn as cleanly tens of kilometres from the Obj as beside it: the Obj need not follow the player round a world 51 km across. An endless volume has no stamps yet.
 
 A reach of 64 m at 16 voxels a metre keeps about 100 MB on the GPU. The ground round a camera standing still is made in under a second. Flying at 10 m/s, new columns 4 m a side are made on about one frame in eight, for about 0.8 ms of the GPU's time each.
 
@@ -81,7 +81,7 @@ A reach of 64 m at 16 voxels a metre keeps about 100 MB on the GPU. The ground r
 
 An endless volume's **Distance** carries its ground on past its reach, as far as a town across a valley or a coast seen from a ship, or the mountains at the end of a plain: in metres each way, 3 km unless set, and 0 for none. Past the reach it is drawn in rings round the full detail:
 
-- The full detail reaches at least as far as the first ring's voxels are three quarters of a pixel across at 1080p, whatever its Reach: 156 m at 16 voxels a metre. Nearer, a player standing on the ground would pick the first ring out as coarser.
+- The full detail reaches at least as far as the first ring's voxels are three quarters of a pixel across at 1080p, whatever its Reach: 234 m at 16 voxels a metre. Nearer, a player standing on the ground would pick the first ring out as coarser.
 - Each ring's voxels are twice the size of the ring's inside it, and it reaches twice as far. At 16 voxels a metre: voxels of 1/8 m to 312 m, 1/4 m to 624 m, 1/2 m to 1.2 km, 1 m to 2.5 km, then 2 m to the 3 km. Further, they go on in voxels of 4, 8 and 16 m. Each ring's voxels are three quarters of a pixel across where it begins, however far out, so the land looks as detailed at 20 km as at 200 m, and none is large enough to pick out.
 - The walk draws voxels two by two, or a brick at a time, only once they would be smaller than three quarters of a pixel; leaves sooner, as a crown's loose leaves seen one by one smaller than a pixel let its dark inside show. Occlusion worked out on the screen fades as voxels shrink to a pixel, so they never shade one ring and not the next.
 - Each ring is made on the GPU from the same ground or generator, grass and changes as the volume itself, as it comes into view. While a level loads, it waits for the rings of voxels up to 2 m, a few kilometres round; the rings past them are made in play over the next seconds, as ground coming into view is, so a view of tens of kilometres loads about as soon as one of three. Its ground lies at the nearest of its voxels to where the full detail's does. A ring has as much grass as the full detail, in fewer blades the coarser it is, so a meadow thins out ring by ring. Flowers are left out where they would be smaller than a pixel, and trees in rings of voxels larger than a metre, where a tree is a few pixels.
@@ -98,7 +98,7 @@ Measured on an RTX 3070 at 1080p, each frame the least of 60, the GPU's memory t
 | A world generator's mountains and coasts, reach 128 m | 3 km | 3,214 MB | 15.5 s | 7.8 ms over the land, 13.2 ms by a spire |
 | The same | 24 km | 3,864 MB | as for 3 km, the rest in play | 12.4 ms over the land |
 
-What a view costs goes with how much ground it shows: rings to 3 km over thick grass cost about 8 ms more than none. The full detail reaching 156 m, against 64 m, costs the basin about 850 MB; the Reach set past 156 m costs that much more again.
+What a view costs goes with how much ground it shows: rings to 3 km over thick grass cost about 8 ms more than none. The full detail reaching 156 m, against 64 m, cost the basin about 850 MB, and it reaches 234 m now; the Reach set past that costs more again.
 
 `vox editor call field.set` sets them as the Inspector does: `{"obj": "Ground", "component": "voxel_volume", "field": "distance", "value": 24576}`, and `ring_size` likewise. In the scene:
 

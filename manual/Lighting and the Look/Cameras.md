@@ -50,6 +50,8 @@ A camera that is not physical can measure its field of view across with **Field 
 
 Each camera draws in its **Viewport**: left, bottom, width and height as shares of the screen. Two players side by side are two cameras, one with a viewport of `0, 0, 0.5, 1` and the other `0.5, 0, 0.5, 1`; four are quarters. Cameras draw by **Priority**, the lowest first, so a small map in a corner, a camera with a viewport of `0.75, 0.75, 0.25, 0.25` and a higher priority, draws over the main one. In the editor the Game view shows them all, as the game does.
 
+The camera the player sees is the one filling the screen, the highest priority where several do; a corner map, a camera stacked over another and one drawing into a picture are not it. Endless ground and Voxel Volumes are made round that camera, the world's middle moves with it, and its dimension is the one seen. An overview camera left in a level under the player's, of a lower priority, is drawn first and covered, and the ground is not made round it.
+
 ```csharp
 left.Viewport = new Vector4(0f, 0f, 0.5f, 1f);
 right.Viewport = new Vector4(0.5f, 0f, 0.5f, 1f);

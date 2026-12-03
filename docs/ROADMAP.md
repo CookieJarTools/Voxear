@@ -5085,6 +5085,16 @@ horizon, editable a voxel at a time. Research, measurements and the plan:
   water look. A camera in that water, or up to 2 m over it, now has a body of water round it level with the water's
   top, in the colour the water is drawn in, as a world of blocks' water has. In Greywater Basin's creek the view
   under it is green and murky with drifting specks. The body is a 32 m square, not cut at the banks.
+- **Voxel Volume rooms grow without a hitch (2026-12-03).** A ring whose memory ran low stopped the CPU until the
+  GPU was idle to take more: 13–19 ms a time while a level loads, up to 54 ms after a jump.
+  - **Bound on the queue.** The memory is now bound on the GPU's queue without waiting, and the frames after it wait
+    for the bind there. The free pass puts the new pages on the free ones in the next frame that makes columns, so
+    the CPU no longer writes the counts the GPU takes pages from.
+  - **Measured** (Greywater Basin, 1080p): taking more memory costs the CPU 2–3 ms, for the allocator. Flying at
+    30 m/s, frame p99 58 → 34 ms; the load's 32.5 → 17.2 ms. The pictures are the same.
+  - **Ring sizes.** Ring size 1.5 takes 5.2–5.5 GB of the GPU on its own, too much beside the editor's 2.4 GB on 8 GB;
+    ring size 2 runs out. Each ring's room for making columns (staging, loose bricks: about 145 MB in all) is not
+    shared, since the rings make their columns side by side.
 - **Stage 6 begun (2026-11-26): shadows, light indoors and glass.**
   - **Voxels shadow everything.** After the depth passes, **Voxel shadows** traces a ray towards the sun from each
     pixel, through the voxels, whatever is drawn there. Models, blocks, terrain and grass take it with the contact

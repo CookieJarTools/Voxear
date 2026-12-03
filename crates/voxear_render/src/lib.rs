@@ -173,6 +173,12 @@ pub use lightmaps::{
     BAND_SHARES, BakedAtlas, BakedLighting, BakedProbes, LightBakeState, LightMode, LightProbeGroup, Lightmap, LightmapBake,
     LightmapPlace, MOST_FILLED_PROBES, ProbeFill, ProbeLight, harmonics,
 };
+pub use voxel_volume::kept as voxel_columns;
+pub use voxel_volume::VoxelBakeProgress;
+
+/// How long a frame spends baking an endless Voxel Volume while one is
+/// baked, in seconds.
+const VOXEL_BAKE_SHARE: f32 = 0.025;
 pub use voxel_volume::{
     GROUND_COLORS as VOXEL_GROUND_COLORS, LARGEST_VOLUME, PAVING_COLORS as VOXEL_PAVING_COLORS, MOST_VOXELS_A_METRE,
     VoxelBiomes, VoxelCounts, VoxelEdit, VoxelGenerator,
@@ -1203,6 +1209,61 @@ impl Renderer {
         let gpu = (&self.pipelines, &self.bindless);
         let made = voxel_volume::generated_at(&self.gpu, gpu, world, Some(biomes), &asked, 1.0)?;
         Ok(made.into_iter().map(|place| place[5] as i32).collect())
+    }
+
+    /// Starts baking the endless Voxel Volume of `entity`: every column of
+    /// its rings from `first` out (0 the finest) over `area`, in metres from
+    /// its corner (least X and Z, then most), or else its edits and a margin
+    /// round them, made and kept in the project, the coarsest ring first. It
+    /// goes on a share of each frame ([`Renderer::voxel_bake`] says how far);
+    /// started again, it goes on where it was.
+    pub fn bake_voxel_volume(
+        &mut self,
+        world: &World,
+        entity: voxear_ecs::Entity,
+        first: usize,
+        area: Option<[f32; 4]>,
+    ) -> Result<()> {
+        self.voxels.start_bake(world, entity, first, area)
+    }
+
+    /// How far the bake under way, or the last, has got.
+    pub fn voxel_bake(&self) -> Option<VoxelBakeProgress> {
+        self.voxels.bake_progress()
+    }
+
+    /// Keeps this renderer's endless Voxel Volumes' columns in `folder`, in
+    /// place of where every renderer keeps them
+    /// ([`voxel_columns::keep_columns_in`]), as a test keeps its own: for
+    /// volumes made from now on.
+    pub fn keep_voxel_columns_in(&mut self, folder: Option<std::path::PathBuf>) {
+        self.voxels.kept_in = folder;
+    }
+
+    /// How many endless Voxel Volume columns have been put back as kept on
+    /// disk, in place of being made, since the renderer was made.
+    pub fn voxel_columns_put_back(&self) -> u64 {
+        self.voxels.columns_put_back()
+    }
+
+    /// Bakes again an endless Voxel Volume baked before, over the same rings
+    /// and area, as after a level is saved: only the columns changed since
+    /// are made. Whether it started one.
+    pub fn bake_voxel_volume_again(&mut self, world: &World) -> Result<bool> {
+        self.voxels.bake_again(world)
+    }
+
+    /// Stops a Voxel Volume's bake: what it kept stays.
+    pub fn stop_voxel_bake(&mut self) {
+        self.voxels.stop_bake();
+    }
+
+    /// Bakes for `seconds`, outside the frames, as a command that waits for
+    /// its bake does: whether it has finished.
+    pub fn bake_voxel_volume_for(&mut self, world: &World, seconds: f32) -> bool {
+        let made = (&self.pipelines, &self.bindless);
+        self.voxels.bake_step(&self.gpu, &mut self.frames, world, made, seconds);
+        self.voxels.bake_progress().is_none_or(|bake| bake.finished)
     }
 
     /// What the endless Voxel Volume of `entity` holds on the GPU at each of
@@ -2392,6 +2453,9 @@ impl Renderer {
         self.voxels.held = !self.pipelines.voxel_world_made;
         let looking = self.made_round(world);
         self.voxels.prepare(&self.gpu, &mut self.frames, world, looking, particles::time_of(world, time))?;
+        // An endless Voxel Volume being baked takes a share of each frame.
+        let made = (&self.pipelines, &self.bindless);
+        self.voxels.bake_step(&self.gpu, &mut self.frames, world, made, VOXEL_BAKE_SHARE);
         // Every simulated particle's step, for all the views.
         let stepping = (particles::time_of(world, time), (frame_index, frame.slot));
         self.particle_sim.prepare(&self.gpu, &mut self.frames, world, stepping.0, stepping.1)?;

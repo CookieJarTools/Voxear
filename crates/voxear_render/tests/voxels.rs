@@ -4826,3 +4826,55 @@ fn deep_in_an_endless_volumes_river_its_water_is_as_lit_with_the_gi_as_without()
     // The GI's probes under the water hold little light; the water's own is the light falling on its top.
     assert!(lit[1] > lit[0] * 0.6, "{:.1} with the GI against {:.1} without", lit[1], lit[0]);
 }
+
+#[test]
+fn columns_kept_on_disk_are_put_back_as_made_and_made_again_where_an_edit_reaches() {
+    // Rolling Hills in rings with a ball carved out under the camera. Made once, every column is kept on disk; a second
+    // renderer puts them back in place of making them, voxel for voxel the same. A second ball carved changes the
+    // edits that reach its columns: those are made again, and a third renderer puts back none made before it.
+    let folder = std::env::temp_dir().join(format!("voxear-kept-columns-test-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&folder);
+    let mut scene = far_view(48.0, 400.0, 50.0);
+    let entity = scene.query_ref::<(voxear_ecs::Entity, &VoxelVolume)>().into_iter().next().unwrap().0;
+    let carve = |scene: &mut World, x: f32| {
+        for volume in scene.query::<&mut VoxelVolume>() {
+            Arc::make_mut(&mut volume.edits).push(VoxelEdit::ball(Vec3::new(x, 24.0, 8.0), 2.0, None));
+        }
+    };
+    carve(&mut scene, 8.0);
+    // Two columns of voxels, through each ball's middle, as the GPU holds them.
+    let cells: Vec<[i32; 3]> = [128, 320].into_iter().flat_map(|x| (0..768).map(move |y| [x, y, 128])).collect();
+    let made = |kept: bool, scene: &World| {
+        let mut renderer = renderer()?;
+        if kept {
+            renderer.keep_voxel_columns_in(Some(folder.clone()));
+        }
+        let pixels = render(&mut renderer, scene, 3);
+        let held = renderer.voxels_on_gpu(entity, &cells).unwrap().expect("an endless volume").0;
+        voxear_render::voxel_columns::wait_for_columns();
+        Some((renderer.voxel_columns_put_back(), held, pixels, renderer))
+    };
+    let Some((first_back, first_held, first, renderer)) = made(true, &scene) else { return };
+    drop(renderer);
+    let kept = std::fs::read_dir(&folder).map_or(0, |folders| folders.count());
+    assert_eq!(first_back, 0, "nothing kept before");
+    assert!(kept > 0, "every ring keeps its columns in a folder of its own");
+    let (back, held, pixels, renderer) = made(true, &scene).unwrap();
+    drop(renderer);
+    eprintln!("put back {back} columns of {kept} rings kept");
+    assert!(back > 100, "the columns kept are put back: {back}");
+    // Voxel for voxel: the pictures differ a little, as the grass sways with the time each takes to load.
+    assert_eq!(held, first_held, "the voxels put back are those made");
+    keep_image("kept columns, made.png", &first);
+    keep_image("kept columns, put back.png", &pixels);
+    // The second ball: its columns are made again, by what reaches them now.
+    carve(&mut scene, 20.0);
+    let (again, held, _, renderer) = made(true, &scene).unwrap();
+    drop(renderer);
+    let (_, fresh, _, _) = made(false, &scene).unwrap();
+    assert!(again > 100, "the columns the new ball does not reach are put back: {again}");
+    assert_eq!(held, fresh, "the columns the new ball reaches are made again, not put back as they were");
+    let carved = |held: &[u32], x: usize| held[x * 768 + 24 * 16];
+    assert_eq!((carved(&held, 0), carved(&held, 1)), (0, 0), "both balls carved out");
+    let _ = std::fs::remove_dir_all(&folder);
+}

@@ -284,6 +284,10 @@ pub struct Pipelines {
     pub voxel_world_free: vk::Pipeline,
     pub voxel_world_pack: vk::Pipeline,
     pub voxel_world_sectors: vk::Pipeline,
+    /// Columns made kept for the CPU to keep on disk, and columns kept put
+    /// back in place of being made (`shaders/voxel_world.slang`).
+    pub voxel_world_keep: vk::Pipeline,
+    pub voxel_world_unkeep: vk::Pipeline,
     /// A world generator run at places alone, for checking it against the CPU's.
     pub voxel_world_places: vk::Pipeline,
     pub block_wireframe: vk::Pipeline,
@@ -1239,6 +1243,8 @@ impl Pipelines {
             voxel_world_free: maker.compute("Voxel world free", voxel_world, c"voxelWorldFree")?,
             voxel_world_pack: maker.compute("Voxel world pack", voxel_world, c"voxelWorldPack")?,
             voxel_world_sectors: maker.compute("Voxel world sectors", voxel_world, c"voxelWorldSectors")?,
+            voxel_world_keep: maker.compute("Voxel world keep", voxel_world, c"voxelWorldKeep")?,
+            voxel_world_unkeep: maker.compute("Voxel world unkeep", voxel_world, c"voxelWorldUnkeep")?,
             voxel_world_places: maker.compute("Voxel world places", voxel_world, c"voxelWorldPlaces")?,
             // The highest voxel over each texel, as the sea floor's meshes keep the highest; and the lowest beside it.
             sea_floor_voxels: graphics(&GraphicsPipelineDesc {
@@ -1710,6 +1716,8 @@ impl Pipelines {
             self.voxel_world_free,
             self.voxel_world_pack,
             self.voxel_world_sectors,
+            self.voxel_world_keep,
+            self.voxel_world_unkeep,
             self.voxel_world_places,
             self.block_wireframe,
             self.block_shadow,

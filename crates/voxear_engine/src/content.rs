@@ -1000,6 +1000,20 @@ impl Content {
         &self.shaders
     }
 
+    /// The folders of built content its build baked endless Voxel Volumes'
+    /// columns into, topmost first; none for content read from the project's
+    /// folder.
+    pub fn built_voxel_columns(&self) -> Vec<std::path::PathBuf> {
+        let Source::Bundles(_, layers) = &self.source else { return Vec::new() };
+        let folders = layers.iter().rev().map(|(dir, _)| dir.join(crate::content_build::VOXEL_COLUMNS_FOLDER));
+        folders.filter(|dir| dir.is_dir()).collect()
+    }
+
+    /// Whether the content is read from a build, not the project's folder.
+    pub fn is_built(&self) -> bool {
+        matches!(self.source, Source::Bundles(..))
+    }
+
     /// The folders of built content its build compiled the game's shader
     /// packs into, topmost first; none for content read from the project's
     /// folder.

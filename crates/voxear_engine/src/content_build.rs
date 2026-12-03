@@ -355,6 +355,8 @@ pub fn build_mounted(
         compile_shaders(shaders, &used, &scratch, output).context("compiling the project's custom shaders")?;
         progress(usage.len(), usage.len(), "shader packs")?;
         compile_shader_packs(&db, output)?;
+        progress(usage.len(), usage.len(), "baked voxel columns")?;
+        copy_baked_columns(root, output).context("copying the baked Voxel Volume columns")?;
     }
     catalog.write(output)?;
     remove_stale(output, &catalog)?;
@@ -628,6 +630,11 @@ fn compile_shaders(
 /// than compile them as a player wears one.
 pub const SHADER_PACKS_FOLDER: &str = "ShaderPacks";
 
+/// Where a build keeps the endless Voxel Volumes' columns baked in the
+/// project (`.voxear/VoxelColumns`), for the game to read rather than make
+/// them.
+pub const VOXEL_COLUMNS_FOLDER: &str = "VoxelColumns";
+
 /// Compiles every shader pack of the game's into `output`'s
 /// [`SHADER_PACKS_FOLDER`], each program once: one compiled for an earlier
 /// build is read from there, and those no pack has now are taken out. A
@@ -659,6 +666,37 @@ fn compile_shader_packs(db: &voxear_assets::AssetDb, output: &Path) -> Result<()
         let entry = entry?;
         if entry.metadata()?.modified()? < started {
             std::fs::remove_file(entry.path())?;
+        }
+    }
+    Ok(())
+}
+
+/// Copies the endless Voxel Volumes' columns baked in the project (each
+/// folder of `.voxear/VoxelColumns` a bake marked whole) into `output`'s
+/// [`VOXEL_COLUMNS_FOLDER`], for the game to read in place of making them.
+/// Columns only kept as they were seen, not baked, are left out; and what
+/// an earlier build copied that is no longer baked is taken out.
+fn copy_baked_columns(root: &Path, output: &Path) -> Result<()> {
+    let kept = root.join(".voxear").join(VOXEL_COLUMNS_FOLDER);
+    let into = output.join(VOXEL_COLUMNS_FOLDER);
+    let baked: Vec<PathBuf> = std::fs::read_dir(&kept)
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+        .filter(|folder| voxear_render::voxel_columns::is_baked(folder))
+        .collect();
+    if into.is_dir() {
+        std::fs::remove_dir_all(&into).with_context(|| format!("removing {}", into.display()))?;
+    }
+    for folder in baked {
+        let to = into.join(folder.file_name().unwrap_or_default());
+        std::fs::create_dir_all(&to)?;
+        for entry in std::fs::read_dir(&folder)? {
+            let from = entry?.path();
+            if from.is_file() {
+                std::fs::copy(&from, to.join(from.file_name().unwrap_or_default()))
+                    .with_context(|| format!("copying {}", from.display()))?;
+            }
         }
     }
     Ok(())

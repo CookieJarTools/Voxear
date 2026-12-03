@@ -390,6 +390,9 @@ pub struct Inspector {
     buttons: Vec<(NodeId, String, String)>,
     /// A Reflection Probe's Capture button.
     capture: Option<NodeId>,
+    /// An endless Voxel Volume's Bake button, which says how far a bake has
+    /// got while one is under way.
+    bake: Option<NodeId>,
     /// `[OnValueChanged]` methods to call for fields changed this frame, each
     /// with its behaviour.
     callbacks: Vec<(String, String)>,
@@ -509,6 +512,7 @@ impl Inspector {
             open_excerpts: std::collections::HashSet::new(),
             buttons: Vec::new(),
             capture: None,
+            bake: None,
             callbacks: Vec::new(),
             answers: ScriptAnswers::default(),
             validation_boxes: Vec::new(),
@@ -816,6 +820,18 @@ impl Inspector {
             return Some(PrefabAction::Open(buttons.path.clone()));
         }
         ui.clicked(buttons.select).then(|| PrefabAction::Select(buttons.path.clone()))
+    }
+
+    /// Whether an endless Voxel Volume's Bake button was clicked this frame.
+    pub fn bake_clicked(&self, ui: &Ui) -> bool {
+        self.bake.is_some_and(|button| ui.clicked(button))
+    }
+
+    /// Shows `text` on the Bake button, where there is one.
+    pub fn show_bake(&self, ui: &mut Ui, text: &str) {
+        if let Some(button) = self.bake.filter(|&button| ui.text(button) != text) {
+            ui.set_text(button, text);
+        }
     }
 
     /// Whether a Reflection Probe's Capture button was clicked this frame.
@@ -1204,6 +1220,7 @@ impl Inspector {
         self.excerpts.clear();
         self.buttons.clear();
         self.capture = None;
+        self.bake = None;
         self.validation_boxes.clear();
         self.pagers.clear();
         self.palette_swatches.clear();
@@ -1656,6 +1673,18 @@ impl Inspector {
                 let capture = ui.button(bar, "Capture");
                 ui.add_class(capture, "attr-button");
                 self.capture = Some(capture);
+            }
+            // An endless Voxel Volume bakes its columns over its whole area, kept for loading and flying.
+            let endless = |entity| {
+                let volume = game.engine.world.get::<voxear_render::VoxelVolume>(entity);
+                volume.is_some_and(|volume| volume.endless)
+            };
+            if *part == Part::VoxelVolume && endless(entity) {
+                let bar = ui.panel(rows, Style::column());
+                ui.add_class(bar, "attr-buttons-column");
+                let bake = ui.button(bar, "Bake");
+                ui.add_class(bake, "attr-button");
+                self.bake = Some(bake);
             }
             let prefix = part.lock_key();
             for (name, tabs) in groups.tabs {

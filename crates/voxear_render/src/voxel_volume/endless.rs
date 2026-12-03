@@ -47,6 +47,7 @@ use super::{
     growth::{self, Growth},
     VoxelWaterLook, print,
     finds::{self, LaidFinds},
+    kept,
     rivers::{self, ColumnWater, GpuVoxelWater, LaidRivers},
     shared::{Shared, key_of, shared},
     trees,
@@ -79,6 +80,9 @@ pub(crate) struct Want {
     pub score: f32,
     pub prints: u32,
     pub bare: bool,
+    /// Whether it is kept on disk as made from what it is now, so read back
+    /// in place of being made, which costs next to nothing.
+    pub kept: bool,
 }
 /// How many bricks a job keeps while its column is made, and how many
 /// material bytes: a column of a wood keeps up to 1,700 bricks of about 110
@@ -262,8 +266,18 @@ const BASE_COLOURS: usize = GROUND_COLORS.len() + GENERATED_COLORS.len() + PAVIN
 struct GpuWorldJob {
     column: [i32; 2],
     slot: u32,
-    pad: u32,
+    /// Whether the column is kept once made ([`JOB_KEEP`]) or not
+    /// ([`JOB_MADE`]), or else where among the record's columns put back
+    /// the column it is put back as starts (`voxelWorldUnkeep`).
+    from: u32,
 }
+
+/// A job's column made and not kept, and made and kept (`JOB_MADE` and
+/// `JOB_KEEP` in `shaders/voxel_world.slang`).
+const JOB_MADE: u32 = u32::MAX;
+const JOB_KEEP: u32 = u32::MAX - 1;
+/// How many groups put back each job's column (`UNKEEP_GROUPS`).
+const UNKEEP_GROUPS: u32 = 8;
 
 /// The records of the passes making columns a volume keeps: one for each
 /// frame in flight, one for each batch made beside the frames that may still
@@ -318,6 +332,11 @@ struct GpuWorldMake {
     ring_carried: u64,
     ring_grid: u64,
     held: u64,
+    /// Where the columns made are kept for the CPU, and those put back are
+    /// read from (`voxelWorldKeep`, `voxelWorldUnkeep`): none where the
+    /// volume keeps none.
+    kept: u64,
+    unkept: u64,
     height: f32,
     hills: f32,
     hill_spacing: f32,
@@ -329,7 +348,8 @@ struct GpuWorldMake {
     window: u32,
     tall: u32,
     layers: u32,
-    spare: u32,
+    /// How many of the jobs are made: those after them are put back.
+    made_count: u32,
     brick_room: u32,
     material_room: u32,
     job_count: u32,
@@ -376,7 +396,8 @@ struct GpuWorldMake {
     /// pass puts on the free pages (`growBricks` and on).
     grow: [u32; 4],
     grown: u32,
-    grow_pad: u32,
+    /// How many words `kept` has room for.
+    keep_room: u32,
     jobs: [GpuWorldJob; MAX_JOBS],
 }
 
@@ -537,6 +558,24 @@ pub(crate) struct Endless {
     outer: Option<[f32; 4]>,
     placed_all: Option<[f32; 4]>,
     hole: Option<[f32; 4]>,
+    /// What it keeps of its columns on disk and reads back, where it keeps
+    /// any: made once its corner is known. Of this frame's jobs, the stamp
+    /// of each made that is kept once made, and the columns of those after
+    /// them put back.
+    keeping: Option<kept::Keeping>,
+    keep_jobs: Vec<Option<u64>>,
+    put_back: Vec<kept::KeptColumn>,
+    /// The corner its keeping was last worked out for, and what it kept
+    /// before, let go with it.
+    keeping_corner: Option<Vec3>,
+    retired_keeping: Vec<kept::Keeping>,
+    /// The columns it most likely makes next, after this frame's.
+    next: std::sync::Mutex<Vec<[i32; 2]>>,
+    /// Where it keeps its columns in place of where every volume does
+    /// (`kept::keep_columns_in`), as a test's renderer keeps its own.
+    pub kept_in: Option<std::path::PathBuf>,
+    /// How many columns it has put back as kept.
+    put_back_total: u64,
 }
 
 /// Where a table among the edits' words is not.
@@ -1496,6 +1535,14 @@ impl Endless {
             outer: None,
             placed_all: None,
             hole: None,
+            keeping: None,
+            keep_jobs: Vec::new(),
+            put_back: Vec::new(),
+            keeping_corner: None,
+            retired_keeping: Vec::new(),
+            next: Default::default(),
+            kept_in: None,
+            put_back_total: 0,
         };
         endless.rivers = laid_rivers(gpu, volume, endless.program.is_some(), window, endless.forest.as_ref())?;
         endless.finds = laid_finds(gpu, volume, endless.program.as_ref(), window, endless.forest.as_ref())?;
@@ -1516,6 +1563,11 @@ impl Endless {
         edits: &Arc<Vec<VoxelEdit>>,
         changes: &Arc<VoxelChanges>,
     ) -> Result<Vec<Buffer>> {
+        // The stamps of the columns the edits reach change with them, so those are made again and kept afresh.
+        let fine_voxel = 1.0 / self.fine.clamp(1, MOST_VOXELS_A_METRE) as f32;
+        if let Some(keeping) = &mut self.keeping {
+            keeping.stamps.set(edits, changes, fine_voxel);
+        }
         let same_edits = Arc::ptr_eq(&self.edits, edits) || self.edits == *edits;
         let same_changes = Arc::ptr_eq(&self.changes, changes) || self.changes == *changes;
         if same_edits && same_changes {
@@ -1525,7 +1577,6 @@ impl Endless {
         let same = self.edits.iter().zip(edits.iter()).take_while(|(a, b)| a == b).count();
         let voxel = self.voxel();
         // The changes are in the finest ring's voxels: a coarser ring's are larger.
-        let fine_voxel = 1.0 / self.fine.clamp(1, MOST_VOXELS_A_METRE) as f32;
         let mut reached: Vec<(Vec3, Vec3)> =
             self.edits[same..].iter().chain(&edits[same..]).map(VoxelEdit::reach).collect();
         // The bricks whose voxels were set or let go.
@@ -2016,6 +2067,10 @@ impl Endless {
         let laid = laid_finds(gpu, volume, self.program.as_ref(), self.window, self.forest.as_ref())?;
         gone.extend(std::mem::replace(&mut self.finds, laid).map(|finds| finds.table));
         self.from = volume.clone();
+        // Its ground is another: its columns are kept by another hash.
+        if let Some(corner) = self.keeping_corner {
+            self.keep_from(corner);
+        }
         self.made.iter_mut().for_each(|made| *made = None);
         self.water.iter_mut().for_each(|water| *water = ColumnWater::default());
         self.water_changes += 1;
@@ -2073,6 +2128,88 @@ impl Endless {
         }
         if moved {
             self.lay_water_again();
+        }
+        if self.keeping_corner != Some(corner) {
+            self.keep_from(corner);
+        }
+    }
+
+    /// Column `column`'s stamp, where it keeps its columns: a hash of the
+    /// edits that reach it.
+    fn stamp_of(&self, column: [i32; 2]) -> Option<u64> {
+        self.keeping.as_ref().and_then(|keeping| keeping.stamps.stamp(column))
+    }
+
+    /// Column `column`'s stamp, where it is kept as made from what it is now.
+    fn kept_stamp(&self, column: [i32; 2]) -> Option<u64> {
+        let keeping = self.keeping.as_ref()?;
+        keeping.stamps.stamp(column).filter(|&stamp| keeping.has(column, stamp))
+    }
+
+    /// Columns `columns`, with stamps `stamps`, as kept: read on threads of
+    /// their own, as a level loads many at a time.
+    fn read_kept(&self, columns: &[[i32; 2]], stamps: &[Option<u64>]) -> Vec<Option<kept::KeptColumn>> {
+        match &self.keeping {
+            Some(keeping) => keeping.read_all(columns, stamps, &self.colours),
+            None => vec![None; columns.len()],
+        }
+    }
+
+    /// Picks and makes the next of `columns` for a bake, round `camera`, as
+    /// many as a frame makes at most: those not kept yet as made from what
+    /// they are now, once the rivers' points and what the generator finds
+    /// round them are in. Gives how many it makes now, and how many of them
+    /// are left to make after these, or wait. A column that changes made in
+    /// play reach is not kept, so it is passed over.
+    pub fn bake_round(&mut self, camera: Vec3, columns: &[[i32; 2]]) -> (usize, usize) {
+        let mut picks = Vec::new();
+        let mut left = 0;
+        for &column in columns {
+            if self.stamp_of(column).is_none() || self.kept_stamp(column).is_some() {
+                continue;
+            }
+            let ready = self.rivers.as_ref().is_none_or(|rivers| rivers.ready_for(column))
+                && self.finds.as_ref().is_none_or(|finds| finds.ready_for(column));
+            match ready && picks.len() < MAX_JOBS && !picks.contains(&column) {
+                true => picks.push(column),
+                false => left += 1,
+            }
+        }
+        self.follow(camera, None, (&picks, picks.len()), (true, false));
+        (self.jobs.len(), left)
+    }
+
+    /// How many columns it has put back as kept, in place of making them.
+    pub fn put_back_total(&self) -> u64 {
+        self.put_back_total
+    }
+
+    /// Where it keeps its columns, where it keeps any, and the level its
+    /// ring's are kept at.
+    pub fn kept_in(&self) -> Option<(std::path::PathBuf, u32)> {
+        self.keeping.as_ref().and_then(|keeping| Some((keeping.write_folder()?, keeping.level)))
+    }
+
+    /// Works out what it keeps of its columns on disk and reads back, with
+    /// its corner at `corner`: where columns are kept, by what makes its
+    /// ground there. Columns made beside its old corner are not read.
+    fn keep_from(&mut self, corner: Vec3) {
+        self.keeping_corner = Some(corner);
+        let old = self.keeping.take();
+        let ground = kept::ground_hash(&self.from, corner, self.fine);
+        let trees = self.forest.as_ref().map_or(0.0, |(_, _, reach)| reach + 1.5 + trees::CELL);
+        let reach = (sector_metres(&self.from), trees + self.voxel());
+        self.keeping = kept::Keeping::new(ground, self.voxel(), reach, RECORDS, self.kept_in.as_deref());
+        // The rooms the GPU keeps and puts back columns in go on as they were; with nowhere to keep columns now, they
+        // go once no frame reads them, when it goes.
+        match (&mut self.keeping, old) {
+            (Some(keeping), Some(old)) => keeping.take_rooms(old),
+            (None, Some(old)) => self.retired_keeping.push(old),
+            _ => {}
+        }
+        if let Some(keeping) = &mut self.keeping {
+            let fine_voxel = 1.0 / self.fine.clamp(1, MOST_VOXELS_A_METRE) as f32;
+            keeping.stamps.set(&self.edits, &self.changes, fine_voxel);
         }
     }
 
@@ -2152,7 +2289,8 @@ impl Endless {
                 // nothing more weighed, as hundreds of rounds do it.
                 if loading {
                     let (dx, dz) = (column[0] - at[0], column[1] - at[1]);
-                    wants.push(Want { column, score: -((dx * dx + dz * dz) as f32), prints: 0, bare: false });
+                    let score = -((dx * dx + dz * dz) as f32);
+                    wants.push(Want { column, score, prints: 0, bare: false, kept: false });
                     continue;
                 }
                 // How far the camera is from the column, along the ground, and so how many pixels each voxel left
@@ -2169,7 +2307,7 @@ impl Endless {
                 // nearest: the edit shows as soon as it can.
                 if self.shows(column) {
                     let score = WANT_EDITED / (voxel * away.length().max(WANT_NEAREST));
-                    wants.push(Want { column, score, prints: 0, bare: false });
+                    wants.push(Want { column, score, prints: 0, bare: false, kept: false });
                     continue;
                 }
                 let bare =
@@ -2190,7 +2328,7 @@ impl Endless {
                 if inside(column) {
                     score /= WANT_UNDER_WEIGHT;
                 }
-                wants.push(Want { column, score, prints: 0, bare: bare && seen });
+                wants.push(Want { column, score, prints: 0, bare: bare && seen, kept: false });
             }
         }
         // A frame makes no more of a ring's columns than its jobs have room for: only the most wanted are kept, of
@@ -2207,9 +2345,17 @@ impl Endless {
             self.rivers.as_ref().is_none_or(|rivers| rivers.ready_for(want.column))
                 && self.finds.as_ref().is_none_or(|finds| finds.ready_for(want.column))
         });
+        // Those after the most wanted are likely made next: where they are kept, they are read on threads of their own
+        // while the GPU makes this frame's (`follow`).
+        if self.keeping.is_some() {
+            let next = wants.iter().skip(MAX_JOBS).take(MAX_JOBS).map(|want| want.column).collect();
+            *self.next.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = next;
+        }
         wants.truncate(MAX_JOBS);
         for want in &mut wants {
             want.prints = self.prints_in.get(&want.column).copied().unwrap_or(0);
+            // While loading there is no budget to weigh what it costs by.
+            want.kept = !loading && self.kept_stamp(want.column).is_some();
         }
         (wants, total)
     }
@@ -2245,13 +2391,41 @@ impl Endless {
                 picked.len()
             );
         }
-        for &column in picked {
+        // Columns kept on disk as made from what they are now are read back in place of being made, as many as the
+        // record has room for, and put after those made, which the making passes take alone. A column made again
+        // after an edit is not kept: a stroke would keep each column it passes over many times.
+        let stamps: Vec<Option<u64>> = picked.iter().map(|&column| self.stamp_of(column)).collect();
+        let mut read = self.read_kept(picked, &stamps);
+        if let Some(keeping) = &self.keeping {
+            let next = std::mem::take(&mut *self.next.lock().unwrap_or_else(|poisoned| poisoned.into_inner()));
+            keeping.read_ahead(next.into_iter().filter_map(|column| Some((column, self.stamp_of(column)?))));
+        }
+        let mut room = self.keeping.as_ref().map_or(0, kept::Keeping::unkept_room);
+        self.keep_jobs.clear();
+        self.put_back.clear();
+        let mut back = Vec::new();
+        for (k, &column) in picked.iter().enumerate() {
             let slot = self.slot_of(column);
+            let edited = self.placed_columns[slot as usize] == Some(column);
             self.made[slot as usize] = Some(column);
             self.placed_columns[slot as usize] = Some(column);
-            self.jobs.push((column, slot));
             self.lay_water(column, slot);
+            match read[k].take().filter(|kept| kept.to_words_len() <= room) {
+                Some(kept) => {
+                    room -= kept.to_words_len();
+                    back.push((column, slot, kept));
+                }
+                None => {
+                    self.jobs.push((column, slot));
+                    self.keep_jobs.push(stamps[k].filter(|_| !edited));
+                }
+            }
         }
+        for (column, slot, kept) in back {
+            self.jobs.push((column, slot));
+            self.put_back.push(kept);
+        }
+        self.put_back_total += self.put_back.len() as u64;
         self.waiting = total > 0 && self.jobs.is_empty() && !held;
         // Made all of once this frame's columns are: else what it had made all of that is still in the window.
         let window =
@@ -2633,18 +2807,56 @@ impl Endless {
     /// make.
     pub fn write(&self, slot: usize) -> Option<u64> {
         if self.jobs.is_empty() {
+            // What the record's passes kept when it last made any is taken all the same.
+            if let Some(keeping) = &self.keeping {
+                keeping.take_kept(slot, &self.colours);
+            }
             return None;
         }
         Some(self.write_any(slot))
+    }
+
+    /// Makes record `record`'s room for the columns it keeps and puts back,
+    /// where it keeps any: the loading record's, while `loading`, larger.
+    pub fn ready_keeping(&mut self, gpu: &Gpu, record: usize, loading: bool) -> Result<()> {
+        match &mut self.keeping {
+            Some(keeping) => keeping.make_room(gpu, record, loading),
+            None => Ok(()),
+        }
+    }
+
+    /// Takes the columns record `record`'s passes kept, once the GPU has
+    /// finished with it, to keep them on disk.
+    pub fn take_kept(&self, record: usize) {
+        if let Some(keeping) = &self.keeping {
+            keeping.take_kept(record, &self.colours);
+        }
     }
 
     /// As [`write`](Self::write), with no columns to make as well: the
     /// record the horizon's passes read its generator and palette from.
     pub fn write_any(&self, slot: usize) -> u64 {
         let ground = self.from.ground.unwrap_or(VoxelGround { grass: 0.0, flowers: 0.0, ..VoxelGround::default() });
+        // The jobs made first, each kept or not, then those put back as they were kept, where they start among the
+        // record's words.
+        let made_count = self.jobs.len() - self.put_back.len();
+        let keep: Vec<(usize, u64)> =
+            self.keep_jobs.iter().enumerate().filter_map(|(job, stamp)| stamp.map(|stamp| (job, stamp))).collect();
+        let (starts, rooms) = match &self.keeping {
+            Some(keeping) => {
+                let keep = if keeping.writes() { keep } else { Vec::new() };
+                (keeping.ready(slot, (&self.put_back, keep), &self.colours), keeping.addresses(slot))
+            }
+            None => (Vec::new(), None),
+        };
         let mut jobs = [GpuWorldJob::default(); MAX_JOBS];
-        for (job, (column, place)) in jobs.iter_mut().zip(&self.jobs) {
-            *job = GpuWorldJob { column: *column, slot: *place, pad: 0 };
+        for (k, (job, (column, place))) in jobs.iter_mut().zip(&self.jobs).enumerate() {
+            let from = match k.checked_sub(made_count) {
+                Some(back) => starts.get(back).copied().unwrap_or(JOB_MADE),
+                None if rooms.is_some() && self.keep_jobs.get(k).is_some_and(Option::is_some) => JOB_KEEP,
+                None => JOB_MADE,
+            };
+            *job = GpuWorldJob { column: *column, slot: *place, from };
         }
         let generator = self.from.generator.as_ref();
         let no_program = GpuProgram::default();
@@ -2686,7 +2898,7 @@ impl Endless {
             window: self.window,
             tall: self.tall,
             layers: layers_of(self.tall),
-            spare: 0,
+            made_count: made_count as u32,
             brick_room: JOB_BRICKS as u32,
             material_room: JOB_MATERIALS as u32,
             job_count: self.jobs.len() as u32,
@@ -2704,13 +2916,15 @@ impl Endless {
             ring_carried: ring_of.map_or(0, |(buffer, program, _)| buffer.address + program_places(program)[2]),
             ring_grid: self.ring_grid.as_ref().filter(|_| ring_of.is_some()).map_or(0, |grid| grid.address),
             held: self.held.address,
+            kept: rooms.map_or(0, |(kept, _, _)| kept),
+            unkept: rooms.map_or(0, |(_, unkept, _)| unkept),
+            keep_room: rooms.map_or(0, |(_, _, room)| room),
             ring_words: ring_of.map_or(0, |(_, _, made)| made.words.len() as u32),
             ring_carried_words: 0,
             ring_outs: ring_of.map_or([0; 4], |(_, _, made)| made.outs),
             ring_carried_slots: [0; MOST_CARRIED],
             grow: self.grow_pages,
             grown: self.grows,
-            grow_pad: 0,
             spread_words: 0,
             spread_count: 0,
             spread_slots: [0; MOST_SPREAD],
@@ -2778,8 +2992,9 @@ impl Endless {
     }
 
     /// What recording this frame's passes needs, apart from the volume.
-    pub fn recording(&self) -> Recording {
+    pub fn recording(&self, record: usize) -> Recording {
         Recording {
+            unkept: self.keeping.as_ref().and_then(|keeping| keeping.upload(record)),
             staging: self.staging.handle,
             slots: self.slots.handle,
             counters: self.counters.handle,
@@ -2843,6 +3058,9 @@ fn grown_box(mut kept: [i32; 4], window: [i32; 4], made: &dyn Fn([i32; 2]) -> bo
 
 /// What recording the passes that make a frame's columns needs.
 pub(crate) struct Recording {
+    /// The columns put back, copied to the GPU's memory first: from where,
+    /// to where and how many bytes.
+    unkept: Option<(vk::Buffer, vk::Buffer, u64)>,
     staging: vk::Buffer,
     slots: vk::Buffer,
     counters: vk::Buffer,
@@ -2857,7 +3075,7 @@ pub(crate) struct Recording {
 /// stages before write only what the jobs keep while being made, which the
 /// walk never reads, so they may run beside the frames; these give back the
 /// slots' pages, take new ones and write the slots' entries and bricks.
-pub(crate) const STAGES: usize = 15;
+pub(crate) const STAGES: usize = 16;
 pub(crate) const PLACING: usize = 12;
 
 impl Recording {
@@ -2895,11 +3113,24 @@ impl Recording {
                 device.cmd_fill_buffer(cmd, self.staging, 0, self.jobs.len() as u64 * JOB_MATERIALS, 0);
                 device.cmd_fill_buffer(cmd, self.slots, 0, vk::WHOLE_SIZE, 0);
                 device.cmd_fill_buffer(cmd, self.counters, 0, vk::WHOLE_SIZE, 0);
+                if let Some((from, to, bytes)) = self.unkept {
+                    // After the last frame's passes have read what was there.
+                    let read = vk::MemoryBarrier2::default()
+                        .src_stage_mask(vk::PipelineStageFlags2::COMPUTE_SHADER)
+                        .src_access_mask(vk::AccessFlags2::SHADER_READ)
+                        .dst_stage_mask(vk::PipelineStageFlags2::ALL_TRANSFER)
+                        .dst_access_mask(vk::AccessFlags2::TRANSFER_WRITE);
+                    device.cmd_pipeline_barrier2(cmd, &vk::DependencyInfo::default().memory_barriers(&[read]));
+                    let copy = vk::BufferCopy { src_offset: 0, dst_offset: 0, size: bytes };
+                    device.cmd_copy_buffer(cmd, from, to, &[copy]);
+                }
             },
             // What the Volume's columns read between columns apart, at every fourth column; a ring's ground at every
             // second column, which its columns pass reads between; and the finest ring's columns, which read nothing
             // the others make, beside them.
             1 => {
+                // The columns kept on disk put back in their jobs' room, as the passes after would have left them.
+                run(pipelines.voxel_world_unkeep, [UNKEEP_GROUPS, jobs, 1]);
                 run(pipelines.voxel_world_spread, [((SPREAD_SIDE * SPREAD_SIDE) as u32).div_ceil(64), jobs, 1]);
                 run(pipelines.voxel_world_ring_ground, [((RING_SIDE * RING_SIDE) as u32).div_ceil(64), jobs, 1]);
                 if !self.ring {
@@ -2927,7 +3158,9 @@ impl Recording {
             11 => indirect(pipelines.voxel_world_bricks, 1),
             12 => run(pipelines.voxel_world_free, [1, 1, 1]),
             13 => run(pipelines.voxel_world_pack, [1, 1, 1]),
-            _ => run(pipelines.voxel_world_sectors, [layers_of(self.tall), jobs, 1]),
+            14 => run(pipelines.voxel_world_sectors, [layers_of(self.tall), jobs, 1]),
+            // The columns made kept for the CPU, to keep on disk.
+            _ => run(pipelines.voxel_world_keep, [1, jobs, 1]),
         }
     }
 }
@@ -3023,6 +3256,7 @@ impl Endless {
         all.extend(self.makes);
         all.extend(self.rivers.map(|rivers| rivers.table));
         all.extend(self.finds.map(|finds| finds.table));
+        all.extend(self.keeping.into_iter().chain(self.retired_keeping).flat_map(kept::Keeping::into_buffers));
         all
     }
 }

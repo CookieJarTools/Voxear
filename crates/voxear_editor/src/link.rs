@@ -913,6 +913,32 @@ pub const CALLS: &[CallInfo] = &[
         returns: "{ baking, ... }",
     },
     CallInfo {
+        name: "voxels.bake",
+        about: "Starts baking an endless Voxel Volume: every column of its rings from `from` out (0 the finest; 1 unless given), over the area from `least` to `most` or else its edits' area and 256 m round it, made and kept in the project's .voxear/VoxelColumns, the coarsest ring first, a share of each frame. A level then loads its ground, and a flight or a jump finds it, as kept rather than made; a game's build takes the bake with it. Started again, a bake goes on where it was, and after edits makes only the columns they reach. The Inspector's Bake button does the same from ring 1. Ask how far it has got with voxels.bake_status.",
+        args: &[
+            maybe("obj", ArgKind::Obj, "The Voxel Volume: the selected one, or the first, unless given."),
+            maybe("from", ArgKind::Number, "The first ring baked."),
+            maybe("least", ArgKind::Pair, "The area's least X and Z, in metres from the volume's corner."),
+            maybe("most", ArgKind::Pair, "The area's most X and Z, in metres from the volume's corner."),
+        ],
+        changes: false,
+        returns: "{ baking, obj, first, ring, rings, area, done, total, stopped, error, kept_bytes }",
+    },
+    CallInfo {
+        name: "voxels.bake_status",
+        about: "How far an endless Voxel Volume's bake has got: the ring it is baking, the columns kept of how many in all, and how many bytes the project's kept columns take.",
+        args: &[],
+        changes: false,
+        returns: "{ baking, obj, first, ring, rings, area, done, total, stopped, error, kept_bytes }",
+    },
+    CallInfo {
+        name: "voxels.bake_stop",
+        about: "Stops an endless Voxel Volume's bake once the columns it is making are kept; what it kept stays.",
+        args: &[],
+        changes: false,
+        returns: "{ baking, ... }",
+    },
+    CallInfo {
         name: "blocks.columns",
         about: "Each world of blocks without end streamed last frame: the chunk columns made round where it is seen from, those made and let go that frame, and how many Objs are kept while their ground is away (see Streams With Ground).",
         args: &[],

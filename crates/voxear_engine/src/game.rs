@@ -493,6 +493,16 @@ impl Game {
         let kept = voxear_scripting::saves_folder().and_then(|saves| crate::shader_packs::compiled_folder(&saves));
         voxear_render::shader_packs::keep_compiles_in(kept);
         voxear_render::shader_packs::read_compiles_from(self.content.built_shader_packs());
+        // Endless Voxel Volumes' columns made once are kept for the next run: a built game's beside its saves,
+        // reading what its build baked; else in the project.
+        let columns = match self.content.is_built() {
+            true => {
+                voxear_scripting::saves_folder().map(|saves| saves.join(crate::content_build::VOXEL_COLUMNS_FOLDER))
+            }
+            false => Some(self.project.root.join(".voxear").join(crate::content_build::VOXEL_COLUMNS_FOLDER)),
+        };
+        voxear_render::voxel_columns::keep_columns_in(columns);
+        voxear_render::voxel_columns::read_columns_from(self.content.built_voxel_columns());
         self.wear_remembered_shader_pack();
         self.models = ModelWork::for_renderer(renderer.as_deref());
         let level = self

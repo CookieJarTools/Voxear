@@ -340,6 +340,32 @@ impl Editor {
                 done(json!({ "world": link::obj_ref(&self.game, entity), "from": from }))
             }
             "blocks.bake_far_status" => done(self.far_bake_json()),
+            "voxels.bake" => {
+                let volume = match args.get("obj").filter(|obj| !obj.is_null()) {
+                    Some(obj) => Some(link::resolve_obj(&self.game, obj)?),
+                    None => None,
+                };
+                let from = args.get("from").and_then(Json::as_u64);
+                let from = from.map_or(super::voxel_bakes::BAKE_FROM, |v| v as usize);
+                let pair = |name: &str| -> Result<Option<[f32; 2]>, _> {
+                    let Some(pair) = args.get(name).filter(|pair| !pair.is_null()) else { return Ok(None) };
+                    let numbers: Vec<f32> =
+                        pair.as_array().into_iter().flatten().filter_map(Json::as_f64).map(|v| v as f32).collect();
+                    numbers.try_into().map(Some).map_err(|_| bad(&format!("`{name}` is [x, z]")))
+                };
+                let area = match (pair("least")?, pair("most")?) {
+                    (Some([x0, z0]), Some([x1, z1])) => Some([x0, z0, x1, z1]),
+                    (None, None) => None,
+                    _ => return Err(bad("give both `least` and `most`, or neither")),
+                };
+                self.bake_voxels(renderer, volume, from, area).map_err(bad)?;
+                done(self.voxel_bake_json(renderer))
+            }
+            "voxels.bake_status" => done(self.voxel_bake_json(renderer)),
+            "voxels.bake_stop" => {
+                renderer.stop_voxel_bake();
+                done(self.voxel_bake_json(renderer))
+            }
             "blocks.bake_far_stop" => {
                 if let Some(bake) = &self.far_bake {
                     bake.baking.stop.store(true, std::sync::atomic::Ordering::Relaxed);

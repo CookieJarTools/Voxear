@@ -19,6 +19,8 @@
 //! Obj; and it is drawn whole, however far, its far voxels drawn coarser.
 
 pub mod bricks;
+mod bake;
+pub use bake::VoxelBakeProgress;
 mod beside;
 mod changes;
 mod collapse;
@@ -31,6 +33,7 @@ mod finds;
 mod finish;
 mod growth;
 mod horizon;
+pub mod kept;
 pub(crate) use endless::generated_at;
 pub(crate) use light::LightView;
 mod ground;
@@ -47,7 +50,7 @@ mod voxelize;
 
 use std::{collections::HashMap, sync::Arc, thread::JoinHandle};
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use voxear_core::math::{Mat4, Quat, Vec3};
 use voxear_ecs::{Component, Entity, World};
 use voxear_rhi::{Bindless, Buffer, Frames, Gpu, MemoryLocation, Retired, vk};
@@ -963,6 +966,12 @@ pub(crate) struct VoxelVolumes {
     making_cost: MakingCost,
     making_now: MadeNow,
     made_in_slot: Vec<Option<MadeNow>>,
+    /// An endless volume's bake under way, or the last finished, which says
+    /// how far it got.
+    bake: Option<bake::Bake>,
+    /// Where this renderer's endless volumes keep their columns in place of
+    /// where every volume does, as a test keeps its own.
+    pub kept_in: Option<std::path::PathBuf>,
 }
 
 /// How far out the horizon starts, as a share of how far the last ring
@@ -1087,6 +1096,9 @@ const MAKING_BEHIND_MS: f32 = 5.0;
 const MAKING_MS: f32 = 2.5;
 const FIRST_COLUMN_MS: f32 = 0.25;
 const FIRST_PRINT_MS: f32 = 0.1;
+/// What a column kept on disk is taken to cost the GPU to put back and
+/// place.
+const KEPT_COLUMN_MS: f32 = 0.01;
 
 /// When making columns beside the frames pays, where they are made so only
 /// where it does (`VOXEAR_ASYNC_COMPUTE=auto`): while making them in the
@@ -1239,6 +1251,7 @@ impl VoxelVolumes {
                             over += 1;
                         }
                         made[k].keep_free = size > 1.0;
+                        made[k].kept_in.clone_from(&self.kept_in);
                         if fit(gpu, frames, &mut made[k], ring, (volume.voxels_per_metre, self.beside.as_ref()))? {
                             over += 1;
                         }
@@ -1607,16 +1620,18 @@ impl VoxelVolumes {
         let ready = pipelines.voxel_world_made;
         let horizon_of = self.horizon_place.as_ref().map(|(entity, ..)| *entity);
         let mut horizon_make = None;
-        for (entity, made_rings) in &self.endless {
-            for (k, made) in made_rings.iter().enumerate() {
+        for (entity, made_rings) in &mut self.endless {
+            let last = made_rings.len();
+            for (k, made) in made_rings.iter_mut().enumerate() {
+                made.ready_keeping(gpu, record, false)?;
                 let ids: Vec<BufferId> = made.pools().iter().map(|buffer| fg.import_buffer(buffer)).collect();
                 let written = made.write(record).filter(|_| ready);
                 if let Some(make) = written {
                     writes.extend(ids.iter().map(|&id| (id, BufferAccess::ComputeWrite)));
-                    rings.push((made.recording(), make));
+                    rings.push((made.recording(record), make));
                 }
                 // The horizon's passes read the last ring's generator and palette from its record.
-                if ready && horizon_of == Some(*entity) && k + 1 == made_rings.len() {
+                if ready && horizon_of == Some(*entity) && k + 1 == last {
                     horizon_make = Some(written.unwrap_or_else(|| made.write_any(slot)));
                 }
                 pools.extend(ids);
@@ -1741,16 +1756,108 @@ impl VoxelVolumes {
             beside.finish(gpu, (pipelines, bindless))?;
         }
         let mut rings = Vec::new();
-        for made in self.endless.values().flatten() {
+        for made in self.endless.values_mut().flatten() {
+            made.ready_keeping(gpu, endless::LOADING_RECORD, true)?;
             if let Some(make) = made.write(endless::LOADING_RECORD) {
-                rings.push((made.recording(), make));
+                rings.push((made.recording(endless::LOADING_RECORD), make));
             }
         }
         let any = rings.iter().any(|(recording, _)| recording.job_count() > 0);
         if !rings.is_empty() {
             gpu.immediate(|cmd| endless::record_rings(gpu, cmd, (pipelines, bindless), &rings))?;
         }
+        // Finished: what the passes kept goes to disk.
+        for made in self.endless.values().flatten() {
+            made.take_kept(endless::LOADING_RECORD);
+        }
         Ok(any)
+    }
+
+    /// Starts baking `entity`'s endless Voxel Volume in `world`: its rings
+    /// from `first` out, over `area` (metres from its corner, least X and Z
+    /// then most) or its edits' area. Its columns are kept in the folder
+    /// columns are kept in, which there must be.
+    pub fn start_bake(&mut self, world: &World, entity: Entity, first: usize, area: Option<[f32; 4]>) -> Result<()> {
+        anyhow::ensure!(
+            self.bake.as_ref().is_none_or(|bake| bake.progress.finished),
+            "a Voxel Volume is baking already"
+        );
+        anyhow::ensure!(kept::columns_folder().is_some(), "there is nowhere to keep the columns: open a project");
+        let volume = world.get::<VoxelVolume>(entity).context("that Obj has no Voxel Volume")?;
+        self.bake = Some(bake::Bake::new(entity, &volume, first, area)?);
+        Ok(())
+    }
+
+    /// Bakes again the first endless volume baked before, from the finest
+    /// ring baked over the same area: only the columns changed since, as by
+    /// edits, are made. Whether it started one.
+    pub fn bake_again(&mut self, world: &World) -> Result<bool> {
+        if self.bake.as_ref().is_some_and(|bake| !bake.progress.finished) {
+            return Ok(false);
+        }
+        let mut again = None;
+        for (entity, rings) in &self.endless {
+            let baked = rings.iter().enumerate().find_map(|(k, ring)| {
+                let (folder, level) = ring.kept_in()?;
+                let [x0, z0, x1, z1] = kept::baked_columns(&folder, level)?;
+                let metres = 64.0 * ring.voxel_metres();
+                Some((k, [x0, z0, x1, z1].map(|edge| edge as f32 * metres)))
+            });
+            if let Some((first, area)) = baked {
+                again = Some((*entity, first, area));
+                break;
+            }
+        }
+        let Some((entity, first, area)) = again else { return Ok(false) };
+        self.start_bake(world, entity, first, Some(area))?;
+        Ok(true)
+    }
+
+    /// How many columns its endless volumes have put back as kept on disk.
+    pub fn columns_put_back(&self) -> u64 {
+        self.endless.values().flatten().map(endless::Endless::put_back_total).sum()
+    }
+
+    /// How far the bake under way, or the last, has got.
+    pub fn bake_progress(&self) -> Option<bake::VoxelBakeProgress> {
+        self.bake.as_ref().map(|bake| bake.progress.clone())
+    }
+
+    /// Stops the bake under way once the columns it is making are kept.
+    pub fn stop_bake(&mut self) {
+        if let Some(bake) = &mut self.bake {
+            bake.stop = true;
+        }
+    }
+
+    /// Bakes for about `budget` seconds, where a bake is under way.
+    pub fn bake_step(
+        &mut self,
+        gpu: &Gpu,
+        frames: &mut Frames,
+        world: &World,
+        made: (&Pipelines, &Bindless),
+        budget: f32,
+    ) {
+        let Some(bake) = self.bake.as_mut().filter(|bake| !bake.progress.finished) else { return };
+        if !made.0.voxel_world_made {
+            return;
+        }
+        let entity = bake.progress.obj;
+        let (Some(volume), Some(local)) =
+            (world.get::<VoxelVolume>(entity), world.get::<voxear_scene::Transform>(entity))
+        else {
+            bake.fail(frames, &anyhow::anyhow!("its Voxel Volume is gone"));
+            return;
+        };
+        let corner = match world.get::<voxear_scene::WorldTransform>(entity) {
+            Some(placed) => placed.0.to_scale_rotation_translation().2,
+            None => local.position,
+        };
+        if let Err(error) = bake.step(gpu, frames, made, (&volume, corner), budget) {
+            tracing::warn!("baking a Voxel Volume failed: {error:#}");
+            bake.fail(frames, &error);
+        }
     }
 
     /// What `entity`'s endless volume holds on the GPU at each of `cells`
@@ -1887,6 +1994,12 @@ fn schedule(
             continue;
         }
         let ring = k.min(COST_RINGS - 1);
+        // A column kept on disk is read back and placed, which costs next to nothing beside making one.
+        if want.kept {
+            spent += KEPT_COLUMN_MS;
+            picks[k].push(want.column);
+            continue;
+        }
         if let Some((ms, (rings, print))) = budget {
             let takes = rings[ring] + print * want.prints as f32;
             if spent > 0.0 && spent + takes > ms {

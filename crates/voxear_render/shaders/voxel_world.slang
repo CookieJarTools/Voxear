@@ -138,8 +138,13 @@ struct WorldJob
     // The column's place in the world, in sectors along X and Z, and its slot in the window.
     int2 column;
     uint slot;
-    uint pad;
+    // Whether the column is kept once made (JOB_KEEP) or not (JOB_MADE), or else where among `unkept`'s words the
+    // column it is put back as starts.
+    uint from;
 };
+
+static const uint JOB_MADE = 0xFFFFFFFFu;
+static const uint JOB_KEEP = 0xFFFFFFFEu;
 
 struct WorldMake
 {
@@ -212,6 +217,10 @@ struct WorldMake
     // Which column each slot of the window holds placed, in sectors along X and Z: a column's place is written as its
     // sectors are, so a ring round this one draws there until then (voxelRingHeld in voxels.slang).
     int2* held;
+    // Where the columns made are kept for the CPU to keep on disk, and where those put back are read from
+    // (voxelWorldKeep, voxelWorldUnkeep); null where the volume keeps none.
+    uint* kept;
+    uint* unkept;
     float height;
     float hills;
     float hillSpacing;
@@ -225,7 +234,8 @@ struct WorldMake
     uint window;
     uint tall;
     uint layers;
-    uint spare;
+    // How many of the jobs are made: those after them are put back as they were kept (voxelWorldUnkeep).
+    uint madeCount;
     // How many bricks and material bytes a column's slot has room for.
     uint brickRoom;
     uint materialRoom;
@@ -284,7 +294,8 @@ struct WorldMake
     uint growMaterials;
     uint growMaterialCount;
     uint grown;
-    uint growPad;
+    // How many words `kept` has room for.
+    uint keepRoom;
     WorldJob jobs[MAX_JOBS];
 };
 
@@ -1591,7 +1602,7 @@ void voxelWorldSpread(uint3 id: SV_DispatchThreadID)
 {
     WorldMake* make = push.make;
     uint job = id.y;
-    if (job >= make->jobCount || id.x >= uint(SPREAD_SIDE * SPREAD_SIDE) || make->spreadWords == 0)
+    if (job >= make->madeCount || id.x >= uint(SPREAD_SIDE * SPREAD_SIDE) || make->spreadWords == 0)
     {
         return;
     }
@@ -1614,7 +1625,7 @@ void voxelWorldRingGround(uint3 id: SV_DispatchThreadID)
 {
     WorldMake* make = push.make;
     uint job = id.y;
-    if (job >= make->jobCount || id.x >= uint(RING_SIDE * RING_SIDE) || make->ringWords == 0)
+    if (job >= make->madeCount || id.x >= uint(RING_SIDE * RING_SIDE) || make->ringWords == 0)
     {
         return;
     }
@@ -1635,7 +1646,7 @@ void voxelWorldColumns(uint3 id: SV_DispatchThreadID)
 {
     WorldMake* make = push.make;
     uint job = id.y;
-    if (job >= make->jobCount || id.x >= uint(SIDE * SIDE))
+    if (job >= make->madeCount || id.x >= uint(SIDE * SIDE))
     {
         return;
     }
@@ -1688,7 +1699,7 @@ void voxelWorldBetween(uint3 id: SV_DispatchThreadID)
 {
     WorldMake* make = push.make;
     uint job = id.y;
-    if (job >= make->jobCount || id.x >= uint(SIDE * SIDE) || make->programWords == 0)
+    if (job >= make->madeCount || id.x >= uint(SIDE * SIDE) || make->programWords == 0)
     {
         return;
     }
@@ -1712,7 +1723,7 @@ void voxelWorldTops(uint3 id: SV_DispatchThreadID)
 {
     WorldMake* make = push.make;
     uint job = id.y;
-    if (job >= make->jobCount || id.x >= uint(TOPS * TOPS))
+    if (job >= make->madeCount || id.x >= uint(TOPS * TOPS))
     {
         return;
     }
@@ -2112,7 +2123,7 @@ void voxelWorldTrees(uint3 id: SV_DispatchThreadID)
 {
     WorldMake* make = push.make;
     uint job = id.y;
-    if (job >= make->jobCount || make->treeKinds == 0)
+    if (job >= make->madeCount || make->treeKinds == 0)
     {
         return;
     }
@@ -2865,7 +2876,7 @@ void voxelWorldEdits(uint3 id: SV_DispatchThreadID)
 {
     WorldMake* make = push.make;
     uint job = id.y;
-    if (job >= make->jobCount)
+    if (job >= make->madeCount)
     {
         return;
     }
@@ -2911,7 +2922,7 @@ void voxelWorldCandidates(uint3 id: SV_DispatchThreadID)
 {
     WorldMake* make = push.make;
     uint job = id.y;
-    if (job >= make->jobCount || id.x >= 64)
+    if (job >= make->madeCount || id.x >= 64)
     {
         return;
     }
@@ -4557,6 +4568,201 @@ void voxelWorldSectors(uint3 group: SV_GroupID, uint index: SV_GroupIndex)
     for (uint k = 0; k < words; k++)
     {
         make->materials[where / 4u + k] = make->staging[source + k];
+    }
+}
+
+// ---------------------------------------------------------------- Columns kept on disk
+
+// The words before each column's own among `kept`'s and `unkept`'s (KeptColumn in src/voxel_volume/kept.rs): how many
+// in all, its place along X and Z, how many bricks, how many words of materials, its first sector, how many sectors
+// and how many words of its map of bricks are set. Then its own bricks' and its trees' counts for each sector from
+// the first, the set words of its map (where from the first sector's first row, and the word), its bricks and its
+// materials. `kept` starts with how many of its words are used, then where each job's column starts, or EMPTY.
+static const uint KEEP_HEADER = 8;
+static const uint KEEP_FIRST = 1 + MAX_JOBS;
+
+groupshared uint keepSet;
+groupshared uint keepAt;
+groupshared uint keepPairs;
+groupshared int2 keepBand;
+
+// Keeps each made column marked JOB_KEEP, as its job keeps it before it is placed, for the CPU to keep on disk: a group
+// a job. A column with bricks left out for want of its job's room, or with no room left in `kept`, is not kept.
+[shader("compute")]
+[numthreads(256, 1, 1)]
+void voxelWorldKeep(uint3 group: SV_GroupID, uint index: SV_GroupIndex)
+{
+    WorldMake* make = push.make;
+    uint job = group.y;
+    if (job >= make->madeCount || make->kept == nullptr)
+    {
+        return;
+    }
+    uint* counters = make->counters + job * COUNTERS;
+    uint bricks = counters[0];
+    bool keep = make->jobs[job].from == JOB_KEEP && counters[3] == 0u && bricks <= make->brickRoom;
+    if (index == 0)
+    {
+        make->kept[1 + job] = EMPTY;
+        keepSet = 0;
+        int low = int(make->tall);
+        int high = -1;
+        for (uint s = 0; s < make->tall; s++)
+        {
+            if (make->counters[SECTOR_COUNTS + job * MOST_TALL + s] + make->counters[TREE_COUNTS + job * MOST_TALL + s] > 0u)
+            {
+                low = min(low, int(s));
+                high = int(s);
+            }
+        }
+        keepBand = high < 0 ? int2(0, 0) : int2(low, high - low + 1);
+    }
+    GroupMemoryBarrierWithGroupSync();
+    if (!keep)
+    {
+        return;
+    }
+    uint rows = make->tall * 8;
+    uint* slots = make->slots + job * 64 * rows;
+    uint first = uint(keepBand.x) * 8 * 64;
+    uint count = uint(keepBand.y) * 8 * 64;
+    for (uint i = index; i < count; i += 256u)
+    {
+        if (slots[first + i] != 0u)
+        {
+            InterlockedAdd(keepSet, 1u);
+        }
+    }
+    GroupMemoryBarrierWithGroupSync();
+    uint materials = counters[1] / 4u;
+    uint sectors = uint(keepBand.y);
+    uint total = KEEP_HEADER + 2 * sectors + 2 * keepSet + bricks * BRICK_WORDS + materials;
+    if (index == 0)
+    {
+        uint at;
+        InterlockedAdd(make->kept[0], total, at);
+        keepAt = at + total <= make->keepRoom - KEEP_FIRST ? KEEP_FIRST + at : EMPTY;
+        keepPairs = 0;
+        if (keepAt != EMPTY)
+        {
+            uint* out = make->kept + keepAt;
+            out[0] = total;
+            out[1] = uint(make->jobs[job].column.x);
+            out[2] = uint(make->jobs[job].column.y);
+            out[3] = bricks;
+            out[4] = materials;
+            out[5] = uint(keepBand.x);
+            out[6] = sectors;
+            out[7] = keepSet;
+        }
+    }
+    GroupMemoryBarrierWithGroupSync();
+    if (keepAt == EMPTY)
+    {
+        return;
+    }
+    uint* out = make->kept + keepAt + KEEP_HEADER;
+    for (uint s = index; s < sectors; s += 256u)
+    {
+        out[s] = make->counters[SECTOR_COUNTS + job * MOST_TALL + uint(keepBand.x) + s];
+        out[sectors + s] = make->counters[TREE_COUNTS + job * MOST_TALL + uint(keepBand.x) + s];
+    }
+    uint* pairs = out + 2 * sectors;
+    for (uint i = index; i < count; i += 256u)
+    {
+        uint word = slots[first + i];
+        if (word != 0u)
+        {
+            uint n;
+            InterlockedAdd(keepPairs, 1u, n);
+            pairs[n * 2] = i;
+            pairs[n * 2 + 1] = word;
+        }
+    }
+    uint* own = pairs + 2 * keepSet;
+    uint* loose = make->loose + job * make->brickRoom * BRICK_WORDS;
+    for (uint i = index; i < bricks * BRICK_WORDS; i += 256u)
+    {
+        own[i] = loose[i];
+    }
+    uint* bytes = own + bricks * BRICK_WORDS;
+    uint* staging = make->staging + job * make->materialRoom / 4u;
+    for (uint i = index; i < materials; i += 256u)
+    {
+        bytes[i] = staging[i];
+    }
+    GroupMemoryBarrierWithGroupSync();
+    if (index == 0)
+    {
+        make->kept[1 + job] = keepAt;
+    }
+}
+
+// How many groups put back each job's column (voxelWorldUnkeep).
+static const uint UNKEEP_GROUPS = 8;
+
+// Puts back each job after the made ones as it was kept, from `unkept` where its `from` says, in its job's room as the
+// making passes would have left it, for the passes after them to place: UNKEEP_GROUPS groups a job.
+[shader("compute")]
+[numthreads(256, 1, 1)]
+void voxelWorldUnkeep(uint3 group: SV_GroupID, uint index: SV_GroupIndex)
+{
+    WorldMake* make = push.make;
+    uint job = group.y;
+    if (job < make->madeCount || job >= make->jobCount || make->unkept == nullptr)
+    {
+        return;
+    }
+    if (make->jobs[job].from >= JOB_KEEP)
+    {
+        return;
+    }
+    uint* from = make->unkept + make->jobs[job].from;
+    uint bricks = min(from[3], make->brickRoom);
+    uint materials = min(from[4], make->materialRoom / 4u);
+    uint low = from[5];
+    uint sectors = from[6];
+    uint set = from[7];
+    uint* counters = make->counters + job * COUNTERS;
+    uint first = group.x * 256u + index;
+    uint stride = UNKEEP_GROUPS * 256u;
+    if (first == 0)
+    {
+        counters[0] = bricks;
+        counters[1] = materials * 4u;
+        counters[3] = 0u;
+    }
+    uint* words = from + KEEP_HEADER;
+    for (uint s = first; s < sectors; s += stride)
+    {
+        if (low + s < make->tall)
+        {
+            make->counters[SECTOR_COUNTS + job * MOST_TALL + low + s] = words[s];
+            make->counters[TREE_COUNTS + job * MOST_TALL + low + s] = words[sectors + s];
+        }
+    }
+    uint rows = make->tall * 8;
+    uint* slots = make->slots + job * 64 * rows + low * 8 * 64;
+    uint* pairs = words + 2 * sectors;
+    uint room = (rows - min(low * 8, rows)) * 64;
+    for (uint i = first; i < set; i += stride)
+    {
+        if (pairs[i * 2] < room)
+        {
+            slots[pairs[i * 2]] = pairs[i * 2 + 1];
+        }
+    }
+    uint* own = pairs + 2 * set;
+    uint* loose = make->loose + job * make->brickRoom * BRICK_WORDS;
+    for (uint i = first; i < bricks * BRICK_WORDS; i += stride)
+    {
+        loose[i] = own[i];
+    }
+    uint* bytes = own + from[3] * BRICK_WORDS;
+    uint* staging = make->staging + job * make->materialRoom / 4u;
+    for (uint i = first; i < materials; i += stride)
+    {
+        staging[i] = bytes[i];
     }
 }
 

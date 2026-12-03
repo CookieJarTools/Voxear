@@ -56,6 +56,7 @@ mod path_bakes;
 mod far_bakes;
 mod nav_bakes;
 mod probe_bakes;
+mod voxel_bakes;
 mod reverb_bakes;
 mod lighting_bakes;
 mod placing;
@@ -408,6 +409,9 @@ pub struct Editor {
     /// bake ended.
     far_bake: Option<voxear_engine::blocks::FarBake>,
     far_bake_end: Option<serde_json::Value>,
+    /// Whether a level was saved this frame, after which a Voxel Volume baked
+    /// before is baked again where its edits changed it.
+    bake_after_save: bool,
     nav_bake: Option<nav_bakes::NavBake>,
     /// The open level's reflection probes baking, and how the last bake ended.
     probe_bake: Option<probe_bakes::ProbeBake>,
@@ -583,6 +587,10 @@ impl Editor {
         let root = project.root.clone();
         // Shader packs compiled in one session of the project are kept in it for the next.
         voxear_render::shader_packs::keep_compiles_in(Some(root.join(".voxear").join("ShaderPacks")));
+        // And endless Voxel Volumes' columns made once, which a bake fills over a whole volume.
+        let columns = root.join(".voxear").join(voxear_engine::content_build::VOXEL_COLUMNS_FOLDER);
+        voxear_render::voxel_columns::prune_columns(&columns);
+        voxear_render::voxel_columns::keep_columns_in(Some(columns));
         let mut engine = Engine::new();
         engine.set_edit_mode(true);
         let mut game = Game::new(project, engine)?;
@@ -815,6 +823,7 @@ impl Editor {
             notice: None,
             path_bake: None,
             far_bake: None,
+            bake_after_save: false,
             far_bake_end: None,
             nav_bake: None,
             probe_bake: None,
@@ -1172,6 +1181,7 @@ impl Editor {
         self.update_drawer();
         self.update_project_settings();
         self.update_probe_captures();
+        self.update_voxel_bakes(renderer);
         self.update_particle_preview();
         self.update_lighting(renderer);
         self.update_side_bar();
@@ -2795,6 +2805,8 @@ impl Editor {
             }
             Ok(written) => {
                 self.prefab_saved();
+                // A Voxel Volume baked before is baked again where its edits changed it.
+                self.bake_after_save = true;
                 // The files written are the editor's own, not changes from outside to read again.
                 self.files_seen();
                 tracing::info!("saved {}", written.join(", "));

@@ -292,6 +292,10 @@ Done so far:
   toggles with counts, Collapse, Clear, Error Pause and muting; the selected line's stack coloured part by part, the
   engine's frames folded under My code only, each frame opening its file at its line in the code editor the
   settings name, and a line about an Obj selecting it. Scripts' lines carry their .NET stack and Obj.
+- **Scripts build when Voxear is started from a packaged app (2026-12-03).** Started from an app that carries its own
+  libraries, Voxear starts itself again without that app's library paths, which had .NET load the app's older
+  OpenSSL and fail to build the scripts. The compiler's output reaches the Console as one entry for each error, a
+  crash's stack trace with it, not one entry for each line.
 - **Scripts open in Whisk:** the Code editor setting, a typed choice with Whisk first, opens a script with its whole
   project at the line asked for; with Whisk not installed, the script opens as the desktop opens text files and the
   editor says how to get Whisk. Open Project in Code Editor, in the palette, opens the project folder.

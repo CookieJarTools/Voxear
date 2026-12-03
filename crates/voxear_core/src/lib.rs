@@ -3,6 +3,7 @@
 pub mod curve;
 pub mod debug_draw;
 pub mod ease;
+pub mod launched_from;
 pub mod logging;
 pub mod memory;
 pub mod profiling;

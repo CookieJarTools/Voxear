@@ -345,12 +345,47 @@ fn build_csproj(
     // The compiler's errors go to the log, which the editor shows in its Console.
     if !output.status.success() {
         let printed = [output.stdout, output.stderr].concat();
-        for line in String::from_utf8_lossy(&printed).lines().map(str::trim).filter(|l| !l.is_empty()) {
-            tracing::error!(target: "compiler", "{line}");
+        for message in compiler_messages(&String::from_utf8_lossy(&printed)) {
+            tracing::error!(target: "compiler", "{message}");
         }
     }
     ensure!(output.status.success(), "the C# scripts failed to build");
     Ok(())
+}
+
+/// The compiler's output as one message for each error: an error's line
+/// starts one, and what follows it (a crash's stack trace, a long error's
+/// lines) stays with it.
+fn compiler_messages(printed: &str) -> Vec<String> {
+    let mut messages: Vec<String> = Vec::new();
+    for line in printed.lines().map(str::trim_end).filter(|line| !line.trim().is_empty()) {
+        let starts_one = line.contains(": error ") || line.contains(": warning ");
+        match messages.last_mut() {
+            Some(message) if !starts_one => {
+                message.push('\n');
+                message.push_str(line);
+            }
+            _ => messages.push(line.trim_start().to_string()),
+        }
+    }
+    messages
+}
+
+#[cfg(test)]
+mod compiler_output {
+    use super::compiler_messages;
+
+    #[test]
+    fn each_error_is_one_message_with_what_follows_it() {
+        let printed = "Player.cs(3,5): error CS1002: ; expected [Game.csproj]\n\
+                       Enemy.cs(9,1): error CS0103: The name 'x' does not exist [Game.csproj]\n";
+        assert_eq!(compiler_messages(printed).len(), 2);
+        let crash = "System.TypeInitializationException: The type initializer for 'Crypto' threw an exception.\n \
+                     ---> System.DllNotFoundException: Unable to load shared library\n   at Interop.Crypto..cctor()\n\n";
+        let messages = compiler_messages(crash);
+        assert_eq!(messages.len(), 1);
+        assert!(messages[0].starts_with("System.TypeInitializationException") && messages[0].ends_with("at Interop.Crypto..cctor()"));
+    }
 }
 
 #[cfg(test)]

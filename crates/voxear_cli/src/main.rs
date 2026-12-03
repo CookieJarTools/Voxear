@@ -477,6 +477,8 @@ struct Prepare {
 }
 
 fn main() -> Result<()> {
+    // Started from a packaged app, its libraries would reach .NET and the tools Voxear runs.
+    voxear_core::launched_from::leave_packaged_app();
     let cli = Cli::parse();
     // The editor keeps every log line for its Console; a build for the editor
     // sends each as JSON.

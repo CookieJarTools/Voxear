@@ -5099,6 +5099,16 @@ horizon, editable a voxel at a time. Research, measurements and the plan:
   driver's memory budget. Where they would take more, or the GPU's memory runs out while they are made, they are made
   again half a size smaller, down to 1, with a warning, in place of failing. Greywater Basin at ring size 2 under its
   great tree failed with no memory for the GI's rays; it now steps to 1.5 and draws, 2.9 GB the voxel world's.
+- **A horizon past the last ring (2026-12-03).** An endless Voxel Volume's **Horizon** (metres, 0 for none) carries its
+  ground on past the last ring: the generator's heights and colours on 513 × 513 points round the camera, a few tens
+  of metres apart, made on the GPU a few rows a frame, about 9 MB however far it reaches.
+  - **Drawn where the rings end.** Where a view's ray leaves the rings without meeting a voxel, the voxel passes walk
+    it over the heights, a square of cells at a time from the highest of each, and light it with the sun, the shadows
+    of its own hills, the sky's light and the haze.
+  - **Greywater Basin at 12 km** (1080p, 300 m up, clear sky): the land runs on to a real horizon where the ground
+    ended in a cliff against the sky 3 km out. 0.45 ms more a frame; making it up to 0.2 ms in the frames it is made.
+  - **Left.** It has no trees, prints, edits, caves or water of its own, and where it meets the last ring the voxels'
+    grain gives way to smooth colour.
 - **Stage 6 begun (2026-11-26): shadows, light indoors and glass.**
   - **Voxels shadow everything.** After the depth passes, **Voxel shadows** traces a ray towards the sun from each
     pixel, through the voxels, whatever is drawn there. Models, blocks, terrain and grass take it with the contact

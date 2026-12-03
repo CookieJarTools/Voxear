@@ -8,7 +8,11 @@
 // - `maxes`: the highest of each square of cells, for every level from a cell to the whole square, each level's squares
 //   twice as wide as the last's, the finest first; a ray steps over a whole square it passes over;
 // - `colours`: the colour of the ground at each point, sRGB in the low three bytes, as a palette's are;
-// - `climates`: the warmth, wetness and rock at each point as a column keeps them, for the colours.
+// - `climates`: the warmth, wetness and rock at each point as a column keeps them, for the colours;
+// - `depths`: how deep water stands over the ground at each point, in metres, its surface the height there; 0 where
+//   there is none;
+// - `waters`: while it is made, the water at each point as the CPU works it out (src/voxel_volume/horizon.rs): how high
+//   it stands and the ground under it, in metres of the generator's world; none where its generator has no water.
 struct VoxelHorizon
 {
     // Where point (0, 0) is, along x and z, how far apart the points are, and how many a side.
@@ -31,7 +35,12 @@ struct VoxelHorizon
     float* maxes;
     uint* colours;
     uint* climates;
+    float* depths;
+    float2* waters;
 };
+
+// How deep water stands where the horizon takes it to be water, in metres: shallower, the ground shows.
+static const float HORIZON_WET = 0.05;
 
 // Where level `level` of a horizon's highest squares starts among its `maxes`: each level holds as many squares as
 // the last a quarter of.

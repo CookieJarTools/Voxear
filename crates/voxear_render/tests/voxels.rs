@@ -4760,3 +4760,48 @@ fn an_endless_volume_shows_its_ground_past_its_last_ring_as_far_as_its_horizon()
     let most = a.iter().zip(&b).map(|(a, b)| (0..3).map(|k| (a[k] - b[k]).abs()).max().unwrap()).max().unwrap();
     assert!(most < 12, "the rings' ground is as it was: tones differ by {most}");
 }
+
+#[test]
+fn an_endless_volumes_horizon_carries_its_rivers_and_lakes_past_its_last_ring() {
+    let Some(mut renderer) = renderer() else { return };
+    let rivered = Arc::new(starter("Rolling Hills"));
+    let ([x, z], water, _) = river_in(&rivered, 2.0);
+    // From 1.2 km south of deep water, 120 m up, looking north at it: rings to 150 m, out of sight under the view, the
+    // horizon past them, with its generator's rivers and without.
+    let view = |world: Arc<WorldGen>| {
+        let mut scene = generated_view(world, x, z + 1200.0, 120.0, 5.0);
+        for volume in scene.query::<&mut VoxelVolume>() {
+            volume.reach = 24.0;
+            volume.distance = 150.0;
+            volume.horizon = 3000.0;
+        }
+        scene
+    };
+    let wet = render(&mut renderer, &view(rivered.clone()), 3);
+    let dry = render(&mut renderer, &view(Arc::new(rivered.without_rivers())), 3);
+    keep_image("horizon with rivers.png", &wet);
+    keep_image("horizon without rivers.png", &dry);
+    // Its water holds the sky, bluer than the ground it lies on.
+    let blue = |pixels: &[u8], x: u32, y: u32| {
+        let [r, _, b] = rgb_at(pixels, x, y);
+        b - r
+    };
+    let bluer: Vec<(u32, u32)> = (0..HEIGHT)
+        .flat_map(|y| (0..WIDTH).map(move |x| (x, y)))
+        .filter(|&(x, y)| blue(&wet, x, y) > blue(&dry, x, y) + 12)
+        .collect();
+    // Looking along the horizon's grid, every pixel down the middle meets its ground, as those beside them do.
+    let middle = WIDTH / 2 - 1;
+    let missed = (HEIGHT / 2..HEIGHT * 7 / 8)
+        .filter(|&y| {
+            let grey = |x: u32| {
+                let [r, g, b] = rgb_at(&dry, x, y);
+                g - r.max(b)
+            };
+            grey(middle) + 30 < grey(middle - 3).min(grey(middle + 3))
+        })
+        .count();
+    assert_eq!(missed, 0, "rows down the middle where the walk along the grid ran out");
+    eprintln!("water {water:.1} m high at {x} {z}: {} pixels bluer with the rivers", bluer.len());
+    assert!(bluer.len() > 600, "the horizon shows the water: {} pixels", bluer.len());
+}

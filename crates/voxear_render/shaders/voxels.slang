@@ -1572,9 +1572,11 @@ VoxelDepthOut voxelDepth(VoxelVertex input)
             discard;
             return (VoxelDepthOut)0;
         }
-        float3 up = voxelHorizonNormal(horizon, (from + d * far).xz);
+        float2 met = (from + d * far).xz;
+        bool wet = voxelHorizonDepth(horizon, met) > HORIZON_WET;
+        float3 up = wet ? float3(0.0, 1.0, 0.0) : voxelHorizonNormal(horizon, met);
         VoxelDepthOut o;
-        o.surface = float4(octEncode(up) * 0.5 + 0.5, saturate(smoothedRoughness(frame, up, 1.0)), 1.0);
+        o.surface = float4(octEncode(up) * 0.5 + 0.5, saturate(smoothedRoughness(frame, up, wet ? 0.06 : 1.0)), 1.0);
         o.id = asfloat(packSurfaceId(PACK_SURFACE_MODEL, 0));
         o.depth = voxelDepthOf(frame, from + d * far);
         return o;
@@ -1638,6 +1640,19 @@ float3 voxelHorizonNormal(VoxelHorizon* h, float2 xz)
     return normalize(float3(-dx, 2.0 * e, -dz));
 }
 
+// How deep the horizon's water stands at `xz`, between its points.
+float voxelHorizonDepth(VoxelHorizon* h, float2 xz)
+{
+    float2 g = (xz - h->origin) / h->cell;
+    float2 i = clamp(floor(g), 0.0, float(h->points - 2u));
+    float2 f = saturate(g - i);
+    uint n = h->points;
+    uint a = uint(i.y) * n + uint(i.x);
+    float low = lerp(h->depths[a], h->depths[a + 1u], f.x);
+    float high = lerp(h->depths[a + n], h->depths[a + n + 1u], f.x);
+    return lerp(low, high, f.y);
+}
+
 // The horizon's colour at `xz`, linear, between its points.
 float3 voxelHorizonColour(VoxelHorizon* h, float2 xz)
 {
@@ -1698,7 +1713,9 @@ bool voxelHorizonTrace(VoxelHorizon* h, float3 o, float3 d, out float t)
         float3 p = o + d * s;
         float size = h->cell * float(1u << level);
         uint tiles = (h->points - 1u) >> level;
-        float2 tile = clamp(floor((p.xz - h->origin) / size), 0.0, float(tiles - 1u));
+        // Just over a border it has crossed, rounding can put it back in the square it left, and it would go on there
+        // by a hair a step until its steps ran out: on a border, the square it goes on into.
+        float2 tile = clamp(floor((p.xz - h->origin) / size + sign(d.xz) * 1e-3), 0.0, float(tiles - 1u));
         float2 low = h->origin + tile * size;
         float2 ta = (low - o.xz) * inv;
         float2 tb = (low + size - o.xz) * inv;
@@ -2084,7 +2101,9 @@ VoxelOut voxelHorizonLit(Frame* frame, float2 pixel, float3 d, float far)
 {
     VoxelHorizon* h = voxelVolumes()->horizon;
     float3 world = voxelOrigin(frame, pixel) + d * far;
-    float3 normal = voxelHorizonNormal(h, world.xz);
+    // Its water lies level, the sky in it.
+    bool wet = voxelHorizonDepth(h, world.xz) > HORIZON_WET;
+    float3 normal = wet ? float3(0.0, 1.0, 0.0) : voxelHorizonNormal(h, world.xz);
     float3 albedo = voxelHorizonColour(h, world.xz);
     Surface s;
     s.normal = normal;
@@ -2102,9 +2121,30 @@ VoxelOut voxelHorizonLit(Frame* frame, float2 pixel, float3 d, float far)
     bool atmosphere = frame->lighting.sky == SKY_ATMOSPHERE;
     float3 sunLight = atmosphere ? sunThroughAtmosphere(frame) : frame->sunColor;
     float3 sunThrough = sunLight * sunCookieAt(frame, world);
-    float3 color = shade(s, l, sunThrough) * shadow;
-    color += shadowTint(frame, s, l, sunThrough, shadow);
-    color += ambientLight(frame, world, s, sunLight, atmosphere) * s.diffuse;
+    float3 color;
+    if (wet)
+    {
+        // As the rings' water of voxels is lit: its body by the sky's light and the sun, the sky reflected over it
+        // as much more as it is seen edge on, and the sun's glint.
+        s.roughness = 0.06;
+        s.diffuse = float3(0.0);
+        s.f0 = float3(0.02);
+        float3 ambient = ambientLight(frame, world, s, sunLight, atmosphere);
+        float nv = saturate(dot(normal, -d));
+        float fresnel = 0.02 + 0.98 * pow(1.0 - nv, 5.0);
+        float3 reflected = reflectedSky(frame, reflect(d, normal), atmosphere, s.roughness);
+        float3 under = albedo * (ambient * 0.8 + sunThrough * shadow * saturate(l.y) * 0.5 / PI);
+        color = under * (1.0 - fresnel) + reflected * fresnel;
+        Surface glint = s;
+        glint.roughness = 0.12;
+        color += shade(glint, l, sunThrough) * shadow;
+    }
+    else
+    {
+        color = shade(s, l, sunThrough) * shadow;
+        color += shadowTint(frame, s, l, sunThrough, shadow);
+        color += ambientLight(frame, world, s, sunLight, atmosphere) * s.diffuse;
+    }
     if (atmosphere)
     {
         float4 haze = aerialPerspectiveAt(frame, pixel / float2(frame->viewport), far);

@@ -5101,14 +5101,18 @@ horizon, editable a voxel at a time. Research, measurements and the plan:
   great tree failed with no memory for the GI's rays; it now steps to 1.5 and draws, 2.9 GB the voxel world's.
 - **A horizon past the last ring (2026-12-03).** An endless Voxel Volume's **Horizon** (metres, 0 for none) carries its
   ground on past the last ring: the generator's heights and colours on 513 × 513 points round the camera, a few tens
-  of metres apart, made on the GPU a few rows a frame, about 9 MB however far it reaches.
+  of metres apart, made on the GPU a few rows a frame, about 13 MB with its water however far it reaches.
   - **Drawn where the rings end.** Where a view's ray leaves the rings without meeting a voxel, the voxel passes walk
     it over the heights, a square of cells at a time from the highest of each, and light it with the sun, the shadows
     of its own hills, the sky's light and the haze.
   - **Greywater Basin at 12 km** (1080p, 300 m up, clear sky): the land runs on to a real horizon where the ground
     ended in a cliff against the sky 3 km out. 0.45 ms more a frame; making it up to 0.2 ms in the frames it is made.
-  - **Left.** It has no trees, prints, edits, caves or water of its own, and where it meets the last ring the voxels'
-    grain gives way to smooth colour.
+  - **Its water (2026-12-03).** The generator's rivers' and lakes' water lies on it, level, the sky in it, shaded as
+    the rings' water is by how deep it is. The CPU works the water out at its points on threads of its own before it
+    is made, half a second for Greywater Basin; while a level loads it is waited for. Greywater Basin's reservoir
+    now shows 5 km off, past the rings, where its bowl was bare ground; nothing more a frame on the GPU.
+  - **Left.** It has no trees, prints, edits or caves of its own, rivers narrower than its points are apart are
+    lost, and where it meets the last ring the voxels' grain gives way to smooth colour.
 - **Stage 6 begun (2026-11-26): shadows, light indoors and glass.**
   - **Voxels shadow everything.** After the depth passes, **Voxel shadows** traces a ray towards the sun from each
     pixel, through the voxels, whatever is drawn there. Models, blocks, terrain and grass take it with the contact

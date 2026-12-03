@@ -1342,6 +1342,7 @@ impl VoxelVolumes {
                         to_generator: [at[0] - corner.x, at[1] - corner.z],
                         to_world_y: corner.y - floor,
                         ground,
+                        water: volume.generator.as_ref().map(|made| made.world.clone()),
                     };
                     self.horizon_place = Some((entity, place, follow, dimension));
                 }
@@ -1552,6 +1553,7 @@ impl VoxelVolumes {
             || self.beside.as_ref().is_some_and(beside::Beside::unplaced)
             || self.rocks_making()
             || self.endless.values().flatten().any(|made| made.unfinished() || made.short().is_some())
+            || self.horizon.as_ref().is_some_and(|(_, horizon)| horizon.making())
     }
 
     /// Records the passes that make this frame's columns of endless volumes,

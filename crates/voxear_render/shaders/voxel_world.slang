@@ -4648,10 +4648,26 @@ void voxelHorizonHeights(uint3 id: SV_DispatchThreadID)
         int2 voxel = int2(floor((at - float2(make->atX, make->atZ)) / make->voxel));
         h->heights[point] = float(heightAt(make, voxel.x, voxel.y)) * make->voxel + make->floor + h->toWorldY;
         h->climates[point] = 128u | (128u << 8);
+        h->depths[point] = 0.0;
         return;
     }
     Generated made = runGenerator(make->program, make->programWords, make->outs, make->finds, at.x, at.y);
-    h->heights[point] = made.height + h->toWorldY;
+    // Its water, where there is any: the ground cut down to the bed the CPU's rivers leave under it, which the GPU's
+    // program passes through, and raised to the water's surface.
+    float ground = made.height;
+    float depth = 0.0;
+    float2* waters = h->waters;
+    if (waters != nullptr)
+    {
+        float2 water = waters[point];
+        if (water.x > NO_RIVER_WATER * 0.5)
+        {
+            ground = min(ground, water.y);
+            depth = max(water.x - ground, 0.0);
+        }
+    }
+    h->heights[point] = ground + depth + h->toWorldY;
+    h->depths[point] = depth;
     uint warmth = uint(clamp(made.warmth + 128.0, 0.0, 255.0));
     uint wetness = uint(clamp(made.wetness * 255.0, 0.0, 255.0));
     h->climates[point] = warmth | (wetness << 8) | (made.rock > 0.5 ? 1u << 16 : 0u);
@@ -4676,7 +4692,8 @@ void voxelHorizonColours(uint3 id: SV_DispatchThreadID)
     }
     uint point = id.y * n + id.x;
     int2 p = int2(id.xy);
-    float height = h->heights[point];
+    float depth = h->depths[point];
+    float height = h->heights[point] - depth;
     float2 slopes = float2(
         h->heights[id.y * n + uint(min(p.x + 1, int(n) - 1))] - h->heights[id.y * n + uint(max(p.x - 1, 0))],
         h->heights[uint(min(p.y + 1, int(n) - 1)) * n + id.x] - h->heights[uint(max(p.y - 1, 0)) * n + id.x]);
@@ -4691,6 +4708,13 @@ void voxelHorizonColours(uint3 id: SV_DispatchThreadID)
     float warmth = float(climate & 255u) - 128.0;
     float wetness = float((climate >> 8) & 255u) / 255.0;
     bool rock = ((climate >> 16) & 1u) != 0;
+    // Under water, the water's own colour by how deep it is, as its voxels' shades go.
+    if (depth > HORIZON_WET)
+    {
+        uint shade = uint(clamp(depth / WATER_SHADE_DEPTH, 0.0, float(WATER_SHADES - 1)));
+        h->colours[point] = make->palette[WATER_VOXEL + shade - 1u] & 0xffffffu;
+        return;
+    }
     uint top = GROUND_GRASS;
     if (make->programWords != 0)
     {

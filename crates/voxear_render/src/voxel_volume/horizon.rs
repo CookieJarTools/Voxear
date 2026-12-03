@@ -11,14 +11,23 @@
 //! when the camera has gone an eighth of the way across it, or the volume
 //! is made over.
 //!
+//! Where its generator has water, its rivers' and lakes', which only the
+//! CPU works out, a thread of its own works that out at its points first,
+//! and the heights are made with the water's surface in them and how deep
+//! it is kept beside them; the making waits for it.
+//!
 //! The voxel passes walk it where a view's ray leaves the rings without
 //! meeting a voxel (`voxelHorizonTrace` in `shaders/voxels.slang`), from
 //! where it leaves the rings' square, and light it as they light the
 //! voxels, more simply.
 
+use std::sync::Arc;
+use std::thread::JoinHandle;
+
 use anyhow::Result;
 use voxear_core::math::Vec3;
 use voxear_rhi::{Bindless, Buffer, Gpu, MemoryLocation, vk};
+use voxear_terrain::generate::{WorldGen, nodes::NO_WATER};
 
 use crate::pipelines::Pipelines;
 
@@ -36,6 +45,9 @@ const HEADER_BYTES: u64 = 256;
 
 /// The fewest metres apart its points are, however near it ends.
 const LEAST_CELL: f32 = 8.0;
+
+/// How many threads work out its water.
+const WATER_THREADS: usize = 4;
 
 /// A horizon as the shaders read it (`VoxelHorizon` in
 /// `shaders/horizon.slang`).
@@ -57,6 +69,8 @@ pub(crate) struct GpuHorizon {
     maxes: u64,
     colours: u64,
     climates: u64,
+    depths: u64,
+    waters: u64,
 }
 
 /// How the horizon's passes are pushed (`WorldPush` in
@@ -73,7 +87,7 @@ pub(crate) struct HorizonPush {
 /// Where the horizon is laid this frame: the middle of the square the
 /// rings draw and how far that reaches each way, how far the horizon
 /// reaches from the camera, and how the world maps to its generator's.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 pub(crate) struct HorizonPlace {
     pub middle: [f32; 2],
     pub inside: f32,
@@ -82,6 +96,8 @@ pub(crate) struct HorizonPlace {
     pub to_world_y: f32,
     /// What its ground is made by, as a hash: made again when it changes.
     pub ground: u64,
+    /// Its generator, where it has water: its rivers' and lakes'.
+    pub water: Option<Arc<WorldGen>>,
 }
 
 /// How many squares of cells each level holds, all levels together.
@@ -94,13 +110,14 @@ fn point_count() -> u64 {
 }
 
 /// The bytes of a buffer: its record, then its heights, highest squares,
-/// colours and climates.
+/// colours, climates and how deep its water is.
 fn buffer_bytes() -> u64 {
-    HEADER_BYTES + point_count() * 4 * 3 + max_count() * 4
+    HEADER_BYTES + point_count() * 4 * 4 + max_count() * 4
 }
 
-/// The record of a horizon in `buffer`, laid at `place`.
-fn record(buffer: &Buffer, place: &HorizonPlace, made: &Making) -> GpuHorizon {
+/// The record of a horizon in `buffer`, laid at `place`, its water read
+/// from `waters` where it is made with any.
+fn record(buffer: &Buffer, place: &HorizonPlace, made: &Making, waters: u64) -> GpuHorizon {
     let points = point_count() * 4;
     let heights = buffer.address + HEADER_BYTES;
     GpuHorizon {
@@ -119,6 +136,8 @@ fn record(buffer: &Buffer, place: &HorizonPlace, made: &Making) -> GpuHorizon {
         maxes: heights + points,
         colours: heights + points + max_count() * 4,
         climates: heights + points * 2 + max_count() * 4,
+        depths: heights + points * 3 + max_count() * 4,
+        waters,
     }
 }
 
@@ -133,14 +152,35 @@ struct Making {
     ground: u64,
 }
 
+/// The water at a horizon's points, as the CPU works it out: at each, how
+/// high it stands and the ground under it, in metres of the generator's
+/// world; [`NO_WATER`] high where there is none.
+type Waters = Vec<[f32; 2]>;
+
+/// Where the water of the buffer being made is.
+enum Water {
+    /// Its generator has none.
+    None,
+    /// Being worked out.
+    Working(JoinHandle<Waters>),
+    /// In the buffer the GPU reads it from.
+    Written,
+}
+
 /// An endless volume's horizon: two buffers, the one drawn and the one
-/// being made.
+/// being made, and the one the water of the one being made is written to.
 pub(crate) struct Horizon {
     buffers: [Buffer; 2],
+    waters: Buffer,
     /// Which buffer is drawn, and what it was made for, once one is made.
     front: Option<(usize, Making)>,
-    /// What the other is being made for, and the next row it makes.
-    back: Option<(Making, u32)>,
+    /// What the other is being made for, the next row it makes, and its
+    /// water.
+    back: Option<(Making, u32, Water)>,
+    /// How many frames it has planned, and the last whose making read the
+    /// water: it is written only once no frame in flight reads it.
+    frame: u64,
+    waters_read: u64,
 }
 
 /// What a frame records of the horizon: its record drawn, and what of the
@@ -155,17 +195,35 @@ pub(crate) struct HorizonWork {
 
 impl Horizon {
     pub fn new(gpu: &Gpu) -> Result<Self> {
-        let usage = vk::BufferUsageFlags::STORAGE_BUFFER | vk::BufferUsageFlags::TRANSFER_DST;
+        let usage = vk::BufferUsageFlags::STORAGE_BUFFER
+            | vk::BufferUsageFlags::TRANSFER_DST
+            | vk::BufferUsageFlags::SHADER_DEVICE_ADDRESS;
         let make = |name: &str| gpu.create_buffer(name, buffer_bytes(), usage, MemoryLocation::GpuOnly);
-        Ok(Self { buffers: [make("voxel horizon")?, make("voxel horizon being made")?], front: None, back: None })
+        let water_bytes = point_count() * 8;
+        let waters = gpu.create_buffer("voxel horizon water", water_bytes, usage, MemoryLocation::CpuToGpu)?;
+        Ok(Self {
+            buffers: [make("voxel horizon")?, make("voxel horizon being made")?],
+            waters,
+            front: None,
+            back: None,
+            frame: 0,
+            waters_read: 0,
+        })
     }
 
-    pub fn buffers(&self) -> &[Buffer; 2] {
-        &self.buffers
+    pub fn buffers(&self) -> [&Buffer; 3] {
+        [&self.buffers[0], &self.buffers[1], &self.waters]
     }
 
-    pub fn into_buffers(self) -> [Buffer; 2] {
-        self.buffers
+    pub fn into_buffers(self) -> [Buffer; 3] {
+        let [a, b] = self.buffers;
+        [a, b, self.waters]
+    }
+
+    /// Whether its first buffer is still being made, its water still being
+    /// worked out or its rows made.
+    pub fn making(&self) -> bool {
+        self.front.is_none() && self.back.is_some()
     }
 
     /// The drawn buffer's address, once one is made.
@@ -176,6 +234,7 @@ impl Horizon {
     /// What this frame records, the rings drawn at `place`, the camera at
     /// `camera`; all of what is left to make at once while `loading`.
     pub fn plan(&mut self, place: &HorizonPlace, camera: Vec3, loading: bool) -> HorizonWork {
+        self.frame += 1;
         let cell = (place.reach * 2.0 / (POINTS - 1) as f32).max(LEAST_CELL);
         let span = cell * (POINTS - 1) as f32;
         // Its points on whole cells of the world, so heights made again where it was stay where they were.
@@ -198,28 +257,86 @@ impl Horizon {
                 || made.ground != wanted.ground
         };
         let stale = self.front.is_none_or(|(_, made)| far(&made));
-        if stale && self.back.is_none_or(|(made, _)| far(&made)) {
-            self.back = Some((wanted, 0));
+        if stale && self.back.as_ref().is_none_or(|(made, ..)| far(made)) {
+            let job = place.water.as_ref().and_then(|world| work_out_water(world.clone(), &wanted));
+            let water = job.map_or(Water::None, Water::Working);
+            self.back = Some((wanted, 0, water));
+        }
+        // Its water written once it is worked out, and no frame in flight reads what was written before; while
+        // loading, waited for.
+        if let Some((_, _, water)) = &mut self.back
+            && let Water::Working(job) = water
+            && (job.is_finished() || loading)
+            && self.frame > self.waters_read + voxear_rhi::FRAMES_IN_FLIGHT as u64 + 1
+        {
+            let Water::Working(job) = std::mem::replace(water, Water::Written) else { unreachable!() };
+            let points = job.join().unwrap_or_else(|_| vec![[NO_WATER, 0.0]; point_count() as usize]);
+            self.waters.write(0, &points);
         }
         let back_at = self.front.map_or(0, |(at, _)| 1 - at);
         let whole = loading || self.front.is_none();
-        let back = self.back.as_mut().map(|(made, row)| {
+        let waters = &self.waters;
+        let frame = self.frame;
+        let mut read = None;
+        let back = self.back.as_mut().and_then(|(made, row, water)| {
+            let waters = match water {
+                Water::None => 0,
+                Water::Working(_) => return None,
+                Water::Written => {
+                    read = Some(frame);
+                    waters.address
+                }
+            };
             let rows = if whole { POINTS - *row } else { ROWS_A_FRAME.min(POINTS - *row) };
             let buffer = &self.buffers[back_at];
-            let mut header = record(buffer, place, made);
+            let mut header = record(buffer, place, made, waters);
             header.first_row = *row;
             header.rows = rows;
             *row += rows;
-            (buffer.handle, buffer.address, header, *row >= POINTS)
+            Some((buffer.handle, buffer.address, header, *row >= POINTS))
         });
+        self.waters_read = read.unwrap_or(self.waters_read);
         // Made, it is drawn from this frame on.
         if let Some((_, _, _, true)) = back {
-            let (made, _) = self.back.take().expect("made above");
+            let (made, ..) = self.back.take().expect("made above");
             self.front = Some((back_at, made));
         }
-        let front = self.front.map(|(at, made)| (self.buffers[at].handle, record(&self.buffers[at], place, &made)));
+        let front = self.front.map(|(at, made)| (self.buffers[at].handle, record(&self.buffers[at], place, &made, 0)));
         HorizonWork { front, back }
     }
+}
+
+/// Works out the water at the points of a horizon made for `made`, from
+/// `world`, on threads of their own: how high it stands at each, and the
+/// ground under it where it stands, as the CPU's generator has it with its
+/// rivers. None where no thread can be had for it.
+fn work_out_water(world: Arc<WorldGen>, made: &Making) -> Option<JoinHandle<Waters>> {
+    let (origin, cell, to) = (made.origin, made.cell, made.to_generator);
+    let job = move || {
+        let n = POINTS as usize;
+        let place =
+            |at: usize| (origin[0] + to[0] + (at % n) as f32 * cell, origin[1] + to[1] + (at / n) as f32 * cell);
+        let (xs, zs): (Vec<f32>, Vec<f32>) = (0..n * n).map(place).unzip();
+        let mut points = vec![[NO_WATER, 0.0]; n * n];
+        let share = (n * n).div_ceil(WATER_THREADS);
+        std::thread::scope(|scope| {
+            for ((xs, zs), points) in xs.chunks(share).zip(zs.chunks(share)).zip(points.chunks_mut(share)) {
+                let world = &world;
+                scope.spawn(move || {
+                    let Some((levels, _)) = world.water(xs, zs) else { return };
+                    let wet: Vec<usize> = (0..levels.len()).filter(|&at| super::rivers::wet(levels[at])).collect();
+                    let (wet_xs, wet_zs): (Vec<f32>, Vec<f32>) = wet.iter().map(|&at| (xs[at], zs[at])).unzip();
+                    let mut beds = vec![0.0; wet.len()];
+                    world.heights(&wet_xs, &wet_zs, &mut beds);
+                    for (&at, bed) in wet.iter().zip(beds) {
+                        points[at] = [levels[at], bed];
+                    }
+                });
+            }
+        });
+        points
+    };
+    std::thread::Builder::new().name("Voxel horizon water".into()).spawn(job).ok()
 }
 
 /// Records `work` into `cmd`: the rows it makes of the buffer being made,
@@ -275,10 +392,10 @@ mod tests {
 
     #[test]
     fn a_horizon_record_is_laid_out_as_the_shaders_read_it() {
-        assert_eq!(size_of::<GpuHorizon>(), 88);
+        assert_eq!(size_of::<GpuHorizon>(), 104);
         assert_eq!(size_of::<HorizonPush>(), 24);
         // Its highest squares, all levels: 512² + 256² + … + 1².
         assert_eq!(max_count(), (0..10).map(|k| 4u64.pow(9 - k)).sum::<u64>());
-        assert!(buffer_bytes() < 5 << 20, "a few megabytes: {}", buffer_bytes());
+        assert!(buffer_bytes() < 6 << 20, "a few megabytes: {}", buffer_bytes());
     }
 }

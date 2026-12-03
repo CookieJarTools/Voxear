@@ -1265,6 +1265,14 @@ impl Renderer {
         self.voxels.bake_again(world)
     }
 
+    /// Whether the endless Voxel Volume of `entity` is baked: `Some(true)`
+    /// where every ring baked was made from the edits it has now,
+    /// `Some(false)` where edits changed since, out of date, and none where
+    /// none of its rings is baked.
+    pub fn voxel_volume_baked(&self, entity: voxear_ecs::Entity) -> Option<bool> {
+        self.voxels.baked_now(entity)
+    }
+
     /// Stops a Voxel Volume's bake: what it kept stays.
     pub fn stop_voxel_bake(&mut self) {
         self.voxels.stop_bake();

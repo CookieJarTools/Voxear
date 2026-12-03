@@ -1909,7 +1909,7 @@ impl VoxelVolumes {
         for (entity, rings) in &self.endless {
             let baked = rings.iter().enumerate().find_map(|(k, ring)| {
                 let (folder, level) = ring.kept_in()?;
-                let [x0, z0, x1, z1] = kept::baked_columns(&folder, level)?;
+                let ([x0, z0, x1, z1], _) = kept::baked(&folder, level)?;
                 let metres = 64.0 * ring.voxel_metres();
                 Some((k, [x0, z0, x1, z1].map(|edge| edge as f32 * metres)))
             });
@@ -1921,6 +1921,13 @@ impl VoxelVolumes {
         let Some((entity, first, area)) = again else { return Ok(false) };
         self.start_bake(world, entity, first, Some(area))?;
         Ok(true)
+    }
+
+    /// Whether `entity`'s endless volume is baked, and every ring baked was
+    /// made from the edits it has now: none where none of its rings is.
+    pub fn baked_now(&self, entity: Entity) -> Option<bool> {
+        let baked: Vec<bool> = self.endless.get(&entity)?.iter().filter_map(endless::Endless::baked_now).collect();
+        (!baked.is_empty()).then(|| baked.iter().all(|&now| now))
     }
 
     /// How many columns its endless volumes have put back as kept on disk.

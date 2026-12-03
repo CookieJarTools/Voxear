@@ -381,6 +381,8 @@ pub(crate) struct EditStamps {
     /// The edits they are of, and each one's hash.
     edits: Arc<Vec<VoxelEdit>>,
     hashes: Vec<u64>,
+    /// A hash of every edit's, in order.
+    all: u64,
     changes: Arc<VoxelChanges>,
     /// The columns changes made in play reach.
     changed: std::collections::HashSet<[i32; 2]>,
@@ -399,6 +401,7 @@ impl EditStamps {
         Self {
             edits: Arc::new(Vec::new()),
             hashes: Vec::new(),
+            all: Hashing::new().0,
             changes: Arc::new(VoxelChanges::default()),
             changed: Default::default(),
             metres,
@@ -449,6 +452,9 @@ impl EditStamps {
         }
         self.hashes.truncate(same);
         self.hashes.extend(edits[same..].iter().map(edit_hash));
+        let mut all = Hashing::new();
+        self.hashes.iter().for_each(|hash| all.bytes(&hash.to_le_bytes()));
+        self.all = all.0;
         self.edits = edits.clone();
     }
 
@@ -468,6 +474,12 @@ impl EditStamps {
                 known.remove(&[x, z]);
             }
         }
+    }
+
+    /// A hash of every edit it has, in order: a bake made from other edits
+    /// is out of date.
+    pub fn edits_hash(&self) -> u64 {
+        self.all
     }
 
     /// Column `column`'s stamp: none where changes made in play reach it.
@@ -565,8 +577,9 @@ pub(crate) fn write(folder: &Path, level: u32, stamp: u64, column: &KeptColumn) 
 const BAKED: &str = "baked";
 
 /// Notes in `folder` that a bake kept every column of the ring at `level`
-/// from `low` to before `high`.
-pub(crate) fn mark_baked(folder: &Path, level: u32, low: [i32; 2], high: [i32; 2]) {
+/// from `low` to before `high`, made from edits hashing to `edits`
+/// ([`EditStamps::edits_hash`]).
+pub(crate) fn mark_baked(folder: &Path, level: u32, (low, high): ([i32; 2], [i32; 2]), edits: u64) {
     let path = folder.join(BAKED);
     let mut text: String = std::fs::read_to_string(&path)
         .unwrap_or_default()
@@ -574,7 +587,7 @@ pub(crate) fn mark_baked(folder: &Path, level: u32, low: [i32; 2], high: [i32; 2
         .filter(|line| line.split_whitespace().next() != Some(level.to_string().as_str()))
         .map(|line| format!("{line}\n"))
         .collect();
-    text.push_str(&format!("{level} {} {} {} {}\n", low[0], low[1], high[0], high[1]));
+    text.push_str(&format!("{level} {} {} {} {} {edits:016x}\n", low[0], low[1], high[0], high[1]));
     let _ = std::fs::create_dir_all(folder);
     let writing = folder.join(format!("{BAKED}.{}", std::process::id()));
     if std::fs::write(&writing, text).is_ok() && std::fs::rename(&writing, &path).is_err() {
@@ -582,14 +595,32 @@ pub(crate) fn mark_baked(folder: &Path, level: u32, low: [i32; 2], high: [i32; 2
     }
 }
 
-/// The columns a bake kept all of at `level` in `folder`, least and past the
-/// most along X and Z: none where it baked none there.
-pub(crate) fn baked_columns(folder: &Path, level: u32) -> Option<[i32; 4]> {
-    let text = std::fs::read_to_string(folder.join(BAKED)).ok()?;
-    text.lines().find_map(|line| {
-        let words: Vec<i32> = line.split_whitespace().filter_map(|word| word.parse().ok()).collect();
-        (words.len() == 5 && words[0] == level as i32).then(|| [words[1], words[2], words[3], words[4]])
-    })
+/// What a bake kept at `level` in `folder`: the columns it kept all of,
+/// least and past the most along X and Z, and the hash of the edits it made
+/// them from; none where it baked none there. Read again only when the file
+/// changes, so asking every frame costs a look at the file's time.
+pub(crate) fn baked(folder: &Path, level: u32) -> Option<([i32; 4], u64)> {
+    type Seen = std::sync::Mutex<HashMap<PathBuf, (std::time::SystemTime, Vec<(u32, [i32; 4], u64)>)>>;
+    static SEEN: OnceLock<Seen> = OnceLock::new();
+    let path = folder.join(BAKED);
+    let changed = std::fs::metadata(&path).and_then(|metadata| metadata.modified()).ok()?;
+    let mut seen = SEEN.get_or_init(Default::default).lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let fresh = seen.get(&path).is_none_or(|(when, _)| *when != changed);
+    if fresh {
+        let text = std::fs::read_to_string(&path).unwrap_or_default();
+        let lines = text
+            .lines()
+            .filter_map(|line| {
+                let words: Vec<&str> = line.split_whitespace().collect();
+                let number = |k: usize| words.get(k)?.parse::<i32>().ok();
+                let edits = words.get(5).and_then(|word| u64::from_str_radix(word, 16).ok()).unwrap_or(0);
+                Some((number(0)? as u32, [number(1)?, number(2)?, number(3)?, number(4)?], edits))
+            })
+            .collect();
+        seen.insert(path.clone(), (changed, lines));
+    }
+    let (_, lines) = seen.get(&path)?;
+    lines.iter().find(|(baked, ..)| *baked == level).map(|&(_, columns, edits)| (columns, edits))
 }
 
 /// Whether a bake kept every column of any ring in `folder`: what a game's

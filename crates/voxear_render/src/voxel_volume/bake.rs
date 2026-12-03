@@ -173,7 +173,8 @@ impl Bake {
             if let Some((folder, level)) = maker.kept_in() {
                 let columns = columns_of(small, self.progress.area);
                 if let (Some(first), Some(last)) = (columns.first(), columns.last()) {
-                    kept::mark_baked(&folder, level, *first, [last[0] + 1, last[1] + 1]);
+                    let edits = maker.edits_hash();
+                    kept::mark_baked(&folder, level, (*first, [last[0] + 1, last[1] + 1]), edits);
                 }
             }
             retire(frames, maker);

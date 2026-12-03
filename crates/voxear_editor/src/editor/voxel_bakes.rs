@@ -55,8 +55,21 @@ impl Editor {
         Ok(entity)
     }
 
-    /// How far the bake under way, or the last, has got, as the calls give it.
+    /// How far the bake under way, or the last, has got, as the calls give it,
+    /// and whether the selected or first endless volume is baked from the
+    /// edits it has now.
     pub(super) fn voxel_bake_json(&self, renderer: &Renderer) -> Json {
+        let state = match self.bake_volume(None).and_then(|volume| renderer.voxel_volume_baked(volume)) {
+            Some(true) => "baked",
+            Some(false) => "out_of_date",
+            None => "not_baked",
+        };
+        let mut json = self.voxel_bake_progress_json(renderer);
+        json["state"] = json!(state);
+        json
+    }
+
+    fn voxel_bake_progress_json(&self, renderer: &Renderer) -> Json {
         match renderer.voxel_bake() {
             Some(bake) => json!({
                 "obj": crate::link::obj_ref(&self.game, bake.obj),
@@ -100,7 +113,12 @@ impl Editor {
             Some(bake) if !bake.finished => {
                 format!("Baking {}%", (bake.done * 100).checked_div(bake.total).unwrap_or(0))
             }
-            _ => "Bake".to_string(),
+            // Baked and up to date, or edited since and out of date: the bake shows the edits as they were.
+            _ => match self.bake_volume(None).and_then(|volume| renderer.voxel_volume_baked(volume)) {
+                Some(true) => "Baked".to_string(),
+                Some(false) => "Bake (Out of Date)".to_string(),
+                None => "Bake".to_string(),
+            },
         };
         self.inspector.show_bake(&mut self.ui, &text);
     }

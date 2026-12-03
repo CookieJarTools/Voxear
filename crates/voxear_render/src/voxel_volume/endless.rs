@@ -2183,6 +2183,19 @@ impl Endless {
         (self.jobs.len(), left)
     }
 
+    /// Whether a bake kept its ring's columns, and was made from the edits
+    /// it has now: none where none was baked.
+    pub fn baked_now(&self) -> Option<bool> {
+        let keeping = self.keeping.as_ref()?;
+        let (_, edits) = kept::baked(&keeping.write_folder()?, keeping.level)?;
+        Some(edits == keeping.stamps.edits_hash())
+    }
+
+    /// A hash of its edits, as a bake notes what it was made from.
+    pub fn edits_hash(&self) -> u64 {
+        self.keeping.as_ref().map_or(0, |keeping| keeping.stamps.edits_hash())
+    }
+
     /// How many columns it has put back as kept, in place of making them.
     pub fn put_back_total(&self) -> u64 {
         self.put_back_total

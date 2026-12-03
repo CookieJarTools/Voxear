@@ -149,6 +149,11 @@ pub struct VoxelVolumeData {
     /// keep more detail further out, at more memory.
     #[serde(skip_serializing_if = "is_one")]
     pub ring_size: f32,
+    /// How far from the camera the ground is seen past the last ring, in
+    /// metres, as the generator's heights and colours tens of metres apart:
+    /// 0 for none, or nearer than the distance.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub horizon: f32,
     /// The world generator an endless volume's ground is made by, a
     /// reference to a `.worldgen`, or to a generated world of blocks for
     /// the ground its chunks are made of: none for its own ground.
@@ -562,6 +567,7 @@ impl Default for VoxelVolumeData {
             reach: made.reach,
             distance: DEFAULT_DISTANCE,
             ring_size: 1.0,
+            horizon: 0.0,
             generator: None,
             generator_floor: None,
             generator_at: [0.0, 0.0],
@@ -667,6 +673,7 @@ pub fn made(content: &mut Content, data: &VoxelVolumeData) -> VoxelVolume {
         distance: data.distance,
         larger: 0,
         ring_size: data.ring_size,
+        horizon: data.horizon,
         generator,
         trees,
         cover: data.cover.iter().map(VoxelCoverData::made).collect(),

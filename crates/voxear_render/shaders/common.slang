@@ -6,6 +6,7 @@
 #pragma once
 
 #include "shader_pack_frame.slang"
+#include "horizon.slang"
 
 [[vk::binding(0, 0)]] Texture2D textures[];
 [[vk::binding(1, 0)]] SamplerState samplers[];
@@ -2273,6 +2274,8 @@ struct VoxelVolumes
     float* sunMap;
     // Where `glass` was kept this frame, how far off in metres what is opaque behind it is (voxelShadowFragment).
     float* behind;
+    // The ground past the last ring of the first endless volume, where it has one, else none.
+    VoxelHorizon* horizon;
     VoxelVolume volumes[MAX_VOXEL_VOLUMES];
 };
 

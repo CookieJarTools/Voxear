@@ -4723,3 +4723,40 @@ fn look_low_over_hills_and_into_a_wood_towards_the_sun_and_away() {
         }
     }
 }
+
+#[test]
+fn an_endless_volume_shows_its_ground_past_its_last_ring_as_far_as_its_horizon() {
+    let Some(mut renderer) = renderer() else { return };
+    // Rings to 200 m, looking out across the land just under level: past 200 m the sky, or the horizon's ground.
+    let view = |horizon: f32| {
+        let mut scene = far_view(24.0, 200.0, 2.0);
+        for volume in scene.query::<&mut VoxelVolume>() {
+            volume.horizon = horizon;
+        }
+        scene
+    };
+    let bare = render(&mut renderer, &view(0.0), 3);
+    let far = render(&mut renderer, &view(3000.0), 3);
+    keep_image("horizon none.png", &bare);
+    keep_image("horizon to 3 km.png", &far);
+    // Ground is green or brown, warmer than it is blue; the sky and the haze are not.
+    let ground = |pixels: &[u8]| {
+        (0..HEIGHT)
+            .step_by(2)
+            .flat_map(|y| (0..WIDTH).step_by(2).map(move |x| (x, y)))
+            .filter(|&(x, y)| {
+                let [r, g, b] = rgb_at(pixels, x, y);
+                g.max(r) > b + 6
+            })
+            .count()
+    };
+    let (none, with) = (ground(&bare), ground(&far));
+    let all = (HEIGHT / 2 * WIDTH / 2) as usize;
+    eprintln!("ground in {none} of {all} samples without a horizon, {with} with");
+    assert!(with > none + all / 50, "the horizon carries the ground on past the rings: {none} → {with} of {all}");
+    // What the rings draw is the same either way: the lowest rows, all near ground, hardly change.
+    let low = |pixels: &[u8]| tones(pixels)[tones(pixels).len() - 8..].to_vec();
+    let (a, b) = (low(&bare), low(&far));
+    let most = a.iter().zip(&b).map(|(a, b)| (0..3).map(|k| (a[k] - b[k]).abs()).max().unwrap()).max().unwrap();
+    assert!(most < 12, "the rings' ground is as it was: tones differ by {most}");
+}

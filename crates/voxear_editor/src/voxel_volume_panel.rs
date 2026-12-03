@@ -73,7 +73,7 @@ pub fn section(prop: &Prop) -> Option<&'static str> {
         Prop::VoxelSize | Prop::VoxelsPerMetre | Prop::VoxelEndless | Prop::VoxelReach => {
             "Size and Voxels"
         }
-        Prop::VoxelDistance => "Seen Far Off",
+        Prop::VoxelDistance | Prop::VoxelHorizon => "Seen Far Off",
         Prop::VoxelGenerator
         | Prop::VoxelGeneratorFloor
         | Prop::VoxelGeneratorAt

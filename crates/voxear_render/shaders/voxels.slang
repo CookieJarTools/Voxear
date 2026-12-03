@@ -1556,7 +1556,28 @@ VoxelDepthOut voxelDepth(VoxelVertex input)
     }
     if (!met)
     {
-        discard;
+        // Past the rings, the horizon, where there is one; it keeps nothing in `seen`, so the passes after it take it
+        // as no voxel.
+        float far = 0.0;
+        float3 from = voxelOrigin(frame, input.position.xy);
+        VoxelHorizon* horizon = volumes->horizon;
+        bool seesHorizon = false;
+        if (horizon != nullptr)
+        {
+            seesHorizon = voxelHorizonTrace(horizon, from, d, far);
+        }
+        // A discarded pixel goes on as a helper, so it reads nothing more: there may be no horizon to read.
+        if (!seesHorizon)
+        {
+            discard;
+            return (VoxelDepthOut)0;
+        }
+        float3 up = voxelHorizonNormal(horizon, (from + d * far).xz);
+        VoxelDepthOut o;
+        o.surface = float4(octEncode(up) * 0.5 + 0.5, saturate(smoothedRoughness(frame, up, 1.0)), 1.0);
+        o.id = asfloat(packSurfaceId(PACK_SURFACE_MODEL, 0));
+        o.depth = voxelDepthOf(frame, from + d * far);
+        return o;
     }
     VoxelVolume volume = volumes->volumes[hit.volume];
     // Its face, kept out of this pass's walk: the lit and shadow passes turn a far side up (voxelNormal).
@@ -1585,6 +1606,147 @@ float3 voxelWasAt(VoxelVolume volume, float3 world)
         return world;
     }
     return volume.wasCorner + voxelTurned(volume.wasTurn, voxelInto(volume, world - volume.corner));
+}
+
+// ---------------------------------------------------------------- The horizon
+
+// The most squares a ray past the rings steps through on the horizon, and how many times it halves the step it met the
+// ground in.
+static const uint HORIZON_MOST_STEPS = 192;
+static const uint HORIZON_HALVINGS = 6;
+
+// The horizon's height at `xz`, between its points.
+float voxelHorizonHeight(VoxelHorizon* h, float2 xz)
+{
+    float2 g = (xz - h->origin) / h->cell;
+    float last = float(h->points - 2u);
+    float2 i = clamp(floor(g), 0.0, last);
+    float2 f = saturate(g - i);
+    uint n = h->points;
+    uint a = uint(i.y) * n + uint(i.x);
+    float low = lerp(h->heights[a], h->heights[a + 1u], f.x);
+    float high = lerp(h->heights[a + n], h->heights[a + n + 1u], f.x);
+    return lerp(low, high, f.y);
+}
+
+// Which way the horizon faces at `xz`.
+float3 voxelHorizonNormal(VoxelHorizon* h, float2 xz)
+{
+    float e = h->cell * 0.5;
+    float dx = voxelHorizonHeight(h, xz + float2(e, 0.0)) - voxelHorizonHeight(h, xz - float2(e, 0.0));
+    float dz = voxelHorizonHeight(h, xz + float2(0.0, e)) - voxelHorizonHeight(h, xz - float2(0.0, e));
+    return normalize(float3(-dx, 2.0 * e, -dz));
+}
+
+// The horizon's colour at `xz`, linear, between its points.
+float3 voxelHorizonColour(VoxelHorizon* h, float2 xz)
+{
+    float2 g = (xz - h->origin) / h->cell;
+    float2 i = clamp(floor(g), 0.0, float(h->points - 2u));
+    float2 f = saturate(g - i);
+    uint n = h->points;
+    uint a = uint(i.y) * n + uint(i.x);
+    uint4 c = uint4(h->colours[a], h->colours[a + 1u], h->colours[a + n], h->colours[a + n + 1u]);
+    float3 c00 = float3(c.x & 255u, (c.x >> 8) & 255u, (c.x >> 16) & 255u);
+    float3 c10 = float3(c.y & 255u, (c.y >> 8) & 255u, (c.y >> 16) & 255u);
+    float3 c01 = float3(c.z & 255u, (c.z >> 8) & 255u, (c.z >> 16) & 255u);
+    float3 c11 = float3(c.w & 255u, (c.w >> 8) & 255u, (c.w >> 16) & 255u);
+    float3 srgb = lerp(lerp(c00, c10, f.x), lerp(c01, c11, f.x), f.y) / 255.0;
+    return pow(srgb, 2.2);
+}
+
+// How far along `d` from `o` a ray meets the horizon, in metres: from where it leaves the square the rings draw, where
+// it starts inside it, stepping over each square of cells it passes over whole, a level coarser after each and finer
+// where it may meet the ground, then halving the step it met it in. False where it meets none.
+bool voxelHorizonTrace(VoxelHorizon* h, float3 o, float3 d, out float t)
+{
+    t = 0.0;
+    float span = float(h->points - 1u) * h->cell;
+    float2 inv = 1.0 / select(abs(d.xz) < 1e-8, float2(1e-8), d.xz);
+    // Within the whole square of points.
+    float2 a = (h->origin - o.xz) * inv;
+    float2 b = (h->origin + span - o.xz) * inv;
+    float t0 = max(max(min(a.x, b.x), min(a.y, b.y)), 0.0);
+    float t1 = min(max(a.x, b.x), max(a.y, b.y));
+    // From where it leaves the rings' square, where it starts in it.
+    float2 lo = h->middle - h->inside;
+    float2 hi = h->middle + h->inside;
+    if (all(o.xz > lo) && all(o.xz < hi))
+    {
+        float2 ea = (lo - o.xz) * inv;
+        float2 eb = (hi - o.xz) * inv;
+        t0 = max(t0, min(max(ea.x, eb.x), max(ea.y, eb.y)));
+    }
+    // Under the highest of it, all the way.
+    float top = h->maxes[horizonLevelAt(h, h->levels - 1u)];
+    if (d.y >= 0.0 && o.y + d.y * t0 > top)
+    {
+        return false;
+    }
+    if (d.y < 0.0 && o.y > top)
+    {
+        t0 = max(t0, (top - o.y) / d.y);
+    }
+    if (t0 >= t1)
+    {
+        return false;
+    }
+    uint level = 0u;
+    float s = t0;
+    for (uint taken = 0u; taken < HORIZON_MOST_STEPS && s < t1; taken++)
+    {
+        float3 p = o + d * s;
+        float size = h->cell * float(1u << level);
+        uint tiles = (h->points - 1u) >> level;
+        float2 tile = clamp(floor((p.xz - h->origin) / size), 0.0, float(tiles - 1u));
+        float2 low = h->origin + tile * size;
+        float2 ta = (low - o.xz) * inv;
+        float2 tb = (low + size - o.xz) * inv;
+        float leave = min(min(max(ta.x, tb.x), max(ta.y, tb.y)), t1);
+        float highest = h->maxes[horizonLevelAt(h, level) + uint(tile.y) * tiles + uint(tile.x)];
+        float lowest = min(p.y, o.y + d.y * leave);
+        if (lowest > highest)
+        {
+            s = leave + 1e-4 * leave + 0.01;
+            level = min(level + 1u, h->levels - 1u);
+            continue;
+        }
+        if (level > 0u)
+        {
+            level--;
+            continue;
+        }
+        // A cell it may meet the ground in: looked at a few times across it, then halved to where it meets it.
+        float before = s;
+        for (uint k = 1u; k <= 4u; k++)
+        {
+            float at = lerp(s, leave, float(k) / 4.0);
+            float3 q = o + d * at;
+            if (q.y <= voxelHorizonHeight(h, q.xz))
+            {
+                float near = before;
+                float far = at;
+                for (uint halving = 0u; halving < HORIZON_HALVINGS; halving++)
+                {
+                    float mid = 0.5 * (near + far);
+                    float3 m = o + d * mid;
+                    if (m.y <= voxelHorizonHeight(h, m.xz))
+                    {
+                        far = mid;
+                    }
+                    else
+                    {
+                        near = mid;
+                    }
+                }
+                t = far;
+                return true;
+            }
+            before = at;
+        }
+        s = leave + 1e-4 * leave + 0.01;
+    }
+    return false;
 }
 
 struct VoxelOut
@@ -1746,7 +1908,19 @@ VoxelOut voxelOpaque(VoxelVertex input)
     }
     else if (!voxelPlainPixel(frame, pixel, d, hit))
     {
-        discard;
+        float far = 0.0;
+        VoxelHorizon* horizon = volumes->horizon;
+        bool seesHorizon = false;
+        if (horizon != nullptr)
+        {
+            seesHorizon = voxelHorizonTrace(horizon, voxelOrigin(frame, pixel), d, far);
+        }
+        if (!seesHorizon)
+        {
+            discard;
+            return (VoxelOut)0;
+        }
+        return voxelHorizonLit(frame, pixel, d, far);
     }
     VoxelVolume volume = volumes->volumes[hit.volume];
     if (voxelWaterOf(volume, hit))
@@ -1900,6 +2074,55 @@ VoxelOut voxelOpaque(VoxelVertex input)
     o.color = float4(color, 1.0);
     float4 was = float4(voxelWasAt(volumes->volumes[hit.volume], world), 1.0);
     o.velocity = motion(transform(frame->unjitteredViewProj, float4(world, 1.0)), transform(frame->prevViewProj, was));
+    o.depth = voxelLitDepth(frame, world);
+    return o;
+}
+
+// The horizon met `far` metres along `d` through `pixel`, lit as the voxels are, more simply: by the sun where the
+// horizon does not shade itself, the sky's light and the GI, then hazed.
+VoxelOut voxelHorizonLit(Frame* frame, float2 pixel, float3 d, float far)
+{
+    VoxelHorizon* h = voxelVolumes()->horizon;
+    float3 world = voxelOrigin(frame, pixel) + d * far;
+    float3 normal = voxelHorizonNormal(h, world.xz);
+    float3 albedo = voxelHorizonColour(h, world.xz);
+    Surface s;
+    s.normal = normal;
+    s.view = -d;
+    s.roughness = clamp(smoothedRoughness(frame, normal, 1.0), 0.045, 1.0);
+    s.diffuse = albedo;
+    s.f0 = float3(0.0);
+    float3 l = -frame->sunDirection;
+    float shadow = dot(normal, l) > 0.0 ? sunShadow(frame, world, normal) : 0.0;
+    float blocked;
+    if (shadow > 0.0 && voxelHorizonTrace(h, world + normal * h->cell * 0.25 + l * h->cell * 0.5, l, blocked))
+    {
+        shadow = 0.0;
+    }
+    bool atmosphere = frame->lighting.sky == SKY_ATMOSPHERE;
+    float3 sunLight = atmosphere ? sunThroughAtmosphere(frame) : frame->sunColor;
+    float3 sunThrough = sunLight * sunCookieAt(frame, world);
+    float3 color = shade(s, l, sunThrough) * shadow;
+    color += shadowTint(frame, s, l, sunThrough, shadow);
+    color += ambientLight(frame, world, s, sunLight, atmosphere) * s.diffuse;
+    if (atmosphere)
+    {
+        float4 haze = aerialPerspectiveAt(frame, pixel / float2(frame->viewport), far);
+        color = color * haze.a + haze.rgb * skyLook(frame);
+    }
+    color = cloudsBefore(frame, pixel / float2(frame->viewport), world, color);
+    if (frame->debugView == DEBUG_VIEW_NORMALS)
+    {
+        color = normal * 0.5 + 0.5;
+    }
+    else if (frame->debugView == DEBUG_VIEW_UNLIT)
+    {
+        color = albedo;
+    }
+    VoxelOut o;
+    o.color = float4(color, 1.0);
+    float4 at = float4(world, 1.0);
+    o.velocity = motion(transform(frame->unjitteredViewProj, at), transform(frame->prevViewProj, at));
     o.depth = voxelLitDepth(frame, world);
     return o;
 }

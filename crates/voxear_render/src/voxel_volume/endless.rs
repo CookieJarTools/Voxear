@@ -2635,6 +2635,12 @@ impl Endless {
         if self.jobs.is_empty() {
             return None;
         }
+        Some(self.write_any(slot))
+    }
+
+    /// As [`write`](Self::write), with no columns to make as well: the
+    /// record the horizon's passes read its generator and palette from.
+    pub fn write_any(&self, slot: usize) -> u64 {
         let ground = self.from.ground.unwrap_or(VoxelGround { grass: 0.0, flowers: 0.0, ..VoxelGround::default() });
         let mut jobs = [GpuWorldJob::default(); MAX_JOBS];
         for (job, (column, place)) in jobs.iter_mut().zip(&self.jobs) {
@@ -2768,7 +2774,7 @@ impl Endless {
         }
         let buffer = &self.makes[slot.min(self.makes.len() - 1)];
         buffer.write(0, std::slice::from_ref(&make));
-        Some(buffer.address)
+        buffer.address
     }
 
     /// What recording this frame's passes needs, apart from the volume.

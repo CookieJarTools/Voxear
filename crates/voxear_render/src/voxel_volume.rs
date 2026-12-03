@@ -30,6 +30,7 @@ mod fell;
 mod finds;
 mod finish;
 mod growth;
+mod horizon;
 pub(crate) use endless::generated_at;
 pub(crate) use light::LightView;
 mod ground;
@@ -126,6 +127,10 @@ pub struct VoxelVolume {
     /// 1 to 4: each level of detail then covers that much more ground, at
     /// as many times the memory squared.
     pub ring_size: f32,
+    /// How far from the camera an endless volume's ground is seen past its
+    /// last ring, in metres, as heights and colours of its generator a few
+    /// tens of metres apart: 0 for none, or nearer than its last ring.
+    pub horizon: f32,
     /// The world generator an endless volume's ground is made by, in place
     /// of its own ground's hills: none for those.
     pub generator: Option<VoxelGenerator>,
@@ -533,6 +538,7 @@ impl Default for VoxelVolume {
             distance: 0.0,
             larger: 0,
             ring_size: 1.0,
+            horizon: 0.0,
             generator: None,
             trees: Vec::new(),
             cover: Vec::new(),
@@ -818,6 +824,7 @@ pub(crate) struct GpuVoxelVolumes {
     sun_map_on: u32,
     sun_map: u64,
     behind: u64,
+    horizon: u64,
     volumes: [GpuVoxelVolume; MAX_VOXEL_VOLUMES],
 }
 
@@ -881,6 +888,11 @@ pub(crate) struct VoxelVolumes {
     /// The ring size each endless volume asked for and the size its rings
     /// are made at, where those were found not to fit in the GPU's memory.
     ring_sizes: HashMap<Entity, (f32, f32)>,
+    /// The ground past the last ring of the first endless volume that asks
+    /// for it, and where it is laid this frame: its volume, its place, the
+    /// camera it is laid round and the dimension it is in.
+    horizon: Option<(Entity, horizon::Horizon)>,
+    horizon_place: Option<(Entity, horizon::HorizonPlace, Vec3, DimensionId)>,
     /// The dimension the camera sees, whose volumes light the cells round it.
     seen_dimension: DimensionId,
     /// The floating rocks hung over endless volumes round where each is
@@ -952,6 +964,10 @@ pub(crate) struct VoxelVolumes {
     making_now: MadeNow,
     made_in_slot: Vec<Option<MadeNow>>,
 }
+
+/// How far out the horizon starts, as a share of how far the last ring
+/// reaches: a little inside it, so no sky shows between them.
+const HORIZON_OVERLAP: f32 = 0.97;
 
 /// How much smaller an endless volume's ring size is made each time its
 /// rings are found not to fit in the GPU's memory.
@@ -1137,6 +1153,7 @@ impl VoxelVolumes {
         voxear_core::profile_scope!("Voxel Volumes");
         self.drawn.clear();
         self.drawn_in.clear();
+        self.horizon_place = None;
         self.poses = std::mem::take(&mut self.posed);
         let mut seen = Vec::new();
         let found: Vec<(Entity, VoxelVolume, Vec3, Quat)> = world
@@ -1303,6 +1320,31 @@ impl VoxelVolumes {
                 }
                 self.making_now.prints += picked.prints;
                 self.hang_rocks(gpu, frames, (entity, &volume, dimension), (corner, follow), time)?;
+                // Its ground past the last ring, as far as it asks for.
+                if self.horizon_place.is_none() && volume.horizon > volume.distance && volume.distance > 0.0 {
+                    let (at, floor) = volume.generator.as_ref().map_or(([0.0; 2], 0.0), |made| (made.at, made.floor));
+                    let ground = match &volume.generator {
+                        Some(made) => {
+                            let biomes = made.biomes.as_ref().map_or(0, |biomes| Arc::as_ptr(biomes) as u64);
+                            made.world.hash() ^ biomes.rotate_left(17)
+                        }
+                        None => {
+                            use std::hash::{Hash, Hasher};
+                            let mut hasher = std::collections::hash_map::DefaultHasher::new();
+                            format!("{:?}", volume.ground).hash(&mut hasher);
+                            hasher.finish()
+                        }
+                    };
+                    let place = horizon::HorizonPlace {
+                        middle: [follow.x, follow.z],
+                        inside: volume.distance * HORIZON_OVERLAP,
+                        reach: volume.horizon,
+                        to_generator: [at[0] - corner.x, at[1] - corner.z],
+                        to_world_y: corner.y - floor,
+                        ground,
+                    };
+                    self.horizon_place = Some((entity, place, follow, dimension));
+                }
                 continue;
             }
             let current = self.resident.get(&entity).is_some_and(|(made, _)| *made == volume);
@@ -1337,6 +1379,16 @@ impl VoxelVolumes {
             self.ring_sizes.remove(&entity);
             for made in self.endless.remove(&entity).into_iter().flatten() {
                 made.into_buffers().into_iter().for_each(|buffer| frames.retire(Retired::Buffer(buffer)));
+            }
+        }
+        // The horizon's buffers kept for the volume that asks for one, and let go when none does.
+        let asked = self.horizon_place.as_ref().map(|(entity, ..)| *entity);
+        if self.horizon.as_ref().map(|(entity, _)| *entity) != asked {
+            if let Some((_, old)) = self.horizon.take() {
+                old.into_buffers().into_iter().for_each(|buffer| frames.retire(Retired::Buffer(buffer)));
+            }
+            if let Some(entity) = asked {
+                self.horizon = Some((entity, horizon::Horizon::new(gpu)?));
             }
         }
         // An endless volume keeps no voxels of its own: what it made before it became one is let go.
@@ -1551,12 +1603,32 @@ impl VoxelVolumes {
         };
         // Their columns wait while a window's renderer still makes the pipelines that make them.
         let ready = pipelines.voxel_world_made;
-        for made in self.endless.values().flatten() {
-            let ids: Vec<BufferId> = made.pools().iter().map(|buffer| fg.import_buffer(buffer)).collect();
-            if let Some(make) = made.write(record).filter(|_| ready) {
-                writes.extend(ids.iter().map(|&id| (id, BufferAccess::ComputeWrite)));
-                rings.push((made.recording(), make));
+        let horizon_of = self.horizon_place.as_ref().map(|(entity, ..)| *entity);
+        let mut horizon_make = None;
+        for (entity, made_rings) in &self.endless {
+            for (k, made) in made_rings.iter().enumerate() {
+                let ids: Vec<BufferId> = made.pools().iter().map(|buffer| fg.import_buffer(buffer)).collect();
+                let written = made.write(record).filter(|_| ready);
+                if let Some(make) = written {
+                    writes.extend(ids.iter().map(|&id| (id, BufferAccess::ComputeWrite)));
+                    rings.push((made.recording(), make));
+                }
+                // The horizon's passes read the last ring's generator and palette from its record.
+                if ready && horizon_of == Some(*entity) && k + 1 == made_rings.len() {
+                    horizon_make = Some(written.unwrap_or_else(|| made.write_any(slot)));
+                }
+                pools.extend(ids);
             }
+        }
+        if let (Some(make), Some((_, place, camera, _)), Some((_, horizon))) =
+            (horizon_make, self.horizon_place.as_ref(), self.horizon.as_mut())
+        {
+            let ids: Vec<BufferId> = horizon.buffers().iter().map(|buffer| fg.import_buffer(buffer)).collect();
+            let work = horizon.plan(place, *camera, self.loading);
+            let access: Vec<_> = ids.iter().map(|&id| (id, BufferAccess::ComputeWrite)).collect();
+            fg.add_pass("Voxel horizon", &[], &access, move |ctx| {
+                horizon::record_horizon(ctx.gpu, ctx.cmd, (&pipelines, ctx.bindless), make, &work);
+            });
             pools.extend(ids);
         }
         self.frames += 1;
@@ -1726,6 +1798,14 @@ impl VoxelVolumes {
         self.seen_dimension
     }
 
+    /// The horizon the views of its dimension draw past the rings, once one
+    /// is made: its address, and the dimension it is in.
+    pub fn horizon(&self) -> Option<(u64, DimensionId)> {
+        let (_, horizon) = self.horizon.as_ref()?;
+        let (.., dimension) = self.horizon_place.as_ref()?;
+        Some((horizon.address()?, *dimension))
+    }
+
     fn drawn_in_dimension(&self, dimension: DimensionId) -> Vec<(GpuVoxelVolume, Vec3)> {
         let pairs = self.drawn.iter().zip(&self.drawn_in);
         pairs.filter(|(_, in_it)| **in_it == dimension).map(|(drawn, _)| *drawn).collect()
@@ -1844,6 +1924,7 @@ pub(crate) fn volumes_record(drawn: &[(GpuVoxelVolume, Vec3)], offset: Vec3) -> 
         sun_map_on: 0,
         sun_map: 0,
         behind: 0,
+        horizon: 0,
         volumes: [GpuVoxelVolume::default(); MAX_VOXEL_VOLUMES],
     };
     let mut drawn: Vec<_> = drawn.iter().take(MAX_VOXEL_VOLUMES).collect();
@@ -1870,7 +1951,7 @@ pub(crate) fn gather(
     size: [u32; 2],
     offset: Vec3,
     light: Option<light::LightView>,
-    clip: Option<[f32; 4]>,
+    (clip, horizon): (Option<[f32; 4]>, Option<u64>),
 ) -> Option<ViewVoxels> {
     if drawn.is_empty() {
         return None;
@@ -1895,6 +1976,8 @@ pub(crate) fn gather(
     volumes.sun_map = seen.map_or(0, |seen| seen.address + pixels * 32);
     // How far off what is opaque behind each pixel's glass is, after the sun map.
     volumes.behind = seen.map_or(0, |seen| seen.address + pixels * 32 + SUN_MAP_BYTES);
+    // The horizon's places are the world's, so not through a Portal.
+    volumes.horizon = horizon.filter(|_| offset == Vec3::ZERO && clip.is_none()).unwrap_or(0);
     if let Some(light) = light {
         volumes.light = light.light_address;
         volumes.light_cells = light.cells_address;
@@ -1965,6 +2048,9 @@ impl VoxelVolumes {
         }
         for made in self.endless.drain().flat_map(|(_, rings)| rings) {
             made.destroy(gpu);
+        }
+        for buffer in self.horizon.take().map(|(_, horizon)| horizon.into_buffers()).into_iter().flatten() {
+            gpu.destroy_buffer(buffer);
         }
         for (buffer, _, _) in self.water.drain(..) {
             buffer.into_iter().for_each(|buffer| gpu.destroy_buffer(buffer));
@@ -2321,7 +2407,7 @@ mod tests {
     #[test]
     fn the_gpu_records_are_laid_out_as_the_shaders_read_them() {
         assert_eq!(size_of::<GpuVoxelVolume>(), 208);
-        assert_eq!(size_of::<GpuVoxelVolumes>(), 128 + 208 * MAX_VOXEL_VOLUMES);
+        assert_eq!(size_of::<GpuVoxelVolumes>(), 136 + 208 * MAX_VOXEL_VOLUMES);
     }
 
     #[test]

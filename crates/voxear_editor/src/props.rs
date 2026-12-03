@@ -666,6 +666,7 @@ pub enum Prop {
     VoxelDistance,
     /// How many times as far each of an endless volume's rings reaches.
     VoxelRingSize,
+    VoxelHorizon,
     /// An endless volume's world generator, how high its ground is at the
     /// volume's floor, and where the volume's corner lies in its world.
     VoxelGenerator,
@@ -1348,6 +1349,7 @@ impl Prop {
             | Prop::VoxelReach
             | Prop::VoxelDistance
             | Prop::VoxelRingSize
+            | Prop::VoxelHorizon
             | Prop::VoxelGenerator
             | Prop::VoxelGeneratorFloor
             | Prop::VoxelGeneratorAt
@@ -1813,6 +1815,7 @@ impl Prop {
             Prop::VoxelReach => "reach",
             Prop::VoxelDistance => "distance",
             Prop::VoxelRingSize => "ring_size",
+            Prop::VoxelHorizon => "horizon",
             Prop::VoxelGenerator => "generator",
             Prop::VoxelGeneratorFloor => "generator_floor",
             Prop::VoxelGeneratorAt => "generator_at",
@@ -2490,7 +2493,13 @@ pub fn props(world: &World, entity: Entity, part: &Part, types: &ScriptTypes) ->
             }
             props.extend([Prop::VoxelSize, Prop::VoxelsPerMetre, Prop::VoxelEndless]);
             if endless {
-                props.extend([Prop::VoxelReach, Prop::VoxelDistance, Prop::VoxelRingSize, Prop::VoxelGenerator]);
+                props.extend([
+                    Prop::VoxelReach,
+                    Prop::VoxelDistance,
+                    Prop::VoxelHorizon,
+                    Prop::VoxelRingSize,
+                    Prop::VoxelGenerator,
+                ]);
             }
             if generated {
                 props.extend([Prop::VoxelGeneratorFloor, Prop::VoxelGeneratorAt]);
@@ -3178,6 +3187,7 @@ pub fn label(prop: &Prop) -> String {
         Prop::VoxelReach => "Reach",
         Prop::VoxelDistance => "Distance",
         Prop::VoxelRingSize => "Ring Size",
+        Prop::VoxelHorizon => "Horizon",
         Prop::VoxelGenerator => "Generator",
         Prop::VoxelGeneratorFloor => "Floor",
         Prop::VoxelGeneratorAt => "Offset",
@@ -4394,6 +4404,7 @@ pub fn get(game: &Game, types: &ScriptTypes, entity: Entity, prop: &Prop) -> Opt
         | Prop::VoxelReach
         | Prop::VoxelDistance
         | Prop::VoxelRingSize
+        | Prop::VoxelHorizon
         | Prop::VoxelSea
         | Prop::VoxelWater
         | Prop::VoxelFelled
@@ -6596,6 +6607,7 @@ fn voxel_value(data: &voxear_engine::voxel_volumes::VoxelVolumeData, prop: &Prop
         Prop::VoxelReach => Value::Number(data.reach),
         Prop::VoxelDistance => Value::Number(data.distance),
         Prop::VoxelRingSize => Value::Number(data.ring_size),
+        Prop::VoxelHorizon => Value::Number(data.horizon),
         Prop::VoxelSea => Value::Toggle(data.sea),
         Prop::VoxelWater => Value::Choice(
             voxear_render::VoxelWaterLook::ALL.iter().position(|&look| look == data.water).unwrap_or(0),
@@ -6663,6 +6675,7 @@ fn set_voxel_volume(world: &mut World, entity: Entity, prop: &Prop, value: Value
         (Prop::VoxelReach, Value::Number(n)) => data.reach = n.clamp(4.0, 512.0),
         (Prop::VoxelDistance, Value::Number(n)) => data.distance = n.clamp(0.0, 65536.0),
         (Prop::VoxelRingSize, Value::Number(n)) => data.ring_size = n.clamp(1.0, 4.0),
+        (Prop::VoxelHorizon, Value::Number(n)) => data.horizon = n.clamp(0.0, 65536.0),
         (Prop::VoxelSea, Value::Toggle(on)) => data.sea = on,
         (Prop::VoxelWater, Value::Choice(index, _)) => {
             data.water = voxear_render::VoxelWaterLook::ALL.get(index).copied().unwrap_or_default();

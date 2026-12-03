@@ -2431,6 +2431,7 @@ impl Renderer {
         // Endless volumes' columns made round the camera, before any view walks them.
         let (voxel_pools, voxel_light) = voxels.record(gpu, &mut fg, (*pipelines, bindless), frame.slot)?;
         let voxel_light = voxel_light.map(|light| (light, voxels.lit_dimension()));
+        let voxel_horizon = voxels.horizon();
         // The water over their rivers and lakes, which every view draws.
         let voxel_water = voxels.water(gpu, frame.slot)?;
         let ui = &ui_buffers[frame.slot];
@@ -2557,6 +2558,7 @@ impl Renderer {
                 voxels: voxel_draws.clone(),
                 voxel_pools: voxel_pools.clone(),
                 voxel_light,
+                voxel_horizon,
                 voxel_water,
                 probes: probes.map(|probes| reflection_probes::ProbeFrame { job: probes.job.filter(|_| !probe_job_done), ..probes }),
                 sound: sound.filter(|_| !sound_done),
@@ -3145,6 +3147,9 @@ struct ViewSetup {
     voxel_pools: Vec<graph::BufferId>,
     /// The light round the camera, of the volumes of the dimension it is lit in.
     voxel_light: Option<(voxel_volume::LightView, voxear_scene::DimensionId)>,
+    /// The ground past the last ring, which views of its dimension draw: its
+    /// address, and the dimension.
+    voxel_horizon: Option<(u64, voxear_scene::DimensionId)>,
     /// The water over endless volumes' rivers and lakes: its buffer's
     /// address, and how many squares it has, then of waterfalls and of their
     /// lips after.
@@ -4094,13 +4099,14 @@ impl View {
                 let seen = buffers.voxels_seen.as_ref().expect("made above");
                 let light = setup.voxel_light.filter(|(_, lit)| *lit == extracted.dimension).map(|(light, _)| light);
                 let clip = portal.map(|pass| pass.rect);
-                voxel_volume::gather(&seen_voxels, (list, coarse, Some(seen)), size, offset, light, clip).map(|view| {
-                    voxel_volume::ViewVoxels {
-                        coarse: Some(fg.import_buffer(coarse)),
-                        seen: Some(fg.import_buffer(seen)),
-                        pools: setup.voxel_pools.clone(),
-                        ..view
-                    }
+                let horizon = setup.voxel_horizon.filter(|(_, seen)| *seen == extracted.dimension).map(|(at, _)| at);
+                let kept = (list, coarse, Some(seen));
+                let gathered = voxel_volume::gather(&seen_voxels, kept, size, offset, light, (clip, horizon));
+                gathered.map(|view| voxel_volume::ViewVoxels {
+                    coarse: Some(fg.import_buffer(coarse)),
+                    seen: Some(fg.import_buffer(seen)),
+                    pools: setup.voxel_pools.clone(),
+                    ..view
                 })
             }
         };

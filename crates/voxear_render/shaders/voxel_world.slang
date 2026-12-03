@@ -33,6 +33,7 @@
 // brick and a border of one, so a brick keeps only the solid voxels with open air beside them.
 
 #include "generator.slang"
+#include "horizon.slang"
 
 static const uint MAX_JOBS = 32;
 static const uint ENTRY_WORDS = 53;
@@ -373,6 +374,9 @@ float ringRounding(WorldMake* make)
 struct WorldPush
 {
     WorldMake* make;
+    // For the horizon's passes alone: the horizon they make, and the level of its highest squares one makes.
+    VoxelHorizon* horizon;
+    uint level;
 };
 
 [[vk::push_constant]] ConstantBuffer<WorldPush> push;
@@ -4618,4 +4622,122 @@ void voxelWorldPlaces(uint3 id: SV_DispatchThreadID)
             out[4] = asuint(slots[min(make->densitySlot, GENERATOR_SLOTS - 1)]);
         }
     }
+}
+
+// ---------------------------------------------------------------- The horizon
+
+// Its heights at the points of rows `firstRow` on, `rows` of them, from the generator of the last ring whose record
+// `make` is, and what the colours read of the ground's climate there.
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void voxelHorizonHeights(uint3 id: SV_DispatchThreadID)
+{
+    WorldMake* make = push.make;
+    VoxelHorizon* h = push.horizon;
+    uint row = h->firstRow + id.y;
+    if (id.x >= h->points || id.y >= h->rows || row >= h->points)
+    {
+        return;
+    }
+    float2 world = h->origin + float2(float(id.x), float(row)) * h->cell;
+    float2 at = world + h->toGenerator;
+    uint point = row * h->points + id.x;
+    if (make->programWords == 0)
+    {
+        // The volume's own ground, its heights in voxels.
+        int2 voxel = int2(floor((at - float2(make->atX, make->atZ)) / make->voxel));
+        h->heights[point] = float(heightAt(make, voxel.x, voxel.y)) * make->voxel + make->floor + h->toWorldY;
+        h->climates[point] = 128u | (128u << 8);
+        return;
+    }
+    Generated made = runGenerator(make->program, make->programWords, make->outs, make->finds, at.x, at.y);
+    h->heights[point] = made.height + h->toWorldY;
+    uint warmth = uint(clamp(made.warmth + 128.0, 0.0, 255.0));
+    uint wetness = uint(clamp(made.wetness * 255.0, 0.0, 255.0));
+    h->climates[point] = warmth | (wetness << 8) | (made.rock > 0.5 ? 1u << 16 : 0u);
+}
+
+// How many of a point's ground voxels its colour is the average of, as a brick's average colour mixes the shades a
+// field of one ground has.
+static const int HORIZON_SHADES = 8;
+
+// The colour of the ground at each point, once all its heights are made: the kind of ground its height, slope and
+// climate make, as a column's top is (groundAt), averaged over a few of its voxels.
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void voxelHorizonColours(uint3 id: SV_DispatchThreadID)
+{
+    WorldMake* make = push.make;
+    VoxelHorizon* h = push.horizon;
+    uint n = h->points;
+    if (id.x >= n || id.y >= n)
+    {
+        return;
+    }
+    uint point = id.y * n + id.x;
+    int2 p = int2(id.xy);
+    float height = h->heights[point];
+    float2 slopes = float2(
+        h->heights[id.y * n + uint(min(p.x + 1, int(n) - 1))] - h->heights[id.y * n + uint(max(p.x - 1, 0))],
+        h->heights[uint(min(p.y + 1, int(n) - 1)) * n + id.x] - h->heights[uint(max(p.y - 1, 0)) * n + id.x]);
+    // A column's slope is how many voxels its ground rises over four voxels across.
+    float slope = max(abs(slopes.x), abs(slopes.y)) / (2.0 * h->cell);
+    int across = int(slope * 4.0);
+    float2 world = h->origin + float2(p) * h->cell;
+    float2 at = world + h->toGenerator;
+    int2 voxel = int2(floor((at - float2(make->atX, make->atZ)) / make->voxel));
+    int up = voxelsUp(make, height - h->toWorldY);
+    uint climate = h->climates[point];
+    float warmth = float(climate & 255u) - 128.0;
+    float wetness = float((climate >> 8) & 255u) / 255.0;
+    bool rock = ((climate >> 16) & 1u) != 0;
+    uint top = GROUND_GRASS;
+    if (make->programWords != 0)
+    {
+        top = groundAt(make, voxel, up, across, warmth, wetness, rock, NO_RIVER_WATER);
+    }
+    float3 sum = 0.0;
+    float count = 0.0;
+    for (int k = 0; k < HORIZON_SHADES; k++)
+    {
+        uint m = groundVoxel(make, top, 0, int3(voxel.x + k * 3, up, voxel.y + k * 5));
+        if (m != 0u)
+        {
+            uint c = make->palette[m - 1u];
+            sum += float3(c & 255u, (c >> 8) & 255u, (c >> 16) & 255u);
+            count += 1.0;
+        }
+    }
+    uint3 c = uint3(sum / max(count, 1.0) + 0.5);
+    h->colours[point] = count > 0.0 ? (c.x | (c.y << 8) | (c.z << 16)) : 0x808080u;
+}
+
+// The highest of each square of level `level` of its cells: of a cell's four points at the finest, of four squares of
+// the level under it above that.
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void voxelHorizonMaxes(uint3 id: SV_DispatchThreadID)
+{
+    VoxelHorizon* h = push.horizon;
+    uint level = push.level;
+    uint tiles = (h->points - 1u) >> level;
+    if (id.x >= tiles || id.y >= tiles)
+    {
+        return;
+    }
+    float highest;
+    if (level == 0u)
+    {
+        uint n = h->points;
+        uint a = id.y * n + id.x;
+        highest = max(max(h->heights[a], h->heights[a + 1u]), max(h->heights[a + n], h->heights[a + n + 1u]));
+    }
+    else
+    {
+        uint under = tiles * 2u;
+        float* m = h->maxes + horizonLevelAt(h, level - 1u);
+        uint a = id.y * 2u * under + id.x * 2u;
+        highest = max(max(m[a], m[a + 1u]), max(m[a + under], m[a + under + 1u]));
+    }
+    h->maxes[horizonLevelAt(h, level) + id.y * tiles + id.x] = highest;
 }

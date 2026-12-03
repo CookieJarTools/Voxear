@@ -2133,7 +2133,7 @@ impl Endless {
         if moved {
             self.lay_water_again();
         }
-        if self.keeping_corner != Some(corner) {
+        if self.keeping_corner.is_none() {
             self.keep_from(corner);
         }
     }
@@ -2207,13 +2207,13 @@ impl Endless {
         self.keeping.as_ref().and_then(|keeping| Some((keeping.write_folder()?, keeping.level)))
     }
 
-    /// Works out what it keeps of its columns on disk and reads back, with
-    /// its corner at `corner`: where columns are kept, by what makes its
-    /// ground there. Columns made beside its old corner are not read.
+    /// Works out what it keeps of its columns on disk and reads back, its
+    /// corner being at `corner`: where columns are kept, by what makes its
+    /// ground.
     fn keep_from(&mut self, corner: Vec3) {
         self.keeping_corner = Some(corner);
         let old = self.keeping.take();
-        let ground = kept::ground_hash(&self.from, corner, self.fine);
+        let ground = kept::ground_hash(&self.from, self.fine);
         let trees = self.forest.as_ref().map_or(0.0, |(_, _, reach)| reach + 1.5 + trees::CELL);
         let reach = (sector_metres(&self.from), trees + self.voxel());
         self.keeping = kept::Keeping::new(ground, self.voxel(), reach, RECORDS, self.kept_in.as_deref());

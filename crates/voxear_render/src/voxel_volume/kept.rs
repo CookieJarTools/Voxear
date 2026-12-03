@@ -304,10 +304,11 @@ fn maker_hash() -> u64 {
 /// A hash of everything that makes a ring's ground apart from its edits:
 /// its voxels and height (not its reach, which sets only how many columns
 /// it holds at once), its own ground or its generator, its trees,
-/// cover, areas and water, the window's corner its columns count from, and
-/// how this build makes columns. Columns kept under another hash are not
-/// read.
-pub(crate) fn ground_hash(volume: &VoxelVolume, corner: Vec3, fine: u32) -> u64 {
+/// cover, areas and water, and how this build makes columns. Not where the
+/// volume is: its columns are counted from its corner, and what they hold
+/// is the same wherever that is, as when a game moves the world's middle
+/// round a camera far out. Columns kept under another hash are not read.
+pub(crate) fn ground_hash(volume: &VoxelVolume, fine: u32) -> u64 {
     let mut hash = Hashing::new();
     hash.bytes(&maker_hash().to_le_bytes());
     hash.word(VERSION);
@@ -315,7 +316,6 @@ pub(crate) fn ground_hash(volume: &VoxelVolume, corner: Vec3, fine: u32) -> u64 
     hash.word(volume.larger);
     hash.word(fine);
     hash.number(volume.size.y);
-    [corner.x, corner.y, corner.z].into_iter().for_each(|v| hash.number(v));
     let _ = write!(hash, "{:?}{:?}{:?}{:?}", volume.ground, volume.trees, volume.water, volume.cover);
     let _ = write!(hash, "{:?}", volume.areas);
     match &volume.generator {

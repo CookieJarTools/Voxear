@@ -1710,7 +1710,9 @@ fn water_bodies(
     }
     pools.sort_by(|a, b| a.0.total_cmp(&b.0));
     // The blocks' water the camera is in, first: a Pool over the same place is found after it, and is the one seen.
-    if let Some(body) = crate::water_bodies::block_water(world, camera, look.block_water()) {
+    // Likewise a Voxel Volume's rivers and lakes.
+    let own = crate::water_bodies::block_water(world, camera, look.block_water());
+    if let Some(body) = own.or_else(|| crate::water_bodies::voxel_water(world, camera, look.block_water())) {
         pools.insert(0, (0.0, body));
     }
     streams.sort_by(|a, b| a.0.total_cmp(&b.0));

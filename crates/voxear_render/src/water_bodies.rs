@@ -777,6 +777,49 @@ pub(crate) fn block_water(world: &voxear_ecs::World, camera: Vec3, worn: [f32; 4
     })
 }
 
+/// How far round the camera the water of a Voxel Volume's rivers and lakes
+/// it is in is taken to reach, and how far under it to go down, in metres:
+/// as far as the view under it and its waterline look for it.
+const VOXEL_WATER_REACH: f32 = 16.0;
+
+/// The water of an endless Voxel Volume's rivers and lakes that `camera` is
+/// in or just over, as a world of blocks' water is (see [`block_water`]): a
+/// body among the Pools, level with its top over the camera, a square round
+/// the camera, in the colours it is drawn in (`voxelWaterLook` in
+/// `shaders/water.slang`). Its sea is an Ocean of its own, so not this.
+pub(crate) fn voxel_water(world: &voxear_ecs::World, camera: Vec3, worn: [f32; 4]) -> Option<GpuWaterBody> {
+    use voxear_scene::{Destroying, Transform, WorldTransform};
+    let volumes =
+        world.query_ref::<(&crate::VoxelVolume, &Transform, Option<&WorldTransform>)>().without::<Destroying>();
+    let (top, voxel) = volumes
+        .into_iter()
+        .filter(|(volume, ..)| volume.endless)
+        .filter_map(|(volume, local, placed)| {
+            let corner = placed.map_or(local.position, |placed| placed.0.w_axis.truncate());
+            let water = crate::voxel_water_at(volume, corner, camera)?;
+            Some((water.height, volume.voxel_metres()))
+        })
+        .filter(|(top, _)| camera.y < top + NEAR_BLOCK_WATER)
+        .max_by(|a, b| a.0.total_cmp(&b.0))?;
+    let color = std::array::from_fn(|k| [0.04, 0.46, 0.33][k] * (1.0 - worn[3]) + worn[k] * worn[3]);
+    let most = color.iter().copied().fold(1e-3, f32::max);
+    let to_world = Mat4::from_translation(Vec3::new(camera.x, top, camera.z));
+    let reach = VOXEL_WATER_REACH * 2.0;
+    Some(GpuWaterBody {
+        to_world: cols(to_world),
+        to_local: cols(to_world.inverse()),
+        size: [reach, (top - camera.y).max(0.0) + VOXEL_WATER_REACH, reach],
+        kind: WATER_BLOCKS,
+        deep: color,
+        shape: 0,
+        scatter: color.map(|c| 0.75 * c.sqrt()),
+        waves: 0.0,
+        absorb: color.map(|c| -(1.0 + (c / most - 1.0) * 0.55).ln() + 0.05),
+        liquid: Liquid::Water as u32,
+        lava: [0.0, 0.0, voxel, 0.0],
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -486,6 +486,24 @@ mod tests {
     }
 
     #[test]
+    fn a_camera_in_water_of_voxels_is_under_a_body_of_water_level_with_its_top() {
+        let mut volume = flat();
+        let top = VoxelSolids::of(&volume).unwrap().heights([0, 0], [1, 1])[0];
+        let at = Vec3::new(4.0, (top + 1) as f32 / 16.0, 4.0);
+        dig(&mut volume, VoxelEdit::boxed(at - Vec3::Y * 0.5, Vec3::new(1.0, 0.5, 1.0), Default::default(), None));
+        pour(&mut volume, &[IVec3::new(64, top + 16, 64)], None);
+        let mut world = voxear_ecs::World::new();
+        world.spawn((volume, voxear_scene::Transform::default()));
+        let camera = at - Vec3::Y * 0.3;
+        let body = crate::water_bodies::voxel_water(&world, camera, [0.0; 4]).expect("in the water");
+        assert_eq!(body.kind, crate::water_bodies::WATER_BLOCKS);
+        assert_eq!(body.to_world[3][1], at.y);
+        assert!(body.size[1] > 0.3, "{:?}", body.size);
+        // Well over it, there is none.
+        assert!(crate::water_bodies::voxel_water(&world, at + Vec3::Y * 3.0, [0.0; 4]).is_none());
+    }
+
+    #[test]
     fn water_poured_to_a_level_fills_a_pit_no_higher() {
         let mut volume = flat();
         let top = VoxelSolids::of(&volume).unwrap().heights([0, 0], [1, 1])[0];

@@ -306,14 +306,20 @@ pub fn after_edit(volume: &mut VoxelVolume, edit: &VoxelEdit) -> VoxelPoured {
     let voxel = 1.0 / volume.voxels_per_metre.clamp(1, MOST_VOXELS_A_METRE) as f32;
     let (low, high) = reach_of(edit, voxel);
     let size = high - low + 1;
+    // With no water anywhere in the volume there is nothing to take away or fill from: a carve somewhere dry costs
+    // nothing, and the ground's heights are not worked out.
+    let has_rivers = volume.generator.as_ref().is_some_and(|generator| generator.world.has_rivers());
+    if !has_rivers && !volume.changes.any_water() {
+        return VoxelPoured::default();
+    }
     let Some(solids) = VoxelSolids::of(volume) else { return VoxelPoured::default() };
-    let heights = solids.heights([low.x, low.z], [size.x, size.z]);
-    let ground = |c: IVec3| heights[((c.x - low.x) + size.x * (c.z - low.z)) as usize];
-    let held = |c: IVec3| edit.held(c, voxel, ground(c));
-    // Water the edit reaches is taken away.
+    // Water the edit reaches is taken away; the ground's height is worked out only for a column holding water.
+    let water = volume.changes.water_in(low, high);
+    let mut grounds: HashMap<[i32; 2], i32> = HashMap::new();
     let mut taken = HashSet::new();
-    for c in volume.changes.water_in(low, high) {
-        if held(c) != super::VoxelHeld::Not {
+    for c in water {
+        let ground = *grounds.entry([c.x, c.z]).or_insert_with(|| solids.heights([c.x, c.z], [1, 1])[0]);
+        if edit.held(c, voxel, ground) != super::VoxelHeld::Not {
             taken.insert(c);
         }
     }
@@ -327,7 +333,6 @@ pub fn after_edit(volume: &mut VoxelVolume, edit: &VoxelEdit) -> VoxelPoured {
     if !digs || cells > MOST_LOOKED_THROUGH {
         return VoxelPoured::default();
     }
-    let has_rivers = volume.generator.as_ref().is_some_and(|generator| generator.world.has_rivers());
     let placed = volume.changes.any_water();
     if !has_rivers && !placed {
         return VoxelPoured::default();
@@ -343,6 +348,8 @@ pub fn after_edit(volume: &mut VoxelVolume, edit: &VoxelEdit) -> VoxelPoured {
     if !placed_round && !river_round {
         return VoxelPoured::default();
     }
+    let heights = solids.heights([low.x, low.z], [size.x, size.z]);
+    let held = |c: IVec3| edit.held(c, voxel, heights[((c.x - low.x) + size.x * (c.z - low.z)) as usize]);
     // What the edit opened beside water still standing, by the level of that water.
     let mut seeds: BTreeMap<i32, Vec<IVec3>> = BTreeMap::new();
     for z in low.z..=high.z {

@@ -2334,8 +2334,14 @@ impl Endless {
     /// they are now, once the rivers' points and what the generator finds
     /// round them are in. Gives how many it makes now, and how many of them
     /// are left to make after these, or wait. A column that changes made in
-    /// play reach is not kept, so it is passed over.
-    pub fn bake_round(&mut self, camera: Vec3, columns: &[[i32; 2]], made: &std::collections::HashSet<[i32; 2]>) -> (usize, usize) {
+    /// play reach is not kept, so it is passed over, and so is one in `made`,
+    /// made by this bake already, kept or not.
+    pub fn bake_round(
+        &mut self,
+        camera: Vec3,
+        columns: &[[i32; 2]],
+        made: &std::collections::HashSet<[i32; 2]>,
+    ) -> (usize, usize) {
         self.baking = true;
         let mut picks = Vec::new();
         let mut left = 0;

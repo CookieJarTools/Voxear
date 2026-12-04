@@ -679,13 +679,12 @@ pub fn made(content: &mut Content, data: &VoxelVolumeData) -> VoxelVolume {
         cover: data.cover.iter().map(VoxelCoverData::made).collect(),
         areas: Arc::default(),
         // Water is kept as the voxels it filled when it was poured, never as an edit.
-        edits: Arc::new(
-            data.edits
-                .iter()
-                .filter(|edit| edit.print.is_some() || !edit.fill.is_some_and(VoxelMaterial::is_water))
-                .filter_map(|edit| edit.made(content))
-                .collect(),
-        ),
+        edits: data
+            .edits
+            .iter()
+            .filter(|edit| edit.print.is_some() || !edit.fill.is_some_and(VoxelMaterial::is_water))
+            .filter_map(|edit| edit.made(content))
+            .collect(),
         changes: Arc::new(read_changes(content, data)),
         sea: data.sea,
         water: data.water,
@@ -1469,7 +1468,7 @@ pub(crate) fn keep_edit(world: &mut World, entity: Entity, edit: VoxelEdit, data
 /// and `data` in what its scene writes.
 fn keep(world: &mut World, entity: Entity, edit: VoxelEdit, data: VoxelEditData) {
     if let Some(volume) = world.get_mut::<VoxelVolume>(entity) {
-        Arc::make_mut(&mut volume.edits).push(edit.clone());
+        volume.edits.push(edit.clone());
         // The water it reaches is taken away, and a hollow it dug beside water fills from it.
         voxear_render::voxel_water_after_edit(volume, &edit);
     }

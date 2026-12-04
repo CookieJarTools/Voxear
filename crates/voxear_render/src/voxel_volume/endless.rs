@@ -41,6 +41,7 @@ use voxear_core::math::{IVec3, Vec3};
 use voxear_rhi::{Bindless, Buffer, Gpu, MemoryLocation, vk};
 use voxear_terrain::generate::{BETWEEN_ROW, GpuProgram, GpuVolume, WorldGen};
 
+use super::VoxelEdits;
 use super::{
     GROUND_COLORS, GpuVoxelVolume, MOST_VOXELS_A_METRE, PAVING_COLORS, VoxelBiomes, VoxelChanges, VoxelEdit,
     VoxelGenerator, VoxelGround, VoxelMaterial, VoxelPrint, VoxelShape, VoxelTrees, VoxelVolume, edit, edit_index,
@@ -460,7 +461,7 @@ pub(crate) struct Endless {
     models: Option<Buffer>,
     /// The edits its columns are made with, as the GPU reads them, with room
     /// for more; and the edits that reach each column being made.
-    edits: Arc<Vec<VoxelEdit>>,
+    edits: VoxelEdits,
     changes: Arc<VoxelChanges>,
     /// Which of its edits the GPU holds: all, or only those the columns it
     /// made from edits needed, as a game reading a bake needs no more.
@@ -1528,7 +1529,7 @@ impl Endless {
             trees,
             tree_carried,
             models,
-            edits: Arc::default(),
+            edits: VoxelEdits::default(),
             hold: if near { Hold::Undecided } else { Hold::All },
             near,
             prints_in: std::collections::HashMap::new(),
@@ -1606,7 +1607,7 @@ impl Endless {
     pub fn set_edits(
         &mut self,
         gpu: &Gpu,
-        edits: &Arc<Vec<VoxelEdit>>,
+        edits: &VoxelEdits,
         changes: &Arc<VoxelChanges>,
     ) -> Result<Vec<Buffer>> {
         // The stamps of the columns the edits reach change with them, so those are made again and kept afresh.
@@ -1614,13 +1615,13 @@ impl Endless {
         if let Some(keeping) = &mut self.keeping {
             keeping.stamps.set(edits, changes, fine_voxel);
         }
-        let same_edits = Arc::ptr_eq(&self.edits, edits) || self.edits == *edits;
+        let same_edits = self.edits == *edits;
         let same_changes = Arc::ptr_eq(&self.changes, changes) || self.changes == *changes;
         if same_edits && same_changes {
             (self.edits, self.changes) = (edits.clone(), changes.clone());
             return Ok(Vec::new());
         }
-        let same = self.edits.iter().zip(edits.iter()).take_while(|(a, b)| a == b).count();
+        let same = self.edits.alike(edits);
         let voxel = self.voxel();
         // The changes are in the finest ring's voxels: a coarser ring's are larger.
         let mut reached: Vec<(Vec3, Vec3)> =
@@ -1683,7 +1684,7 @@ impl Endless {
     fn set_held_edits(
         &mut self,
         gpu: &Gpu,
-        edits: &Arc<Vec<VoxelEdit>>,
+        edits: &VoxelEdits,
         same: usize,
         same_changes: bool,
     ) -> Result<Vec<Buffer>> {
@@ -1795,8 +1796,8 @@ impl Endless {
 
     /// Whether `edits` and `changes` differ from those its columns are made
     /// with, which [`Endless::set_edits`] would then write.
-    pub fn edits_differ(&self, edits: &Arc<Vec<VoxelEdit>>, changes: &Arc<VoxelChanges>) -> bool {
-        let same_edits = Arc::ptr_eq(&self.edits, edits) || self.edits == *edits;
+    pub fn edits_differ(&self, edits: &VoxelEdits, changes: &Arc<VoxelChanges>) -> bool {
+        let same_edits = self.edits == *edits;
         let same_changes = Arc::ptr_eq(&self.changes, changes) || self.changes == *changes;
         !(same_edits && same_changes)
     }

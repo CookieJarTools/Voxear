@@ -1231,7 +1231,7 @@ const PREDICTED_FOR: u32 = 300;
 /// A volume as the server's news has it, kept while what this machine
 /// asked is shown over it.
 struct Confirmed {
-    edits: Arc<Vec<voxear_render::VoxelEdit>>,
+    edits: voxear_render::VoxelEdits,
     data: Vec<VoxelEditData>,
     changes: Arc<VoxelChanges>,
 }
@@ -2050,7 +2050,7 @@ fn take_news(
 fn back_to_scene(world: &mut World, entity: Entity) {
     let Some(loaded) = world.get::<VoxelVolumeLoaded>(entity).cloned() else { return };
     if let Some(volume) = world.get_mut::<VoxelVolume>(entity) {
-        let edits = Arc::make_mut(&mut volume.edits);
+        let edits = &mut volume.edits;
         edits.truncate(loaded.made);
         volume.changes = loaded.changes.clone();
     }

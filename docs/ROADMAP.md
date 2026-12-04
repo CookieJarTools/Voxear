@@ -5185,7 +5185,13 @@ horizon, editable a voxel at a time. Research, measurements and the plan:
     can be written. Greywater Basin baked whole, every ring, in 27 minutes (32 before), 14 of 3,613,925 columns
     unkept, all too full for a job's room. A test bakes into a folder that cannot be written: on master it stood still
     at 32 of 320 columns; now it finishes in a second.
-    `Arc::make_mut` on a volume's edits copies all 52,000 of them for each edit kept in play.
+  - **An edit kept without copying the list (2026-12-04).** A Voxel Volume's edits are a list whose copies share
+    what they hold: the renderer keeps the list it made its columns with while play adds to the volume's own, and an
+    edit added to the copy at the end is written in place, where the whole list was copied before. Two copies are
+    alike as far as the shorter reaches without looking at an edit, so the renderer, the stamps of kept columns and
+    the CPU's voxels no longer compare the lists edit by edit. At 52,000 edits, keeping one took 375 µs and comparing
+    the lists 134 µs; now 131 ns and 20 ns. A carve somewhere dry no longer works out the ground's heights where no
+    water is: a 24 by 19 m carve went from 28 ms to under a microsecond.
 - **Fitted to the GPU's memory (2026-12-03).** The editor crashed opening Greywater Basin while other programs held
   the GPU: making a ring's materials and prints ran out of memory, and at Ring Size 1 there was nothing left to try.
   - **Fewer rings before the memory runs out.** A ring is made only while the one before it would fit again with

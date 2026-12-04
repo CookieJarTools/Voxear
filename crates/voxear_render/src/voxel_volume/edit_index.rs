@@ -18,7 +18,8 @@ use std::{
 
 use voxear_core::math::Vec3;
 
-use super::{VoxelEdit, VoxelShape};
+use super::edits::Buffer;
+use super::{VoxelEdit, VoxelEdits, VoxelShape};
 
 /// How wide a cell is, in metres.
 const CELL: f32 = 8.0;
@@ -52,36 +53,52 @@ struct Cells {
     wide: Vec<u32>,
 }
 
-/// The indexes kept, each with the list it is of.
-static KEPT: LazyLock<Mutex<Vec<(Weak<Vec<VoxelEdit>>, Arc<EditIndex>)>>> = LazyLock::new(|| Mutex::new(Vec::new()));
+/// The indexes kept, each with the buffer of the list it is of and how many
+/// of its edits it holds.
+static KEPT: LazyLock<Mutex<Vec<(Weak<Buffer>, Arc<EditIndex>)>>> = LazyLock::new(|| Mutex::new(Vec::new()));
 
-/// The index of `edits`: the one kept for that list where it is still the
-/// list's, grown where edits were added after its last; one grown from the
-/// index of a list it was copied from and added to; else made anew.
-pub(super) fn index_of(edits: &Arc<Vec<VoxelEdit>>) -> Arc<EditIndex> {
+/// How many indexes are kept for the copies of one list, the longest.
+const MOST_KEPT_A_LIST: usize = 4;
+
+/// The index of `edits`: the one kept for a copy of that list as long,
+/// else one grown from the longest kept for a shorter copy of it, or from
+/// the index of a list it was copied from and added to; else made anew.
+pub(super) fn index_of(edits: &VoxelEdits) -> Arc<EditIndex> {
     let mut kept = KEPT.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     kept.retain(|(list, _)| list.strong_count() > 0);
-    let found = kept.iter_mut().find(|(list, _)| std::ptr::eq(list.as_ptr(), Arc::as_ptr(edits)));
-    if let Some((_, index)) = found {
-        let indexed = index.len();
-        if indexed == edits.len() && index.starts(edits) {
-            return index.clone();
-        }
-        let grown = match index.starts(edits) {
-            true => index.grown(&edits[indexed..]),
-            false => EditIndex::of(edits),
-        };
-        *index = Arc::new(grown);
+    // Copies of one list share their edits as far as the shorter reaches: what a shorter copy's index holds is so.
+    let of_list = kept.iter().filter(|(list, _)| edits.reads(list)).map(|(_, index)| index);
+    if let Some(index) = of_list.clone().find(|index| index.len() == edits.len()) {
         return index.clone();
     }
-    // A list copied to add to it, as a brush's edit is added while the renderer still holds the list: the index of
-    // the list it was copied from, grown.
-    let from = kept.iter().map(|(_, index)| index).filter(|index| index.starts(edits)).max_by_key(|index| index.len());
+    let from = match of_list.filter(|index| index.len() < edits.len()).max_by_key(|index| index.len()) {
+        Some(from) => Some(from.clone()),
+        // A list copied to add to it: the index of the list it was copied from, grown.
+        None => kept
+            .iter()
+            .map(|(_, index)| index)
+            .filter(|index| index.starts(edits))
+            .max_by_key(|index| index.len())
+            .cloned(),
+    };
     let index = Arc::new(match from {
         Some(from) => from.grown(&edits[from.len()..]),
         None => EditIndex::of(edits),
     });
-    kept.push((Arc::downgrade(edits), index.clone()));
+    kept.push((edits.buffer(), index.clone()));
+    // The shortest of a list's indexes go first.
+    let buffer = edits.buffer();
+    let mut of_list: Vec<usize> =
+        kept.iter().enumerate().filter(|(_, (list, _))| list.ptr_eq(&buffer)).map(|(at, _)| at).collect();
+    if of_list.len() > MOST_KEPT_A_LIST {
+        of_list.sort_by_key(|&at| kept[at].1.len());
+        let gone: Vec<usize> = of_list[..of_list.len() - MOST_KEPT_A_LIST].to_vec();
+        let mut at = 0;
+        kept.retain(|_| {
+            at += 1;
+            !gone.contains(&(at - 1))
+        });
+    }
     index
 }
 
@@ -282,24 +299,24 @@ mod tests {
 
     #[test]
     fn an_index_grows_with_edits_added_and_is_made_again_for_a_list_changed() {
-        let mut edits = Arc::new(scattered(200));
+        let mut edits = VoxelEdits::from(scattered(200));
         let first = index_of(&edits);
         assert!(Arc::ptr_eq(&first, &index_of(&edits)), "kept while the list is the same");
         drop(first);
         let added = edits.len();
-        Arc::make_mut(&mut edits).push(VoxelEdit::ball(Vec3::new(7.0, 20.0, 7.0), 1.0, Some(VoxelMaterial::Rock)));
+        edits.push(VoxelEdit::ball(Vec3::new(7.0, 20.0, 7.0), 1.0, Some(VoxelMaterial::Rock)));
         let grown = index_of(&edits);
         assert_eq!(grown.near(Vec3::new(6.5, 19.5, 6.5), Vec3::new(7.5, 20.5, 7.5)).last(), Some(&added));
         drop(grown);
         // Taken back and one other added: as many as before, the last another.
-        Arc::make_mut(&mut edits).truncate(added);
-        Arc::make_mut(&mut edits).push(VoxelEdit::ball(Vec3::new(900.0, 20.0, 900.0), 1.0, None));
+        edits.truncate(added);
+        edits.push(VoxelEdit::ball(Vec3::new(900.0, 20.0, 900.0), 1.0, None));
         let again = index_of(&edits);
         assert!(again.near(Vec3::new(6.5, 19.5, 6.5), Vec3::new(7.5, 20.5, 7.5)).iter().all(|&e| e < added));
         assert_eq!(again.near(Vec3::new(899.5, 19.5, 899.5), Vec3::new(900.5, 20.5, 900.5)).last(), Some(&added));
         // Copied to add to it, as while the renderer holds the list: grown from the index of the list copied.
-        let copied: Arc<Vec<VoxelEdit>> =
-            Arc::new(edits.iter().cloned().chain([VoxelEdit::ball(Vec3::new(400.0, 20.0, 3.0), 1.0, None)]).collect());
+        let copied: VoxelEdits =
+            edits.iter().cloned().chain([VoxelEdit::ball(Vec3::new(400.0, 20.0, 3.0), 1.0, None)]).collect();
         let grown = index_of(&copied);
         assert_eq!(grown.near(Vec3::new(399.5, 19.5, 2.5), Vec3::new(400.5, 20.5, 3.5)).last(), Some(&(added + 1)));
         assert_eq!(grown.near(Vec3::new(899.5, 19.5, 899.5), Vec3::new(900.5, 20.5, 900.5)).last(), Some(&added));

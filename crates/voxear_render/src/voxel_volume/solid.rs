@@ -867,11 +867,11 @@ impl VoxelSolids {
             return None;
         }
         let changes = new.changes.changed_from(&old.changes);
-        if Arc::ptr_eq(&new.edits, &old.edits) || new.edits == old.edits {
+        if new.edits == old.edits {
             return Some(changes);
         }
         // An edit added or taken away at the end, as a brush and its undo do; anything else changes all.
-        let shared = new.edits.iter().zip(old.edits.iter()).take_while(|(a, b)| a == b).count();
+        let shared = new.edits.alike(&old.edits);
         let v = self.voxel();
         let changed = new.edits[shared..].iter().chain(&old.edits[shared..]);
         let boxes = changed.map(|edit| {
@@ -957,7 +957,7 @@ mod tests {
         let low = [10, 40, -20];
         let solid = fill_matches_each(&volume, low, [34, 34, 34]);
         assert!(solid > 0 && solid < 34 * 34 * 34, "the ground's top crosses the box: {solid}");
-        volume.edits = Arc::new(vec![
+        volume.edits = crate::VoxelEdits::from(vec![
             VoxelEdit::ball(Vec3::new(1.5, 3.0, -0.5), 0.8, None),
             VoxelEdit::ball(Vec3::new(2.0, 4.0, 0.0), 0.5, Some(VoxelMaterial::Rock)),
         ]);
@@ -1053,7 +1053,7 @@ mod tests {
             super::super::raycast(&bare, Vec3::ZERO, trunk + Vec3::Y * 20.0, -Vec3::Y, 40.0).expect("the ground");
         let foot = down.point - Vec3::Y * 0.03;
         let mut carved = volume.clone();
-        carved.edits = Arc::new(vec![VoxelEdit::ball(foot, 0.5, None)]);
+        carved.edits = crate::VoxelEdits::from(vec![VoxelEdit::ball(foot, 0.5, None)]);
         let mut fresh = Ground::new(&carved, Some(woods));
         let left = fresh.trees_near(low, high);
         assert_eq!(left.len(), trees.len() - 1, "only the tree carved under goes");

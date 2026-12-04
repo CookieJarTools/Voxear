@@ -415,7 +415,7 @@ pub struct Editor {
     /// The edits of the Voxel Volume a bake is out of date for, and since
     /// when they have stayed as they are: once they have for a few seconds,
     /// what they changed is baked again.
-    bake_quiet: Option<(usize, std::time::Instant)>,
+    bake_quiet: Option<(u64, std::time::Instant)>,
     nav_bake: Option<nav_bakes::NavBake>,
     /// The open level's reflection probes baking, and how the last bake ended.
     probe_bake: Option<probe_bakes::ProbeBake>,

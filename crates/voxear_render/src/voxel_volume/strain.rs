@@ -1636,8 +1636,6 @@ fn take_set(grid: &mut Grid, voxels: Vec<IVec3>, round: &mut VoxelRound) {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
-
     use voxear_core::math::Quat;
 
     use super::super::collapse::tests::{flat, house};
@@ -1667,7 +1665,7 @@ mod tests {
     fn a_column_bears_its_weight_pushed_and_a_beam_out_of_a_wall_bends() {
         let mut volume = flat();
         // A stone column a quarter metre square and 2 m tall on the ground.
-        Arc::make_mut(&mut volume.edits).push(VoxelEdit::boxed(
+        volume.edits.push(VoxelEdit::boxed(
             Vec3::new(4.0, 1.0, 4.0),
             Vec3::new(0.5, 2.0, 0.5),
             Quat::IDENTITY,
@@ -1690,7 +1688,7 @@ mod tests {
         }
         // A beam out of a wall, a metre and a half: bent most where it leaves the wall, by both.
         let mut volume = flat();
-        let edits = Arc::make_mut(&mut volume.edits);
+        let edits = &mut volume.edits;
         edits.push(VoxelEdit::boxed(
             Vec3::new(4.0, 1.0, 4.0),
             Vec3::new(0.5, 3.0, 2.0),
@@ -1806,7 +1804,7 @@ mod tests {
     fn a_beam_overloaded_breaks_where_it_is_thinnest_not_at_its_bricks_faces() {
         use crate::{VoxelKind, VoxelMaterial};
         let mut volume = flat();
-        let edits = std::sync::Arc::make_mut(&mut volume.edits);
+        let edits = &mut volume.edits;
         // A wall, and a beam of planks two metres out of it, half a metre square.
         edits.push(VoxelEdit::boxed(
             Vec3::new(4.0, 1.0, 4.0),
@@ -1861,7 +1859,7 @@ mod tests {
     fn loaded_beam(notch: i32, wide: i32, tall: i32) -> (usize, Vec<IVec3>) {
         use crate::{VoxelKind, VoxelMaterial};
         let mut volume = flat();
-        let edits = std::sync::Arc::make_mut(&mut volume.edits);
+        let edits = &mut volume.edits;
         edits.push(VoxelEdit::boxed(
             Vec3::new(4.0, 1.0, 4.0),
             Vec3::new(0.5, 4.0, 2.0),
@@ -1919,7 +1917,7 @@ mod tests {
         use crate::VoxelMaterial;
         let mut volume = flat();
         // Two walls two voxels thick and two voxels apart, through the same row of bricks along X.
-        let edits = std::sync::Arc::make_mut(&mut volume.edits);
+        let edits = &mut volume.edits;
         for z in [4.0 + 2.0 / 16.0, 4.0 + 6.0 / 16.0] {
             let wall = VoxelEdit::boxed(
                 Vec3::new(5.0, 1.0, z),
@@ -1953,7 +1951,7 @@ mod tests {
         // A slab of stone on three posts of timber; the middle one whole, then notched to a quarter of its section.
         let pushed = |notch: bool| {
             let mut volume = flat();
-            let edits = std::sync::Arc::make_mut(&mut volume.edits);
+            let edits = &mut volume.edits;
             for x in [3.0, 6.0, 9.0] {
                 edits.push(VoxelEdit::boxed(
                     Vec3::new(x, 1.0, 4.0),
@@ -2009,7 +2007,7 @@ mod tests {
     fn floor_on_a_post(long: f32, floor: crate::VoxelMaterial) -> VoxelStrainDone {
         use crate::VoxelMaterial;
         let mut volume = flat();
-        let edits = std::sync::Arc::make_mut(&mut volume.edits);
+        let edits = &mut volume.edits;
         edits.push(VoxelEdit::boxed(
             Vec3::new(4.0, 1.0, 4.0),
             Vec3::new(0.5, 3.5, 3.0),

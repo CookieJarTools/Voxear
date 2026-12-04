@@ -102,7 +102,7 @@ impl Editor {
             .bake_volume(None)
             .filter(|&volume| renderer.voxel_volume_baked(volume) == Some(false))
             .and_then(|volume| self.game.engine.world.get::<voxear_render::VoxelVolume>(volume))
-            .map(|volume| std::sync::Arc::as_ptr(&volume.edits) as usize);
+            .map(|volume| volume.edits.mark());
         self.bake_quiet = match (out_of_date, self.bake_quiet) {
             (Some(edits), Some((was, since))) if edits == was => {
                 if since.elapsed() >= BAKE_QUIET && !self.is_playing() {

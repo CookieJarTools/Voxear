@@ -483,7 +483,7 @@ impl VoxelStroke {
         let after = world.get::<voxear_render::VoxelVolume>(entity)?.clone();
         let source = world.get::<voxear_engine::voxel_volumes::VoxelVolumeSource>(entity);
         let added = source.map(|source| source.0.edits.get(kept..).unwrap_or_default().to_vec()).unwrap_or_default();
-        let same = std::sync::Arc::ptr_eq(&before.edits, &after.edits)
+        let same = before.edits.same(&after.edits)
             && std::sync::Arc::ptr_eq(&before.changes, &after.changes)
             && added.is_empty();
         (!same).then_some(Self { entity, before, after, kept, added })

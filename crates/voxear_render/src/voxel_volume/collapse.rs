@@ -751,7 +751,7 @@ pub(super) mod tests {
     /// walls a quarter of a metre thick round a room `w` by `d` metres and
     /// `h` tall, a door, and a flat roof of planks.
     pub fn house(volume: &mut VoxelVolume, at: Vec3, w: f32, d: f32, h: f32) {
-        let edits = Arc::make_mut(&mut volume.edits);
+        let edits = &mut volume.edits;
         let middle = at + Vec3::new(w * 0.5, 0.0, d * 0.5);
         edits.push(VoxelEdit::boxed(middle, Vec3::new(w, h, d), Quat::IDENTITY, Some(VoxelMaterial::Bricks)));
         edits.push(VoxelEdit::boxed(middle, Vec3::new(w - 0.5, h, d - 0.5), Quat::IDENTITY, None));
@@ -769,7 +769,7 @@ pub(super) mod tests {
     fn what_is_built_is_solid_where_collision_finds_it_and_the_ground_holds_it() {
         let mut volume = flat();
         house(&mut volume, Vec3::new(4.0, 1.0, 4.0), 4.0, 3.0, 2.5);
-        Arc::make_mut(&mut volume.edits).push(VoxelEdit::ball(
+        volume.edits.push(VoxelEdit::ball(
             Vec3::new(10.0, 1.5, 10.0),
             1.0,
             Some(VoxelMaterial::Dirt),
@@ -807,7 +807,7 @@ pub(super) mod tests {
             Quat::IDENTITY,
             Some(VoxelMaterial::Ashlar),
         );
-        Arc::make_mut(&mut volume.edits).push(wall);
+        volume.edits.push(wall);
         // A breach through its foot, 2 m wide and half a metre tall: the wall over it holds by its sides.
         let mut changes = (*volume.changes).clone();
         let mut dug = Vec::new();
@@ -862,7 +862,7 @@ pub(super) mod tests {
             Quat::IDENTITY,
             Some(VoxelMaterial::Planks),
         );
-        Arc::make_mut(&mut volume.edits).push(balcony);
+        volume.edits.push(balcony);
         // Cut where it meets the wall: a slab of voxels, x from 8 m to 8.25 m.
         let mut changes = (*volume.changes).clone();
         let mut dug = Vec::new();
@@ -886,7 +886,7 @@ pub(super) mod tests {
     #[test]
     fn a_blast_through_a_bridges_pier_drops_its_span_and_crumbs_are_not_pieces() {
         let mut volume = flat();
-        let edits = Arc::make_mut(&mut volume.edits);
+        let edits = &mut volume.edits;
         // Two piers and a span over them.
         for x in [4.0, 10.0] {
             edits.push(VoxelEdit::boxed(

@@ -342,10 +342,11 @@ mod tests {
     fn a_bakes_area_is_its_edits_and_a_margin_round_them() {
         let mut volume = VoxelVolume { endless: true, ..VoxelVolume::default() };
         assert_eq!(edits_area(&volume), None);
-        volume.edits = std::sync::Arc::new(vec![
+        volume.edits = vec![
             super::super::VoxelEdit::ball(Vec3::new(100.0, 0.0, 200.0), 4.0, None),
             super::super::VoxelEdit::ball(Vec3::new(1000.0, 0.0, -50.0), 4.0, None),
-        ]);
+        ]
+        .into();
         let [x0, z0, x1, z1] = edits_area(&volume).unwrap();
         assert!((x0 - (96.0 - AROUND_EDITS)).abs() < 0.01 && (x1 - (1004.0 + AROUND_EDITS)).abs() < 0.01);
         assert!((z0 - (-54.0 - AROUND_EDITS)).abs() < 0.01 && (z1 - (204.0 + AROUND_EDITS)).abs() < 0.01);

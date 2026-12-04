@@ -461,7 +461,7 @@ mod tests {
     }
 
     fn dig(volume: &mut VoxelVolume, edit: VoxelEdit) {
-        Arc::make_mut(&mut volume.edits).push(edit.clone());
+        volume.edits.push(edit.clone());
         after_edit(volume, &edit);
     }
 

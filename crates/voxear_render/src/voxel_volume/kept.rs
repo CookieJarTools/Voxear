@@ -29,7 +29,7 @@ use voxear_core::math::Vec3;
 use voxear_rhi::{Buffer, Gpu, MemoryLocation, vk};
 use voxear_terrain::blocks::kept as store;
 
-use super::{VoxelChanges, VoxelEdit, VoxelShape, VoxelVolume, edit_index};
+use super::{VoxelChanges, VoxelEdit, VoxelEdits, VoxelShape, VoxelVolume, edit_index};
 
 /// The words of a brick as a job keeps it (`BRICK_WORDS`).
 pub(crate) const BRICK_WORDS: usize = 20;
@@ -379,7 +379,7 @@ pub(crate) fn edit_hash(edit: &VoxelEdit) -> u64 {
 /// play reach it, which are not kept.
 pub(crate) struct EditStamps {
     /// The edits they are of, and each one's hash.
-    edits: Arc<Vec<VoxelEdit>>,
+    edits: VoxelEdits,
     hashes: Vec<u64>,
     /// A hash of every edit's, in order.
     all: u64,
@@ -399,7 +399,7 @@ impl EditStamps {
     /// metres of one reaching it.
     pub fn new(metres: f32, border: f32) -> Self {
         Self {
-            edits: Arc::new(Vec::new()),
+            edits: VoxelEdits::default(),
             hashes: Vec::new(),
             all: Hashing::new().0,
             changes: Arc::new(VoxelChanges::default()),
@@ -413,7 +413,7 @@ impl EditStamps {
     /// Takes `edits` and `changes` as those its stamps are of. Edits only
     /// added after the last forget only the stamps of the columns they
     /// reach; any other change forgets them all.
-    pub fn set(&mut self, edits: &Arc<Vec<VoxelEdit>>, changes: &Arc<VoxelChanges>, fine_voxel: f32) {
+    pub fn set(&mut self, edits: &VoxelEdits, changes: &Arc<VoxelChanges>, fine_voxel: f32) {
         if !(Arc::ptr_eq(changes, &self.changes) || *changes == self.changes) {
             self.changed.clear();
             let mut note = |low: [f32; 2], high: [f32; 2]| {
@@ -438,10 +438,10 @@ impl EditStamps {
             self.changes = changes.clone();
             self.known.get_mut().unwrap_or_else(|poisoned| poisoned.into_inner()).clear();
         }
-        if Arc::ptr_eq(edits, &self.edits) {
+        if edits.same(&self.edits) {
             return;
         }
-        let same = self.edits.iter().zip(edits.iter()).take_while(|(a, b)| a == b).count();
+        let same = self.edits.alike(edits);
         if same == self.edits.len() && same <= edits.len() {
             for edit in &edits[same..] {
                 let (low, high) = edit.reach();
@@ -1263,13 +1263,12 @@ mod tests {
     fn an_edit_changes_the_stamps_of_the_columns_it_reaches_and_no_others() {
         let mut stamps = EditStamps::new(8.0, 2.0);
         let changes = Arc::new(VoxelChanges::default());
-        let edits = Arc::new(vec![ball(4.0), ball(60.0)]);
+        let edits = VoxelEdits::from(vec![ball(4.0), ball(60.0)]);
         stamps.set(&edits, &changes, 0.125);
         let before: Vec<_> = (-2..12).map(|x| stamps.stamp([x, 0]).unwrap()).collect();
         // A ball at 100 m reaches columns 12 (96 to 104 m, with the border).
-        let mut more = (*edits).clone();
+        let mut more = edits.clone();
         more.push(ball(100.0));
-        let more = Arc::new(more);
         stamps.set(&more, &changes, 0.125);
         let after: Vec<_> = (-2..12).map(|x| stamps.stamp([x, 0]).unwrap()).collect();
         assert_eq!(before, after, "columns it does not reach");
@@ -1280,13 +1279,13 @@ mod tests {
             (-2..14).map(|x| stamps.stamp([x, 0])).collect::<Vec<_>>()
         );
         let mut empty = EditStamps::new(8.0, 2.0);
-        empty.set(&Arc::new(Vec::new()), &changes, 0.125);
+        empty.set(&VoxelEdits::new(), &changes, 0.125);
         assert_ne!(stamps.stamp([12, 0]), empty.stamp([12, 0]));
         assert_eq!(stamps.stamp([20, 0]), empty.stamp([20, 0]), "no edit there");
         // An edit moved changes the stamps where it was and where it is.
-        let mut moved = (*more).clone();
+        let mut moved = more.to_vec();
         moved[0] = ball(30.0);
-        stamps.set(&Arc::new(moved), &changes, 0.125);
+        stamps.set(&moved.into(), &changes, 0.125);
         assert_ne!(stamps.stamp([0, 0]), Some(before[2]));
         assert_ne!(stamps.stamp([3, 0]), Some(before[5]));
         assert_eq!(stamps.stamp([5, 0]), Some(before[7]));

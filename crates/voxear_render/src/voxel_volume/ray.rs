@@ -186,7 +186,7 @@ mod tests {
         // A pit carved where the ray comes down, and a ball of rock filled further along over the ground.
         let pit = VoxelEdit::ball(Vec3::new(3.0, 2.0, 3.0), 1.0, None);
         let rock = VoxelEdit::ball(Vec3::new(9.0, 4.0, 3.0), 0.5, Some(VoxelMaterial::Rock));
-        volume.edits = Arc::new(vec![pit, rock]);
+        volume.edits = crate::VoxelEdits::from(vec![pit, rock]);
         let deeper = raycast(&volume, corner, from, down, 100.0).expect("the pit's floor");
         assert!(deeper.point.y < corner.y + 1.1 && deeper.point.y > corner.y + 0.9, "{deeper:?}");
         let across = raycast(&volume, corner, corner + Vec3::new(3.0, 4.0, 3.0), Vec3::X, 100.0).expect("the rock");
@@ -248,7 +248,7 @@ mod tests {
         let print = Arc::new(print);
         let mut volume = flat();
         let foot = Vec3::new(8.0, 2.0 + 1.0 / 16.0, 8.0);
-        volume.edits = Arc::new(vec![VoxelEdit::printed(print.clone(), foot, Quat::IDENTITY)]);
+        volume.edits = crate::VoxelEdits::from(vec![VoxelEdit::printed(print.clone(), foot, Quat::IDENTITY)]);
         // Along Z, through it: its face an eighth of a metre before its middle.
         let from = Vec3::new(8.5, 2.5, 0.0);
         let hit = raycast(&volume, Vec3::ZERO, from, Vec3::Z, 100.0).expect("the wall");
@@ -258,13 +258,13 @@ mod tests {
         assert!((top.point.y - (foot.y + 1.0)).abs() < 1e-3, "{top:?}");
         // Turned a quarter, it runs along Z: a ray along Z through it meets its end, a metre before its middle.
         let turned = Quat::from_rotation_y(std::f32::consts::FRAC_PI_2);
-        volume.edits = Arc::new(vec![VoxelEdit::printed(print.clone(), foot, turned)]);
+        volume.edits = crate::VoxelEdits::from(vec![VoxelEdit::printed(print.clone(), foot, turned)]);
         let from = Vec3::new(8.03, 2.5, 0.0);
         let hit = raycast(&volume, Vec3::ZERO, from, Vec3::Z, 100.0).expect("its end");
         assert!((hit.point.z - 7.0).abs() < 1e-3, "{hit:?}");
         // A ball carved out after it cuts through it.
         let carve = VoxelEdit::ball(Vec3::new(8.03, 2.5, 7.0), 0.4, None);
-        volume.edits = Arc::new(vec![VoxelEdit::printed(print, foot, turned), carve]);
+        volume.edits = crate::VoxelEdits::from(vec![VoxelEdit::printed(print, foot, turned), carve]);
         let hit = raycast(&volume, Vec3::ZERO, from, Vec3::Z, 100.0).expect("further in");
         assert!(hit.point.z > 7.3, "{hit:?}");
     }

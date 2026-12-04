@@ -706,7 +706,7 @@ mod tests {
             endless: true,
             size: Vec3::new(16.0, 16.0, 16.0),
             ground: Some(ground),
-            edits: Arc::new(vec![wall]),
+            edits: vec![wall].into(),
             ..VoxelVolume::default()
         };
         let obj = world.spawn((Transform::from_position(corner),));
@@ -764,7 +764,7 @@ mod tests {
             Some(VoxelMaterial::Rock),
         );
         let mut volume = world.get::<VoxelVolume>(obj).unwrap().clone();
-        volume.edits = Arc::new(volume.edits.iter().cloned().chain([shut]).collect());
+        volume.edits.push(shut);
         world.insert(obj, volume);
         let found = way(&mut world, from, to);
         assert!(found.complete, "{found:?}");
@@ -778,7 +778,7 @@ mod tests {
         let (mut world, obj) = walled(corner);
         let pit = VoxelEdit::boxed(Vec3::new(4.0, 0.5, -6.0), Vec3::new(3.0, 3.0, 3.0), Quat::IDENTITY, None);
         let mut volume = world.get::<VoxelVolume>(obj).unwrap().clone();
-        volume.edits = Arc::new(volume.edits.iter().cloned().chain([pit]).collect());
+        volume.edits.push(pit);
         world.insert(obj, volume);
         let (from, to) = (top(&world, obj, corner, 4.0, -10.0), top(&world, obj, corner, 4.0, -2.0));
         let walker = world.spawn((Transform::from_position(from),));
@@ -817,10 +817,11 @@ mod tests {
             endless: true,
             size: Vec3::new(16.0, 32.0, 16.0),
             ground: Some(ground),
-            edits: Arc::new(vec![
+            edits: vec![
                 tunnel(Vec3::new(5.0, 8.0, 0.0), Vec3::new(12.5, 2.5, 2.5)),
                 tunnel(Vec3::new(10.0, 8.0, 5.0), Vec3::new(2.5, 2.5, 12.5)),
-            ]),
+            ]
+            .into(),
             ..VoxelVolume::default()
         };
         let corner = Vec3::new(4.0, -10.0, -3.0);
@@ -852,7 +853,7 @@ mod tests {
             Some(VoxelMaterial::Rock),
         );
         let mut volume = world.get::<VoxelVolume>(obj).unwrap().clone();
-        volume.edits = Arc::new(vec![wall]);
+        volume.edits = voxear_render::VoxelEdits::from(vec![wall]);
         world.insert(obj, volume);
         let (from, to) = (top(&world, obj, corner, 4.0, 4.0), top(&world, obj, corner, 12.0, 4.0));
         walker_at(&mut world, from);
@@ -928,7 +929,7 @@ mod tests {
             )
         };
         let mut volume = world.get::<VoxelVolume>(obj).unwrap().clone();
-        volume.edits = Arc::new(vec![wall(-50.0, 100.0), wall(50.0 + 1.2, 100.0)]);
+        volume.edits = voxear_render::VoxelEdits::from(vec![wall(-50.0, 100.0), wall(50.0 + 1.2, 100.0)]);
         world.insert(obj, volume);
         let (from, to) = (top(&world, obj, corner, 4.0, 0.6), top(&world, obj, corner, 12.0, 0.6));
         walker_at(&mut world, from);

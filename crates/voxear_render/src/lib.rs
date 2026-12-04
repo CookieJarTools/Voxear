@@ -181,6 +181,7 @@ pub use voxel_volume::VoxelBakeProgress;
 /// baked, in seconds.
 const VOXEL_BAKE_SHARE: f32 = 0.025;
 pub use voxel_volume::{
+    VoxelEdits,
     GROUND_COLORS as VOXEL_GROUND_COLORS, LARGEST_VOLUME, PAVING_COLORS as VOXEL_PAVING_COLORS, MOST_VOXELS_A_METRE,
     VoxelBiomes, VoxelCounts, VoxelEdit, VoxelGenerator,
     VoxelGround, VoxelMaterial, VoxelPicture, VoxelRocks, MOST_ROCKS, VoxelRock, rock_collision_boxes, rock_extent, rocks_near, rock_pose, VoxelPrint, VoxelPrintFill, VoxelPrintMaterial, VoxelPrintPicture,

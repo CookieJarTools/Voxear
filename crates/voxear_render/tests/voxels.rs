@@ -11,7 +11,7 @@ use voxear_render::{
     VoxelCover, VoxelCoverKind, VoxelEdit, VoxelGenerator, VoxelGround, VoxelMaterial, VoxelPrint, VoxelPrintMaterial,
     VoxelPrintSettings, VoxelStamp, VoxelTrees, VoxelVolume, Voxels, WindZone,
 };
-use voxear_render::{GlobalIllumination, Ocean, Weather};
+use voxear_render::{GlobalIllumination, Ocean, VoxelEdits, Weather};
 use voxear_scene::Transform;
 use voxear_terrain::blocks::plant::{PlantDef, PlantKind};
 use voxear_terrain::generate::{
@@ -277,7 +277,7 @@ fn pond_pits() -> (World, [Vec3; 2]) {
             let top = rim(pz);
             pits[i] = Vec3::new(x, (top - top.rem_euclid(8) + 1) as f32 / 16.0, pz);
             let pit = VoxelEdit::boxed(pits[i], Vec3::new(3.0, 1.0, 12.0), Quat::IDENTITY, None);
-            Arc::make_mut(&mut volume.edits).push(pit.clone());
+            volume.edits.push(pit.clone());
             voxear_render::voxel_water_after_edit(volume, &pit);
         }
     }
@@ -577,7 +577,7 @@ fn an_endless_volumes_ground_is_cut_by_its_generators_rivers_with_their_water_ov
     // A ball of rock filled where the ray met the bed stands up out of the water under the camera.
     let mut filled = scene;
     filled.query::<&mut VoxelVolume>().into_iter().next().unwrap().edits =
-        Arc::new(vec![VoxelEdit::ball(hit.point, water - bed + 0.6, Some(VoxelMaterial::Rock))]);
+        VoxelEdits::from(vec![VoxelEdit::ball(hit.point, water - bed + 0.6, Some(VoxelMaterial::Rock))]);
     let rock = render(&mut renderer, &filled, 3);
     keep_image("river filled from above.png", &rock);
     let risen = middle(&cut, &rock);
@@ -1542,7 +1542,7 @@ fn an_endless_volumes_edits_carve_its_ground_and_fill_it() {
         // A ball carved into the rock just filled, later, takes a bite out of it.
         VoxelEdit::ball(Vec3::new(12.5, 25.0, 8.0), 0.8, None),
     ];
-    scene.query::<&mut VoxelVolume>().into_iter().next().unwrap().edits = Arc::new(edits);
+    scene.query::<&mut VoxelVolume>().into_iter().next().unwrap().edits = VoxelEdits::from(edits);
     let edited = render(&mut renderer, &scene, 3);
     keep_image("edits from above.png", &edited);
     // Averaged over a few pixels round a point of the ground, as the camera sees it straight down.
@@ -1572,7 +1572,7 @@ fn an_endless_volumes_edits_carve_its_ground_and_fill_it() {
     let mut scene = generated_view(Arc::new(caved_alpine()), 8.0, 8.0, 14.0, 90.0);
     let bare = render(&mut renderer, &scene, 3);
     let shaft = (0..8).map(|i| VoxelEdit::ball(Vec3::new(8.0, 20.0 + 2.0 * i as f32, 8.0), 2.5, None));
-    scene.query::<&mut VoxelVolume>().into_iter().next().unwrap().edits = Arc::new(shaft.collect());
+    scene.query::<&mut VoxelVolume>().into_iter().next().unwrap().edits = shaft.collect();
     let edited = render(&mut renderer, &scene, 3);
     keep_image("edits in the mountains.png", &edited);
     let (before, after) = (around(&bare, 8.0, 8.0), around(&edited, 8.0, 8.0));
@@ -1599,7 +1599,7 @@ fn an_endless_volume_prints_a_voxel_print_turned_where_it_is_placed_and_a_carve_
     let print = Arc::new(print);
     let turned = Quat::from_rotation_y(30f32.to_radians());
     let crate_at = VoxelEdit::printed(print.clone(), ground.point, turned);
-    scene.query::<&mut VoxelVolume>().into_iter().next().unwrap().edits = Arc::new(vec![crate_at.clone()]);
+    scene.query::<&mut VoxelVolume>().into_iter().next().unwrap().edits = VoxelEdits::from(vec![crate_at.clone()]);
     let printed = render(&mut renderer, &scene, 3);
     keep_image("print from above.png", &printed);
     let around = |pixels: &[u8], x: f32, z: f32| {
@@ -1630,7 +1630,7 @@ fn an_endless_volume_prints_a_voxel_print_turned_where_it_is_placed_and_a_carve_
     assert!((lid.point.y - (ground.point.y + 1.0)).abs() < 0.07, "{lid:?} over {ground:?}");
     // A ball carved into its lid, later, finds it solid inside: red, not the ground's colours, and not hollow.
     let pit = VoxelEdit::ball(ground.point + Vec3::Y * 1.0, 0.4, None);
-    scene.query::<&mut VoxelVolume>().into_iter().next().unwrap().edits = Arc::new(vec![crate_at, pit]);
+    scene.query::<&mut VoxelVolume>().into_iter().next().unwrap().edits = VoxelEdits::from(vec![crate_at, pit]);
     let carved = render(&mut renderer, &scene, 3);
     keep_image("print carved from above.png", &carved);
     // Its inside lies in the pit's shadow, a dark red: red well over green and blue, as no dirt or grass is.
@@ -1652,9 +1652,9 @@ fn no_tree_grass_or_flower_grows_where_a_voxel_print_stands() {
         VoxelPrint::from_voxels([224, 48, 224], 16, Vec3::new(112.0, 0.0, 112.0), palette, Default::default(), |c| {
             u8::from(c[1] == 0 || c[0] == 0 || c[2] == 0 || c[0] == 223 || c[2] == 223)
         });
-    let boxed = Arc::new(vec![VoxelEdit::printed(Arc::new(print), ground.point, Quat::IDENTITY)]);
+    let boxed = VoxelEdits::from(vec![VoxelEdit::printed(Arc::new(print), ground.point, Quat::IDENTITY)]);
     // The view straight down over the wood at two moments in a breeze, with the box and without it.
-    let mut moments = |edits: Arc<Vec<VoxelEdit>>| {
+    let mut moments = |edits: VoxelEdits| {
         let mut scene = with_trees(view());
         scene.query::<&mut VoxelVolume>().into_iter().next().unwrap().edits = edits;
         scene.spawn((WindZone { strength: 2.0, ..WindZone::default() }, Transform::default()));
@@ -1664,7 +1664,7 @@ fn no_tree_grass_or_flower_grows_where_a_voxel_print_stands() {
             renderer.read_pixels().expect("pixels").2
         })
     };
-    let open = moments(Arc::new(Vec::new()));
+    let open = moments(VoxelEdits::new());
     let inside = moments(boxed);
     keep_image("wood from above.png", &open[0]);
     keep_image("wood boxed from above.png", &inside[0]);
@@ -1703,7 +1703,7 @@ fn a_ray_worked_out_on_the_cpu_meets_the_ground_the_gpu_draws() {
         eprintln!("{name}: met at {:.2} m, {:?}, in {took:?}", hit.distance, hit.normal);
         // A small ball carved there opens a pit in the middle of the picture.
         let pit = VoxelEdit::ball(hit.point, 0.8, None);
-        scene.query::<&mut VoxelVolume>().into_iter().next().unwrap().edits = Arc::new(vec![pit]);
+        scene.query::<&mut VoxelVolume>().into_iter().next().unwrap().edits = VoxelEdits::from(vec![pit]);
         let carved = render(&mut renderer, &scene, 3);
         keep_image(&format!("ray into the {name}.png"), &carved);
         let changed = (0..9)
@@ -2086,7 +2086,7 @@ fn house(has: House) -> Arc<VoxelPrint> {
 fn printed_from_above(print: Arc<VoxelPrint>, height: f32) -> World {
     let mut world = World::new();
     let ground = VoxelGround { height: 2.0, hills: 0.0, grass: 0.0, flowers: 0.0, ..VoxelGround::default() };
-    let edits = Arc::new(vec![VoxelEdit::printed(print, Vec3::new(8.0, 2.0, 8.0), Quat::IDENTITY)]);
+    let edits = VoxelEdits::from(vec![VoxelEdit::printed(print, Vec3::new(8.0, 2.0, 8.0), Quat::IDENTITY)]);
     let volume = VoxelVolume {
         size: Vec3::new(16.0, 8.0, 16.0),
         ground: Some(ground),
@@ -2470,7 +2470,7 @@ fn sealed_voxel_room(renderer: &mut Renderer, lamp: bool) -> Vec<u8> {
     });
     let mut world = World::new();
     let ground = VoxelGround { height: 2.0, hills: 0.0, grass: 0.0, flowers: 0.0, ..VoxelGround::default() };
-    let edits = Arc::new(vec![VoxelEdit::printed(Arc::new(print), Vec3::new(23.0, 2.0, 23.0), Quat::IDENTITY)]);
+    let edits = VoxelEdits::from(vec![VoxelEdit::printed(Arc::new(print), Vec3::new(23.0, 2.0, 23.0), Quat::IDENTITY)]);
     let volume = VoxelVolume {
         size: Vec3::new(16.0, 12.0, 16.0),
         ground: Some(ground),
@@ -2703,7 +2703,7 @@ fn measure_a_street_of_houses() {
         }
         for volume in scene.query::<&mut VoxelVolume>() {
             volume.reach = 64.0;
-            volume.edits = Arc::new(edits.clone());
+            volume.edits = VoxelEdits::from(edits.clone());
         }
         let anti_aliasing = AntiAliasing { mode: AntiAliasingMode::Off, ..AntiAliasing::default() };
         scene.insert_resource(PostProcess { anti_aliasing, ..post });
@@ -3112,7 +3112,7 @@ fn a_ball_carved_near_the_camera_shows_within_two_frames() {
     assert_ne!(before[0], 0, "solid half a metre into the ground before");
     let at = Vec3::new(128.5, middle[1] as f32 + 0.5, 128.5) / 16.0;
     for volume in scene.query::<&mut VoxelVolume>() {
-        Arc::make_mut(&mut volume.edits).push(VoxelEdit::ball(at, 1.0, None));
+        volume.edits.push(VoxelEdit::ball(at, 1.0, None));
     }
     let mut time = 10.0;
     for _ in 0..2 {
@@ -3264,7 +3264,7 @@ fn an_endless_volumes_boxes_banks_areas_covers_and_fitted_prints_are_the_cpus_to
         VoxelEdit::boxed(ground(16.0, 16.0), Vec3::new(2.0, 1.0, 2.0), Quat::IDENTITY, Some(VoxelMaterial::Planks)).tinted(Some([200, 60, 60])),
         VoxelEdit::boxed(ground(3.0, 18.0) - Vec3::Y * 3.0, Vec3::new(3.0, 2.5, 3.0), turn(45.0), None),
     ];
-    scene.query::<&mut VoxelVolume>().into_iter().next().unwrap().edits = Arc::new(edits.clone());
+    scene.query::<&mut VoxelVolume>().into_iter().next().unwrap().edits = VoxelEdits::from(edits.clone());
     let pixels = render(&mut renderer, &scene, 3);
     keep_image("shaped edits from above.png", &pixels);
     let volume = scene.query::<&VoxelVolume>().into_iter().next().unwrap().clone();
@@ -3352,7 +3352,7 @@ fn prints_turned_off_the_quarter_turns_where_the_world_is_below_nothing_are_the_
         VoxelEdit::printed(Arc::new(post), ground(-10.0, -6.0), turned(7.0, 37.0, -5.0)),
         VoxelEdit::printed(Arc::new(crate_of), ground(-5.0, -11.0), turned(-3.0, -61.0, 9.0)),
     ];
-    scene.query::<&mut VoxelVolume>().into_iter().next().unwrap().edits = Arc::new(edits.clone());
+    scene.query::<&mut VoxelVolume>().into_iter().next().unwrap().edits = VoxelEdits::from(edits.clone());
     let pixels = render(&mut renderer, &scene, 3);
     keep_image("turned prints below nothing from above.png", &pixels);
     let voxel = 1.0 / 16.0;
@@ -3396,7 +3396,7 @@ fn voxels_dug_and_placed_one_at_a_time_are_the_cpus_and_go_over_the_edits() {
     {
         let volumes = scene.query::<&mut VoxelVolume>();
         let volume = volumes.into_iter().next().unwrap();
-        volume.edits = Arc::new(vec![slab]);
+        volume.edits = VoxelEdits::from(vec![slab]);
         volume.changes = Arc::new(changes);
     }
     let pixels = render(&mut renderer, &scene, 3);
@@ -3444,7 +3444,7 @@ fn sixty_kinds_of_building_each_keep_their_own_colours() {
         edits.push(VoxelEdit::printed(house.clone(), at, Quat::IDENTITY).tinted(Some(tint)));
         placed.push((at, tint));
     }
-    scene.query::<&mut VoxelVolume>().into_iter().next().unwrap().edits = Arc::new(edits);
+    scene.query::<&mut VoxelVolume>().into_iter().next().unwrap().edits = VoxelEdits::from(edits);
     let pixels = render(&mut renderer, &scene, 3);
     keep_image("sixty tints from above.png", &pixels);
     let entity = scene.query_ref::<(voxear_ecs::Entity, &VoxelVolume)>().into_iter().next().unwrap().0;
@@ -3494,7 +3494,7 @@ fn a_column_takes_over_a_thousand_edits_as_the_cpu_does() {
     }
     let count = edits.len();
     assert!(count > 1024, "{count} edits");
-    scene.query::<&mut VoxelVolume>().into_iter().next().unwrap().edits = Arc::new(edits);
+    scene.query::<&mut VoxelVolume>().into_iter().next().unwrap().edits = VoxelEdits::from(edits);
     render(&mut renderer, &scene, 3);
     let low = ((Vec3::new(4.0, ground.y, 4.0) * 16.0).floor().as_ivec3() - 4).to_array();
     let made = scene.query::<&VoxelVolume>().into_iter().next().unwrap().edits.clone();
@@ -3774,7 +3774,7 @@ fn a_house_blown_in_is_drawn_as_the_cpu_finds_it_after_what_came_loose_was_dug_o
     ];
     let corner = foot + Vec3::new(-2.5, 2.0, -2.0);
     let mut built = volume.clone();
-    built.edits = Arc::new(edits);
+    built.edits = VoxelEdits::from(edits);
     // Blown out at a corner, and every round of what gave way dug out, as the game does a fifth of a second apart.
     let mut memory = voxear_render::VoxelStrainMemory::default();
     let blast = voxear_render::VoxelBlast { at: corner, radius: 1.8 };
@@ -4538,7 +4538,7 @@ fn water_poured_into_a_pit_and_a_trench_dug_from_a_river_are_drawn_and_read_as_t
     // A pit 2.5 m across and a metre deep, dug and drawn dry.
     let pit = VoxelEdit::boxed(Vec3::new(px, pond_ground - 1.0, pz), Vec3::new(2.5, 1.0, 2.5), Quat::IDENTITY, None);
     for volume in scene.query::<&mut VoxelVolume>() {
-        Arc::make_mut(&mut volume.edits).push(pit.clone());
+        volume.edits.push(pit.clone());
         voxear_render::voxel_water_after_edit(volume, &pit);
     }
     let dry = render(&mut renderer, &scene, 3);
@@ -4597,7 +4597,7 @@ fn water_poured_into_a_pit_and_a_trench_dug_from_a_river_are_drawn_and_read_as_t
     let started = std::time::Instant::now();
     let filled = {
         let volume = scene.query::<&mut VoxelVolume>().into_iter().next().unwrap();
-        Arc::make_mut(&mut volume.edits).push(trench.clone());
+        volume.edits.push(trench.clone());
         voxear_render::voxel_water_after_edit(volume, &trench)
     };
     eprintln!("trench dug and filled in {:?}: {filled:?}", started.elapsed());
@@ -4644,7 +4644,7 @@ fn measure_water_placed() {
         eprintln!("{name}: frame {frame:.2} ms, {passes:?}");
     };
     for volume in scene.query::<&mut VoxelVolume>() {
-        Arc::make_mut(&mut volume.edits).push(pit.clone());
+        volume.edits.push(pit.clone());
     }
     least(&mut renderer, &scene, "pit, dry");
     for volume in scene.query::<&mut VoxelVolume>() {
@@ -4838,7 +4838,7 @@ fn columns_kept_on_disk_are_put_back_as_made_and_made_again_where_an_edit_reache
     let entity = scene.query_ref::<(voxear_ecs::Entity, &VoxelVolume)>().into_iter().next().unwrap().0;
     let carve = |scene: &mut World, x: f32| {
         for volume in scene.query::<&mut VoxelVolume>() {
-            Arc::make_mut(&mut volume.edits).push(VoxelEdit::ball(Vec3::new(x, 24.0, 8.0), 2.0, None));
+            volume.edits.push(VoxelEdit::ball(Vec3::new(x, 24.0, 8.0), 2.0, None));
         }
     };
     carve(&mut scene, 8.0);
@@ -4917,7 +4917,7 @@ fn a_game_reading_a_bake_holds_only_the_edits_and_prints_of_the_columns_it_makes
         VoxelEdit::printed(hut.clone(), at, Quat::IDENTITY),
         VoxelEdit::printed(tower, ground(-120.0, 200.0), Quat::from_rotation_y(0.5)),
     ];
-    scene.query::<&mut VoxelVolume>().into_iter().next().unwrap().edits = Arc::new(edits);
+    scene.query::<&mut VoxelVolume>().into_iter().next().unwrap().edits = VoxelEdits::from(edits);
     // A slice of voxels across the hut through its middle, as the GPU holds them.
     let [cx, cy, cz] = [at.x, at.y, at.z].map(|a| (a * 16.0).round() as i32);
     let cells: Vec<[i32; 3]> = (cx - 40..cx + 40).flat_map(|x| (cy - 16..cy + 56).map(move |y| [x, y, cz])).collect();
@@ -4963,7 +4963,7 @@ fn a_game_reading_a_bake_holds_only_the_edits_and_prints_of_the_columns_it_makes
     assert_eq!(before, made, "the hut read from the bake as the editor made it");
     // A player digs a ball through the hut's wall.
     for volume in scene.query::<&mut VoxelVolume>() {
-        Arc::make_mut(&mut volume.edits).push(VoxelEdit::ball(at + Vec3::new(1.4, 1.0, 0.0), 0.8, None));
+        volume.edits.push(VoxelEdit::ball(at + Vec3::new(1.4, 1.0, 0.0), 0.8, None));
     }
     let dug = render(&mut game, &scene, 3);
     render(&mut editor, &scene, 3);

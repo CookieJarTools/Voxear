@@ -27,6 +27,7 @@ mod collapse;
 mod strain;
 mod edit;
 mod edit_index;
+mod edits;
 mod endless;
 mod fell;
 mod finds;
@@ -69,6 +70,7 @@ pub use collapse::{
     blast as voxel_blast, blast_dig as voxel_blast_dig, dug_between as voxel_dug_between, loosen as voxel_loosen, settle as voxel_settle,
 };
 pub use strain::{JoinLoad as VoxelJoinLoad, VoxelHinge, VoxelRound, VoxelStrain, VoxelStrainDone, VoxelStrainMemory};
+pub use edits::VoxelEdits;
 pub use edit::{PAVING_COLORS, VoxelEdit, VoxelHeld, VoxelMaterial, VoxelPrinted, VoxelShape};
 pub use finish::VoxelFinish;
 pub use ground::{GROUND_COLORS, VoxelGround};
@@ -151,7 +153,7 @@ pub struct VoxelVolume {
     /// shapes carved out of it or filled with a ground or a paving, and
     /// Voxel Prints printed into it, a later one over an earlier (see
     /// [`VoxelEdit`]). Each column is made with those that reach it.
-    pub edits: Arc<Vec<VoxelEdit>>,
+    pub edits: VoxelEdits,
     /// The voxels of an endless volume dug out or placed one at a time, over
     /// everything its edits make.
     pub changes: Arc<VoxelChanges>,
@@ -546,7 +548,7 @@ impl Default for VoxelVolume {
             trees: Vec::new(),
             cover: Vec::new(),
             areas: Arc::default(),
-            edits: Arc::default(),
+            edits: VoxelEdits::default(),
             changes: Arc::default(),
             sea: true,
             water: VoxelWaterLook::Voxels,
@@ -578,7 +580,7 @@ impl PartialEq for VoxelVolume {
             && self.trees == other.trees
             && self.cover == other.cover
             && (Arc::ptr_eq(&self.areas, &other.areas) || self.areas == other.areas)
-            && (Arc::ptr_eq(&self.edits, &other.edits) || self.edits == other.edits)
+            && self.edits == other.edits
             && self.water == other.water
             && self.felled == other.felled
             && self.regrow == other.regrow

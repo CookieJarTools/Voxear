@@ -914,7 +914,7 @@ pub const CALLS: &[CallInfo] = &[
     },
     CallInfo {
         name: "voxels.bake",
-        about: "Starts baking an endless Voxel Volume: every column of its rings from `from` out (0 the finest; 1 unless given), over the area from `least` to `most` or else its edits' area and 256 m round it, made and kept in the project's .voxear/VoxelColumns, the coarsest ring first, a share of each frame. A level then loads its ground, and a flight or a jump finds it, as kept rather than made; a game's build takes the bake with it. Started again, a bake goes on where it was, and after edits makes only the columns they reach. The Inspector's Bake button does the same from ring 1. Ask how far it has got with voxels.bake_status.",
+        about: "Starts baking an endless Voxel Volume: every column of its rings from `from` out (0, the finest, unless given), over the area from `least` to `most` or else its edits' area and 256 m round it, made and kept in the project's .voxear/VoxelColumns, the coarsest ring first, a share of each frame. A level then loads its ground, and a flight or a jump finds it, as kept rather than made; a game's build takes the bake with it. Started again, a bake goes on where it was, and after edits makes only the columns they reach. The Inspector's Bake button does the same. Ask how far it has got with voxels.bake_status.",
         args: &[
             maybe("obj", ArgKind::Obj, "The Voxel Volume: the selected one, or the first, unless given."),
             maybe("from", ArgKind::Number, "The first ring baked."),

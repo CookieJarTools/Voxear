@@ -476,6 +476,16 @@ impl EditStamps {
         }
     }
 
+    /// Each edit it has, in order: its hash, and the least and most X and Z
+    /// it reaches, in metres from the corner.
+    pub fn reached(&self) -> Vec<(u64, [f32; 4])> {
+        let reach = |edit: &VoxelEdit| {
+            let (low, high) = edit.reach();
+            [low.x, low.z, high.x, high.z]
+        };
+        self.hashes.iter().zip(self.edits.iter()).map(|(&hash, edit)| (hash, reach(edit))).collect()
+    }
+
     /// A hash of every edit it has, in order: a bake made from other edits
     /// is out of date.
     pub fn edits_hash(&self) -> u64 {
@@ -537,12 +547,18 @@ pub fn columns_folder() -> Option<PathBuf> {
 /// Where the columns of a ring whose ground hashes to `ground` are kept,
 /// and where else they may be read from.
 pub(crate) fn places_of(ground: u64) -> (Option<PathBuf>, Vec<PathBuf>) {
-    // Columns are neither kept nor read with VOXEAR_VOXEL_COLUMNS=off, as to measure making them.
-    if std::env::var("VOXEAR_VOXEL_COLUMNS").is_ok_and(|told| told == "off") {
+    // Columns are neither kept nor read with VOXEAR_VOXEL_COLUMNS=off, as to measure making them; with `read`, read
+    // and never kept, as a game reads its build's bake.
+    let told = std::env::var("VOXEAR_VOXEL_COLUMNS").unwrap_or_default();
+    if told == "off" {
         return (None, Vec::new());
     }
     let folders = folders().lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let name = format!("{ground:016x}");
+    if told == "read" {
+        let read = folders.0.iter().chain(&folders.1).map(|folder| folder.join(&name)).collect();
+        return (None, read);
+    }
     (folders.0.as_ref().map(|kept| kept.join(&name)), folders.1.iter().map(|read| read.join(&name)).collect())
 }
 
@@ -568,8 +584,16 @@ pub(crate) fn has(folder: &Path, level: u32, column: [i32; 2], stamp: u64) -> bo
 
 /// Keeps `column`, of a ring at `level`, in `folder`, made from `stamp`.
 pub(crate) fn write(folder: &Path, level: u32, stamp: u64, column: &KeptColumn) {
-    store::write(folder, store::Kind::Built, level, column.column, stamp, &column.to_bytes());
+    let place = (store::Kind::Built, level, column.column, stamp);
+    store::write_packed(folder, place, &column.to_bytes(), PACKING);
 }
+
+/// How hard a column kept is compressed: zstd's level 9 packs a column of
+/// ring 0 about a tenth smaller than its usual 3, on threads of their own,
+/// and it reads back as quickly.
+const PACKING: i32 = 9;
+/// How many threads compress and write the columns kept.
+const KEEPERS: usize = 4;
 
 /// The file in a folder of kept columns that says a bake made every column
 /// of some rings over an area, a ring a line: its level, and the least and
@@ -621,6 +645,69 @@ pub(crate) fn baked(folder: &Path, level: u32) -> Option<([i32; 4], u64)> {
     }
     let (_, lines) = seen.get(&path)?;
     lines.iter().find(|(baked, ..)| *baked == level).map(|&(_, columns, edits)| (columns, edits))
+}
+
+/// The file in a folder of kept columns that lists the edits a bake made
+/// them from: each one's hash and the area it reaches.
+const BAKED_EDITS: &str = "baked.edits";
+
+/// Notes in `folder` the edits a bake made its columns from, as
+/// [`EditStamps::reached`] gives them.
+pub(crate) fn write_baked_edits(folder: &Path, edits: &[(u64, [f32; 4])]) {
+    let mut bytes = Vec::with_capacity(edits.len() * 24);
+    for (hash, area) in edits {
+        bytes.extend(hash.to_le_bytes());
+        area.iter().for_each(|a| bytes.extend(a.to_le_bytes()));
+    }
+    let Ok(packed) = zstd::encode_all(&bytes[..], 3) else { return };
+    let writing = folder.join(format!("{BAKED_EDITS}.{}", std::process::id()));
+    if std::fs::write(&writing, packed).is_ok() && std::fs::rename(&writing, folder.join(BAKED_EDITS)).is_err() {
+        let _ = std::fs::remove_file(&writing);
+    }
+}
+
+/// The edits a bake in `folder` made its columns from, as
+/// [`write_baked_edits`] noted them.
+pub(crate) fn read_baked_edits(folder: &Path) -> Option<Vec<(u64, [f32; 4])>> {
+    let bytes = zstd::decode_all(&std::fs::read(folder.join(BAKED_EDITS)).ok()?[..]).ok()?;
+    let word = |at: usize| u32::from_le_bytes(bytes[at..at + 4].try_into().expect("four"));
+    let edits = bytes
+        .chunks_exact(24)
+        .enumerate()
+        .map(|(k, _)| {
+            let at = k * 24;
+            let hash = u64::from_le_bytes(bytes[at..at + 8].try_into().expect("eight"));
+            (hash, std::array::from_fn(|a| f32::from_bits(word(at + 8 + a * 4))))
+        })
+        .collect();
+    Some(edits)
+}
+
+/// The areas, least and most X and Z, where `now`'s edits differ from
+/// `baked`'s, each grown by `border` metres: those an edit added, taken
+/// away or changed reaches, before and after. Edits only put in another
+/// order are not told apart.
+pub(crate) fn changed_areas(baked: &[(u64, [f32; 4])], now: &[(u64, [f32; 4])], border: f32) -> Vec<[f32; 4]> {
+    let mut count: HashMap<u64, i32> = HashMap::new();
+    baked.iter().for_each(|(hash, _)| *count.entry(*hash).or_default() += 1);
+    now.iter().for_each(|(hash, _)| *count.entry(*hash).or_default() -= 1);
+    let grown = |[x0, z0, x1, z1]: [f32; 4]| [x0 - border, z0 - border, x1 + border, z1 + border];
+    let mut areas = Vec::new();
+    let mut left = count.clone();
+    for (hash, area) in baked {
+        if let Some(n) = left.get_mut(hash).filter(|n| **n > 0) {
+            *n -= 1;
+            areas.push(grown(*area));
+        }
+    }
+    let mut left = count;
+    for (hash, area) in now {
+        if let Some(n) = left.get_mut(hash).filter(|n| **n < 0) {
+            *n += 1;
+            areas.push(grown(*area));
+        }
+    }
+    areas
 }
 
 /// Whether a bake kept every column of any ring in `folder`: what a game's
@@ -1010,12 +1097,18 @@ fn keep_later(folder: PathBuf, level: u32, stamp: u64, column: KeptColumn) {
     static KEEPER: OnceLock<std::sync::Mutex<std::sync::mpsc::Sender<Keep>>> = OnceLock::new();
     let keeper = KEEPER.get_or_init(|| {
         let (send, receive) = std::sync::mpsc::channel::<Keep>();
-        let _ = std::thread::Builder::new().name("voxel columns kept".into()).spawn(move || {
-            for (folder, level, stamp, column) in receive {
-                write(&folder, level, stamp, &column);
-                WAITING.fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
-            }
-        });
+        let receive = Arc::new(std::sync::Mutex::new(receive));
+        for k in 0..KEEPERS {
+            let receive = receive.clone();
+            let _ = std::thread::Builder::new().name(format!("voxel columns kept {k}")).spawn(move || {
+                loop {
+                    let next = receive.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).recv();
+                    let Ok((folder, level, stamp, column)) = next else { break };
+                    write(&folder, level, stamp, &column);
+                    WAITING.fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
+                }
+            });
+        }
         std::sync::Mutex::new(send)
     });
     WAITING.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
@@ -1112,6 +1205,25 @@ mod tests {
         let mut changed = colours.clone();
         changed[200] = [0, 0, 0, 255];
         assert_eq!(read(&folder, level, kept.column, 11, &changed), None, "its colours moved");
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[test]
+    fn a_rebake_takes_the_areas_of_the_edits_added_taken_away_or_changed() {
+        let a = (1, [0.0, 0.0, 10.0, 10.0]);
+        let b = (2, [100.0, 0.0, 110.0, 10.0]);
+        let c = (3, [200.0, 0.0, 210.0, 10.0]);
+        let b_moved = (4, [300.0, 0.0, 310.0, 10.0]);
+        assert!(changed_areas(&[a, b], &[a, b], 5.0).is_empty(), "the same edits");
+        assert_eq!(changed_areas(&[a, b], &[a, b, c], 5.0), vec![[195.0, -5.0, 215.0, 15.0]], "one added");
+        assert_eq!(changed_areas(&[a, b], &[a], 0.0), vec![b.1], "one taken away");
+        let mut moved = changed_areas(&[a, b], &[a, b_moved], 0.0);
+        moved.sort_by(|p, q| p[0].total_cmp(&q[0]));
+        assert_eq!(moved, vec![b.1, b_moved.1], "one moved: where it was and where it is");
+        let folder = std::env::temp_dir().join(format!("voxear-baked-edits-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        write_baked_edits(&folder, &[a, b, c]);
+        assert_eq!(read_baked_edits(&folder), Some(vec![a, b, c]));
         let _ = std::fs::remove_dir_all(&folder);
     }
 

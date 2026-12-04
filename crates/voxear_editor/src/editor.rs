@@ -412,6 +412,10 @@ pub struct Editor {
     /// Whether a level was saved this frame, after which a Voxel Volume baked
     /// before is baked again where its edits changed it.
     bake_after_save: bool,
+    /// The edits of the Voxel Volume a bake is out of date for, and since
+    /// when they have stayed as they are: once they have for a few seconds,
+    /// what they changed is baked again.
+    bake_quiet: Option<(usize, std::time::Instant)>,
     nav_bake: Option<nav_bakes::NavBake>,
     /// The open level's reflection probes baking, and how the last bake ended.
     probe_bake: Option<probe_bakes::ProbeBake>,
@@ -824,6 +828,7 @@ impl Editor {
             path_bake: None,
             far_bake: None,
             bake_after_save: false,
+            bake_quiet: None,
             far_bake_end: None,
             nav_bake: None,
             probe_bake: None,

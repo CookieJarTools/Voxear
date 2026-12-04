@@ -12,9 +12,13 @@ use voxear_render::Renderer;
 
 use super::Editor;
 
-/// The first ring a bake starts from when none is given: the one round the
-/// finest, which is made with every column a camera comes near.
-pub(super) const BAKE_FROM: usize = 1;
+/// How long a Voxel Volume's edits stay as they are, its bake out of date,
+/// before what they changed is baked again.
+const BAKE_QUIET: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// The first ring a bake starts from when none is given: the full detail,
+/// so a game makes nothing from the edits.
+pub(super) const BAKE_FROM: usize = 0;
 
 impl Editor {
     /// The endless Voxel Volume a bake is for: `asked`, or the selected Obj
@@ -91,9 +95,29 @@ impl Editor {
     /// Starts or stops a bake from the Inspector's Bake button, and shows on
     /// it how far one under way has got.
     pub(super) fn update_voxel_bakes(&mut self, renderer: &mut Renderer) {
+        // Edited since its bake, and left so for a few seconds: what the edits changed is baked again, in the
+        // background; meanwhile the columns they reach are made from them, so they show at once.
+        let out_of_date = self
+            .bake_volume(None)
+            .filter(|&volume| renderer.voxel_volume_baked(volume) == Some(false))
+            .and_then(|volume| self.game.engine.world.get::<voxear_render::VoxelVolume>(volume))
+            .map(|volume| std::sync::Arc::as_ptr(&volume.edits) as usize);
+        self.bake_quiet = match (out_of_date, self.bake_quiet) {
+            (Some(edits), Some((was, since))) if edits == was => {
+                if since.elapsed() >= BAKE_QUIET && !self.is_playing() {
+                    self.bake_after_save = true;
+                }
+                Some((was, since))
+            }
+            (Some(edits), _) => Some((edits, std::time::Instant::now())),
+            (None, _) => None,
+        };
         if std::mem::take(&mut self.bake_after_save) {
             match renderer.bake_voxel_volume_again(&self.game.engine.world) {
-                Ok(true) => self.notify("Baking the Voxel Volume's changed columns"),
+                Ok(true) => {
+                    self.bake_quiet = None;
+                    self.notify("Baking the Voxel Volume's changed columns");
+                }
                 Ok(false) => {}
                 Err(error) => self.notify(&format!("Could not bake the Voxel Volume again: {error:#}")),
             }

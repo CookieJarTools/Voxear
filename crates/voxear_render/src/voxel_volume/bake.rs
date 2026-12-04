@@ -56,7 +56,12 @@ pub(crate) struct Bake {
     /// columns its ring is walked over, least and past the most, with the
     /// next to make.
     maker: Option<endless::Endless>,
-    tiles: Vec<[i32; 4]>,
+    tiles: Vec<Vec<[i32; 2]>>,
+    /// The areas it bakes, in metres from the volume's corner, and whether
+    /// they are the whole of what it notes as baked, or only what changed in
+    /// a bake made before.
+    areas: Vec<[f32; 4]>,
+    whole: bool,
     tile: usize,
     /// How many of this ring's columns were kept before this square, and
     /// how many columns each ring has over the area.
@@ -69,16 +74,32 @@ impl Bake {
     /// A bake of `volume`, `obj`'s, from ring `first` out, over `area`, in
     /// metres from its corner, or else its edits' area.
     pub fn new(obj: Entity, volume: &VoxelVolume, first: usize, area: Option<[f32; 4]>) -> Result<Self> {
-        anyhow::ensure!(volume.endless, "only an endless Voxel Volume is baked");
-        let rings = rings_of(volume).len();
-        anyhow::ensure!(first < rings, "it has {rings} rings, numbered from 0");
         let area = match area {
             Some(area) => area,
             None => edits_area(volume).context("it has no edits to bake round: give an area")?,
         };
+        Self::of_areas(obj, volume, first, (vec![area], true))
+    }
+
+    /// A bake of `volume`, `obj`'s, from ring `first` out, over `areas`, in
+    /// metres from its corner: the `whole` of what it notes baked, or only
+    /// what edits changed since a bake made before, which keeps its area.
+    pub fn of_areas(
+        obj: Entity,
+        volume: &VoxelVolume,
+        first: usize,
+        (areas, whole): (Vec<[f32; 4]>, bool),
+    ) -> Result<Self> {
+        anyhow::ensure!(volume.endless, "only an endless Voxel Volume is baked");
+        anyhow::ensure!(!areas.is_empty(), "nothing to bake");
+        let rings = rings_of(volume).len();
+        anyhow::ensure!(first < rings, "it has {rings} rings, numbered from 0");
+        let area =
+            areas.iter().fold(areas[0], |[x0, z0, x1, z1], a| [x0.min(a[0]), z0.min(a[1]), x1.max(a[2]), z1.max(a[3])]);
         let made = rings_of(volume);
-        let ring_columns: Vec<u64> =
-            (0..rings).map(|ring| if ring < first { 0 } else { columns_of(&made[ring], area).len() as u64 }).collect();
+        let ring_columns: Vec<u64> = (0..rings)
+            .map(|ring| if ring < first { 0 } else { columns_of(&made[ring], &areas).len() as u64 })
+            .collect();
         let total = ring_columns.iter().sum();
         let progress = VoxelBakeProgress {
             obj,
@@ -92,7 +113,8 @@ impl Bake {
             stopped: false,
             error: None,
         };
-        Ok(Self { progress, maker: None, tiles: Vec::new(), tile: 0, ring_done: 0, ring_columns, stop: false })
+        let tiles = Vec::new();
+        Ok(Self { progress, maker: None, tiles, areas, whole, tile: 0, ring_done: 0, ring_columns, stop: false })
     }
 
     /// Bakes for about `budget` seconds, `volume` being its volume as it is
@@ -120,20 +142,21 @@ impl Bake {
             let small = VoxelVolume { reach: (TILE / 2 + 2) as f32 * metres, ..rings[ring].clone() };
             if self.maker.is_none() {
                 self.maker = Some(endless::Endless::new(gpu, &small, fine)?);
-                self.tiles = tiles_of(&columns_of(&small, self.progress.area));
+                self.tiles = tiles_of(&columns_of(&small, &self.areas));
                 self.tile = 0;
                 self.ring_done = 0;
             }
             let maker = self.maker.as_mut().expect("made above");
             fit(gpu, frames, maker, &small, (fine, None))?;
-            let Some(&[x0, z0, x1, z1]) = self.tiles.get(self.tile) else {
+            let Some(columns) = self.tiles.get(self.tile).cloned() else {
                 self.next_ring(frames, &small);
                 continue;
             };
-            let middle = Vec3::new((x0 + x1) as f32 * 0.5, 0.0, (z0 + z1) as f32 * 0.5) * metres;
+            // Round the square's middle, which all its columns are within a tile of.
+            let [x0, z0] = [columns[0][0].div_euclid(TILE) * TILE, columns[0][1].div_euclid(TILE) * TILE];
+            let middle = Vec3::new(x0 as f32 + TILE as f32 * 0.5, 0.0, z0 as f32 + TILE as f32 * 0.5) * metres;
             let camera = corner + middle;
             maker.move_to(corner, camera);
-            let columns: Vec<[i32; 2]> = (z0..z1).flat_map(|z| (x0..x1).map(move |x| [x, z])).collect();
             let (made, left) = maker.bake_round(camera, &columns);
             if made > 0 {
                 maker.ready_keeping(gpu, endless::LOADING_RECORD, true)?;
@@ -171,10 +194,17 @@ impl Bake {
     fn next_ring(&mut self, frames: &mut Frames, small: &VoxelVolume) {
         if let Some(maker) = self.maker.take() {
             if let Some((folder, level)) = maker.kept_in() {
-                let columns = columns_of(small, self.progress.area);
-                if let (Some(first), Some(last)) = (columns.first(), columns.last()) {
-                    let edits = maker.edits_hash();
-                    kept::mark_baked(&folder, level, (*first, [last[0] + 1, last[1] + 1]), edits);
+                // A bake of what changed keeps the area baked before; a whole one notes its own.
+                let columns = columns_of(small, &self.areas);
+                let low = columns.iter().fold([i32::MAX; 2], |[x, z], c| [x.min(c[0]), z.min(c[1])]);
+                let high = columns.iter().fold([i32::MIN; 2], |[x, z], c| [x.max(c[0] + 1), z.max(c[1] + 1)]);
+                let area = match (self.whole, kept::baked(&folder, level)) {
+                    (false, Some(([x0, z0, x1, z1], _))) => Some(([x0, z0], [x1, z1])),
+                    _ => (!columns.is_empty()).then_some((low, high)),
+                };
+                if let Some(area) = area {
+                    kept::mark_baked(&folder, level, area, maker.edits_hash());
+                    kept::write_baked_edits(&folder, &maker.edits_reached());
                 }
             }
             retire(frames, maker);
@@ -227,31 +257,31 @@ fn edits_area(volume: &VoxelVolume) -> Option<[f32; 4]> {
     Some([middle[0] - hx, middle[1] - hz, middle[0] + hx, middle[1] + hz])
 }
 
-/// The columns of ring `ring` that `area` reaches, in metres from its
-/// corner, row by row.
-fn columns_of(ring: &VoxelVolume, [x0, z0, x1, z1]: [f32; 4]) -> Vec<[i32; 2]> {
+/// The columns of ring `ring` that any of `areas` reaches, in metres from
+/// its corner, row by row, each once.
+fn columns_of(ring: &VoxelVolume, areas: &[[f32; 4]]) -> Vec<[i32; 2]> {
     let metres = 64.0 * ring.voxel_metres();
-    let (cx0, cz0) = ((x0 / metres).floor() as i32, (z0 / metres).floor() as i32);
-    let (cx1, cz1) = ((x1 / metres).ceil() as i32, (z1 / metres).ceil() as i32);
-    (cz0..cz1).flat_map(|z| (cx0..cx1).map(move |x| [x, z])).collect()
+    let mut columns: Vec<[i32; 2]> = areas
+        .iter()
+        .flat_map(|&[x0, z0, x1, z1]| {
+            let (cx0, cz0) = ((x0 / metres).floor() as i32, (z0 / metres).floor() as i32);
+            let (cx1, cz1) = ((x1 / metres).ceil() as i32, (z1 / metres).ceil() as i32);
+            (cz0..cz1).flat_map(move |z| (cx0..cx1).map(move |x| [x, z]))
+        })
+        .collect();
+    columns.sort_unstable_by_key(|&[x, z]| (z, x));
+    columns.dedup();
+    columns
 }
 
-/// The squares of [`TILE`] columns a side that cover `columns`, a box of
-/// them row by row, least and past the most, in the order they are made.
-fn tiles_of(columns: &[[i32; 2]]) -> Vec<[i32; 4]> {
-    let (Some(first), Some(last)) = (columns.first(), columns.last()) else { return Vec::new() };
-    let (x0, z0, x1, z1) = (first[0], first[1], last[0] + 1, last[1] + 1);
-    let mut tiles = Vec::new();
-    let mut z = z0;
-    while z < z1 {
-        let mut x = x0;
-        while x < x1 {
-            tiles.push([x, z, (x + TILE).min(x1), (z + TILE).min(z1)]);
-            x += TILE;
-        }
-        z += TILE;
+/// `columns` by the squares of [`TILE`] columns a side they are in, in the
+/// order the squares are made, row by row.
+fn tiles_of(columns: &[[i32; 2]]) -> Vec<Vec<[i32; 2]>> {
+    let mut tiles: std::collections::BTreeMap<(i32, i32), Vec<[i32; 2]>> = std::collections::BTreeMap::new();
+    for &[x, z] in columns {
+        tiles.entry((z.div_euclid(TILE), x.div_euclid(TILE))).or_default().push([x, z]);
     }
-    tiles
+    tiles.into_values().collect()
 }
 
 #[cfg(test)]
@@ -263,9 +293,10 @@ mod tests {
         let columns: Vec<[i32; 2]> = (-3..37).flat_map(|z| (5..40).map(move |x| [x, z])).collect();
         let tiles = tiles_of(&columns);
         let mut covered = Vec::new();
-        for [x0, z0, x1, z1] in &tiles {
-            assert!(x1 - x0 <= TILE && z1 - z0 <= TILE);
-            covered.extend((*z0..*z1).flat_map(|z| (*x0..*x1).map(move |x| [x, z])));
+        for tile in &tiles {
+            let key = |c: &[i32; 2]| (c[0].div_euclid(TILE), c[1].div_euclid(TILE));
+            assert!(tile.iter().all(|c| key(c) == key(&tile[0])), "a square's columns in one tile");
+            covered.extend(tile.iter().copied());
         }
         covered.sort();
         let mut all = columns.clone();

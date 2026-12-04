@@ -201,7 +201,13 @@ pub fn baked_levels(folder: &Path) -> u32 {
 /// from `stamp`. Not kept where the folder cannot be written to, as in a
 /// game installed where it may not write.
 pub fn write(folder: &Path, kind: Kind, level: u32, at: [i32; 2], stamp: u64, bytes: &[u8]) {
-    let Ok(compressed) = zstd::encode_all(bytes, LEVEL) else { return };
+    write_packed(folder, (kind, level, at, stamp), bytes, LEVEL);
+}
+
+/// As [`write`], compressed at zstd's level `packing`: higher packs
+/// smaller and takes longer, while reading takes as long whatever it is.
+pub fn write_packed(folder: &Path, (kind, level, at, stamp): (Kind, u32, [i32; 2], u64), bytes: &[u8], packing: i32) {
+    let Ok(compressed) = zstd::encode_all(bytes, packing) else { return };
     let path = region_file(folder, kind, level, at);
     let mut record = Vec::with_capacity(HEADER + compressed.len());
     record.extend(MAGIC);

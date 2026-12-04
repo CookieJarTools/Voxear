@@ -2191,6 +2191,19 @@ impl Endless {
         Some(edits == keeping.stamps.edits_hash())
     }
 
+    /// Each of its edits' hash and the area it reaches, as a bake notes what
+    /// it was made from.
+    pub fn edits_reached(&self) -> Vec<(u64, [f32; 4])> {
+        self.keeping.as_ref().map_or_else(Vec::new, |keeping| keeping.stamps.reached())
+    }
+
+    /// How far round a column an edit still changes it, in metres: the reach
+    /// of the trees standing in it, and a voxel.
+    pub fn edit_border(&self) -> f32 {
+        let trees = self.forest.as_ref().map_or(0.0, |(_, _, reach)| reach + 1.5 + trees::CELL);
+        trees + self.voxel()
+    }
+
     /// A hash of its edits, as a bake notes what it was made from.
     pub fn edits_hash(&self) -> u64 {
         self.keeping.as_ref().map_or(0, |keeping| keeping.stamps.edits_hash())

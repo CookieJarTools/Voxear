@@ -1898,9 +1898,11 @@ impl VoxelVolumes {
         Ok(())
     }
 
-    /// Bakes again the first endless volume baked before, from the finest
-    /// ring baked over the same area: only the columns changed since, as by
-    /// edits, are made. Whether it started one.
+    /// Bakes again the first endless volume baked before and edited since,
+    /// from the finest ring baked: only the areas its edits changed since,
+    /// as the edits it was baked from say (with a margin for the trees
+    /// standing there), or its whole area where those are not known. Whether
+    /// it started one.
     pub fn bake_again(&mut self, world: &World) -> Result<bool> {
         if self.bake.as_ref().is_some_and(|bake| !bake.progress.finished) {
             return Ok(false);
@@ -1909,17 +1911,29 @@ impl VoxelVolumes {
         for (entity, rings) in &self.endless {
             let baked = rings.iter().enumerate().find_map(|(k, ring)| {
                 let (folder, level) = ring.kept_in()?;
-                let ([x0, z0, x1, z1], _) = kept::baked(&folder, level)?;
+                let ([x0, z0, x1, z1], edits) = kept::baked(&folder, level)?;
                 let metres = 64.0 * ring.voxel_metres();
-                Some((k, [x0, z0, x1, z1].map(|edge| edge as f32 * metres)))
+                Some((k, ring, folder, edits, [x0, z0, x1, z1].map(|edge| edge as f32 * metres)))
             });
-            if let Some((first, area)) = baked {
-                again = Some((*entity, first, area));
-                break;
+            let Some((first, ring, folder, edits, area)) = baked else { continue };
+            if edits == ring.edits_hash() {
+                continue;
             }
+            // The widest border of any ring baked: the finest's trees reach as far as any.
+            let border = rings[first..].iter().map(endless::Endless::edit_border).fold(0.0, f32::max) + 8.0;
+            let areas = kept::read_baked_edits(&folder)
+                .map(|was| kept::changed_areas(&was, &ring.edits_reached(), border))
+                .filter(|areas| !areas.is_empty());
+            again = Some((*entity, first, areas, area));
+            break;
         }
-        let Some((entity, first, area)) = again else { return Ok(false) };
-        self.start_bake(world, entity, first, Some(area))?;
+        let Some((entity, first, areas, area)) = again else { return Ok(false) };
+        anyhow::ensure!(kept::columns_folder().is_some(), "there is nowhere to keep the columns: open a project");
+        let volume = world.get::<VoxelVolume>(entity).context("that Obj has no Voxel Volume")?;
+        self.bake = Some(match areas {
+            Some(areas) => bake::Bake::of_areas(entity, &volume, first, (areas, false))?,
+            None => bake::Bake::new(entity, &volume, first, Some(area))?,
+        });
         Ok(true)
     }
 

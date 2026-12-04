@@ -1252,6 +1252,16 @@ impl Renderer {
         self.voxels.kept_in = folder;
     }
 
+    /// Whether endless Voxel Volumes' rings made from now on hold on the GPU
+    /// only the edits and Voxel Prints that the columns they make from edits
+    /// need, where their rings were baked: a game reads every other column
+    /// from the bake, and makes columns from edits only where players change
+    /// the ground or the bake has none. Off, as the editor has it, every
+    /// edit is held, so one shows at once wherever it reaches.
+    pub fn hold_voxel_edits_where_made(&mut self, near: bool) {
+        self.voxels.hold_near = near;
+    }
+
     /// How many endless Voxel Volume columns have been put back as kept on
     /// disk, in place of being made, since the renderer was made.
     pub fn voxel_columns_put_back(&self) -> u64 {

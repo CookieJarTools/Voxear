@@ -4878,3 +4878,109 @@ fn columns_kept_on_disk_are_put_back_as_made_and_made_again_where_an_edit_reache
     assert_eq!((carved(&held, 0), carved(&held, 1)), (0, 0), "both balls carved out");
     let _ = std::fs::remove_dir_all(&folder);
 }
+
+#[test]
+fn a_game_reading_a_bake_holds_only_the_edits_and_prints_of_the_columns_it_makes_from_edits() {
+    // Rolling Hills in rings with a hut printed under the camera and two larger prints far off, baked. A game's renderer
+    // reads every column from the bake and holds no edit and no print on the GPU. A ball dug through the hut's wall,
+    // as a player digs, makes the columns round it from edits: the renderer then holds the hut and the ball, not the
+    // prints far off, and its voxels are those of a renderer holding every edit.
+    let folder = std::env::temp_dir().join(format!("voxear-held-edits-test-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&folder);
+    let mut scene = far_view(48.0, 400.0, 50.0);
+    let (entity, volume) = scene
+        .query_ref::<(voxear_ecs::Entity, &VoxelVolume)>()
+        .into_iter()
+        .map(|(entity, volume)| (entity, volume.clone()))
+        .next()
+        .unwrap();
+    let ground = |x: f32, z: f32| {
+        voxear_render::voxel_raycast(&volume, Vec3::ZERO, Vec3::new(x, 60.0, z), -Vec3::Y, 64.0)
+            .expect("the ground")
+            .point
+    };
+    // A hut 3 m a side and 2.5 m tall, a voxel's shell with a door, its origin at the middle of its foot; and a tower
+    // of another stone, three times as large.
+    let shell = |side: u32, tall: u32, colours: Vec<[u8; 4]>| {
+        let half = side as f32 * 0.5;
+        let settings = VoxelPrintSettings::default();
+        Arc::new(VoxelPrint::from_voxels([side, tall, side], 16, Vec3::new(half, 0.0, half), colours, settings, |c| {
+            let wall = c[0] == 0 || c[0] == side - 1 || c[2] == 0 || c[2] == side - 1;
+            u8::from(wall) + u8::from(c[1] == tall - 1) * (2 - u8::from(wall))
+        }))
+    };
+    let hut = shell(48, 40, vec![[180, 150, 110, 255], [90, 60, 40, 255]]);
+    let tower = shell(144, 120, vec![[120, 120, 130, 255], [60, 40, 40, 255]]);
+    let at = ground(12.0, 12.0);
+    let edits = vec![
+        VoxelEdit::printed(tower.clone(), ground(150.0, 40.0), Quat::IDENTITY),
+        VoxelEdit::printed(hut.clone(), at, Quat::IDENTITY),
+        VoxelEdit::printed(tower, ground(-120.0, 200.0), Quat::from_rotation_y(0.5)),
+    ];
+    scene.query::<&mut VoxelVolume>().into_iter().next().unwrap().edits = Arc::new(edits);
+    // A slice of voxels across the hut through its middle, as the GPU holds them.
+    let [cx, cy, cz] = [at.x, at.y, at.z].map(|a| (a * 16.0).round() as i32);
+    let cells: Vec<[i32; 3]> = (cx - 40..cx + 40).flat_map(|x| (cy - 16..cy + 56).map(move |y| [x, y, cz])).collect();
+    let prints_held = |renderer: &Renderer| -> u64 {
+        renderer.gpu_memory().allocations.iter().filter(|(name, _)| name == "voxel world prints").map(|(_, b)| b).sum()
+    };
+    // Every ring baked, as the editor bakes the level for its game.
+    let Some(mut editor) = renderer() else { return };
+    editor.keep_voxel_columns_in(Some(folder.clone()));
+    render(&mut editor, &scene, 1);
+    editor.bake_voxel_volume(&scene, entity, 0, None).expect("the bake starts");
+    let started = std::time::Instant::now();
+    let mut time = 0.0;
+    while !editor.voxel_bake().is_some_and(|bake| bake.finished) {
+        time += 1.0 / 60.0;
+        editor.render(&scene, time).expect("frame renders");
+        assert!(started.elapsed().as_secs() < 300, "the bake is done within five minutes");
+    }
+    assert_eq!(editor.voxel_bake().unwrap().error, None);
+    voxear_render::voxel_columns::wait_for_columns();
+    let every = editor.stats().voxels;
+    assert_eq!(every.edits_held, every.edits, "the editor holds every edit");
+    // The game: every column read from the bake, no edit or print held.
+    let mut game = renderer().unwrap();
+    game.keep_voxel_columns_in(Some(folder.clone()));
+    game.hold_voxel_edits_where_made(true);
+    let read = render(&mut game, &scene, 3);
+    keep_image("held edits, read from the bake.png", &read);
+    let counts = game.stats().voxels;
+    eprintln!(
+        "read from the bake: {} columns put back, {} of {} edits held, {} bytes of prints against the editor's {}",
+        game.voxel_columns_put_back(),
+        counts.edits_held,
+        counts.edits,
+        prints_held(&game),
+        prints_held(&editor)
+    );
+    assert!(game.voxel_columns_put_back() > 100, "the game reads the bake");
+    assert_eq!(counts.edits_held, 0, "no column made from edits");
+    assert_eq!(prints_held(&game), 0, "no print held");
+    let before = game.voxels_on_gpu(entity, &cells).unwrap().unwrap().0;
+    let made = editor.voxels_on_gpu(entity, &cells).unwrap().unwrap().0;
+    assert_eq!(before, made, "the hut read from the bake as the editor made it");
+    // A player digs a ball through the hut's wall.
+    for volume in scene.query::<&mut VoxelVolume>() {
+        Arc::make_mut(&mut volume.edits).push(VoxelEdit::ball(at + Vec3::new(1.4, 1.0, 0.0), 0.8, None));
+    }
+    let dug = render(&mut game, &scene, 3);
+    render(&mut editor, &scene, 3);
+    keep_image("held edits, dug.png", &dug);
+    let counts = game.stats().voxels;
+    let after = game.voxels_on_gpu(entity, &cells).unwrap().unwrap().0;
+    let made = editor.voxels_on_gpu(entity, &cells).unwrap().unwrap().0;
+    eprintln!(
+        "dug: {} of {} edits held, {} bytes of prints against the editor's {}",
+        counts.edits_held,
+        counts.edits,
+        prints_held(&game),
+        prints_held(&editor)
+    );
+    assert!(before != after, "the dig shows");
+    assert_eq!(after, made, "the dug hut is the editor's, voxel for voxel");
+    assert!(counts.edits_held > 0 && counts.edits_held < counts.edits, "only the edits round the dig held");
+    assert!(prints_held(&game) > 0 && prints_held(&game) < prints_held(&editor), "the hut held, not the towers");
+    let _ = std::fs::remove_dir_all(&folder);
+}

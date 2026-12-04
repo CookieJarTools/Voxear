@@ -43,7 +43,7 @@ use voxear_terrain::generate::{BETWEEN_ROW, GpuProgram, GpuVolume, WorldGen};
 
 use super::{
     GROUND_COLORS, GpuVoxelVolume, MOST_VOXELS_A_METRE, PAVING_COLORS, VoxelBiomes, VoxelChanges, VoxelEdit,
-    VoxelGenerator, VoxelGround, VoxelMaterial, VoxelPrint, VoxelShape, VoxelTrees, VoxelVolume, edit,
+    VoxelGenerator, VoxelGround, VoxelMaterial, VoxelPrint, VoxelShape, VoxelTrees, VoxelVolume, edit, edit_index,
     growth::{self, Growth},
     VoxelWaterLook, print,
     finds::{self, LaidFinds},
@@ -462,6 +462,12 @@ pub(crate) struct Endless {
     /// for more; and the edits that reach each column being made.
     edits: Arc<Vec<VoxelEdit>>,
     changes: Arc<VoxelChanges>,
+    /// Which of its edits the GPU holds: all, or only those the columns it
+    /// made from edits needed, as a game reading a bake needs no more.
+    hold: Hold,
+    /// Whether it was made to hold only the edits its columns need, as a
+    /// game's rings are, which its like made again holds too.
+    pub near: bool,
     edit_total: u32,
     /// Where among the edits' words its felled trees' and cut grass's
     /// tables start: [`NO_TABLE`] for none.
@@ -583,6 +589,27 @@ pub(crate) struct Endless {
 
 /// Where a table among the edits' words is not.
 const NO_TABLE: u32 = u32::MAX;
+
+/// Which of a ring's edits, and the prints they print, the GPU holds.
+#[derive(Clone, Debug, PartialEq)]
+enum Hold {
+    /// Every edit, as the editor holds them: an edit added shows at once
+    /// wherever it reaches.
+    All,
+    /// None yet: a game's ring decides once it knows where its columns are
+    /// kept, before it makes any.
+    Undecided,
+    /// Only the edits that reach the columns it made from edits, by their
+    /// place among the edits, in order: a game reading a bake reads every
+    /// other column, so it needs the edits only where players change the
+    /// ground or the bake has no column.
+    Near(Vec<usize>),
+}
+
+/// The share of its edits past which a ring holding only some holds them
+/// all: one that makes most of its columns from edits, as where nothing was
+/// baked, would otherwise write its edits and prints again and again.
+const MOST_HELD_SHARE: usize = 2;
 
 /// How many edits' room is left after the edits at least, for edits added
 /// later (`Endless::add_edits`), and what each holds until then: a ball of
@@ -1306,12 +1333,21 @@ fn program_buffers(
 impl Endless {
     /// The buffers of an endless volume, every slot holding no column yet.
     pub fn new(gpu: &Gpu, volume: &VoxelVolume, fine: u32) -> Result<Self> {
-        Self::grown(gpu, volume, 1.0, fine)
+        Self::grown(gpu, volume, 1.0, fine, false)
+    }
+
+    /// The buffers of an endless volume, every slot holding no column yet,
+    /// that holds on the GPU only the edits the columns it makes from edits
+    /// need where its rings are baked ([`Endless::ready_edits`]), as a game
+    /// does.
+    pub fn new_near(gpu: &Gpu, volume: &VoxelVolume, fine: u32) -> Result<Self> {
+        Self::grown(gpu, volume, 1.0, fine, true)
     }
 
     /// The buffers of an endless volume whose shared room is `grow` times
-    /// what its columns keep on average.
-    pub fn grown(gpu: &Gpu, volume: &VoxelVolume, grow: f64, fine: u32) -> Result<Self> {
+    /// what its columns keep on average, holding only the edits its columns
+    /// need where `near`.
+    pub fn grown(gpu: &Gpu, volume: &VoxelVolume, grow: f64, fine: u32, near: bool) -> Result<Self> {
         let (window, tall) = window_of(volume);
         let slots_in = u64::from(window * window);
         let rows = u64::from(tall * 8);
@@ -1490,6 +1526,8 @@ impl Endless {
             tree_carried,
             models,
             edits: Arc::default(),
+            hold: if near { Hold::Undecided } else { Hold::All },
+            near,
             prints_in: std::collections::HashMap::new(),
             changes: Arc::default(),
             edit_total: 0,
@@ -1616,6 +1654,9 @@ impl Endless {
             }
         }
         self.changes = changes.clone();
+        if self.hold != Hold::All {
+            return self.set_held_edits(gpu, edits, same, same_changes);
+        }
         // Edits only added after the last, as a brush adds them, are written alone where there is room for them.
         if same == self.edits.len() && same_changes {
             if let Some(gone) = self.add_edits(gpu, &edits[same..])? {
@@ -1627,6 +1668,121 @@ impl Endless {
         self.edits = edits.clone();
         self.count_prints();
         Ok(gone)
+    }
+
+    /// [`Endless::set_edits`] for a ring that holds only some of its edits:
+    /// the colours of every edit placed in the palette all the same, in
+    /// order, as a bake read back finds its colours where the editor placed
+    /// them; the edits held from the first that differs (`same`) on let go,
+    /// as the columns they reach are made again and ask for them anew; and
+    /// what the GPU holds written again only where it changed.
+    fn set_held_edits(
+        &mut self,
+        gpu: &Gpu,
+        edits: &Arc<Vec<VoxelEdit>>,
+        same: usize,
+        same_changes: bool,
+    ) -> Result<Vec<Buffer>> {
+        let colours_before = self.colours.len();
+        self.place_tables(&edits[same..]);
+        let added = same == self.edits.len();
+        let mut let_go = false;
+        if let Hold::Near(held) = &mut self.hold {
+            let before = held.len();
+            held.retain(|&e| e < same);
+            let_go = held.len() != before;
+        }
+        self.edits = edits.clone();
+        match added {
+            true => self.count_prints_of(&edits[same..]),
+            false => self.count_prints(),
+        }
+        let mut gone = Vec::new();
+        if !same_changes || let_go {
+            gone = self.write_held(gpu)?;
+        } else if self.colours.len() != colours_before {
+            gone.push(std::mem::replace(&mut self.palette, palette_buffer(gpu, &self.colours, &self.from.finishes)?));
+        }
+        Ok(gone)
+    }
+
+    /// Places the colours of `edits`' prints and tinted fills in the
+    /// palette, in order, where they are not yet, as writing them would.
+    fn place_tables(&mut self, edits: &[VoxelEdit]) {
+        for edit in edits {
+            if let Some(tinted) = tinted_of(edit)
+                && !self.tables.contains_key(&tinted)
+            {
+                self.table(&tinted, edit.print().map(|printed| &*printed.print));
+            }
+        }
+    }
+
+    /// Writes the edits the GPU holds: all of them, or those its columns
+    /// made from edits needed. Gives back the buffers let go.
+    fn write_held(&mut self, gpu: &Gpu) -> Result<Vec<Buffer>> {
+        let held: Vec<VoxelEdit> = match &self.hold {
+            Hold::All => {
+                let edits = self.edits.clone();
+                return self.write_edits(gpu, &edits);
+            }
+            Hold::Undecided => Vec::new(),
+            Hold::Near(held) => held.iter().map(|&e| self.edits[e].clone()).collect(),
+        };
+        self.write_edits(gpu, &held)
+    }
+
+    /// Readies the edits the GPU holds for this frame's columns, before they
+    /// are recorded: a ring that holds only some decides first, once it
+    /// knows where its columns are kept, to hold only those its columns
+    /// need where its ring was baked, else all; then takes in the edits
+    /// that reach each column it makes from edits this frame, which a game
+    /// reading a bake does only where players changed the ground or the
+    /// bake has no column. `idle` is waited for before anything the GPU may
+    /// still read is written. Gives back the buffers let go.
+    pub fn ready_edits(&mut self, gpu: &Gpu, idle: impl FnOnce() -> Result<()>) -> Result<Vec<Buffer>> {
+        let made = self.jobs.len() - self.put_back.len();
+        if self.hold == Hold::Undecided {
+            if self.keeping_corner.is_none() && made == 0 {
+                return Ok(Vec::new());
+            }
+            let baked = self.keeping.as_ref().is_some_and(kept::Keeping::baked);
+            self.hold = if baked { Hold::Near(Vec::new()) } else { Hold::All };
+            if self.hold == Hold::All {
+                idle()?;
+                return self.write_held(gpu);
+            }
+        }
+        let Hold::Near(held) = &self.hold else { return Ok(Vec::new()) };
+        if made == 0 || self.edits.is_empty() {
+            return Ok(Vec::new());
+        }
+        // As far round each column as the GPU looks for the edits that reach it (`voxelWorldEdits`): the reach of the
+        // trees standing round it, and a voxel or two.
+        let index = edit_index::index_of(&self.edits);
+        let metres = sector_metres(&self.from);
+        let trees = self.forest.as_ref().map_or(0.0, |(_, _, reach)| reach + 1.5 + trees::CELL);
+        let border = trees + 2.0 * self.voxel();
+        let mut wanted = Vec::new();
+        for &(column, _) in &self.jobs[..made] {
+            let low = Vec3::new(column[0] as f32 * metres - border, f32::MIN, column[1] as f32 * metres - border);
+            let high = Vec3::new(low.x + metres + 2.0 * border, f32::MAX, low.z + metres + 2.0 * border);
+            wanted.extend(index.near(low, high).into_iter().filter(|e| held.binary_search(e).is_err()));
+        }
+        if wanted.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut held = held.clone();
+        held.extend(wanted);
+        held.sort_unstable();
+        held.dedup();
+        tracing::debug!("endless ring of {} m voxels holds {} of {} edits", self.voxel(), held.len(), self.edits.len());
+        self.hold = match held.len() * MOST_HELD_SHARE > self.edits.len() {
+            true => Hold::All,
+            false => Hold::Near(held),
+        };
+        idle()?;
+        self.write_held(gpu)
     }
 
     fn voxel(&self) -> f32 {
@@ -1699,15 +1855,11 @@ impl Endless {
                 edit_words[30] = (points.len() / 2) as u32;
                 words.extend(points);
             }
-            let tinted = match edit.print() {
-                Some(printed) => Some(Tinted::Print(printed.print.id, edit.tint)),
-                None => edit.fill.zip(edit.tint).map(|(material, tint)| Tinted::Fill(material, tint)),
-            };
-            if let Some(tinted) = tinted {
+            if let Some(tinted) = tinted_of(edit) {
                 let at = match placed.get(&tinted) {
                     Some(&at) => at,
                     None => {
-                        let table = self.table(&tinted);
+                        let table = self.table(&tinted, edit.print().map(|printed| &*printed.print));
                         let at = words.len() as u32;
                         words.extend_from_slice(&table);
                         placed.insert(tinted, at);
@@ -1737,7 +1889,7 @@ impl Endless {
                 let at = match placed.get(&tinted) {
                     Some(&at) => at,
                     None => {
-                        let table = self.table(&tinted);
+                        let table = self.table(&tinted, None);
                         let at = words.len() as u32;
                         words.extend_from_slice(&table);
                         placed.insert(tinted, at);
@@ -1817,15 +1969,11 @@ impl Endless {
                 edit_words[30] = (points.len() / 2) as u32;
                 self.written.words.extend(points);
             }
-            let tinted = match edit.print() {
-                Some(printed) => Some(Tinted::Print(printed.print.id, edit.tint)),
-                None => edit.fill.zip(edit.tint).map(|(material, tint)| Tinted::Fill(material, tint)),
-            };
-            if let Some(tinted) = tinted {
+            if let Some(tinted) = tinted_of(edit) {
                 let at = match self.written.placed.get(&tinted) {
                     Some(&at) => at,
                     None => {
-                        let table = self.table(&tinted);
+                        let table = self.table(&tinted, edit.print().map(|printed| &*printed.print));
                         let at = self.written.words.len() as u32;
                         self.written.words.extend_from_slice(&table);
                         self.written.placed.insert(tinted, at);
@@ -1867,14 +2015,17 @@ impl Endless {
     /// print, its palette's colours in their tint; for a fill, every colour
     /// of the ground and the pavings, those of its own ground or paving in
     /// its tint. Added to the palette where they are new, the nearest it has
-    /// where it is full.
-    fn table(&mut self, tinted: &Tinted) -> Vec<u32> {
+    /// where it is full. `print` is the print a print's table is of, where
+    /// it is not among those the GPU holds.
+    fn table(&mut self, tinted: &Tinted, print: Option<&VoxelPrint>) -> Vec<u32> {
         if let Some(table) = self.tables.get(tinted) {
             return table.clone();
         }
         let table: Vec<u32> = match *tinted {
             Tinted::Print(id, tint) => {
-                let print = self.prints.iter().find(|print| print.id == id).cloned();
+                let print = print
+                    .filter(|print| print.id == id)
+                    .or_else(|| self.prints.iter().find(|print| print.id == id).map(|print| &**print));
                 // Its colours with their kinds, glass and lights as its settings say.
                 let palette: Vec<[u8; 4]> = print
                     .map(|print| (0..print.palette.len()).map(|i| print.volume_colour(i)).collect())
@@ -2047,8 +2198,11 @@ impl Endless {
         self.base_colours = colours.len();
         self.colours = colours;
         self.tables.clear();
-        let edits = self.edits.clone();
-        let mut gone_edits = self.write_edits(gpu, &edits)?;
+        if self.hold != Hold::All {
+            let edits = self.edits.clone();
+            self.place_tables(&edits);
+        }
+        let mut gone_edits = self.write_held(gpu)?;
         let palette = palette_buffer(gpu, &self.colours, &volume.finishes)?;
         let mut gone: Vec<Buffer> = std::mem::replace(&mut self.program, program)
             .and_then(|(buffer, _)| buffer.release())
@@ -2104,12 +2258,25 @@ impl Endless {
         .map(|buffer| buffer.held())
         .sum::<u64>()
             + self.models.as_ref().map_or(0, |models| models.size)
+            + self.edit_buffer.as_ref().map_or(0, |edits| edits.size)
     }
 
-    /// The size on the GPU of what it shares with the other rings of its
-    /// volume, its prints' voxels, in bytes.
-    pub fn shared_bytes(&self) -> u64 {
-        self.print_buffer.as_ref().map_or(0, |prints| prints.size)
+    /// What it may share with the other rings of its volume, its prints'
+    /// voxels: where they are on the GPU and their size in bytes. Rings
+    /// that hold only the prints their columns need hold others.
+    pub fn shared_bytes(&self) -> Option<(u64, u64)> {
+        self.print_buffer.as_ref().map(|prints| (prints.address, prints.size))
+    }
+
+    /// How many of its edits the GPU holds, of how many: all of them, or
+    /// only those the columns it made from edits needed.
+    pub fn edits_held(&self) -> (usize, usize) {
+        let held = match &self.hold {
+            Hold::All => self.edits.len(),
+            Hold::Undecided => 0,
+            Hold::Near(held) => held.len(),
+        };
+        (held, self.edits.len())
     }
 
     /// Moves the window round `camera`, the volume's corner at `corner`: its
@@ -3336,6 +3503,15 @@ fn prints_words(prints: &[Arc<VoxelPrint>]) -> Vec<u32> {
     }
     debug_assert_eq!(print::BRICK_WORDS, 17);
     words
+}
+
+/// The colour table edit `edit` is printed or filled with, where it has one
+/// of its own.
+fn tinted_of(edit: &VoxelEdit) -> Option<Tinted> {
+    match edit.print() {
+        Some(printed) => Some(Tinted::Print(printed.print.id, edit.tint)),
+        None => edit.fill.zip(edit.tint).map(|(material, tint)| Tinted::Fill(material, tint)),
+    }
 }
 
 /// What a colour table is made for: a print's palette in a tint (or its

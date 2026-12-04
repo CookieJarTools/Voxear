@@ -945,6 +945,11 @@ impl Keeping {
         }
     }
 
+    /// Whether a bake kept its ring's columns anywhere it reads them from.
+    pub fn baked(&self) -> bool {
+        self.read_from.iter().any(|folder| baked(folder, self.level).is_some())
+    }
+
     /// Whether column `column` with stamp `stamp` is kept.
     pub fn has(&self, column: [i32; 2], stamp: u64) -> bool {
         self.read_from.iter().any(|folder| has(folder, self.level, column, stamp))

@@ -976,6 +976,10 @@ pub(crate) struct VoxelVolumes {
     /// Where this renderer's endless volumes keep their columns in place of
     /// where every volume does, as a test keeps its own.
     pub kept_in: Option<std::path::PathBuf>,
+    /// Whether endless volumes' rings made from now on hold on the GPU only
+    /// the edits their columns made from edits need, where they are baked,
+    /// as a game's do (`Renderer::hold_voxel_edits_where_made`).
+    pub hold_near: bool,
 }
 
 /// How far out the horizon starts, as a share of how far the last ring
@@ -1202,6 +1206,11 @@ pub struct VoxelCounts {
     pub water_squares: u32,
     /// How many columns of endless volumes are made this frame.
     pub columns_made: u32,
+    /// How many edits endless volumes' rings hold on the GPU, of how many
+    /// they have, over every ring: a game reading a bake holds only those
+    /// the columns it made from edits need.
+    pub edits_held: u64,
+    pub edits: u64,
 }
 
 impl VoxelVolumes {
@@ -1336,7 +1345,10 @@ impl VoxelVolumes {
                         let mut over = 0;
                         if made.len() <= k {
                             let held = gpu.memory_budget().held;
-                            made.push(endless::Endless::new(gpu, ring, volume.voxels_per_metre)?);
+                            made.push(match self.hold_near {
+                                true => endless::Endless::new_near(gpu, ring, volume.voxels_per_metre)?,
+                                false => endless::Endless::new(gpu, ring, volume.voxels_per_metre)?,
+                            });
                             made[k].made_bytes = gpu.memory_budget().held.saturating_sub(held);
                             over += 1;
                         }
@@ -1349,7 +1361,8 @@ impl VoxelVolumes {
                             if let Some(beside) = self.beside.as_ref() {
                                 beside.idle(gpu)?;
                             }
-                            let mut again = endless::Endless::new(gpu, ring, volume.voxels_per_metre)?;
+                            let near = made[k].near;
+                            let mut again = endless::Endless::grown(gpu, ring, 1.0, volume.voxels_per_metre, near)?;
                             again.made_bytes = made[k].made_bytes;
                             let old = std::mem::replace(&mut made[k], again);
                             old.into_buffers().into_iter().for_each(|buffer| frames.retire(Retired::Buffer(buffer)));
@@ -1420,6 +1433,12 @@ impl VoxelVolumes {
                     if let (Some(picked), Some((_, total))) = (picks.get(k), wants.get(k)) {
                         // Made beside the frames, a frame's columns are drawn from the next frame on.
                         made[k].follow(follow, inner, (picked, *total), (self.loading, self.beside_now));
+                    }
+                    // The edits the columns made from edits need, where the ring holds only those.
+                    let beside = self.beside.as_ref();
+                    let idle = || beside.map_or(Ok(()), |beside| beside.idle(gpu));
+                    for buffer in made[k].ready_edits(gpu, idle)? {
+                        frames.retire(Retired::Buffer(buffer));
                     }
                     // Alone, with no ring round it, it draws all it has made.
                     if !ringed {
@@ -2014,8 +2033,14 @@ impl VoxelVolumes {
             counts.bytes += resident.bytes;
         }
         counts.bytes += self.endless.values().flatten().map(endless::Endless::bytes).sum::<u64>();
-        counts.bytes +=
-            self.endless.values().filter_map(|rings| rings.first()).map(endless::Endless::shared_bytes).sum::<u64>();
+        // The prints' voxels each ring shares with the others where they print the same, counted once.
+        let shared: std::collections::HashMap<u64, u64> =
+            self.endless.values().flatten().filter_map(endless::Endless::shared_bytes).collect();
+        counts.bytes += shared.values().sum::<u64>();
+        for (held, all) in self.endless.values().flatten().map(endless::Endless::edits_held) {
+            counts.edits_held += held as u64;
+            counts.edits += all as u64;
+        }
         for made in self.rocks.values() {
             if let RockMade::Made(_, resident, ..) = made {
                 counts.bricks += resident.bricks as u64;
@@ -2388,7 +2413,7 @@ fn fit(
         match made.refit(gpu, volume)? {
             Some(gone) => retire(frames, gone),
             None => {
-                let old = std::mem::replace(made, endless::Endless::new(gpu, volume, fine)?);
+                let old = std::mem::replace(made, endless::Endless::grown(gpu, volume, 1.0, fine, made.near)?);
                 retire(frames, old.into_buffers());
             }
         }
@@ -2398,7 +2423,7 @@ fn fit(
     // can take no more is made again half as large again: the window is made over.
     if let Some(grow) = made.grow_room(gpu)? {
         tracing::info!("an endless Voxel Volume's room ran short: made again with half as much again");
-        let old = std::mem::replace(made, endless::Endless::grown(gpu, volume, grow * 1.5, fine)?);
+        let old = std::mem::replace(made, endless::Endless::grown(gpu, volume, grow * 1.5, fine, made.near)?);
         retire(frames, old.into_buffers());
         made_over = true;
     }

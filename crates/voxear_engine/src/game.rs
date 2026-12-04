@@ -503,6 +503,11 @@ impl Game {
         };
         voxear_render::voxel_columns::keep_columns_in(columns);
         voxear_render::voxel_columns::read_columns_from(self.content.built_voxel_columns());
+        // A game reads its volumes' columns from the bake: the GPU holds the edits and prints only where columns are
+        // made from them, as where players change the ground. The editor holds them all, so an edit shows at once.
+        if let Some(renderer) = renderer.as_deref_mut() {
+            renderer.hold_voxel_edits_where_made(!self.engine.is_edit_mode());
+        }
         self.wear_remembered_shader_pack();
         self.models = ModelWork::for_renderer(renderer.as_deref());
         let level = self

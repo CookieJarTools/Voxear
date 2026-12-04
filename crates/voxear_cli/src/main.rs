@@ -1300,6 +1300,16 @@ fn render(path: &Path, shot: Shot, prepare: Prepare, renderdoc: bool) -> Result<
         megabytes(held(&|name| name.starts_with("voxel world"))),
         megabytes(voxear_core::memory::heap().0)
     );
+    let voxels = renderer.stats().voxels;
+    if voxels.edits > 0 {
+        println!(
+            "voxel edits: {} of {} held over every ring · {:.0} MB of edits, {:.0} MB of prints",
+            voxels.edits_held,
+            voxels.edits,
+            megabytes(held(&|name| name == "voxel world edits")),
+            megabytes(held(&|name| name == "voxel world prints"))
+        );
+    }
     let memory = renderer.memory_use();
     println!(
         "GPU memory: {} ({} MB held), the voxel world {}; cut to fit: {}",

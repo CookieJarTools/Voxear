@@ -5174,8 +5174,17 @@ horizon, editable a voxel at a time. Research, measurements and the plan:
     A 1 m carve through a printed pillar's foot in the town shows the same frame it is made, pixel for pixel as on
     master. The rings then hold 328 edits and 65 MB of prints.
   - **Left.** A level's load is bound by making its rings and placing their columns. Each ring keeps about 20 MB of
-    the CPU's memory and 4 MB of the GPU's for columns on their way to and from disk. A bake of the Basin on master
-    stops moving in its third ring (0.25 m voxels), whole or over an area, with no error.
+    the CPU's memory and 4 MB of the GPU's for columns on their way to and from disk.
+  - **A bake that stood still (fixed 2026-12-04).** A bake judged what was left of a square of columns only by what
+    was on disk, so a column it made and could not keep was made again every round: with nowhere to write (only read,
+    `VOXEAR_VOXEL_COLUMNS=read`, or a folder it cannot write), the record's room full, or more bricks than a job has
+    room for. Made again, it also looked like an edit's, which is never kept. Past 32 such columns in a square, `done`
+    stopped moving with no error; with rings 3 and 4 kept by earlier runs, the first to show it was ring 2. A bake now
+    makes each column once, kept or not, counts those it could not keep (`unkept` in `voxels.bake_status`; a game makes
+    them from the edits), keeps every column it makes with room for the largest, and refuses to start where nothing
+    can be written. Greywater Basin baked whole, every ring, in 27 minutes (32 before), 14 of 3,613,925 columns
+    unkept, all too full for a job's room. A test bakes into a folder that cannot be written: on master it stood still
+    at 32 of 320 columns; now it finishes in a second.
     `Arc::make_mut` on a volume's edits copies all 52,000 of them for each edit kept in play.
 - **Fitted to the GPU's memory (2026-12-03).** The editor crashed opening Greywater Basin while other programs held
   the GPU: making a ring's materials and prints ran out of memory, and at Ring Size 1 there was nothing left to try.

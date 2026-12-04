@@ -745,6 +745,19 @@ pub fn prune_columns(kept: &Path) {
 /// about 10,000, one of a great tree's crown several times that.
 const FRAME_WORDS: u64 = 512 * 1024;
 const LOADING_WORDS: u64 = 1024 * 1024;
+/// How many words a bake's record keeps at most: as many jobs as a frame makes, each with as many bricks and
+/// materials as a job has room for, so no column a bake makes is lost for want of room.
+const BAKE_WORDS: u64 = 32 * (HEADER_WORDS as u64 + 2 * 256 + 2 * 8192 + 4096 * BRICK_WORDS as u64 + 512 * 1024 / 4);
+
+/// How many words a record's room keeps: a frame's, one while a level
+/// loads, or a bake's.
+pub(crate) fn room_words(loading: bool, baking: bool) -> u64 {
+    match (loading, baking) {
+        (_, true) => BAKE_WORDS,
+        (true, false) => LOADING_WORDS,
+        (false, false) => FRAME_WORDS,
+    }
+}
 /// How many words come before the columns in a record's keeping room: how
 /// many are used, and where each job's column starts (`KEEP_FIRST`).
 pub(crate) const KEEP_FIRST: usize = 1 + 32;
@@ -816,11 +829,10 @@ impl Keeping {
 
     /// Makes record `record`'s rooms where it has none: the loading
     /// record's larger.
-    pub fn make_room(&mut self, gpu: &Gpu, record: usize, loading: bool) -> Result<()> {
+    pub fn make_room(&mut self, gpu: &Gpu, record: usize, words: u64) -> Result<()> {
         if self.rooms[record].is_some() {
             return Ok(());
         }
-        let words = if loading { LOADING_WORDS } else { FRAME_WORDS };
         let usage = vk::BufferUsageFlags::STORAGE_BUFFER | vk::BufferUsageFlags::SHADER_DEVICE_ADDRESS;
         let kept = gpu.create_buffer("voxel world kept", words * 4, usage, MemoryLocation::GpuToCpu)?;
         let unkept = gpu.create_buffer(
@@ -1020,32 +1032,35 @@ impl Keeping {
     /// Takes the columns record `record`'s passes kept, as its last frame
     /// asked, and keeps them on disk on a thread of their own. Once the GPU
     /// has finished with the record.
-    pub fn take_kept(&self, record: usize, colours: &[[u8; 4]]) {
+    /// Gives how many of the columns asked to be kept were not: left out
+    /// for want of room, or with bricks left out of them.
+    pub fn take_kept(&self, record: usize, colours: &[[u8; 4]]) -> usize {
         let asked = std::mem::take(&mut *self.asked[record].lock().unwrap_or_else(|poisoned| poisoned.into_inner()));
         let (Some(folder), Some((kept, _))) = (&self.write_to, self.rooms.get(record).and_then(Option::as_ref)) else {
-            return;
+            return asked.len();
         };
         if asked.is_empty() {
-            return;
+            return 0;
         }
         let bytes = kept.read();
         let word = |at: usize| {
             bytes.get(at * 4..at * 4 + 4).map_or(NOWHERE, |b| u32::from_le_bytes(b.try_into().expect("four")))
         };
+        let mut missed = 0;
         for (job, stamp) in asked {
             let at = word(1 + job) as usize;
-            if at as u32 == NOWHERE {
-                continue;
-            }
-            let Some(total) = Some(word(at) as usize).filter(|&total| (at + total) * 4 <= bytes.len()) else {
-                continue;
-            };
-            let words: Vec<u32> = bytemuck::pod_collect_to_vec(&bytes[at * 4..(at + total) * 4]);
-            if let Some(mut column) = KeptColumn::from_words(&words) {
-                column.palette = self.palette_of(colours, column.colours_used());
-                keep_later(folder.clone(), self.level, stamp, column);
+            let total = word(at) as usize;
+            let words = (at as u32 != NOWHERE && (at + total) * 4 <= bytes.len())
+                .then(|| bytemuck::pod_collect_to_vec::<u8, u32>(&bytes[at * 4..(at + total) * 4]));
+            match words.as_deref().and_then(KeptColumn::from_words) {
+                Some(mut column) => {
+                    column.palette = self.palette_of(colours, column.colours_used());
+                    keep_later(folder.clone(), self.level, stamp, column);
+                }
+                None => missed += 1,
             }
         }
+        missed
     }
 
     /// Takes over `old`'s rooms, made for the same records: what it was

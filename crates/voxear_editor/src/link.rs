@@ -922,14 +922,14 @@ pub const CALLS: &[CallInfo] = &[
             maybe("most", ArgKind::Pair, "The area's most X and Z, in metres from the volume's corner."),
         ],
         changes: false,
-        returns: "{ state, baking, obj, first, ring, rings, area, done, total, stopped, error, kept_bytes }",
+        returns: "{ state, baking, obj, first, ring, rings, area, done, total, unkept, stopped, error, kept_bytes }",
     },
     CallInfo {
         name: "voxels.bake_status",
         about: "How far an endless Voxel Volume's bake has got: the ring it is baking, the columns kept of how many in all, and how many bytes the project's kept columns take; and whether the selected or first endless volume is `baked` from the edits it has now, `out_of_date` as edited since, or `not_baked`.",
         args: &[],
         changes: false,
-        returns: "{ state, baking, obj, first, ring, rings, area, done, total, stopped, error, kept_bytes }",
+        returns: "{ state, baking, obj, first, ring, rings, area, done, total, unkept, stopped, error, kept_bytes }",
     },
     CallInfo {
         name: "voxels.bake_stop",

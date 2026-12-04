@@ -40,9 +40,13 @@ pub struct VoxelBakeProgress {
     /// The area, in metres from the volume's corner: least X and Z, then
     /// most.
     pub area: [f32; 4],
-    /// How many columns of every ring baked are kept, of how many.
+    /// How many columns of every ring baked are done, of how many, and how
+    /// many of those made could not be kept: left out of the record's room,
+    /// or with more bricks than a job has room for. A game makes those from
+    /// the edits.
     pub done: u64,
     pub total: u64,
+    pub unkept: u64,
     /// Whether it has finished, was stopped, or failed and why.
     pub finished: bool,
     pub stopped: bool,
@@ -67,6 +71,9 @@ pub(crate) struct Bake {
     /// how many columns each ring has over the area.
     ring_done: u64,
     ring_columns: Vec<u64>,
+    /// The columns of the square being made that this bake made already:
+    /// each is made once, kept or not.
+    made_here: std::collections::HashSet<[i32; 2]>,
     pub stop: bool,
     /// Where its columns are kept in place of where every volume keeps them,
     /// as a test's renderer keeps its own.
@@ -112,6 +119,7 @@ impl Bake {
             area,
             done: 0,
             total,
+            unkept: 0,
             finished: false,
             stopped: false,
             error: None,
@@ -126,6 +134,7 @@ impl Bake {
             tile: 0,
             ring_done: 0,
             ring_columns,
+            made_here: Default::default(),
             stop: false,
             kept_in: None,
         })
@@ -161,6 +170,7 @@ impl Bake {
                 self.tiles = tiles_of(&columns_of(&small, &self.areas));
                 self.tile = 0;
                 self.ring_done = 0;
+                self.made_here.clear();
             }
             let maker = self.maker.as_mut().expect("made above");
             fit(gpu, frames, maker, &small, (fine, None))?;
@@ -173,14 +183,21 @@ impl Bake {
             let middle = Vec3::new(x0 as f32 + TILE as f32 * 0.5, 0.0, z0 as f32 + TILE as f32 * 0.5) * metres;
             let camera = corner + middle;
             maker.move_to(corner, camera);
-            let (made, left) = maker.bake_round(camera, &columns);
+            // With nowhere to write, as where columns are only read (VOXEAR_VOXEL_COLUMNS=read), nothing it makes is
+            // kept: it says so rather than make every column for nothing.
+            anyhow::ensure!(
+                maker.kept_in().is_some(),
+                "there is nowhere to write the columns: they are only read here (VOXEAR_VOXEL_COLUMNS)"
+            );
+            let (made, left) = maker.bake_round(camera, &columns, &self.made_here);
             if made > 0 {
+                self.made_here.extend(maker.making());
                 maker.ready_keeping(gpu, endless::LOADING_RECORD, true)?;
                 if let Some(make) = maker.write(endless::LOADING_RECORD) {
                     let rings = [(maker.recording(endless::LOADING_RECORD), make)];
                     gpu.immediate(|cmd| endless::record_rings(gpu, cmd, (pipelines, bindless), &rings))?;
                 }
-                maker.take_kept(endless::LOADING_RECORD);
+                self.progress.unkept += maker.take_kept(endless::LOADING_RECORD) as u64;
             }
             let tile_columns = columns.len() as u64;
             let kept_here = tile_columns - left as u64 - made as u64;
@@ -188,6 +205,7 @@ impl Bake {
             if left == 0 {
                 self.ring_done += tile_columns;
                 self.tile += 1;
+                self.made_here.clear();
             } else if made == 0 {
                 // Waiting for the rivers' points or what the generator finds round them: the next frame.
                 break;

@@ -4984,3 +4984,27 @@ fn a_game_reading_a_bake_holds_only_the_edits_and_prints_of_the_columns_it_makes
     assert!(prints_held(&game) > 0 && prints_held(&game) < prints_held(&editor), "the hut held, not the towers");
     let _ = std::fs::remove_dir_all(&folder);
 }
+
+#[test]
+fn a_bake_whose_columns_cannot_be_kept_still_finishes_making_each_once() {
+    // A bake over a square of the full detail, 256 columns, kept in a folder that cannot be written: under a file.
+    // No column it makes can be kept, so each is made once and the bake finishes; it made the same 32 again and again
+    // before, standing still with no error.
+    let Some(mut renderer) = renderer() else { return };
+    let scene = far_view(48.0, 400.0, 50.0);
+    let blocker = std::env::temp_dir().join(format!("voxear-bake-blocked-{}", std::process::id()));
+    std::fs::write(&blocker, b"a file, not a folder").unwrap();
+    renderer.keep_voxel_columns_in(Some(blocker.join("columns")));
+    render(&mut renderer, &scene, 1);
+    let entity = scene.query_ref::<(voxear_ecs::Entity, &VoxelVolume)>().into_iter().next().unwrap().0;
+    renderer.bake_voxel_volume(&scene, entity, 0, Some([0.0, 0.0, 64.0, 64.0])).expect("a bake starts");
+    let started = std::time::Instant::now();
+    while !renderer.bake_voxel_volume_for(&scene, 0.25) {
+        assert!(started.elapsed().as_secs() < 120, "the bake moves on: {:?}", renderer.voxel_bake());
+    }
+    let bake = renderer.voxel_bake().expect("a bake");
+    eprintln!("baked {} of {} columns in {:.1} s", bake.done, bake.total, started.elapsed().as_secs_f32());
+    assert!(bake.error.is_none() && !bake.stopped, "{bake:?}");
+    assert_eq!(bake.done, bake.total);
+    let _ = std::fs::remove_file(&blocker);
+}

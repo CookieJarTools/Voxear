@@ -84,6 +84,7 @@ impl Editor {
                 "area": bake.area,
                 "done": bake.done,
                 "total": bake.total,
+                "unkept": bake.unkept,
                 "stopped": bake.stopped,
                 "error": bake.error,
                 "kept_bytes": voxear_render::voxel_columns::columns_folder().map_or(0, |folder| folder_bytes(&folder)),

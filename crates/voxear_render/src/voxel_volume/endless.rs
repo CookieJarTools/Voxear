@@ -585,6 +585,9 @@ pub(crate) struct Endless {
     pub kept_in: Option<std::path::PathBuf>,
     /// How many columns it has put back as kept.
     put_back_total: u64,
+    /// Whether it makes columns for a bake, which keeps every column it
+    /// makes, made again or not, with room for the largest.
+    baking: bool,
 }
 
 /// Where a table among the edits' words is not.
@@ -1585,6 +1588,7 @@ impl Endless {
             next: Default::default(),
             kept_in: None,
             put_back_total: 0,
+            baking: false,
         };
         endless.rivers = laid_rivers(gpu, volume, endless.program.is_some(), window, endless.forest.as_ref())?;
         endless.finds = laid_finds(gpu, volume, endless.program.as_ref(), window, endless.forest.as_ref())?;
@@ -2331,11 +2335,14 @@ impl Endless {
     /// round them are in. Gives how many it makes now, and how many of them
     /// are left to make after these, or wait. A column that changes made in
     /// play reach is not kept, so it is passed over.
-    pub fn bake_round(&mut self, camera: Vec3, columns: &[[i32; 2]]) -> (usize, usize) {
+    pub fn bake_round(&mut self, camera: Vec3, columns: &[[i32; 2]], made: &std::collections::HashSet<[i32; 2]>) -> (usize, usize) {
+        self.baking = true;
         let mut picks = Vec::new();
         let mut left = 0;
         for &column in columns {
-            if self.stamp_of(column).is_none() || self.kept_stamp(column).is_some() {
+            // Made once by this bake, a column is done, kept or not: one that could not be kept (nowhere to write, or
+            // more bricks than a job has room for) would otherwise be made again every round, the bake standing still.
+            if made.contains(&column) || self.stamp_of(column).is_none() || self.kept_stamp(column).is_some() {
                 continue;
             }
             let ready = self.rivers.as_ref().is_none_or(|rivers| rivers.ready_for(column))
@@ -2613,7 +2620,7 @@ impl Endless {
                 }
                 None => {
                     self.jobs.push((column, slot));
-                    self.keep_jobs.push(stamps[k].filter(|_| !edited));
+                    self.keep_jobs.push(stamps[k].filter(|_| !edited || self.baking));
                 }
             }
         }
@@ -3016,17 +3023,23 @@ impl Endless {
     /// where it keeps any: the loading record's, while `loading`, larger.
     pub fn ready_keeping(&mut self, gpu: &Gpu, record: usize, loading: bool) -> Result<()> {
         match &mut self.keeping {
-            Some(keeping) => keeping.make_room(gpu, record, loading),
+            Some(keeping) => keeping.make_room(gpu, record, kept::room_words(loading, self.baking)),
             None => Ok(()),
         }
     }
 
     /// Takes the columns record `record`'s passes kept, once the GPU has
     /// finished with it, to keep them on disk.
-    pub fn take_kept(&self, record: usize) {
-        if let Some(keeping) = &self.keeping {
-            keeping.take_kept(record, &self.colours);
+    pub fn take_kept(&self, record: usize) -> usize {
+        match &self.keeping {
+            Some(keeping) => keeping.take_kept(record, &self.colours),
+            None => 0,
         }
+    }
+
+    /// The columns it makes this frame, not those it puts back.
+    pub fn making(&self) -> impl Iterator<Item = [i32; 2]> + '_ {
+        self.jobs[..self.jobs.len() - self.put_back.len()].iter().map(|(column, _)| *column)
     }
 
     /// As [`write`](Self::write), with no columns to make as well: the

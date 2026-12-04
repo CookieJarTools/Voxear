@@ -5136,27 +5136,29 @@ horizon, editable a voxel at a time. Research, measurements and the plan:
     it. Kept in the project's `.voxear/VoxelColumns` (a built game's beside its saves), eight by eight columns to a
     file, by the ring's ground and the hash of the edits reaching each column: an edit makes only the columns it
     reaches again. The edits stay what is saved and sent to players.
-  - **Bake.** The Inspector's Bake button, `voxels.bake`, `vox mcp`, or saving a level baked before, makes every
-    column of the rings from the second out over the volume's edits and 256 m round them. A game's build takes the
-    bake with it.
-  - **Greywater Basin** (1080p, RTX 3070, the GPU shared at times), against master:
+  - **Bake (2026-12-04).** In the editor, the Inspector's Bake button, `voxels.bake` (and `vox mcp`), or saving a
+    level baked before, makes every column of rings 1 and up over the volume's edits and 256 m round them. A game's
+    build takes the bake with it; a game reads its rings from it and its full detail from the edits, which ship in
+    its scenes as always. Its saves and network carry only the edits made while it plays. A bake notes the edits it
+    was made from: edited since, the button reads **Bake (Out of Date)** and `voxels.bake_status` says
+    `out_of_date`, while the columns the new edits reach are made from them.
+  - **The full detail is not baked.** Greywater Basin's ring 0 baked would be 10–11 GB (2.2 KB a column where no
+    edits are, 8.8 KB where prints are thickest; 7 GB at zstd's strongest): a bake copies a print's voxels everywhere
+    it is set, where the edits name it once. Rings 1–4 take 2.8 GB, of which ring 1 is 2.1 GB; from ring 2, 0.68 GB.
+  - **Greywater Basin, a game's first play with only the bake on disk** (1080p, RTX 3070), against master:
 
-    | | master | kept |
-    |---|---|---|
-    | level load ("made the Voxel Volumes") | 4.0–4.4 s | 3.4–3.7 s (5.1 s the first time) |
-    | a jump back to a place seen, `--wait 0`: making in all, until done | 3.5 s, still making at frame 887 | 0.30 s, done by frame 439 |
-    | the same, GPU median / p99 | 19.8 / 63.8 ms | 9.2 / 47.3 ms |
-    | flying 10 m/s over ground seen: making in all, worst frame | 0.84 s, 11.1 ms | 0.08 s, 1.6 ms |
-    | flying 30 m/s over ground seen | 1.94 s, 10.9 ms; GPU p99 30.2 ms | 0.21 s, 1.7 ms; GPU p99 26.1 ms |
-    | baked from ring 1, a jump to a place never seen: making in all, worst frame | 2.15 s, 11.8 ms | 0.23 s, 0.9 ms |
+    | | master | baked from ring 1 | from ring 2 |
+    |---|---|---|---|
+    | a jump, `--wait 0`: making in all, done by frame | 3.27 s, 808 | 1.26 s, 478 | 1.82 s, 591 |
+    | flying 10 m/s: making in all, worst frame | 0.75 s, 10.2 ms | 0.34 s, 6.9 ms | 0.46 s, 7.6 ms |
+    | flying 30 m/s: making in all, worst frame, GPU p99 | 1.78 s, 9.4 ms, 27.5 ms | 1.10 s, 8.3 ms, 26.8 ms | 1.41 s, 8.8 ms, 25.8 ms |
 
-    Baking the Basin from ring 1 (6.4 × 6.8 km, 903,714 columns of rings 1 to 4) took 6 minutes in a headless editor
-    and 2.8 GB on disk, nearly all of it ring 1's 8 m columns; from ring 3 it is 53,500 columns, 35 s and 260 MB.
-
-  - **Left.** A level's load is bound by making its rings (1.8 s, half of it the prints going up) and by placing each
-    column, not by making them: kept, it is 0.5 s quicker. The first time a column is made, keeping it costs a little:
-    the first load took 5.1 s. Each ring keeps about 20 MB of the CPU's memory and 4 MB of the GPU's for columns on
-    their way to and from disk.
+    What is left is the full detail, made from the edits as before. Once seen it is kept too: flying back over ground
+    seen, the GPU made 0.08 s in all at 10 m/s and 0.21 s at 30 m/s, against 0.84 and 1.94 s on master; a jump back
+    0.30 s against 3.5 s. A bake from ring 1 over the Basin's 6.4 × 6.8 km is 903,714 columns, made in 5 to 6 minutes.
+  - **Left.** A level's load is bound by making its rings (1.8 s, half of it the prints going up) and by its full
+    detail: 3.9–4.4 s with the bake, against 4.0–4.4 s. Each ring keeps about 20 MB of the CPU's memory and 4 MB of
+    the GPU's for columns on their way to and from disk.
 - **Fitted to the GPU's memory (2026-12-03).** The editor crashed opening Greywater Basin while other programs held
   the GPU: making a ring's materials and prints ran out of memory, and at Ring Size 1 there was nothing left to try.
   - **Fewer rings before the memory runs out.** A ring is made only while the one before it would fit again with

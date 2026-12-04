@@ -68,6 +68,9 @@ pub(crate) struct Bake {
     ring_done: u64,
     ring_columns: Vec<u64>,
     pub stop: bool,
+    /// Where its columns are kept in place of where every volume keeps them,
+    /// as a test's renderer keeps its own.
+    pub kept_in: Option<std::path::PathBuf>,
 }
 
 impl Bake {
@@ -114,7 +117,18 @@ impl Bake {
             error: None,
         };
         let tiles = Vec::new();
-        Ok(Self { progress, maker: None, tiles, areas, whole, tile: 0, ring_done: 0, ring_columns, stop: false })
+        Ok(Self {
+            progress,
+            maker: None,
+            tiles,
+            areas,
+            whole,
+            tile: 0,
+            ring_done: 0,
+            ring_columns,
+            stop: false,
+            kept_in: None,
+        })
     }
 
     /// Bakes for about `budget` seconds, `volume` being its volume as it is
@@ -141,7 +155,9 @@ impl Bake {
             let metres = 64.0 * rings[ring].voxel_metres();
             let small = VoxelVolume { reach: (TILE / 2 + 2) as f32 * metres, ..rings[ring].clone() };
             if self.maker.is_none() {
-                self.maker = Some(endless::Endless::new(gpu, &small, fine)?);
+                let mut maker = endless::Endless::new(gpu, &small, fine)?;
+                maker.kept_in.clone_from(&self.kept_in);
+                self.maker = Some(maker);
                 self.tiles = tiles_of(&columns_of(&small, &self.areas));
                 self.tile = 0;
                 self.ring_done = 0;

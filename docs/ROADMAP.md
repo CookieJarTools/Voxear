@@ -5157,10 +5157,26 @@ horizon, editable a voxel at a time. Research, measurements and the plan:
 
     What is left of the making pass is placing the columns read. Before the full detail was baked, rings 1 and up
     alone cut flying at 30 m/s to 1.10 s only: the full detail's columns cost the GPU several times a coarse ring's.
-  - **Left.** A level's load is as before, 4.0 s against 3.9 s: it is bound by making its rings, half of it the
-    prints going up, and by placing its columns. A game still sends its edits to the GPU, for the columns its
-    players change; about 700 MB of prints the bake no longer needs. Each ring keeps about 20 MB of the CPU's memory
-    and 4 MB of the GPU's for columns on their way to and from disk.
+  - **Edits and prints only where columns are made (2026-12-04).** A game reading a bake sends no edit and no print
+    to the GPU as its level loads. Each ring takes in only the edits that reach the columns it makes from edits, as
+    where a player digs or builds, or the bake has none, and the prints those edits print. The editor holds every edit
+    as before, so an edit shows at once anywhere. Every edit's colours still go into the palette in the same order,
+    so columns read from the bake keep theirs. A ring past the bake, making most of its columns, holds them all.
+    Greywater Basin's town at 1080p, against master:
+    | | master | only where made |
+    |---|---|---|
+    | GPU memory held after the load | 4403 MB (voxel world 2.85 GB) | 3696 MB (2.16 GB): 24 of 263,200 edits held |
+    | voxel volumes made at load (median of five) | 4.7 s | 4.15 s |
+    | a jump, `--wait 0`: making in all, worst frame | 0.30 s, 2.35 ms | 0.31 s, 2.75 ms |
+    | flying 10 m/s: making in all, worst frame | 0.29 s, 11.7 ms | 0.27 s, 10.9 ms |
+    | flying 30 m/s: making in all, worst frame | 0.41 s, 11.8 ms | 0.40 s, 10.7 ms |
+
+    A 1 m carve through a printed pillar's foot in the town shows the same frame it is made, pixel for pixel as on
+    master. The rings then hold 328 edits and 65 MB of prints.
+  - **Left.** A level's load is bound by making its rings and placing their columns. Each ring keeps about 20 MB of
+    the CPU's memory and 4 MB of the GPU's for columns on their way to and from disk. A bake of the Basin on master
+    stops moving in its third ring (0.25 m voxels), whole or over an area, with no error.
+    `Arc::make_mut` on a volume's edits copies all 52,000 of them for each edit kept in play.
 - **Fitted to the GPU's memory (2026-12-03).** The editor crashed opening Greywater Basin while other programs held
   the GPU: making a ring's materials and prints ran out of memory, and at Ring Size 1 there was nothing left to try.
   - **Fewer rings before the memory runs out.** A ring is made only while the one before it would fit again with

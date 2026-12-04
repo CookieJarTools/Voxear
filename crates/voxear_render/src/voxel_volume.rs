@@ -1911,9 +1911,14 @@ impl VoxelVolumes {
             self.bake.as_ref().is_none_or(|bake| bake.progress.finished),
             "a Voxel Volume is baking already"
         );
-        anyhow::ensure!(kept::columns_folder().is_some(), "there is nowhere to keep the columns: open a project");
+        anyhow::ensure!(
+            kept::columns_folder().is_some() || self.kept_in.is_some(),
+            "there is nowhere to keep the columns: open a project"
+        );
         let volume = world.get::<VoxelVolume>(entity).context("that Obj has no Voxel Volume")?;
-        self.bake = Some(bake::Bake::new(entity, &volume, first, area)?);
+        let mut bake = bake::Bake::new(entity, &volume, first, area)?;
+        bake.kept_in.clone_from(&self.kept_in);
+        self.bake = Some(bake);
         Ok(())
     }
 
@@ -1947,12 +1952,17 @@ impl VoxelVolumes {
             break;
         }
         let Some((entity, first, areas, area)) = again else { return Ok(false) };
-        anyhow::ensure!(kept::columns_folder().is_some(), "there is nowhere to keep the columns: open a project");
+        anyhow::ensure!(
+            kept::columns_folder().is_some() || self.kept_in.is_some(),
+            "there is nowhere to keep the columns: open a project"
+        );
         let volume = world.get::<VoxelVolume>(entity).context("that Obj has no Voxel Volume")?;
-        self.bake = Some(match areas {
+        let mut bake = match areas {
             Some(areas) => bake::Bake::of_areas(entity, &volume, first, (areas, false))?,
             None => bake::Bake::new(entity, &volume, first, Some(area))?,
-        });
+        };
+        bake.kept_in.clone_from(&self.kept_in);
+        self.bake = Some(bake);
         Ok(true)
     }
 

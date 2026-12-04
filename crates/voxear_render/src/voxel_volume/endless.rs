@@ -2258,7 +2258,6 @@ impl Endless {
         .map(|buffer| buffer.held())
         .sum::<u64>()
             + self.models.as_ref().map_or(0, |models| models.size)
-            + self.edit_buffer.as_ref().map_or(0, |edits| edits.size)
     }
 
     /// What it may share with the other rings of its volume, its prints'

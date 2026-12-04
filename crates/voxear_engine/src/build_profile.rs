@@ -96,6 +96,24 @@ pub struct Development {
 pub struct Scripting {
     /// Extra symbols for C#'s `#if`, such as `DEMO`.
     pub defines: Vec<String>,
+    /// How a release build ships the scripts: compiled to native code, as
+    /// it does where it can, or as .NET assemblies. A development build
+    /// ships assemblies whatever this says, for debugging.
+    pub compile: ScriptCompile,
+}
+
+/// How a release build ships its scripts (see [`crate::native_scripts`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ScriptCompile {
+    /// Native code where this machine can compile it, and assemblies, with a
+    /// warning, where it cannot.
+    #[default]
+    Auto,
+    /// Native code, or the build fails, saying what the machine lacks.
+    Native,
+    /// .NET assemblies, which a decompiler can read back as C#.
+    Assemblies,
 }
 
 /// How the content ships.

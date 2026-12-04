@@ -1790,6 +1790,24 @@ pub const CALLS: &[CallInfo] = &[
         returns: "{ value }",
     },
     CallInfo {
+        name: "build_profile.get",
+        about: "The project's build profiles by name, the one `vox build` builds when none is named, and one profile's settings with its base's folded in, as the Build window shows them: `scripting.compile` says how a release build ships its scripts, `auto` (native code where this machine can compile it, else .NET assemblies with a warning), `native` or `assemblies`.",
+        args: &[maybe("profile", ArgKind::Text, "The profile, by name; the one built when none is named when left out.")],
+        changes: false,
+        returns: "{ profiles, default, profile, base, settings: { platform, target, levels, development, scripting: { defines, compile }, content, player, version, output } }",
+    },
+    CallInfo {
+        name: "build_profile.set",
+        about: "Changes one setting of a build profile, as the Build window does: written into its file only where it differs from the profile's base. `vox build --profile` then builds with it.",
+        args: &[
+            arg("profile", ArgKind::Text, ""),
+            arg("key", ArgKind::Text, "Its table and key, as `scripting.compile`, `development.enabled`, `player.width`, or `platform`."),
+            maybe("value", ArgKind::Value, "Null for the base's."),
+        ],
+        changes: false,
+        returns: "as build_profile.get",
+    },
+    CallInfo {
         name: "docs.search",
         about: "Finds pages of the manual, the packages' docs and the project's own Docs whose title or text has every word asked.",
         args: &[arg("query", ArgKind::Text, ""), maybe("limit", ArgKind::Whole, "20 when left out.")],

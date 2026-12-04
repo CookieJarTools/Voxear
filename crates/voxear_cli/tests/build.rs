@@ -127,6 +127,141 @@ fn a_profile_builds_a_player_that_runs_the_game() {
     }
 }
 
+/// Values a native build makes by reflection: a C# component a scene names
+/// and a save keeps, and collections a scene sets or a save reads back,
+/// declared as themselves or as interfaces.
+const KEEPER: &str = r#"using System.Collections.Generic;
+using System.Linq;
+using System.Numerics;
+using System.Threading.Tasks;
+using Voxear;
+
+namespace Hello;
+
+[Saved]
+public struct Charge : IComponent
+{
+	public float Amount;
+}
+
+public sealed class Keeper : Behaviour
+{
+	[Saved] public int[] Marks = [1, 2];
+	[Saved] public IReadOnlyList<float> Weights = new List<float> { 0.5f };
+	[Saved] public Dictionary<string, int> Counts = new() { ["a"] = 1 };
+	[Saved] public List<Vector3> Points = [];
+	[Saved] public ISet<long> Ids = new HashSet<long>();
+	[Saved] public Queue<int> Line = new();
+	public List<float> Speeds = [];
+	public Ref<Prefab> Lamp;
+}
+
+public sealed class KeeperCheck : SystemBase
+{
+	private static int frame;
+	private static int reportAt = -1;
+
+	protected override void Update()
+	{
+		frame++;
+		if (frame == 2)
+		{
+			_ = SaveAndLoad();
+		}
+		if (frame == reportAt)
+		{
+			Report("loaded back");
+		}
+	}
+
+	private static async Task SaveAndLoad()
+	{
+		Report("from the scene");
+		var keeper = Obj.Find("Keeper");
+		var kept = keeper.GetBehaviour<Keeper>()!;
+		keeper.Entity.Set(new Charge { Amount = 3 });
+		(kept.Marks, kept.Weights, kept.Points, kept.Ids) = ([7, 8], new List<float> { 2.5f }, [new(1, 2, 3)], new HashSet<long> { 8 });
+		kept.Counts["b"] = 2;
+		kept.Line.Enqueue(7);
+		Save.WriteScene("check", "Check");
+		keeper.Entity.Set(new Charge { Amount = 9 });
+		(kept.Marks, kept.Weights, kept.Points, kept.Ids) = ([], new List<float>(), [], new HashSet<long>());
+		kept.Counts.Clear();
+		kept.Line.Clear();
+		await Save.LoadScene("check");
+		reportAt = frame + 2;
+	}
+
+	private static void Report(string when)
+	{
+		var keeper = Obj.Find("Keeper");
+		var kept = keeper.GetBehaviour<Keeper>()!;
+		var charge = keeper.Entity.TryGet(out Charge found) ? found.Amount : -1;
+		var counts = string.Join(" ", kept.Counts.OrderBy(pair => pair.Key).Select(pair => $"{pair.Key}={pair.Value}"));
+		Log.Info($"{when}: charge {charge}, marks {string.Join(" ", kept.Marks)}, weights {string.Join(" ", kept.Weights)}, counts {counts}, points {string.Join(" ", kept.Points)}, ids {string.Join(" ", kept.Ids)}, line {string.Join(" ", kept.Line)}, speeds {string.Join(" ", kept.Speeds)}, lamp {kept.Lamp.Path}");
+	}
+}
+"#;
+
+#[test]
+fn a_release_build_ships_its_scripts_as_native_code_with_no_il_to_decompile() {
+    let platform = build_profile::host_platform();
+    if voxear_scripting::find_dotnet().is_none() || voxear_engine::native_scripts::missing_toolchain(platform).is_some()
+    {
+        return eprintln!("skipping: needs .NET and a C toolchain");
+    }
+    let dir = hello_copy();
+    build_profile::write_default_profiles(dir.path()).unwrap();
+    std::fs::write(dir.path().join("Scripts/Keeper.cs"), KEEPER).unwrap();
+    let scene = dir.path().join("Scenes/Day.scene");
+    let keeper = "\n[[obj]]\nid = 98\nname = \"Keeper\"\nbehaviours = [\"Hello.Keeper\"]\ncomponents = [\"Hello.Charge\"]\n\
+                  [obj.fields.\"Hello.Charge\"]\namount = 4.0\n[obj.fields.\"Hello.Keeper\"]\nspeeds = [1.5, 2.5]\n\
+                  lamp = \"Prefabs/Lamp.prefab\"\n";
+    std::fs::write(&scene, std::fs::read_to_string(&scene).unwrap() + keeper).unwrap();
+    let built = Command::new(env!("CARGO_BIN_EXE_vox"))
+        .arg("build")
+        .arg(dir.path())
+        .args(["--scripts", "native", "--progress", "json"])
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&built.stdout);
+    assert!(built.status.success(), "{stdout}{}", String::from_utf8_lossy(&built.stderr));
+    let finished: Value = serde_json::from_str(stdout.lines().last().unwrap()).unwrap();
+    assert_eq!(finished["scripts"], "native", "{stdout}");
+    let output = Path::new(finished["output"].as_str().unwrap());
+    let library = voxear_engine::native_scripts::library_file(platform);
+    assert!(output.join("Data/Managed").join(&library).is_file(), "the scripts' library ships");
+    let with_il = voxear_engine::native_scripts::files_with_il(output).unwrap();
+    assert!(with_il.is_empty(), "nothing a decompiler can read back as C#: {with_il:?}");
+
+    // It plays as the assemblies do: Start runs, what the scene sets is read, and a save of the scene comes back.
+    let data = tempfile::tempdir().unwrap();
+    let program = Path::new(finished["program"].as_str().unwrap());
+    let ran = Command::new(program)
+        .args(["--headless", "--frames", "20"])
+        .env("XDG_DATA_HOME", data.path())
+        .env("VOXEAR_AUDIO", "off")
+        .output()
+        .unwrap();
+    let log = String::from_utf8_lossy(&ran.stdout).into_owned() + &String::from_utf8_lossy(&ran.stderr);
+    assert!(ran.status.success(), "{log}");
+    assert!(log.contains("Start    Spinner A (Spinner)") && log.contains("ran 20 frames"), "the scripts run: {log}");
+    assert!(!log.contains("WARN") && !log.contains("ERROR"), "nothing a build of assemblies does not say: {log}");
+    let speeds = "speeds 1.5 2.5, lamp Prefabs/Lamp.prefab";
+    assert!(
+        log.contains(&format!(
+            "from the scene: charge 4, marks 1 2, weights 0.5, counts a=1, points , ids , line , {speeds}"
+        )),
+        "{log}"
+    );
+    assert!(
+        log.contains(&format!(
+            "loaded back: charge 3, marks 7 8, weights 2.5, counts a=1 b=2, points <1, 2, 3>, ids 8, line 7, {speeds}"
+        )),
+        "{log}"
+    );
+}
+
 #[test]
 fn a_server_profile_builds_the_server_program_that_serves_the_game() {
     if voxear_scripting::find_dotnet().is_none() {

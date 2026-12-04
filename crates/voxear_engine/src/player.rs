@@ -4,7 +4,8 @@
 //! - `player.toml`: the game's name, start level and window, as
 //!   [`PlayerSettings`]
 //! - `Bundles/`: the built content
-//! - `Managed/`: `Voxear.Core` and the game's scripts, for .NET to run
+//! - `Managed/`: `Voxear.Core` and the game's scripts, for .NET to run, or
+//!   in a release build one library they were compiled into as native code
 //!
 //! A player keeps its log as Unity's `Player.log` is kept, in the user's data
 //! folder under the company's and the game's names ([`log_path`]), the run
@@ -54,6 +55,11 @@ pub struct PlayerSettings {
     pub start_level: String,
     /// The game's scripts in `Managed/`, when it has any.
     pub scripts: Option<String>,
+    /// The library in `Managed/` the scripts were compiled into as native
+    /// code, with `Voxear.Core` and their packages, in place of their
+    /// assemblies: then no .NET install is needed to run them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub native: Option<String>,
     /// A development build, with the tools `vox run` has.
     pub development: bool,
     /// A dedicated server's build, which runs without a window or sound
@@ -326,8 +332,18 @@ pub fn run_player(data: &Path, args: &PlayerArgs) -> Result<()> {
     let mut engine = Engine::new();
     if let Some(assembly) = &settings.scripts {
         let managed = data.join(MANAGED_FOLDER);
-        let mut runtime = ScriptRuntime::start(&scripts::dotnet()?, &managed.join("Voxear.Core.dll"))?;
-        runtime.load_game_assembly(&managed.join(assembly))?;
+        let mut runtime = match &settings.native {
+            Some(library) => {
+                let mut runtime = ScriptRuntime::start_native(&managed.join(library))?;
+                runtime.load_compiled_game(&managed.join(assembly))?;
+                runtime
+            }
+            None => {
+                let mut runtime = ScriptRuntime::start(&scripts::dotnet()?, &managed.join("Voxear.Core.dll"))?;
+                runtime.load_game_assembly(&managed.join(assembly))?;
+                runtime
+            }
+        };
         let folder = save_folder(settings.company_name.as_deref(), &settings.product_name);
         runtime.set_saves(SaveSettings { folder, readable: false });
         engine.set_scripts(runtime);

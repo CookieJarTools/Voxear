@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
 using Voxear.Scripting;
 
@@ -34,7 +35,7 @@ internal static class Collections
 	{
 		if (type.IsArray)
 		{
-			var array = Array.CreateInstance(element, items.Count);
+			var array = Array.CreateInstanceFromArrayType(type, items.Count);
 			for (var at = 0; at < items.Count; at++)
 			{
 				array.SetValue(items[at], at);
@@ -57,6 +58,7 @@ internal static class Collections
 		return made;
 	}
 
+	[UnconditionalSuppressMessage("AotAnalysis", "IL3050", Justification = "A List or HashSet of the items a field's code makes is there in a game compiled to native code; one no code makes fails to read back, saying so.")]
 	private static Type Concrete(Type type, Type element)
 	{
 		if (!type.IsInterface && !type.IsAbstract)
@@ -78,7 +80,7 @@ internal static class Collections
 				return method;
 			}
 		}
-		var collection = typeof(ICollection<>).MakeGenericType(element);
-		return collection.IsAssignableFrom(type) ? collection.GetMethod("Add") : null;
+		var collection = Array.Find(type.GetInterfaces(), contract => FieldValues.IsGeneric(contract, typeof(ICollection<>)) && contract.GetGenericArguments()[0] == element);
+		return collection?.GetMethod("Add");
 	}
 }

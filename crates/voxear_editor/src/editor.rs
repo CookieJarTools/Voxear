@@ -50,6 +50,7 @@ mod model_materials;
 mod model_parts;
 mod modules;
 mod multiplayer;
+mod build_calls;
 mod pack_calls;
 mod particle_effects;
 mod path_bakes;

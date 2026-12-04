@@ -1,6 +1,7 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Reflection;
 using System.Runtime.CompilerServices;
@@ -17,6 +18,7 @@ namespace Voxear.Scripting;
 /// stay as they were. What cannot be carried, such as a delegate into the old code or a field whose type changed
 /// beyond converting, keeps the value the new instance starts with, and is listed in Lost.
 /// </summary>
+[RequiresDynamicCode(GameScripts.ReloadNeedsAssemblies)]
 internal sealed class StateTransfer
 {
 	private const BindingFlags DeclaredFields =

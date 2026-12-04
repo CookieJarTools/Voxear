@@ -168,7 +168,7 @@ internal sealed class SaveWriter
 	/// <summary>A loaded asset, such as a Prefab or a Sound, as the GUID every asset type gives through IAsset.</summary>
 	private static SaveNode AssetGuid(object asset, Type type)
 	{
-		var contract = typeof(IAsset<>).MakeGenericType(type);
+		var contract = Array.Find(type.GetInterfaces(), contract => FieldValues.IsGeneric(contract, typeof(IAsset<>)))!;
 		var guid = contract.GetProperty(nameof(IAsset<Prefab>.AssetGuid), BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)!;
 		return (string?)guid.GetValue(asset);
 	}

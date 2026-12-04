@@ -1,7 +1,9 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
+using System.Linq;
 using Voxear.Scripting;
 
 namespace Voxear.Saving;
@@ -73,17 +75,18 @@ internal static class Dictionaries
 	}
 
 	/// <summary>Makes the dictionary from its entries, as the declared type wants it.</summary>
+	[UnconditionalSuppressMessage("AotAnalysis", "IL3050", Justification = "A Dictionary of the keys and values a field's code makes is there in a game compiled to native code; one no code makes fails to read back, saying so.")]
 	public static object Make(Type type, Type key, Type value, List<(object Key, object? Value)> entries)
 	{
 		var concrete = type.IsInterface || type.IsAbstract ? typeof(Dictionary<,>).MakeGenericType(key, value) : type;
 		var made = Activator.CreateInstance(concrete, nonPublic: true)
 			?? throw new NotSupportedException($"A {type.Name} cannot be made empty to fill.");
-		var add = typeof(IDictionary<,>).MakeGenericType(key, value);
+		var add = concrete.GetInterfaces().FirstOrDefault(contract => FieldValues.IsGeneric(contract, typeof(IDictionary<,>)));
 		if (made is IDictionary plain)
 		{
 			entries.ForEach(entry => plain[entry.Key] = entry.Value);
 		}
-		else if (add.IsAssignableFrom(concrete))
+		else if (add != null)
 		{
 			var method = add.GetMethod("Add")!;
 			entries.ForEach(entry => method.Invoke(made, new[] { entry.Key, entry.Value }));

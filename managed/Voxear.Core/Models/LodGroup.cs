@@ -57,7 +57,7 @@ public sealed class LodGroup : WholeComponent
 			foreach (var level in value)
 			{
 				var objs = new JsonArray([.. level.Objs.Select(obj => (JsonNode?)JsonValue.Create(obj.Id))]);
-				levels.Add(new JsonObject { ["objs"] = objs, ["until"] = level.Until });
+				levels.Add((JsonNode)new JsonObject { ["objs"] = objs, ["until"] = level.Until });
 			}
 			Change("levels", levels);
 		}

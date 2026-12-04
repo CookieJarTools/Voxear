@@ -28,7 +28,7 @@ internal static class AreaJson
 		var written = new JsonArray();
 		foreach (var entry in entries)
 		{
-			var node = new JsonObject { ["tag"] = Key(entry.Tag) };
+			JsonNode node = new JsonObject { ["tag"] = Key(entry.Tag) };
 			if (entry.Data != null)
 			{
 				node["data"] = Key(entry.Data);

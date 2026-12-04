@@ -225,6 +225,10 @@ enum Commands {
         /// List the project's build profiles.
         #[arg(long)]
         list: bool,
+        /// How a release build ships its scripts this time, in place of the profile's `[scripting] compile`:
+        /// `native` code, `assemblies`, or `auto`, native where this machine can compile it.
+        #[arg(long, value_parser = ["auto", "native", "assemblies"])]
+        scripts: Option<String>,
     },
     /// Build a project's C# scripts.
     Scripts {
@@ -553,7 +557,9 @@ fn main() -> Result<()> {
         Commands::Assets { project } => assets(&project),
         Commands::Console { line, project, player } => console(&line.join(" "), &project, player.as_deref()),
         Commands::Upgrade { project, from, json } => upgrade(&project, from.as_deref(), json),
-        Commands::Build { project, profile, progress, list } => build(&project, profile, progress == "json", list),
+        Commands::Build { project, profile, progress, list, scripts } => {
+            build(&project, profile, progress == "json", list, scripts.as_deref())
+        }
         Commands::Content { command: ContentCommand::Build { project } } => build_content(&project),
         Commands::Scripts { command: ScriptsCommand::Build { project } } => build_scripts(&project),
         Commands::Loc { command: LocCommand::Export { table, out } } => export_strings(&table, out.as_deref()),
@@ -1558,7 +1564,7 @@ impl std::error::Error for Cancelled {}
 /// profiles first into a project that has none. With JSON, everything on
 /// stdout is a JSON line, ending in `finished`, and `cancel` on stdin stops
 /// the build at its next step.
-fn build(path: &Path, profile: Option<String>, json: bool, list: bool) -> Result<()> {
+fn build(path: &Path, profile: Option<String>, json: bool, list: bool, scripts: Option<&str>) -> Result<()> {
     let project = Project::open(path)?;
     if build_profile::profile_names(&project.root).is_empty() {
         build_profile::write_default_profiles(&project.root)?;
@@ -1607,20 +1613,26 @@ fn build(path: &Path, profile: Option<String>, json: bool, list: bool) -> Result
     };
     let started = Instant::now();
     let player = player_build::sibling_program("voxear-player");
-    let built = player_build::build(&project, &name, &player, &mut events);
+    let compile = scripts.map(|asked| match asked {
+        "native" => build_profile::ScriptCompile::Native,
+        "assemblies" => build_profile::ScriptCompile::Assemblies,
+        _ => build_profile::ScriptCompile::Auto,
+    });
+    let built = player_build::build(&project, &name, &player, compile, &mut events);
     let seconds = (started.elapsed().as_secs_f64() * 10.0).round() / 10.0;
     match built {
         Ok(report) if json => {
             let output = project.root.join(&report.output);
             line(serde_json::json!({
                 "event": "finished", "result": "succeeded", "seconds": seconds, "output": output,
-                "program": project.root.join(&report.program), "size": report.size,
+                "program": project.root.join(&report.program), "size": report.size, "scripts": report.scripts,
                 "report": output.join(player_build::REPORT_FILE),
             }));
         }
         Ok(report) => {
             let program = report.program.display();
-            println!("Built {} with {name} in {seconds} s: {program} ({})", project.name(), size(report.size));
+            let scripts = report.scripts.map(|code| format!(", scripts as {code}")).unwrap_or_default();
+            println!("Built {} with {name} in {seconds} s: {program} ({}{scripts})", project.name(), size(report.size));
         }
         Err(error) if json => {
             let result = if error.downcast_ref::<Cancelled>().is_some() { "cancelled" } else { "failed" };

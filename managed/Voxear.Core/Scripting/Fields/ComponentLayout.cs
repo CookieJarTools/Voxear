@@ -67,6 +67,10 @@ internal static class ComponentLayout
 
 	private static int RealSize(Type type)
 	{
+		if (!RuntimeFeature.IsDynamicCodeSupported)
+		{
+			throw new NotSupportedException("A component's layout is read by the editor, from scripts run as assemblies.");
+		}
 		return (int)sizeOf.MakeGenericMethod(type).Invoke(null, null)!;
 	}
 

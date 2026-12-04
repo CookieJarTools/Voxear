@@ -4486,9 +4486,31 @@ placed can be moved or deleted and the ground comes back. The plan, with answers
   - Mod SDK export and editor mod mode.
   - `vox mod` and `vox steam upload`.
 
-## M12 — Ship it
+## M12 — Ship it (in progress)
 
-- `vox build` end to end, NativeAOT players, and Windows CI.
+- `vox build` end to end, ~~native code players~~ (scripts compiled to native code, below), and Windows CI.
+- ~~**Scripts compiled to native code:**~~ done (2026-12-04). A Release build compiles the game's scripts, its
+  packages', `Voxear.Core` and the modules it uses ahead of time into one library of machine code,
+  `Data/Managed/NativeScripts.so` (`.dll` on Windows), in place of .NET assemblies: no IL ships for a decompiler to
+  read back as C#, and the player needs no .NET install. The player loads it and calls its one export,
+  `voxear_initialize`, in place of starting .NET; `Voxear.Core` finds the scripts in it by name. The editor,
+  `vox run` and Development builds keep assemblies, hot reload and debugging. The build profile's
+  `[scripting] compile`, **Scripts** in the Build window, is `auto` (native where the machine has the C tools, else
+  assemblies with a warning), `native` (fail without them) or `assemblies`; `vox build --scripts` changes it for one
+  build, and the editor's `build_profile.get` and `build_profile.set` calls (and `vox mcp`) read and change any
+  profile setting. The build report says how the scripts shipped. Nothing makes code at run time any more where a
+  player runs: `Voxear.Analyzers` writes, as the scripts compile, the methods each `IComponent` struct is saved and
+  added through, and names each generic type the scripts' fields hold (lists, sets, dictionaries, `Ref<T>`, and
+  what an interface-typed field reads back as) so reflection can make and fill it; the game's assemblies, Core and
+  the modules are kept whole for the engine's lookups by name; hot reload refuses in native code. Measured on a copy
+  of Hello and of CubeGame: the scripts start in 7 ms against 60 to 75 ms, Hello's first level in 40 ms against
+  115; CubeGame's main thread spends 5 to 8% less CPU over 3000 headless frames; Hello's frames cost the same; the
+  Scripts stage takes 7 to 13 s more; `Managed/` grows from 1.0 to 8.6 MB for Hello and 1.2 to 9.5 MB for
+  CubeGame, with no .NET (about 70 MB) to install. Linux uses clang or gcc; Windows needs Visual Studio's C++
+  tools; a build compiles only for the machine it runs on. Tests: no file holding IL in a native build, a scene's
+  component, saved collections and a save of the scene coming back the same, and both generators. Manual: Making a
+  Build, What Goes into a Build. Not done: names of types and members still ship, as the engine's lookups need
+  them; Windows built and checked on Windows; the launcher installing the compiler package for offline builds.
 - **Builds, advanced:**
   - other-platform builds from prebuilt player modules installed by the launcher
   - the build report with size breakdowns, inclusion chains and diffs against the last build

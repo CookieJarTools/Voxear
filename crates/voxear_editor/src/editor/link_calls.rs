@@ -798,6 +798,8 @@ impl Editor {
             "world_quality.get" => done(self.world_quality_json()),
             "world_quality.set" => self.world_quality_set(args),
             "project.set" => self.project_set(args),
+            "build_profile.get" => self.build_profile_get(args),
+            "build_profile.set" => self.build_profile_set(args),
             "docs.search" => done(self.docs_search(args)),
             "docs.read" => self.docs_read(need_text(args, "reference")?),
             "layout.use" => {

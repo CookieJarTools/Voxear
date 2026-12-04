@@ -18,6 +18,28 @@ A build holds no file in the form it was made in: no `.fbx`, `.png` or `.wav` th
 
 This stops files being lifted out as they are. It is not encryption: no game's format stops someone set on taking a build apart.
 
+## Scripts compiled to native code
+
+A Release build compiles your scripts, your packages' scripts and the engine's C# into one library of machine code: `Data/Managed/NativeScripts.so` on Linux, `NativeScripts.dll` on Windows. A .NET assembly keeps your code as IL, which a decompiler turns back into C# close to what you wrote; machine code has none of it. The game also starts its scripts faster, and players need no .NET installed. Names stay in the library, as the engine finds behaviours and their fields by name, so someone set on it can still read what your classes and fields are called.
+
+The compiling is done by .NET's native compiler, which the first native build fetches as a NuGet package, and the platform's C tools, which link the library:
+
+| Platform | What it needs |
+| --- | --- |
+| Linux | clang or gcc, which most distributions have or install with one package |
+| Windows | Visual Studio's C++ tools: the **Desktop development with C++** workload, or the Build Tools for Visual Studio with it |
+
+A build compiles native code only for the platform it runs on. Without the tools, a build whose **Scripts** setting is **Native code where it can** ships assemblies and warns that it did; see [[Making a Build]].
+
+Compiling to native code adds 7 to 13 seconds to the Scripts stage for a game the size of a sample, and the library is larger than the assemblies it replaces, about 8 MB more, though the game then needs no .NET.
+
+What your scripts do by reflection works as it does in the editor for everything the engine reaches: behaviours, the fields scenes and saves set, components and collections. Code that makes types or loads assemblies while the game runs does not work in native code:
+
+- `Type.MakeGenericType` and `MethodInfo.MakeGenericMethod` with a type your scripts never use as a field's or in code, and `Activator.CreateInstance` of a type nothing names.
+- `Assembly.Load` of a file, and code made with `System.Reflection.Emit`.
+
+A script that needs these ships its build with **Scripts** set to **Assemblies**.
+
 ## Paths the build cannot see
 
 The build follows names written in your files. It cannot see a path your code puts together while the game runs:

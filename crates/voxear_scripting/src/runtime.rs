@@ -18,6 +18,8 @@ use crate::{
 };
 
 const BOOTSTRAP_TYPE: &str = "Voxear.Interop.Bootstrap, Voxear.Core";
+/// What a game's native library exports `Bootstrap.Initialize` as.
+const NATIVE_ENTRY_POINT: &[u8] = b"voxear_initialize\0";
 
 static STARTED: AtomicBool = AtomicBool::new(false);
 
@@ -90,8 +92,25 @@ impl ScriptRuntime {
         let runtime = Runtime::start(install, &config)?;
         runtime.load_assembly(core_assembly)?;
         let initialize = runtime.function(BOOTSTRAP_TYPE, "Initialize")?;
-        let initialize: Initialize = unsafe { std::mem::transmute(initialize) };
+        Self::initialize(unsafe { std::mem::transmute::<*mut std::ffi::c_void, Initialize>(initialize) })
+    }
 
+    /// Starts a game's scripts compiled to native code: one library holding
+    /// `Voxear.Core`, the scripts and their packages, with no .NET install
+    /// needed. Its scripts are found with [`load_compiled_game`](Self::load_compiled_game).
+    pub fn start_native(library: &Path) -> Result<Self> {
+        ensure!(!STARTED.swap(true, Ordering::SeqCst), "the .NET runtime can only start once per process");
+        signals::prepare_thread();
+        let library = unsafe { libloading::Library::new(library) }
+            .with_context(|| format!("loading the scripts from {}", library.display()))?;
+        // The library's runtime cannot be unloaded, so it stays loaded for the life of the process.
+        let library: &'static libloading::Library = Box::leak(Box::new(library));
+        let initialize = unsafe { *library.get::<Initialize>(NATIVE_ENTRY_POINT)? };
+        Self::initialize(initialize)
+    }
+
+    /// Hands `Voxear.Core` the engine's function table and takes its own.
+    fn initialize(initialize: Initialize) -> Result<Self> {
         let time = Box::new(Time::default());
         let native = Box::new(interop::native_api(&*time));
         let mut managed = ManagedApi::default();
@@ -142,6 +161,18 @@ impl ScriptRuntime {
     pub(crate) fn api(&self) -> &ManagedApi {
         signals::prepare_thread();
         &self.managed
+    }
+
+    /// Finds the game's scripts in a library started with
+    /// [`start_native`](Self::start_native): `assembly` names them as an
+    /// assembly build would have, beside their packages' list, though
+    /// neither assembly's file is there.
+    pub fn load_compiled_game(&mut self, assembly: &Path) -> Result<()> {
+        let path = assembly.to_str().context("assembly path is not valid UTF-8")?;
+        let load = self.api().load_game_assembly.expect("validated at start");
+        let status = unsafe { load(path.as_ptr(), path.len() as i32) };
+        ensure!(status == 0, "could not find the game scripts in the native library");
+        Ok(())
     }
 
     /// Loads game scripts into their own unloadable context.

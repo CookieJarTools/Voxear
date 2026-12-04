@@ -2,7 +2,8 @@
 //! in three stages:
 //!
 //! 1. **Scripts**: the game's C# in Release, or in Debug for a development
-//!    build, with the profile's defines.
+//!    build, with the profile's defines. A release build then compiles them
+//!    to native code where it can (see [`native_scripts`]).
 //! 2. **Content**: the bundles the profile's levels need, into `Data/Bundles`.
 //!    The scripts' `[ContentRoot]`s come along, so they are read from the
 //!    build just made. Only a development build stores files uncompressed:
@@ -10,7 +11,8 @@
 //!    ships as it was made.
 //! 3. **Player**: the player program, named after the game, with
 //!    `Voxear.Core`, the scripts and their packages' assemblies in
-//!    `Data/Managed`, and what to run in `Data/player.toml`.
+//!    `Data/Managed`, or the one library they were compiled into, and what
+//!    to run in `Data/player.toml`.
 //!
 //! Then `build-report.json` records what was built and how long each stage
 //! took. Before content, every scene and prefab is checked for `[Required]`
@@ -34,6 +36,7 @@ use crate::{
     content_build::{self, CodeRoot, glob},
     core_assembly, engine_version,
     field_checks::{self, FieldProblem},
+    native_scripts,
     player::{BUNDLES_FOLDER, DATA_FOLDER, MANAGED_FOLDER, PLAYER_FORMAT, PlayerSettings, file_name},
     script_types,
     scripts::{self, ScriptsFor},
@@ -93,6 +96,10 @@ pub struct Report {
     pub development: bool,
     /// For players or a dedicated server.
     pub target: build_profile::Target,
+    /// How the scripts ship: `native` code or `assemblies`; none without
+    /// scripts.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scripts: Option<&'static str>,
     pub engine: String,
     pub version: Option<String>,
     pub commit: Option<String>,
@@ -131,16 +138,22 @@ pub struct StageTime {
 }
 
 /// Builds the project with the profile named `name` into the profile's
-/// folder, copying `player` as its program. `events` hears of each stage
-/// and step; an error from it stops the build there, as cancelling does.
+/// folder, copying `player` as its program. `compile`, when given, ships
+/// the scripts so in place of what the profile says, for this build only.
+/// `events` hears of each stage and step; an error from it stops the build
+/// there, as cancelling does.
 pub fn build(
     project: &Project,
     name: &str,
     player: &Path,
+    compile: Option<build_profile::ScriptCompile>,
     events: &mut dyn FnMut(BuildEvent) -> Result<()>,
 ) -> Result<Report> {
     let started = Instant::now();
-    let profile = build_profile::load_profile(&project.root, name)?;
+    let mut profile = build_profile::load_profile(&project.root, name)?;
+    if let Some(compile) = compile {
+        profile.scripting.compile = compile;
+    }
     let platform = profile.platform().to_string();
     ensure!(
         platform == build_profile::host_platform(),
@@ -166,7 +179,7 @@ pub fn build(
     // Scripts: built, then started, for the content roots they declare.
     let stage = Instant::now();
     events(BuildEvent::Stage { stage: "scripts", index: 0 })?;
-    let (code_roots, problems) = match project.scripts_project() {
+    let (code_roots, problems, native) = match project.scripts_project() {
         Some(_) => {
             let server = profile.target == build_profile::Target::Server;
             let place = ScriptsFor::Build { development: profile.development.enabled, server };
@@ -177,9 +190,10 @@ pub fn build(
             let mut runtime = scripts::start_assembly(&assembly, configuration)?;
             let roots = runtime.content_roots()?;
             let roots = roots.into_iter().map(|(pattern, source)| CodeRoot { pattern, source }).collect();
-            (roots, check_fields(project, &mut runtime)?)
+            let problems = check_fields(project, &mut runtime)?;
+            (roots, problems, compile_native(project, &profile, name, &assembly, &platform)?)
         }
-        None => (Vec::new(), Vec::new()),
+        None => (Vec::new(), Vec::new(), None),
     };
     for problem in &problems {
         tracing::warn!("{problem}");
@@ -212,7 +226,9 @@ pub fn build(
     let program = output.join(format!("{}{}", file_name(&product_name), std::env::consts::EXE_SUFFIX));
     let source = program_for(player, profile.target);
     std::fs::copy(&source, &program).with_context(|| format!("copying {} to {}", source.display(), program.display()))?;
-    let assembly = copy_managed(project, configuration, profile.development.enabled, &data.join(MANAGED_FOLDER))?;
+    let managed = data.join(MANAGED_FOLDER);
+    let (assembly, native) =
+        copy_managed(project, configuration, profile.development.enabled, native.as_deref(), &managed)?;
     copy_steam_audio(project, &output)?;
     let commit = git_commit(&project.root);
     let settings = PlayerSettings {
@@ -221,7 +237,8 @@ pub fn build(
         company_name: profile.player.company_name.clone(),
         version: profile.version.version.clone(),
         start_level: start_level.clone(),
-        scripts: assembly,
+        scripts: assembly.clone(),
+        native: native.clone(),
         development: profile.development.enabled,
         server: profile.target == build_profile::Target::Server,
         network: project.file.network.clone(),
@@ -274,6 +291,7 @@ pub fn build(
         platform,
         development: profile.development.enabled,
         target: profile.target,
+        scripts: assembly.map(|_| if native.is_some() { "native" } else { "assemblies" }),
         engine: engine_version().to_string(),
         version: profile.version.version.clone(),
         commit,
@@ -371,14 +389,64 @@ fn packing(asked: Compression, development: bool) -> Compression {
     }
 }
 
+/// The library the scripts were compiled into as native code, or `None`
+/// when the build ships them as assemblies: as a development build always
+/// does, as the profile can ask, and as a release build does with a warning
+/// where this machine cannot compile them, unless the profile asks for
+/// native code and nothing else.
+fn compile_native(
+    project: &Project,
+    profile: &BuildProfile,
+    name: &str,
+    assembly: &Path,
+    platform: &str,
+) -> Result<Option<PathBuf>> {
+    use build_profile::ScriptCompile;
+    let asked = profile.scripting.compile;
+    if asked == ScriptCompile::Assemblies {
+        return Ok(None);
+    }
+    if profile.development.enabled {
+        if asked == ScriptCompile::Native {
+            tracing::info!("a development build ships its scripts as assemblies, for debugging");
+        }
+        return Ok(None);
+    }
+    let fallback = "so the scripts ship as .NET assemblies, which a decompiler can read back as C#";
+    if let Some(missing) = native_scripts::missing_toolchain(platform) {
+        ensure!(asked != ScriptCompile::Native, "`{name}` compiles its scripts to native code, but {missing}");
+        tracing::warn!("{missing}, {fallback}");
+        return Ok(None);
+    }
+    match native_scripts::compile(project, assembly, platform) {
+        Ok(library) => Ok(Some(library)),
+        Err(error) if asked == ScriptCompile::Auto => {
+            tracing::warn!("{error:#}, {fallback}");
+            Ok(None)
+        }
+        Err(error) => Err(error),
+    }
+}
+
 /// Copies `Voxear.Core` and the game's scripts into `managed`, with their
-/// symbols for a development build. Returns the scripts' file name.
-fn copy_managed(project: &Project, configuration: &str, symbols: bool, managed: &Path) -> Result<Option<String>> {
+/// symbols for a development build, or the library they were compiled into
+/// as native code. Returns the scripts' file name, and the library's.
+fn copy_managed(
+    project: &Project,
+    configuration: &str,
+    symbols: bool,
+    native: Option<&Path>,
+    managed: &Path,
+) -> Result<(Option<String>, Option<String>)> {
     if managed.exists() {
         std::fs::remove_dir_all(managed).with_context(|| format!("clearing {}", managed.display()))?;
     }
     std::fs::create_dir_all(managed).with_context(|| format!("making {}", managed.display()))?;
-    let Some(assembly) = project.built_scripts_assembly(configuration) else { return Ok(None) };
+    let Some(assembly) = project.built_scripts_assembly(configuration) else { return Ok((None, None)) };
+    let name = assembly.file_name().context("the scripts have no file name")?.to_string_lossy().into_owned();
+    if let Some(library) = native {
+        return Ok((Some(name), Some(native_scripts::ship(library, &assembly, managed)?)));
+    }
     let core = core_assembly(configuration);
     for name in ["Voxear.Core.dll", "Voxear.Core.runtimeconfig.json", "Voxear.Core.deps.json"] {
         copy(&core.with_file_name(name), &managed.join(name))?;
@@ -407,8 +475,7 @@ fn copy_managed(project: &Project, configuration: &str, symbols: bool, managed: 
             copy(&path, &managed.join(name))?;
         }
     }
-    let name = assembly.file_name().context("the scripts have no file name")?.to_string_lossy().into_owned();
-    Ok(Some(name))
+    Ok((Some(name), None))
 }
 
 /// Steam Audio's library beside the player, where it looks first, with its

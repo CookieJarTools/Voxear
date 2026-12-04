@@ -106,7 +106,7 @@ internal static class FieldValues
 		}
 		if (type.IsArray)
 		{
-			return ReadArray(value, type.GetElementType()!, path);
+			return ReadArray(value, type, path);
 		}
 		if (IsGeneric(type, typeof(List<>)))
 		{
@@ -253,9 +253,10 @@ internal static class FieldValues
 		throw new FormatException($"{type.Name} has no value named {value.GetString()}; it has {string.Join(", ", Enum.GetNames(type))}.");
 	}
 
-	private static Array ReadArray(JsonElement value, Type elementType, string path)
+	private static Array ReadArray(JsonElement value, Type type, string path)
 	{
-		var array = Array.CreateInstance(elementType, value.GetArrayLength());
+		var elementType = type.GetElementType()!;
+		var array = Array.CreateInstanceFromArrayType(type, value.GetArrayLength());
 		var index = 0;
 		foreach (var item in value.EnumerateArray())
 		{

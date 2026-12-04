@@ -64,7 +64,7 @@ public static class Placing
 		var list = new JsonArray();
 		foreach (var choice in prefabs)
 		{
-			list.Add(new JsonObject { ["prefab"] = ((IAsset<Prefab>)choice.Prefab).AssetGuid, ["weight"] = choice.Weight });
+			list.Add((JsonNode)new JsonObject { ["prefab"] = ((IAsset<Prefab>)choice.Prefab).AssetGuid, ["weight"] = choice.Weight });
 		}
 		return new JsonObject { ["ask"] = ask, ["prefabs"] = list };
 	}

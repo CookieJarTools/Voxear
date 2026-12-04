@@ -40,7 +40,7 @@ public sealed class PrefabBrush : WholeComponent
 			var prefabs = new JsonArray();
 			foreach (var choice in value)
 			{
-				prefabs.Add(new JsonObject { ["prefab"] = ((IAsset<Prefab>)choice.Prefab).AssetGuid, ["weight"] = choice.Weight });
+				prefabs.Add((JsonNode)new JsonObject { ["prefab"] = ((IAsset<Prefab>)choice.Prefab).AssetGuid, ["weight"] = choice.Weight });
 			}
 			Change("prefabs", prefabs);
 		}

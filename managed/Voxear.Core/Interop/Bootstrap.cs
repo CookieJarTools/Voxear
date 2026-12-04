@@ -6,13 +6,17 @@ namespace Voxear.Interop;
 
 /// <summary>
 /// The first managed code the engine runs. It keeps the engine's function table and hands back
-/// every entry point the engine needs, so nothing else has to be looked up by name.
+/// every entry point the engine needs, so nothing else has to be looked up by name. A game compiled
+/// to native code exports it from its library as <see cref="NativeEntryPoint"/>.
 /// </summary>
 internal static unsafe class Bootstrap
 {
 	public const uint ApiVersion = 106;
 
-	[UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+	/// <summary>The name Initialize is exported by from a game's native library; the engine looks it up by this name.</summary>
+	public const string NativeEntryPoint = "voxear_initialize";
+
+	[UnmanagedCallersOnly(EntryPoint = NativeEntryPoint, CallConvs = [typeof(CallConvCdecl)])]
 	public static int Initialize(NativeApi* native, ManagedApi* managed)
 	{
 		if (native == null || managed == null || native->Version != ApiVersion)

@@ -31,6 +31,7 @@ Select a profile to change it: the platform, which levels go in and which one st
 
 - **Start level** and **Levels** are level fields: click one to pick from your project's levels, or drag a level onto it from the Project panel. **Add a level** adds another, and the × beside a level takes it out. With no levels listed, every level ships.
 - **Defines** are words your scripts can test with `#if`, as `DEMO`. **Add a define** adds one. See [[How Scripts Run]] for the ones Voxear defines itself.
+- **Scripts** is how a Release build ships your scripts. **Native code where it can**, the default, compiles them to machine code, which no .NET decompiler can turn back into your C#, wherever this computer has the tools for it, and ships them as .NET assemblies, with a warning, where it does not. **Native code** fails the build instead of falling back, and **Assemblies** always ships assemblies. A Development build ships assemblies whatever this says, so a debugger can attach. See [[What Goes into a Build]].
 - **New**, under the profiles, makes a profile based on the one picked, so it starts with its settings and you change only what differs. Type its name in the title at the top, and press Enter. **Remove** takes the picked profile out, unless another is based on it.
 
 The window size and full screen are how the game starts. Your scripts can change them while it runs, as a settings menu does: see [[The Window and the Mouse]].
@@ -47,10 +48,9 @@ Each build goes in `Builds/` in your project, in a folder named after its profil
 | --- | --- |
 | The game | The program to run, named after the product |
 | `Data/` | Your levels, models and other content, and your scripts |
-| `build-report.json` | What went into the build, and how long each stage took |
+| `build-report.json` | What went into the build, how its scripts shipped, and how long each stage took |
 
-> [!NOTE]
-> For now, players need .NET installed to run a build. Later versions will include it with the game.
+A Release build whose scripts were compiled to native code runs on its own. One whose scripts ship as assemblies, as a Development build's do, needs .NET installed on the player's computer.
 
 ## Building from the command line
 
@@ -59,7 +59,10 @@ Each build goes in `Builds/` in your project, in a folder named after its profil
 ```bash
 vox build MyGame
 vox build MyGame --profile "Linux Development"
+vox build MyGame --scripts assemblies
 vox build MyGame --list
 ```
 
-With no `--profile`, it builds the Release profile for the platform you are on. `--list` shows the project's profiles.
+With no `--profile`, it builds the Release profile for the platform you are on. `--scripts` ships the scripts as `native` code, as `assemblies`, or `auto`, native where it can, for this build only, whatever the profile says. `--list` shows the project's profiles.
+
+Tools change a profile through the editor's `build_profile.get` and `build_profile.set` calls, as `vox editor call build_profile.set '{"profile": "Linux Release", "key": "scripting.compile", "value": "native"}'`.

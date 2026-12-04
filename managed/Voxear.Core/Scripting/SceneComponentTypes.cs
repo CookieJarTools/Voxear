@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 
 namespace Voxear.Scripting;
@@ -8,13 +9,14 @@ namespace Voxear.Scripting;
 /// <summary>
 /// Components that scenes and prefabs name, made from their field values. The type is only known by name here, so
 /// the value is filled in boxed, by the same rules as a behaviour's fields, and added through Entity.Add made for
-/// its type, which is found once per type and kept until the scripts reload.
+/// its type, which is found once per type and kept until the scripts reload. In a game compiled to native code that
+/// method was made as the scripts compiled (see CompiledComponents).
 /// </summary>
 internal static class SceneComponentTypes
 {
 	private static readonly MethodInfo add = typeof(SceneComponentTypes).GetMethod(nameof(AddTyped), BindingFlags.NonPublic | BindingFlags.Static)!;
 
-	private static readonly Dictionary<string, (Type Type, MethodInfo Add)?> found = new Dictionary<string, (Type, MethodInfo)?>();
+	private static readonly Dictionary<string, (Type Type, Action<Entity, object> Add)?> found = [];
 
 	public static bool Add(string typeName, Entity entity, string? fields)
 	{
@@ -30,7 +32,7 @@ internal static class SceneComponentTypes
 			using var document = JsonDocument.Parse(fields);
 			BehaviourFields.Fill(value, document.RootElement, $"{component.Type.Name} on {entity.Obj.Name}");
 		}
-		component.Add.Invoke(null, new[] { entity, value });
+		component.Add(entity, value);
 		return true;
 	}
 
@@ -61,7 +63,7 @@ internal static class SceneComponentTypes
 		return Array.TrueForAll(type.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic), field => IsUnmanaged(field.FieldType));
 	}
 
-	private static (Type Type, MethodInfo Add)? Find(string typeName)
+	private static (Type Type, Action<Entity, object> Add)? Find(string typeName)
 	{
 		if (found.TryGetValue(typeName, out var known))
 		{
@@ -73,7 +75,7 @@ internal static class SceneComponentTypes
 		{
 			if (assembly.GetType(typeName) is { } type && IsComponent(type))
 			{
-				known = (type, add.MakeGenericMethod(type));
+				known = (type, Adder(type));
 				break;
 			}
 		}
@@ -81,7 +83,16 @@ internal static class SceneComponentTypes
 		return known;
 	}
 
-	private static void AddTyped<T>(Entity entity, object value) where T : unmanaged, IComponent
+	private static Action<Entity, object> Adder(Type type)
+	{
+		if (RuntimeFeature.IsDynamicCodeSupported)
+		{
+			return add.MakeGenericMethod(type).CreateDelegate<Action<Entity, object>>();
+		}
+		return CompiledComponents.Of(type).Add;
+	}
+
+	internal static void AddTyped<T>(Entity entity, object value) where T : unmanaged, IComponent
 	{
 		entity.Add((T)value);
 	}

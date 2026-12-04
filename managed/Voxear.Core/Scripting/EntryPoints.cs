@@ -38,6 +38,11 @@ internal static unsafe class EntryPoints
 	[UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
 	public static int ReloadGameAssembly(byte* path, int length, uint* handles, uint* enabled, BehaviourInfo* infos, int count)
 	{
+		if (!RuntimeFeature.IsDynamicCodeSupported)
+		{
+			Log.Error(GameScripts.ReloadNeedsAssemblies);
+			return 1;
+		}
 		try
 		{
 			var reloaded = GameScripts.Reload(

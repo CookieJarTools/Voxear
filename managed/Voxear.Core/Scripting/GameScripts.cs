@@ -1,8 +1,10 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Runtime.Loader;
 using Voxear.Interop;
 using Voxear.Saving;
@@ -28,12 +30,14 @@ internal static class GameScripts
 	private static GameLoadContext? context;
 	private static int settling;
 
+	/// <summary>Why only scripts run as assemblies reload: a reload makes the new build's types as it carries values over.</summary>
+	public const string ReloadNeedsAssemblies = "Reloading the scripts loads a new build and remakes values in its types, which a game compiled to native code cannot.";
+
 	public static IReadOnlyList<Assembly> Assemblies => assemblies;
 
 	public static void Load(string path)
 	{
-		context ??= new GameLoadContext(path);
-		var loaded = LoadAll(context, path);
+		var loaded = RuntimeFeature.IsDynamicCodeSupported ? LoadAll(context ??= new GameLoadContext(path), path) : Compiled(path);
 		assemblies.AddRange(loaded);
 		Systems.Forget();
 		SceneComponentTypes.Clear();
@@ -57,6 +61,7 @@ internal static class GameScripts
 	/// enabled, and infos is filled with what the engine needs to schedule each one now. Returns false, with nothing
 	/// changed, when the new build cannot be loaded.
 	/// </summary>
+	[RequiresDynamicCode(ReloadNeedsAssemblies)]
 	public static bool Reload(string path, ReadOnlySpan<uint> handles, ReadOnlySpan<uint> enabled, Span<BehaviourInfo> infos)
 	{
 		var previous = context;
@@ -136,6 +141,22 @@ internal static class GameScripts
 		foreach (var assembly in loaded)
 		{
 			ModuleAssemblies.LoadFor(assembly);
+		}
+		return loaded;
+	}
+
+	/// <summary>
+	/// The game's assembly and its packages' in a game compiled to native code, where they were compiled into one
+	/// library with Voxear.Core and are found by name: path names the game's assembly beside its packages' list, as
+	/// in an assembly build, though neither assembly's file is there. The engine's modules are in the library too, and
+	/// their module initializers ran as it started.
+	/// </summary>
+	private static List<Assembly> Compiled(string path)
+	{
+		var loaded = new List<Assembly>();
+		foreach (var file in PackageAssemblies.Beside(path).Append(path))
+		{
+			loaded.Add(Assembly.Load(new AssemblyName(Path.GetFileNameWithoutExtension(file))));
 		}
 		return loaded;
 	}

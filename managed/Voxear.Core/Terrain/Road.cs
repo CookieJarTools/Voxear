@@ -46,7 +46,7 @@ public sealed class Road : WholeComponent
 			var points = new JsonArray();
 			foreach (var point in value)
 			{
-				points.Add(new JsonObject { ["at"] = PostJson.Of(point.At), ["width"] = point.Width });
+				points.Add((JsonNode)new JsonObject { ["at"] = PostJson.Of(point.At), ["width"] = point.Width });
 			}
 			Change("points", points);
 		}

@@ -74,9 +74,13 @@ enum Edit {
 const COMPRESSIONS: &[(&str, &str)] =
     &[("The project's", ""), ("LZ4, quick to load", "lz4"), ("Zstd, smaller", "zstd"), ("None", "none")];
 
+/// How a release build can ship its scripts, native code where it can first.
+const SCRIPT_COMPILES: &[(&str, &str)] =
+    &[("Native code where it can", ""), ("Native code", "native"), ("Assemblies", "assemblies")];
+
 /// The settings the window edits: each one's label, its table and key in a
 /// profile, and how it is edited.
-const SETTINGS: [(&str, Option<&str>, &str, Edit); 15] = [
+const SETTINGS: [(&str, Option<&str>, &str, Edit); 16] = [
     (
         "Platform",
         None,
@@ -88,6 +92,8 @@ const SETTINGS: [(&str, Option<&str>, &str, Edit); 15] = [
     ("Development", Some("development"), "enabled", Edit::Toggle),
     ("Vulkan validation", Some("development"), "validation_layers", Edit::Toggle),
     ("Defines", Some("scripting"), "defines", Edit::Words("None of its own, as DEMO")),
+    // A release build's scripts as native code, which no decompiler reads back as C#, or as .NET assemblies.
+    ("Scripts", Some("scripting"), "compile", Edit::Choice(SCRIPT_COMPILES)),
     ("Product name", Some("player"), "product_name", Edit::Text("The project's name")),
     ("Company", Some("player"), "company_name", Edit::Text("Not set")),
     ("Version", Some("version"), "version", Edit::Text("Not set")),

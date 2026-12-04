@@ -51,6 +51,7 @@ mod lights;
 mod loading;
 pub mod memory;
 pub mod modules;
+pub mod native_scripts;
 pub mod nav_agent;
 pub mod nav_obstacle;
 pub mod navigation;

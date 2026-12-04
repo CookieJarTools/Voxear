@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using System.Linq;
 using System.Reflection;
 using System.Runtime.Loader;
@@ -167,6 +168,7 @@ internal static class SaveTypes
 		return found;
 	}
 
+	[UnconditionalSuppressMessage("AotAnalysis", "IL3050", Justification = "A type a save names was the type of a value saved, so a game compiled to native code has it.")]
 	private static Type? Parse(string name)
 	{
 		if (name.EndsWith("[]", StringComparison.Ordinal))

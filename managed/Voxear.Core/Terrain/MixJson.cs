@@ -27,7 +27,7 @@ internal static class MixJson
 		var array = new JsonArray();
 		foreach (var entry in mix)
 		{
-			array.Add(new JsonObject { ["block"] = entry.Block.IsValid ? entry.Block.Key : null, ["weight"] = entry.Weight });
+			array.Add((JsonNode)new JsonObject { ["block"] = entry.Block.IsValid ? entry.Block.Key : null, ["weight"] = entry.Weight });
 		}
 		return array;
 	}
@@ -53,7 +53,7 @@ internal static class MixJson
 		var array = new JsonArray();
 		foreach (var row in rows)
 		{
-			array.Add(row);
+			array.Add((JsonNode)row);
 		}
 		return array;
 	}

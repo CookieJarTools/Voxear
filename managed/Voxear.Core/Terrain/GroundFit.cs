@@ -58,7 +58,7 @@ public sealed class GroundFit : WholeComponent
 			var boxes = new JsonArray();
 			foreach (var box in value)
 			{
-				boxes.Add(new JsonObject { ["centre"] = PostJson.Of(box.Centre), ["size"] = PostJson.Of(box.Size) });
+				boxes.Add((JsonNode)new JsonObject { ["centre"] = PostJson.Of(box.Centre), ["size"] = PostJson.Of(box.Size) });
 			}
 			Change("boxes", boxes);
 		}

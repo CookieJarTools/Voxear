@@ -490,6 +490,9 @@ pub(crate) struct Endless {
     tables: std::collections::HashMap<Tinted, Vec<u32>>,
     print_buffer: Option<Shared>,
     colours: Vec<[u8; 4]>,
+    /// Each colour's sway byte: [`FOLIAGE`](super::print::FOLIAGE) over the
+    /// step it moves at for a print's foliage, else 0.
+    sways: Vec<u8>,
     base_colours: usize,
     /// The shared room: how many pages of bricks and of materials it has,
     /// each slot's pages of each and how many, the pages free, how many are
@@ -1004,10 +1007,11 @@ fn room_of(program: Option<&GpuProgram>, trees: &[VoxelTrees], slots: u32, grow:
 /// A palette's colours in a buffer the GPU reads: each colour's sRGB, and
 /// over it, for a colour of a bank, the shared place nearest it, which a
 /// voxel of it takes in a brick of another bank.
-fn palette_buffer(gpu: &Gpu, colours: &[[u8; 4]], finishes: &[super::VoxelFinish]) -> Result<Buffer> {
+fn palette_buffer(gpu: &Gpu, colours: &[[u8; 4]], sways: &[u8], finishes: &[super::VoxelFinish]) -> Result<Buffer> {
     let mut words = palette_words(colours);
     super::add_kinds(&mut words, colours);
     super::finish::add_finishes(&mut words, &super::finish::finish_bytes(colours.len(), finishes, true));
+    add_sways(&mut words, sways);
     let usage = vk::BufferUsageFlags::STORAGE_BUFFER
         | vk::BufferUsageFlags::TRANSFER_DST
         | vk::BufferUsageFlags::SHADER_DEVICE_ADDRESS;
@@ -1028,6 +1032,22 @@ fn palette_words(colours: &[[u8; 4]]) -> Vec<u32> {
             rgb | nearest << 24
         })
         .collect()
+}
+
+/// Where a palette's sway bytes start, in its words: after its finishes, the
+/// most steps any place of it sways at, then a byte for each of the most
+/// colours a palette has, four to a word (`VOXEL_PALETTE_SWAYS` in
+/// `shaders/voxels.slang`).
+pub(crate) const PALETTE_SWAYS: usize = super::finish::PALETTE_FINISHES + super::PALETTE_KINDS / 4;
+
+/// Puts `sways` after a palette's finishes in `words`: the most steps any
+/// sways at, then their bytes, four to a word, 0 for every place past them.
+fn add_sways(words: &mut Vec<u32>, sways: &[u8]) {
+    debug_assert!(words.len() <= PALETTE_SWAYS, "the finishes run into the sways");
+    words.resize(PALETTE_SWAYS, 0);
+    words.push(sways.iter().map(|&sway| u32::from(sway & !super::print::FOLIAGE)).max().unwrap_or(0));
+    words.extend(sways.chunks(4).map(|four| four.iter().rev().fold(0, |word, &byte| word << 8 | u32::from(byte))));
+    words.resize(PALETTE_SWAYS + 1 + super::PALETTE_KINDS / 4, 0);
 }
 
 /// The place in `colours` of the one nearest `colour`.
@@ -1068,15 +1088,29 @@ fn bank_start(bank: usize) -> usize {
 /// The places in `palette` of a table's colours `wanted` (a print's in a
 /// tint, or a fill's tinted): each shared place a colour is, else all in one
 /// bank where they fit, the palette's last or a new one, so a brick of one
-/// building has every colour of it. With every bank full, the nearest.
-fn place_table(palette: &mut Vec<[u8; 4]>, wanted: &[[u8; 4]]) -> Vec<u32> {
-    // The same colour and kind: glass or a light keeps a place of its own beside a solid colour like it.
-    let same = |a: &[u8; 4], b: &[u8; 4]| a == b;
+/// building has every colour of it. With every bank full, the nearest. Each
+/// colour has its sway byte beside it, in `sways` for the palette's and
+/// `swaying` for those wanted (none for none): foliage keeps a place of its
+/// own for each step it moves at beside a still colour like it.
+fn place_table(colours: &mut Vec<[u8; 4]>, sways: &mut Vec<u8>, wanted: &[[u8; 4]], swaying: &[u8]) -> Vec<u32> {
+    sways.resize(colours.len(), 0);
+    let mut palette: Vec<([u8; 4], u8)> = colours.iter().copied().zip(sways.iter().copied()).collect();
+    let wanted: Vec<([u8; 4], u8)> =
+        wanted.iter().enumerate().map(|(at, &c)| (c, swaying.get(at).copied().unwrap_or(0))).collect();
+    let places = place_entries(&mut palette, &wanted);
+    (*colours, *sways) = palette.into_iter().unzip();
+    places
+}
+
+/// [`place_table`] of colours with their sway bytes.
+fn place_entries(palette: &mut Vec<([u8; 4], u8)>, wanted: &[([u8; 4], u8)]) -> Vec<u32> {
+    // The same colour, kind and sway: glass, a light or foliage keeps a place of its own beside a solid colour like it.
+    let same = |a: &([u8; 4], u8), b: &([u8; 4], u8)| a == b;
     let shared = palette.len().min(SHARED_COLOURS);
     let mut places: Vec<Option<usize>> =
         wanted.iter().map(|colour| palette[..shared].iter().position(|c| same(c, colour))).collect();
     // The colours of it not shared, once each, in as few banks as they take.
-    let mut left: Vec<[u8; 4]> = Vec::new();
+    let mut left: Vec<([u8; 4], u8)> = Vec::new();
     for (colour, place) in wanted.iter().zip(&places) {
         if place.is_none() && !left.iter().any(|c| same(c, colour)) {
             left.push(*colour);
@@ -1085,7 +1119,7 @@ fn place_table(palette: &mut Vec<[u8; 4]>, wanted: &[[u8; 4]]) -> Vec<u32> {
     for chunk in left.chunks(BANK) {
         // The palette's last bank, if it has them all already or room for those it hasn't; else the next.
         let last = bank_of(palette.len().saturating_sub(1).max(SHARED_COLOURS)).unwrap_or(0);
-        let within = |palette: &Vec<[u8; 4]>, bank: usize| {
+        let within = |palette: &Vec<([u8; 4], u8)>, bank: usize| {
             let start = bank_start(bank).min(palette.len());
             let end = (bank_start(bank) + BANK).min(palette.len());
             (start, end)
@@ -1104,14 +1138,14 @@ fn place_table(palette: &mut Vec<[u8; 4]>, wanted: &[[u8; 4]]) -> Vec<u32> {
             // Every bank full: the nearest the palette has.
             for (colour, place) in wanted.iter().zip(places.iter_mut()) {
                 if place.is_none() && chunk.iter().any(|c| same(c, colour)) {
-                    *place = Some(nearest_of(palette, *colour));
+                    *place = Some(nearest_entry(palette, *colour));
                 }
             }
             continue;
         };
         // The palette filled out to the bank's start, with the colour before.
         while palette.len() < bank_start(bank) {
-            let filler = palette.last().copied().unwrap_or([0, 0, 0, 255]);
+            let filler = palette.last().copied().unwrap_or(([0, 0, 0, 255], 0));
             palette.push(filler);
         }
         for colour in chunk {
@@ -1131,6 +1165,18 @@ fn place_table(palette: &mut Vec<[u8; 4]>, wanted: &[[u8; 4]]) -> Vec<u32> {
         }
     }
     places.into_iter().map(|place| place.unwrap_or(0) as u32).collect()
+}
+
+/// The place in `palette` of the colour nearest `entry`'s of those that sway
+/// as it does, else of any.
+fn nearest_entry(palette: &[([u8; 4], u8)], entry: ([u8; 4], u8)) -> usize {
+    let alike: Vec<usize> = (0..palette.len()).filter(|&at| palette[at].1 == entry.1).collect();
+    let colours: Vec<[u8; 4]> = palette.iter().map(|e| e.0).collect();
+    if alike.is_empty() {
+        return nearest_of(&colours, entry.0);
+    }
+    let picked: Vec<[u8; 4]> = alike.iter().map(|&at| colours[at]).collect();
+    alike[nearest_of(&picked, entry.0)]
 }
 
 /// An endless volume's palette's colours, its own ground's, a generator's,
@@ -1366,7 +1412,7 @@ impl Endless {
         // A word for each layer of each slot, where its sector's entry is among the bricks' words.
         let table = make("table", slots_in * u64::from(layers_of(tall)) * 4, none)?;
         let (colours, forest, made, biomes) = forest_buffers(gpu, volume, true)?;
-        let palette = palette_buffer(gpu, &colours, &volume.finishes)?;
+        let palette = palette_buffer(gpu, &colours, &[], &volume.finishes)?;
         let growth = growth_buffer(gpu, volume)?;
         let trees = make("trees", jobs * MAX_TREES * TREE_WORDS * 4, none)?;
         let tree_carried = make("tree carried", jobs * 64 * MOST_CARRIED as u64 * 4, none)?;
@@ -1544,6 +1590,7 @@ impl Endless {
             tables: std::collections::HashMap::new(),
             print_buffer: None,
             base_colours: colours.len(),
+            sways: vec![0; colours.len()],
             colours,
             room,
             asked,
@@ -1706,7 +1753,10 @@ impl Endless {
         if !same_changes || let_go {
             gone = self.write_held(gpu)?;
         } else if self.colours.len() != colours_before {
-            gone.push(std::mem::replace(&mut self.palette, palette_buffer(gpu, &self.colours, &self.from.finishes)?));
+            gone.push(std::mem::replace(
+                &mut self.palette,
+                palette_buffer(gpu, &self.colours, &self.sways, &self.from.finishes)?,
+            ));
         }
         Ok(gone)
     }
@@ -1933,7 +1983,10 @@ impl Endless {
             words.extend(cuts_table(&changes));
         }
         if self.colours.len() != colours_before {
-            gone.push(std::mem::replace(&mut self.palette, palette_buffer(gpu, &self.colours, &self.from.finishes)?));
+            gone.push(std::mem::replace(
+                &mut self.palette,
+                palette_buffer(gpu, &self.colours, &self.sways, &self.from.finishes)?,
+            ));
         }
         let bytes = (words.len() as u64 * 4).max(16);
         if self.edit_buffer.as_ref().is_none_or(|buffer| buffer.size < bytes) {
@@ -2008,7 +2061,10 @@ impl Endless {
             gpu.upload_buffer(buffer, tail as u64 * 4, &words[tail * 4..])?;
         }
         if self.colours.len() != colours_before {
-            gone.push(std::mem::replace(&mut self.palette, palette_buffer(gpu, &self.colours, &self.from.finishes)?));
+            gone.push(std::mem::replace(
+                &mut self.palette,
+                palette_buffer(gpu, &self.colours, &self.sways, &self.from.finishes)?,
+            ));
         }
         self.written.edits = first + added.len();
         self.count_prints_of(added);
@@ -2031,21 +2087,21 @@ impl Endless {
                 let print = print
                     .filter(|print| print.id == id)
                     .or_else(|| self.prints.iter().find(|print| print.id == id).map(|print| &**print));
-                // Its colours with their kinds, glass and lights as its settings say.
-                let palette: Vec<[u8; 4]> = print
-                    .map(|print| (0..print.palette.len()).map(|i| print.volume_colour(i)).collect())
-                    .unwrap_or_default();
+                // Its colours with their kinds, glass, lights and foliage as its settings say, a place for each step
+                // its foliage sways at.
+                let (palette, swaying): (Vec<[u8; 4]>, Vec<u8>) =
+                    print.map(|print| (0..print.places()).map(|i| print.volume_place(i)).unzip()).unwrap_or_default();
                 let shades: Vec<[u8; 4]> = match tint {
                     Some(tint) => tinted_colours(&palette, tint),
                     None => palette,
                 };
-                place_table(&mut self.colours, &shades)
+                place_table(&mut self.colours, &mut self.sways, &shades, &swaying)
             }
             Tinted::Fill(material, tint) => {
                 let own = places_of(material);
                 let base: Vec<[u8; 4]> = self.colours[..BASE_COLOURS].to_vec();
                 let shades = tinted_colours(&own.iter().map(|&at| base[at]).collect::<Vec<_>>(), tint);
-                let placed = place_table(&mut self.colours, &shades);
+                let placed = place_table(&mut self.colours, &mut self.sways, &shades, &[]);
                 (0..BASE_COLOURS)
                     .map(|at| match own.iter().position(|&o| o == at) {
                         Some(k) => placed[k],
@@ -2172,7 +2228,7 @@ impl Endless {
     /// gives back the palette let go.
     pub fn set_finishes(&mut self, gpu: &Gpu, finishes: &[super::VoxelFinish]) -> Result<Vec<Buffer>> {
         self.from.finishes = finishes.to_vec();
-        Ok(vec![std::mem::replace(&mut self.palette, palette_buffer(gpu, &self.colours, finishes)?)])
+        Ok(vec![std::mem::replace(&mut self.palette, palette_buffer(gpu, &self.colours, &self.sways, finishes)?)])
     }
 
     /// Makes `volume`'s ground in the buffers it has, where they fit it: its
@@ -2201,6 +2257,7 @@ impl Endless {
         let (colours, forest, _, biomes) = forest_buffers(gpu, volume, false)?;
         // The prints' and tints' colours placed again after the ground's and the trees', with every column made over.
         self.base_colours = colours.len();
+        self.sways = vec![0; colours.len()];
         self.colours = colours;
         self.tables.clear();
         if self.hold != Hold::All {
@@ -2208,7 +2265,7 @@ impl Endless {
             self.place_tables(&edits);
         }
         let mut gone_edits = self.write_held(gpu)?;
-        let palette = palette_buffer(gpu, &self.colours, &volume.finishes)?;
+        let palette = palette_buffer(gpu, &self.colours, &self.sways, &volume.finishes)?;
         let mut gone: Vec<Buffer> = std::mem::replace(&mut self.program, program)
             .and_then(|(buffer, _)| buffer.release())
             .into_iter()
@@ -2325,7 +2382,7 @@ impl Endless {
     /// their own, as a level loads many at a time.
     fn read_kept(&self, columns: &[[i32; 2]], stamps: &[Option<u64>]) -> Vec<Option<kept::KeptColumn>> {
         match &self.keeping {
-            Some(keeping) => keeping.read_all(columns, stamps, &self.colours),
+            Some(keeping) => keeping.read_all(columns, stamps, self.kept_palette()),
             None => vec![None; columns.len()],
         }
     }
@@ -3006,6 +3063,11 @@ impl Endless {
         Ok((out, self.colours.clone()))
     }
 
+    /// Its palette as columns kept on disk name it.
+    fn kept_palette(&self) -> kept::Palette<'_> {
+        kept::Palette { colours: &self.colours, sways: &self.sways }
+    }
+
     /// The buffers the walk reads, which making columns writes.
     pub fn pools(&self) -> [&Buffer; 3] {
         [&self.table, &self.bricks, &self.materials]
@@ -3019,7 +3081,7 @@ impl Endless {
         if self.jobs.is_empty() {
             // What the record's passes kept when it last made any is taken all the same.
             if let Some(keeping) = &self.keeping {
-                keeping.take_kept(slot, &self.colours);
+                keeping.take_kept(slot, self.kept_palette());
             }
             return None;
         }
@@ -3039,7 +3101,7 @@ impl Endless {
     /// finished with it, to keep them on disk.
     pub fn take_kept(&self, record: usize) -> usize {
         match &self.keeping {
-            Some(keeping) => keeping.take_kept(record, &self.colours),
+            Some(keeping) => keeping.take_kept(record, self.kept_palette()),
             None => 0,
         }
     }
@@ -3061,7 +3123,7 @@ impl Endless {
         let (starts, rooms) = match &self.keeping {
             Some(keeping) => {
                 let keep = if keeping.writes() { keep } else { Vec::new() };
-                (keeping.ready(slot, (&self.put_back, keep), &self.colours), keeping.addresses(slot))
+                (keeping.ready(slot, (&self.put_back, keep), self.kept_palette()), keeping.addresses(slot))
             }
             None => (Vec::new(), None),
         };
@@ -3729,12 +3791,13 @@ mod tests {
     fn sixty_kinds_of_building_each_keep_their_colours_in_a_bank_of_their_own_or_a_shared_one() {
         let mut palette: Vec<[u8; 4]> =
             GROUND_COLORS.iter().chain(&GENERATED_COLORS).chain(&PAVING_COLORS).chain(&WATER_COLORS).copied().collect();
+        let mut sways = Vec::new();
         let mut tables = Vec::new();
         for kind in 0..60u8 {
             // Thirty colours a kind, all its own but its first, which is the ground's dirt.
             let mut colours: Vec<[u8; 4]> = (0..29u8).map(|k| [kind * 4, k * 8, 255 - kind, 255]).collect();
             colours.insert(0, GROUND_COLORS[1]);
-            tables.push((colours.clone(), place_table(&mut palette, &colours)));
+            tables.push((colours.clone(), place_table(&mut palette, &mut sways, &colours, &[])));
         }
         assert!(palette.len() <= MOST_COLOURS, "{} colours", palette.len());
         for (colours, places) in &tables {
@@ -3747,8 +3810,15 @@ mod tests {
             assert_eq!(banks.len(), 1, "one bank: {banks:?}");
         }
         // The same kind printed again takes the places it had.
-        let again = place_table(&mut palette, &tables[59].0);
+        let again = place_table(&mut palette, &mut sways, &tables[59].0, &[]);
         assert_eq!(again, tables[59].1);
+        // A print's foliage keeps a place for each step it moves at, beside the same colour kept still.
+        let leaf = [40, 140, 40, 255];
+        let places = place_table(&mut palette, &mut sways, &[leaf, leaf, leaf], &[0, 0x80, 0x83]);
+        assert_eq!(sways.len(), palette.len());
+        assert!(places[0] != places[1] && places[1] != places[2] && places[0] != places[2], "{places:?}");
+        assert_eq!([places[0], places[1], places[2]].map(|p| sways[p as usize]), [0, 0x80, 0x83]);
+        assert_eq!(place_table(&mut palette, &mut sways, &[leaf], &[0x83]), vec![places[2]]);
         // Over a shared colour's place, a bank's colour says the shared one nearest it.
         let words = palette_words(&palette);
         let at = tables[10].1[5] as usize;

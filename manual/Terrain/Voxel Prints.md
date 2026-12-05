@@ -21,7 +21,23 @@ The Inspector shows its size in voxels and in metres, how many voxels are solid,
 
 The settings change nothing until **Make Again**, which makes the print from its model as they say. Every volume printing it shows it as it is now.
 
-**Glass and Lights** lists the print's colours. Each can be made **Glass**, seen through as a window is, **Frosted Glass**, more of its own colour, **Light**, glowing as a lantern's flame and lighting what is round it for fifteen metres, or a **Dim Light**; or left **Solid**. A change is kept in the print's file at once, and every volume printing it shows it so: its voxels are as they were. See [[Voxel Volumes]] for how glass and lights are drawn.
+**Glass and Lights** lists the print's colours. Each can be made **Glass**, seen through as a window is, **Frosted Glass**, more of its own colour, **Light**, glowing as a lantern's flame and lighting what is round it for fifteen metres, a **Dim Light**, or **Leaves**; or left **Solid**. A change is kept in the print's file at once, and every volume printing it shows it so: its voxels are as they were. See [[Voxel Volumes]] for how glass and lights are drawn.
+
+### Leaves
+
+A colour made **Leaves** is foliage: its voxels sway in the level's wind and part round a player or anything with a Foliage Interaction walking into them, then spring back, as a Voxel Volume's own grass and leaves do (see [[Wind]]). The sun comes through them as it does through the volume's leaves, so a crown seen against the sun glows, and their shadows move with them.
+
+Leaves hold on to what keeps still. A voxel of leaves touching a voxel of any other colour of the print, its wood, stays where it is, and so does one at the print's foot, which stands on the ground: so leaves never come away from their twigs. The further out from those a voxel is, the more it moves, as far as its sway says from half a metre out: a long spray swings from its twig, and a blade of a grass tuft leans from its foot. A print all of leaves, as a tuft, is held at its foot.
+
+In the print's file, a colour of leaves has a `sway`: 1 moves it as far as a Voxel Volume's own leaves, times the project's **Bend**; up to 2, twice as far; 0 keeps it still. The Inspector's **Leaves** gives 1; `voxel_prints.materials` gives any.
+
+```toml
+[[materials]]
+colour = [64, 112, 40]
+sway = 1.0
+```
+
+Leaves cost little to keep. The print's file is as large as before but for its `sway`, and the volume's memory, its far rings and its region files are unchanged; a bake's columns hold two bytes more for each brick of leaves. Each colour of leaves takes a few places of the volume's palette, one for each step it sways at, out of the 255 a print may use; a print of very many colours of leaves sways in coarser steps. Working out which voxels hold on and how far each moves takes about 2 seconds for a shield tree of 29 million voxels when it is loaded, and moments for anything smaller. Leaves near the camera cost a little more to draw than still voxels, most where the view is full of them: looking up into an 80 m shield tree, a frame takes about 1.5 ms more; seen whole from 100 m, 0.2 ms. Where a pixel is larger than leaves move, they are drawn as if still.
 
 A print's file is small: its palette and how it was made, then each brick of eight voxels a side as one byte where it is empty or all one colour, the rest packed with zstd. A sandbag barrier 3.5 m long at 16 voxels a metre is under 2 KB, a timber wall 2 m by 1.7 m about the same. Printing one adds only its name, place and turn to the scene, which is all that goes over the network to a player who joins.
 
@@ -73,10 +89,11 @@ vox editor call voxel_prints.make '{ "model": "Models/Crate.fbx", "voxels_per_me
 vox editor call voxel_prints.make '{ "print": "Models/Crate.voxprint", "fill": "sealed" }'
 vox editor call voxel_prints.info '{ "print": "Models/Crate.voxprint" }'
 vox editor call voxel_prints.materials '{ "print": "Models/House.voxprint", "materials": [{ "colour": [196, 222, 230], "glass": 14 }, { "colour": [255, 183, 108], "light": 14 }] }'
+vox editor call voxel_prints.materials '{ "print": "Models/Oak.voxprint", "materials": [{ "colour": [64, 112, 40], "sway": 1 }] }'
 vox editor call voxels.print '{ "print": "Models/Crate.voxprint", "at": [12, 24, 9], "turn": 30 }'
 ```
 
-`voxel_prints.materials` makes colours of a print glass or lights, in place of those it had: `glass` says how see-through, from 0 to 15 (14 for a window), and `light` how bright, from 0 to 15, as a block's Light. A colour it leaves out is solid.
+`voxel_prints.materials` makes colours of a print glass, lights or leaves, in place of those it had: `glass` says how see-through, from 0 to 15 (14 for a window), `light` how bright, from 0 to 15, as a block's Light, and `sway` how far it sways as leaves, from 0 to 2. A colour it leaves out is solid.
 
 `voxel_prints.make` with a `model` makes a new print, beside the model unless `path` says where; with a `print`, it makes that one again as it was made, but for what the call gives. It also takes `scale`, `colours` and `pictures`: `[{ "part": "material0", "picture": "Models/Crate_BaseColor.png" }]`. It makes the print before it answers, so the answer can say what was made; with `"background": true` it answers at once and makes it on a thread of its own, as the Project panel's menu does, and `voxel_prints.info` finds it once it is made.
 

@@ -5214,6 +5214,23 @@ horizon, editable a voxel at a time. Research, measurements and the plan:
     the CPU's voxels no longer compare the lists edit by edit. At 52,000 edits, keeping one took 375 µs and comparing
     the lists 134 µs; now 131 ns and 20 ns. A carve somewhere dry no longer works out the ground's heights where no
     water is: a 24 by 19 m carve went from 28 ms to under a microsecond.
+- **Voxel Prints' leaves (2026-12-05).** A print's colour can be **Leaves**, beside glass and light: in its
+  Inspector's **Glass and Lights**, by `voxel_prints.materials` (and `vox mcp`) with `"sway": 0-2`, or as `sway` in
+  its file's `[[materials]]`. Its voxels sway in the level's wind and part round players and Objs with a Foliage
+  Interaction, by the project's Bend, Push strength and Spring back, as a volume's own leaves do; the sun comes
+  through them, and their shadows move with them.
+  - **Held to their wood.** A voxel of leaves touching a still voxel of the print, or at its foot, keeps still; the
+    further out from those, through the air, the more it moves, all of it from half a metre out. Worked out when the
+    print loads (a shield tree of 29 million voxels in 1.7 s), as a step of sway from 0 to 8 for each voxel, kept as
+    places of the volume's palette for each colour and step: nothing more is saved but the `sway`.
+  - **Drawn.** A brick holding a print's leaves keeps two bytes after its materials, a bit for each step its voxels
+    move at, so the walk walks it once for each of those, once for most; past where a pixel is larger than leaves
+    move, it is drawn still. Light through leaves takes them where they have moved near where it starts.
+  - **Measured** on a copy of CubeGame's Plant Study with every green of its plants made Leaves, at 1280 × 720 (the
+    GPU was shared, so not at 1080p), the least of 90 frames: the whole shield tree from the front 4.39 → 4.59 ms,
+    looking up into its crown 4.31 → 5.88 ms, among the young trees 4.88 → 6.48 ms. The voxel world's memory (0.42 GB)
+    and its prints' (83 MB) are as they were; a bake's columns grow by two bytes a brick of leaves.
+  - **Left.** A volume's own grass and leaves are not yet parted by pushers, as a print's leaves are.
 - **Fitted to the GPU's memory (2026-12-03).** The editor crashed opening Greywater Basin while other programs held
   the GPU: making a ring's materials and prints ran out of memory, and at Ring Size 1 there was nothing left to try.
   - **Fewer rings before the memory runs out.** A ring is made only while the one before it would fit again with

@@ -2042,9 +2042,9 @@ fn house(has: House) -> Arc<VoxelPrint> {
     let (glass, clear) = if red_glass { ([220, 40, 30], 8) } else { ([196, 222, 230], 14) };
     let mut settings = VoxelPrintSettings::default();
     settings.materials = vec![
-        VoxelPrintMaterial { colour: [255, 186, 80], glass: 0, light: 14 },
-        VoxelPrintMaterial { colour: glass, glass: clear, light: 0 },
-        VoxelPrintMaterial { colour: [230, 30, 20], glass: 8, light: 0 },
+        VoxelPrintMaterial { colour: [255, 186, 80], glass: 0, light: 14, sway: 0.0 },
+        VoxelPrintMaterial { colour: glass, glass: clear, light: 0, sway: 0.0 },
+        VoxelPrintMaterial { colour: [230, 30, 20], glass: 8, light: 0, sway: 0.0 },
     ];
     let glass = [glass[0], glass[1], glass[2], 255];
     let print = VoxelPrint::from_voxels(
@@ -2455,7 +2455,7 @@ fn sealed_voxel_room(renderer: &mut Renderer, lamp: bool) -> Vec<u8> {
     let stone = [128, 128, 132, 255];
     let glow = [255, 183, 108, 255];
     let mut settings = VoxelPrintSettings::default();
-    settings.materials = vec![VoxelPrintMaterial { colour: [255, 183, 108], glass: 0, light: 15 }];
+    settings.materials = vec![VoxelPrintMaterial { colour: [255, 183, 108], glass: 0, light: 15, sway: 0.0 }];
     let print = VoxelPrint::from_voxels([272, 112, 272], 16, Vec3::ZERO, vec![stone, glow], settings, |c| {
         let [x, y, z] = c.map(|a| a as i32);
         let inside = (16..256).contains(&x) && (16..96).contains(&y) && (16..256).contains(&z);
@@ -2551,7 +2551,7 @@ fn foliage_seen_against_the_sun_glows_with_the_light_through_it() {
 fn crystals(renderer: &mut Renderer, name: &str) -> (Vec<u8>, impl Fn(Vec3) -> (u32, u32)) {
     let crystal = [236, 240, 246];
     let mut settings = VoxelPrintSettings::default();
-    settings.materials = vec![VoxelPrintMaterial { colour: crystal, glass: 7, light: 0 }];
+    settings.materials = vec![VoxelPrintMaterial { colour: crystal, glass: 7, light: 0, sway: 0.0 }];
     let print = VoxelPrint::from_voxels(
         [64, 24, 24],
         16,
@@ -5007,4 +5007,139 @@ fn a_bake_whose_columns_cannot_be_kept_still_finishes_making_each_once() {
     assert!(bake.error.is_none() && !bake.stopped, "{bake:?}");
     assert_eq!(bake.done, bake.total);
     let _ = std::fs::remove_file(&blocker);
+}
+
+/// Two posts 1.5 m tall printed on flat ground, each with a spray of leaves
+/// reaching 2 m out along X from its top: the left one's leaves sway at 1,
+/// the right one's keep still. Seen from the south, a little above, with a
+/// Wind Zone of `wind` blowing along X and, where given, something pushing
+/// through the plants at `pusher`; the sun `sun` (towards it). The picture
+/// after `frames` frames.
+fn swaying_prints(renderer: &mut Renderer, wind: f32, pusher: Option<Vec3>, sun: Vec3, frames: u32) -> Vec<u8> {
+    use voxear_render::FoliageInteraction;
+    let post = [220, 200, 30, 255];
+    let leaf = [210, 40, 170, 255];
+    let print = |sway: f32| {
+        let mut settings = VoxelPrintSettings::default();
+        settings.materials =
+            vec![VoxelPrintMaterial { colour: [leaf[0], leaf[1], leaf[2]], sway, ..Default::default() }];
+        Arc::new(VoxelPrint::from_voxels([36, 26, 4], 16, Vec3::new(2.0, 0.0, 2.0), vec![post, leaf], settings, |c| {
+            if c[0] < 3 && (1..3).contains(&c[2]) && c[1] < 24 {
+                1
+            } else if c[0] >= 3 && (20..24).contains(&c[1]) {
+                2
+            } else {
+                0
+            }
+        }))
+    };
+    let mut world = World::new();
+    let ground = VoxelGround { height: 2.0, hills: 0.0, grass: 0.0, flowers: 0.0, ..VoxelGround::default() };
+    let edits = VoxelEdits::from(vec![
+        VoxelEdit::printed(print(1.0), Vec3::new(10.0, 2.0, 12.0), Quat::IDENTITY),
+        VoxelEdit::printed(print(0.0), Vec3::new(14.0, 2.0, 12.0), Quat::IDENTITY),
+    ]);
+    let volume = VoxelVolume {
+        size: Vec3::new(16.0, 12.0, 16.0),
+        ground: Some(ground),
+        endless: true,
+        reach: 32.0,
+        edits,
+        ..VoxelVolume::default()
+    };
+    world.spawn((volume, Transform::default()));
+    let view = Quat::from_rotation_x(0.2);
+    world.spawn((Camera::default(), Transform::new(Vec3::new(13.0, 4.5, 7.0), view, Vec3::ONE)));
+    let towards = Quat::from_rotation_arc(Vec3::Z, -sun.normalize());
+    world.spawn((Light::directional(Vec3::ONE, 4.0), Transform::new(Vec3::ZERO, towards, Vec3::ONE)));
+    let blowing = WindZone { strength: wind, gusts: 0.0, ..WindZone::default() };
+    world.spawn((blowing, Transform::new(Vec3::ZERO, Quat::from_rotation_y(std::f32::consts::FRAC_PI_2), Vec3::ONE)));
+    if let Some(at) = pusher {
+        world.spawn((FoliageInteraction { radius: 1.2, strength: 1.0 }, Transform::from_position(at)));
+    }
+    world.insert_resource(Sky { ambient: 1.0, ..Sky::default() });
+    let mut post_process = PostProcess::neutral();
+    post_process.anti_aliasing =
+        AntiAliasing { mode: AntiAliasingMode::Off, sharpness: 0.0, ..AntiAliasing::default() };
+    world.insert_resource(post_process);
+    render(renderer, &world, frames)
+}
+
+/// Across the picture's left half (the print that sways) or right half (the
+/// one that keeps still), the mean place along X of the pixels `kind` picks,
+/// and how many there are.
+fn mean_x(pixels: &[u8], right: bool, kind: impl Fn([i32; 3]) -> bool) -> (f32, usize) {
+    let (mut sum, mut count) = (0.0, 0usize);
+    let columns = if right { WIDTH / 2..WIDTH } else { 0..WIDTH / 2 };
+    for y in 0..HEIGHT {
+        for x in columns.clone() {
+            if kind(rgb_at(pixels, x, y)) {
+                sum += x as f32;
+                count += 1;
+            }
+        }
+    }
+    (sum / count.max(1) as f32, count)
+}
+
+#[test]
+fn a_prints_leaves_sway_in_the_wind_and_part_round_a_pusher_fixed_to_their_wood() {
+    let Some(mut renderer) = renderer() else { return };
+    let leaves = |p: [i32; 3]| p[0] > p[1] + 60 && p[2] > p[1] + 50;
+    let wood = |p: [i32; 3]| p[0] > p[2] + 80 && p[1] > p[2] + 80;
+    let sun = Vec3::new(0.3, 0.8, -0.5);
+    let calm = swaying_prints(&mut renderer, 0.0, None, sun, 4);
+    let windy = swaying_prints(&mut renderer, 3.0, None, sun, 4);
+    // Pushed from past the spray's tip, with no wind.
+    let pushed = swaying_prints(&mut renderer, 0.0, Some(Vec3::new(12.6, 3.4, 12.0)), sun, 40);
+    keep_image("print leaves calm.png", &calm);
+    keep_image("print leaves windy.png", &windy);
+    keep_image("print leaves pushed.png", &pushed);
+    for (right, name) in [(false, "swaying"), (true, "still")] {
+        let (c, w, p) = (mean_x(&calm, right, leaves), mean_x(&windy, right, leaves), mean_x(&pushed, right, leaves));
+        eprintln!("{name} leaves: calm {c:?}, windy {w:?}, pushed {p:?}");
+        assert!(c.1 > 500, "{name}: the leaves are seen: {c:?}");
+    }
+    let shift = |pixels: &[u8], right: bool, kind: &dyn Fn([i32; 3]) -> bool| {
+        mean_x(pixels, right, kind).0 - mean_x(&calm, right, kind).0
+    };
+    // Downwind along X, and away from the pusher back along it.
+    assert!(shift(&windy, false, &leaves) > 1.0, "the leaves sway downwind: {}", shift(&windy, false, &leaves));
+    assert!(shift(&pushed, false, &leaves) < -1.0, "and part round the pusher: {}", shift(&pushed, false, &leaves));
+    // Their wood stays where it is, and the print whose leaves keep still keeps still all through.
+    for pixels in [&windy, &pushed] {
+        assert!(shift(pixels, false, &wood).abs() < 0.3, "the wood keeps still: {}", shift(pixels, false, &wood));
+        assert!(
+            shift(pixels, true, &leaves).abs() < 0.3,
+            "the still leaves keep still: {}",
+            shift(pixels, true, &leaves)
+        );
+    }
+}
+
+#[test]
+fn a_prints_leaves_let_the_sun_through_as_a_volumes_own_do() {
+    let Some(mut renderer) = renderer() else { return };
+    // The sun low behind the sprays, from the north: what is seen of them is their side in their own shade.
+    let leaves = |p: [i32; 3]| p[0] > p[1] + 30 && p[2] > p[1] + 20;
+    let pixels = swaying_prints(&mut renderer, 0.0, None, Vec3::new(0.0, 0.35, 1.0), 4);
+    keep_image("print leaves against the sun.png", &pixels);
+    let bright = |right: bool| {
+        let (mut sum, mut count) = (0i64, 0i64);
+        let columns = if right { WIDTH / 2..WIDTH } else { 0..WIDTH / 2 };
+        for y in 0..HEIGHT {
+            for x in columns.clone() {
+                let p = rgb_at(&pixels, x, y);
+                if leaves(p) {
+                    sum += i64::from(p[0] + p[1] + p[2]);
+                    count += 1;
+                }
+            }
+        }
+        assert!(count > 300, "leaves seen: {count}");
+        sum as f32 / count as f32
+    };
+    let (through, solid) = (bright(false), bright(true));
+    eprintln!("leaves against the sun: {through:.1} as foliage, {solid:.1} as solid");
+    assert!(through > solid * 1.15, "the sun comes through foliage: {through:.1} against {solid:.1}");
 }

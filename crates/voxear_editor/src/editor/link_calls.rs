@@ -3251,8 +3251,13 @@ impl Editor {
             let colour = [0, 1, 2].map(|i| colour[i].as_u64().unwrap_or(0).min(255) as u8);
             let level = |key: &str| each.get(key).and_then(Json::as_u64).unwrap_or(0).min(15) as u8;
             let (glass, light) = (level("glass"), level("light"));
-            if glass > 0 || light > 0 {
-                materials.push(VoxelPrintMaterial { colour, glass, light });
+            let sway = match each.get("sway") {
+                None | Some(Json::Null) => 0.0,
+                Some(sway) => sway.as_f64().ok_or_else(|| bad("a material's `sway` is a number, 0 to 2"))? as f32,
+            };
+            let sway = if sway.is_finite() { sway.clamp(0.0, voxear_render::MOST_PRINT_SWAY) } else { 0.0 };
+            if glass > 0 || light > 0 || sway > 0.0 {
+                materials.push(VoxelPrintMaterial { colour, glass, light, sway });
             }
         }
         let print = self.set_print_materials(&path, materials).map_err(|error| refuse(ErrorKind::WrongValue, error))?;

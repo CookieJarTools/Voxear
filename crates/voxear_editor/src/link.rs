@@ -708,13 +708,13 @@ pub const CALLS: &[CallInfo] = &[
     },
     CallInfo {
         name: "voxel_prints.materials",
-        about: "Makes colours of a Voxel Print glass or lights, in place of those it had: glass is drawn see-through over what is behind it, and lets the sun and the light round it through; a light glows and lights what is round it, a step less for each metre. Its voxels stay as they are, and every volume printing it shows it so.",
+        about: "Makes colours of a Voxel Print glass, lights or leaves, in place of those it had: glass is drawn see-through over what is behind it, and lets the sun and the light round it through; a light glows and lights what is round it, a step less for each metre; leaves sway in the level's wind and part round what pushes them, as a Voxel Volume's own leaves, those touching a still voxel fixed and those further out moving more, and let the sun through. Its voxels stay as they are, and every volume printing it shows it so.",
         args: &[
             arg("print", ArgKind::Asset, "The .voxprint."),
             arg(
                 "materials",
                 ArgKind::Value,
-                "[{ \"colour\": [r, g, b], \"glass\": 0-15, \"light\": 0-15 }]: a colour of its palette, how see-through (14 for a window) and how bright a light. A colour left out is solid.",
+                "[{ \"colour\": [r, g, b], \"glass\": 0-15, \"light\": 0-15, \"sway\": 0-2 }]: a colour of its palette, how see-through (14 for a window), how bright a light, and how far it sways as leaves (1 as far as a volume's own leaves, times the project's Bend). A colour left out is solid.",
             ),
         ],
         changes: true,

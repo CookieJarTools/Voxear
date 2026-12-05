@@ -1155,6 +1155,28 @@ fn a_tool_makes_a_voxel_print_of_a_model_and_prints_it_into_an_endless_volume_on
     assert_eq!(info["settings"]["materials"][0]["glass"], 14, "{info}");
     let printed = edits(&editor)[0].print().cloned().unwrap();
     assert_eq!(printed.print.settings.materials.len(), 1, "printed again as it is now");
+    // Made leaves instead: kept as a sway, no further than the most, and printed with a place for each step it moves at.
+    let leaves = json!({ "print": "Models/Pyramid.voxprint", "materials": [{ "colour": [first[0], first[1], first[2]], "sway": 5.0 }] });
+    let set = done(&mut editor, &mut renderer, "voxel_prints.materials", leaves);
+    assert_eq!(set["materials"][0]["sway"], 2.0, "{set}");
+    assert!(set["materials"][0].get("glass").is_some_and(|glass| glass == 0), "{set}");
+    let file = std::fs::read(dir.path().join("Models/Pyramid.voxprint")).unwrap();
+    let kept = voxear_render::VoxelPrint::from_bytes(&file).unwrap();
+    assert_eq!(kept.settings.materials[0].sway, 2.0);
+    let printed = edits(&editor)[0].print().cloned().unwrap();
+    assert!(printed.print.places() > printed.print.palette.len(), "{} places", printed.print.places());
+    let still = json!({ "print": "Models/Pyramid.voxprint", "materials": [{ "colour": [first[0], first[1], first[2]], "sway": 0.0 }] });
+    let set = done(&mut editor, &mut renderer, "voxel_prints.materials", still);
+    assert_eq!(set["materials"], json!([]), "a colour that keeps still is solid");
+    assert!(
+        ask(
+            &mut editor,
+            &mut renderer,
+            "voxel_prints.materials",
+            json!({ "print": "Models/Pyramid.voxprint", "materials": [{ "colour": [1, 2, 3], "sway": "lots" }] })
+        )
+        .is_err()
+    );
     // The CPU's ray meets it over the ground, coming down on its middle.
     let down = json!({ "from": [4.0, 30.0, 4.0], "direction": [0.0, -1.0, 0.0], "obj": volume });
     let met = done(&mut editor, &mut renderer, "voxels.raycast", down);

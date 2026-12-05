@@ -10,7 +10,8 @@
 // The walk steps over a whole empty sector, a whole empty brick, an empty group or an empty voxel at a time. Where
 // a voxel is under half a pixel it stops at the groups, and under an eighth at whole bricks in their average
 // colour; a ray that has taken many steps goes coarser the same way. A brick of leaves or grass that sways in the
-// wind is walked whole with the ray moved back by its sway (voxelSwayedBrick).
+// wind is walked whole with the ray moved back by its sway (voxelSwayedBrick); one with a print's foliage in it once
+// for each step of sway its voxels move at (voxelPrintSwayedBrick).
 //
 // The passes, as blocks have them: a coarse pass first walks one ray every COARSE_STEP pixels against whole
 // bricks, so every pixel's ray starts near what it meets (voxelCoarse); the depth pass writes the frame's depth and
@@ -40,10 +41,16 @@ static const float VOXEL_LEAVES_COARSER = 2.0 / 0.75;
 // voxels are, and a group of it takes the colour of a voxel of its own.
 static const uint VOXEL_LEAFY = 1u << 24;
 // What moves a brick in the wind, in two bits over that: nothing; its grass and flowers, leant from the brick's foot;
-// or its leaves, the whole brick swaying.
+// its leaves, the whole brick swaying; or a print's foliage, each voxel as far as its place's step of sway says, the
+// rest of the brick still.
 static const uint VOXEL_SWAY_SHIFT = 25u;
 static const uint VOXEL_SWAY_GRASS = 1u;
 static const uint VOXEL_SWAY_LEAVES = 2u;
+static const uint VOXEL_SWAY_PRINT = 3u;
+// A print's foliage: how many steps of sway it moves at to a sway of 1, which moves it as far as leaves; and how far a
+// push of 1 moves it there, in voxels (voxel_volume::print::SWAY_LEVELS and MOST_SWAY).
+static const float VOXEL_SWAY_STEPS = 4.0;
+static const float VOXEL_PRINT_PUSH = 2.5;
 // How far leaves sway at strength 1, and how far the tip of a brick of grass leans for each voxel up, in voxels; and
 // the most either moves.
 static const float VOXEL_LEAF_SWAY = 1.2;
@@ -113,6 +120,11 @@ static const uint VOXEL_WET = 1u << 16;
 static const uint VOXEL_PALETTE_KINDS = 4224u;
 // And after the kinds, each colour's finish, a byte each (src/voxel_volume/finish.rs).
 static const uint VOXEL_PALETTE_FINISHES = 5280u;
+// And after the finishes, where any colour sways, the most steps of sway any moves at, then each colour's sway byte:
+// VOXEL_FOLIAGE_PLACE over the step it moves at for a print's foliage, else 0 (PALETTE_SWAYS in
+// src/voxel_volume/endless.rs). Read only in a brick of a print's foliage.
+static const uint VOXEL_PALETTE_SWAYS = 6336u;
+static const uint VOXEL_FOLIAGE_PLACE = 0x80u;
 
 // How a voxel's kind, in the top byte of a colour as the glass pass keeps it, says it is see-through, from 0 for
 // solid to 15, and how bright it glows, 0 to 15 (voxel_volume::kind_byte).
@@ -296,6 +308,25 @@ uint voxelPlaceKind(VoxelVolume volume, uint place)
     return (volume.palette[VOXEL_PALETTE_KINDS + (place >> 2)] >> ((place & 3u) * 8u)) & 255u;
 }
 
+// A palette place's sway byte (VOXEL_PALETTE_SWAYS): for a print's foliage, VOXEL_FOLIAGE_PLACE over the step it
+// moves at; else 0.
+uint voxelPlaceSway(VoxelVolume volume, uint place)
+{
+    return (volume.palette[VOXEL_PALETTE_SWAYS + 1u + (place >> 2)] >> ((place & 3u) * 8u)) & 255u;
+}
+
+// Whether the voxel at `l` in a brick, `bits` its words, is foliage, swaying or not: in a brick of leaves or grass,
+// any; in one with a print's foliage, one whose colour is that foliage. Taken as foliage where the voxel is not set,
+// as at a group's corner.
+bool voxelFoliageVoxel(VoxelVolume volume, uint* bits, int3 l)
+{
+    if (((bits[19] >> VOXEL_SWAY_SHIFT) & 3u) != VOXEL_SWAY_PRINT || !voxelBit(bits, uint(l.x + 8 * (l.y + 8 * l.z))))
+    {
+        return true;
+    }
+    return (voxelPlaceSway(volume, voxelPlaceAt(volume, bits, l)) & VOXEL_FOLIAGE_PLACE) != 0u;
+}
+
 bool voxelSolid(VoxelVolume volume, int3 cell)
 {
     int brick = voxelBrickAt(volume, cell >> 3);
@@ -311,48 +342,62 @@ bool voxelSolid(VoxelVolume volume, int3 cell)
 // leaves are moved, and how far its grass leans across for each voxel up from the brick's foot, in voxels. Downwind as
 // hard as the wind and the gust over it blow, to and fro and across at a pace that drifts slowly over the ground, so a
 // crown stirs while a gust still crosses it whole, as block leaves sway (blockSway), and neighbouring bricks move
-// nearly alike. As far as the game's foliage bends (Wind.bend).
+// nearly alike. As far as the game's foliage bends (Wind.bend). A print's foliage is moved as leaves are, as far as
+// its voxels moving at a sway of 1 go, and parts round what pushes through it too.
 void voxelSwayOf(VoxelVolume volume, int3 b, uint kind, float time, out float3 moved, out float2 lean)
 {
     moved = 0.0;
     lean = 0.0;
     Frame* frame = push.frame;
     Wind wind = frame->wind;
-    if (kind == 0u || wind.strength <= 0.0 || wind.bend <= 0.0)
+    if (kind == 0u || wind.bend <= 0.0 || (wind.strength <= 0.0 && kind != VOXEL_SWAY_PRINT))
     {
         return;
     }
-    float3 world = levelPosition(frame, volume.corner + voxelOutOf(volume, (float3(b * 8) + 4.0) * volume.voxel), 4096.0);
-    // The gust over it drifting downwind, as windPush's, in one noise; and its pace, drifting slowly over the ground.
-    float2 drift = world.xz / wind.gustSize - wind.direction * (time * wind.gustSpeed / wind.gustSize);
-    float blow = clamp(wind.strength * (1.0 + wind.gusts * (windNoise(drift) * 2.0 - 0.6)), 0.0, 2.0);
-    float phase = windNoise(world.xz * 0.3 + world.y * 0.2) * 6.2831853;
+    float3 at = volume.corner + voxelOutOf(volume, (float3(b * 8) + 4.0) * volume.voxel);
+    float3 world = levelPosition(frame, at, 4096.0);
+    float3 swayed = 0.0;
     float stir = 0.4 + 0.6 * saturate(wind.turbulence);
-    float to = sin(time * 2.1 + phase) * 0.6 + sin(time * 3.7 + phase * 1.7) * 0.4;
-    float side = sin(time * 2.9 + phase * 2.3);
-    float3 along = float3(wind.direction.x, 0.0, wind.direction.y);
-    float3 across = float3(-wind.direction.y, 0.0, wind.direction.x);
-    float3 swayed = (along * (0.5 + 0.5 * to * stir) + across * (side * 0.45 * stir)) * (blow * wind.bend);
-    if (kind == VOXEL_SWAY_LEAVES)
+    float phase = windNoise(world.xz * 0.3 + world.y * 0.2) * 6.2831853;
+    float blow = 0.0;
+    if (wind.strength > 0.0)
     {
-        swayed.y += sin(time * 3.3 + phase * 1.3) * 0.3 * stir * blow * wind.bend;
-        moved = swayed * VOXEL_LEAF_SWAY;
-        float far = length(moved);
-        moved *= far > VOXEL_SWAY_MOST ? VOXEL_SWAY_MOST / far : 1.0;
+        // The gust over it drifting downwind, as windPush's, in one noise; and its pace, drifting slowly over the ground.
+        float2 drift = world.xz / wind.gustSize - wind.direction * (time * wind.gustSpeed / wind.gustSize);
+        blow = clamp(wind.strength * (1.0 + wind.gusts * (windNoise(drift) * 2.0 - 0.6)), 0.0, 2.0);
+        float to = sin(time * 2.1 + phase) * 0.6 + sin(time * 3.7 + phase * 1.7) * 0.4;
+        float side = sin(time * 2.9 + phase * 2.3);
+        float3 along = float3(wind.direction.x, 0.0, wind.direction.y);
+        float3 across = float3(-wind.direction.y, 0.0, wind.direction.x);
+        swayed = (along * (0.5 + 0.5 * to * stir) + across * (side * 0.45 * stir)) * (blow * wind.bend);
     }
-    else
+    if (kind == VOXEL_SWAY_GRASS)
     {
         lean = swayed.xz * VOXEL_GRASS_LEAN;
         float far = length(lean) * 8.0;
         lean *= far > VOXEL_SWAY_MOST ? VOXEL_SWAY_MOST / far : 1.0;
+        return;
     }
+    swayed.y += sin(time * 3.3 + phase * 1.3) * 0.3 * stir * blow * wind.bend;
+    moved = swayed * VOXEL_LEAF_SWAY;
+    if (kind == VOXEL_SWAY_PRINT)
+    {
+        // Away from what passes through it at its height, in the world's voxels.
+        float2 pushed = foliagePush(frame, at) * (VOXEL_PRINT_PUSH * wind.bend);
+        moved += voxelInto(volume, float3(pushed.x, 0.0, pushed.y));
+    }
+    float far = length(moved);
+    moved *= far > VOXEL_SWAY_MOST ? VOXEL_SWAY_MOST / far : 1.0;
 }
 
 // The first voxel (or 2x2x2 group, `level` 1) the ray from `o` along `d` meets from `t` on in the brick at brick cell
 // `b`, whose voxels the wind has moved by `moved` and leant by `lean` (voxelSwayOf): walked in the brick's voxels as
 // they stand, the ray moved back and its lean undone, which keeps it straight, so `t` is the ray's own. Voxels moved
-// out of the brick are found as far as the ray goes in it; a voxel moved into it from a brick beside it is not.
-bool voxelSwayedBrick(uint* bits, int3 b, float3 o, float3 d, float t, int axisIn, float3 moved, float2 lean, uint level, inout VoxelHit hit)
+// out of the brick are found as far as the ray goes in it (a print's from where the ray meets them); a voxel moved
+// into it from a brick beside it is not. With
+// `onlyStep` 0 or more, of a brick of a print's foliage, it meets only the voxels moving at that step of sway, 0 for those
+// that keep still; and none from `until` on. `print` for a brick of a print's foliage, walked whole.
+bool voxelSwayedBrick(VoxelVolume volume, uint* bits, int3 b, float3 o, float3 d, float t, int axisIn, float3 moved, float2 lean, uint level, inout VoxelHit hit, int onlyStep = -1, float until = 1e30, bool print = false)
 {
     float3 so = o - moved - float3(b * 8);
     so.xz -= lean * so.y;
@@ -378,10 +423,15 @@ bool voxelSwayedBrick(uint* bits, int3 b, float3 o, float3 d, float t, int axisI
         enter = max(max(tn.x, tn.y), tn.z);
         exit = min(min(tf.x, tf.y), tf.z);
     }
-    int axis = enter > t ? (tn.x >= tn.y && tn.x >= tn.z ? 0 : (tn.y >= tn.z ? 1 : 2)) : axisIn;
-    float at = max(enter, t);
+    // A print's foliage is solid: a voxel of it moved out towards the ray is met where the ray meets it, before the
+    // brick, not taken from inside it with the brick's side as its face. Moved at most VOXEL_SWAY_MOST, it is never
+    // met more than a few voxels before.
+    bool early = (onlyStep >= 0 || print) && enter < t && enter > max(t - 4.0, 0.0);
+    int axis = enter > t || early ? (tn.x >= tn.y && tn.x >= tn.z ? 0 : (tn.y >= tn.z ? 1 : 2)) : axisIn;
+    float at = early ? enter : max(enter, t);
     int size = level == 1u ? 2 : 1;
     int3 up = int3(sd > 0.0);
+    exit = min(exit, until);
     for (int k = 0; k < 26 && at < exit; k++)
     {
         // Going back along an axis it lies exactly on a side of, it is in the voxel below the side, as in voxelTrace:
@@ -390,6 +440,11 @@ bool voxelSwayedBrick(uint* bits, int3 b, float3 o, float3 d, float t, int axisI
         int3 q = clamp(int3(select(sd < 0.0, ceil(p) - 1.0, floor(p))), int3(0), int3(7));
         bool solid = level == 1u ? voxelBit(bits + 16, uint((q.x >> 1) + 4 * ((q.y >> 1) + 4 * (q.z >> 1))))
                                  : voxelBit(bits, uint(q.x + 8 * (q.y + 8 * q.z)));
+        if (solid && onlyStep >= 0)
+        {
+            uint sway = voxelPlaceSway(volume, voxelPlaceAt(volume, bits, q));
+            solid = int((sway & VOXEL_FOLIAGE_PLACE) != 0u ? sway & 0x7Fu : 0u) == onlyStep;
+        }
         if (solid)
         {
             hit.t = at;
@@ -405,6 +460,53 @@ bool voxelSwayedBrick(uint* bits, int3 b, float3 o, float3 d, float t, int axisI
         at = max(te[axis], at);
     }
     return false;
+}
+
+// The steps of sway the voxels of a brick of a print's foliage move at, a bit each, 0 for those that keep still: kept
+// in the two bytes after its materials (PRINT_STEP_BYTES in voxel_world.slang).
+uint voxelPrintSteps(VoxelVolume volume, uint* bits)
+{
+    uint count = 0;
+    for (uint w = 0; w < 16; w++)
+    {
+        count += countbits(bits[w]);
+    }
+    uint at = bits[18] + count;
+    uint low = (volume.materials[at >> 2] >> ((at & 3u) * 8u)) & 255u;
+    uint high = (volume.materials[(at + 1u) >> 2] >> (((at + 1u) & 3u) * 8u)) & 255u;
+    return low | (high << 8);
+}
+
+// The first voxel (or 2x2x2 group, `level` 1) the ray from `o` along `d` meets from `t` on in the brick at brick cell
+// `b` that holds a print's foliage, the wind moving its voxels at a sway of 1 by `moved` (voxelSwayOf): walked once
+// for each step of sway its voxels move at, meeting the voxels moving at it where they have moved to, and the nearest
+// kept. A brick all of one step is walked once, as a volume's leaves are. Its groups, which hold its still voxels and
+// its foliage alike, are walked once, moved as far as its furthest step, where most of a print's foliage is.
+bool voxelPrintSwayedBrick(VoxelVolume volume, uint* bits, int3 b, float3 o, float3 d, float t, int axisIn, float3 moved, uint level, inout VoxelHit hit)
+{
+    uint steps = voxelPrintSteps(volume, bits);
+    if (level == 1u || countbits(steps) == 1u)
+    {
+        float furthest = float(firstbithigh(max(steps, 1u)));
+        return voxelSwayedBrick(volume, bits, b, o, d, t, axisIn, moved * (furthest / VOXEL_SWAY_STEPS), 0.0, level, hit, -1, 1e30, true);
+    }
+    bool found = false;
+    VoxelHit nearest = hit;
+    for (uint rest = steps; rest != 0u; rest &= rest - 1u)
+    {
+        uint k = firstbitlow(rest);
+        VoxelHit at = hit;
+        if (voxelSwayedBrick(volume, bits, b, o, d, t, axisIn, moved * (float(k) / VOXEL_SWAY_STEPS), 0.0, 0u, at, int(k), found ? nearest.t : 1e30))
+        {
+            nearest = at;
+            found = true;
+        }
+    }
+    if (found)
+    {
+        hit = nearest;
+    }
+    return found;
 }
 
 // The parts of a ray from `o` along `d` (in a ring's voxels) the ring walks, short of `far`: within its outer box, a
@@ -679,6 +781,9 @@ bool voxelTrace(VoxelVolume volume, float3 o, float3 d, float tMax, float foot0,
     float time = push.frame->time;
     int lastBrick = -1;
     uint sway = 0;
+    float3 printMoved = 0.0;
+    bool printAllFoliage = false;
+    bool printNear = false;
     bool inGlass = fromGlass;
     // The sector the walk is in, kept while it stays in it.
     int3 inSector = int3(-1);
@@ -719,7 +824,7 @@ bool voxelTrace(VoxelVolume volume, float3 o, float3 d, float tMax, float foot0,
             // A shadow ray takes leaves by their groups at least, however near the pixel it shades: walked voxel by
             // voxel the sun comes through a crown's loose shell, taken in groups or bricks it doesn't, and a crown's
             // shadow would end in a line on the ground where the pixels' size crosses from one to the other.
-            if (leavesAsGroups && ((bits[19] & VOXEL_LEAFY) != 0u || ((bits[19] >> VOXEL_SWAY_SHIFT) & 3u) == VOXEL_SWAY_LEAVES))
+            if (leavesAsGroups && voxelLeafBrick(bits))
             {
                 foot = max(foot, 2.0);
             }
@@ -744,13 +849,30 @@ bool voxelTrace(VoxelVolume volume, float3 o, float3 d, float tMax, float foot0,
             {
                 lastBrick = brick;
                 sway = (bits[19] >> VOXEL_SWAY_SHIFT) & 3u;
+                // Walked through, a print's foliage is taken where it has moved to, all of it as far as its furthest
+                // step, where most of it is: near where the walk starts, on foliage that has moved, so it does not
+                // count its own voxels where they stood. Past that, moved at most a voxel or two, as they stand.
+                printNear = leafy && sway == VOXEL_SWAY_PRINT && t < tEnter + VOXEL_SWAY_MOST * 2.0 && foot < VOXEL_SWAY_MOST * 2.0;
+                if (printNear)
+                {
+                    float2 lean;
+                    voxelSwayOf(volume, c >> 3, sway, time, printMoved, lean);
+                    uint steps = voxelPrintSteps(volume, bits);
+                    printMoved *= float(firstbithigh(max(steps, 1u))) / VOXEL_SWAY_STEPS;
+                    // With none of step 0, every voxel of it is foliage.
+                    printAllFoliage = (steps & 1u) == 0u;
+                }
             }
-            if (sway != 0u && !leafy)
+            // A print's foliage moves at most VOXEL_SWAY_MOST: where a pixel is twice that, under half a pixel, it is
+            // walked as it stands.
+            if (sway != 0u && !leafy && !(sway == VOXEL_SWAY_PRINT && foot >= VOXEL_SWAY_MOST * 2.0))
             {
                 float3 moved;
                 float2 lean;
                 voxelSwayOf(volume, c >> 3, sway, time, moved, lean);
-                if (voxelSwayedBrick(bits, c >> 3, o, d, t, axis, moved, lean, foot >= 2.0 ? 1u : 0u, hit))
+                uint walkLevel = foot >= 2.0 ? 1u : 0u;
+                if (sway == VOXEL_SWAY_PRINT ? voxelPrintSwayedBrick(volume, bits, c >> 3, o, d, t, axis, moved, walkLevel, hit)
+                                             : voxelSwayedBrick(volume, bits, c >> 3, o, d, t, axis, moved, lean, walkLevel, hit))
                 {
                     return true;
                 }
@@ -769,6 +891,19 @@ bool voxelTrace(VoxelVolume volume, float3 o, float3 d, float tMax, float foot0,
             else
             {
                 bool set = voxelBit(bits, uint(l.x + 8 * (l.y + 8 * l.z)));
+                // Of a print's foliage, only its foliage lets light through: its wood, which keeps still, stops it.
+                bool printLeafy = printNear && t < tEnter + VOXEL_SWAY_MOST * 2.0;
+                if (leafy && set && !(printNear && printAllFoliage) && !voxelFoliageVoxel(volume, bits, l))
+                {
+                    hit.level = 0;
+                    return true;
+                }
+                if (printLeafy)
+                {
+                    int3 m = int3(floor(o + d * (t + 0.001) - printMoved)) - (c & ~7);
+                    set = all(m >= 0) && all(m < 8) && voxelBit(bits, uint(m.x + 8 * (m.y + 8 * m.z)))
+                        && (printAllFoliage || voxelFoliageVoxel(volume, bits, m));
+                }
                 if (leafy && set)
                 {
                     hit.foliage += 1.0;
@@ -798,7 +933,7 @@ bool voxelTrace(VoxelVolume volume, float3 o, float3 d, float tMax, float foot0,
                 }
                 // An empty voxel in an empty group, or an empty eighth of the brick, is passed over whole.
                 int3 g = l >> 1;
-                size = set || voxelBit(bits + 16, uint(g.x + 4 * (g.y + 4 * g.z))) ? 1 : (voxelOctantOpen(bits, l) ? 4 : 2);
+                size = set || printLeafy || voxelBit(bits + 16, uint(g.x + 4 * (g.y + 4 * g.z))) ? 1 : (voxelOctantOpen(bits, l) ? 4 : 2);
             }
         }
         else if (brick == -1)
@@ -2512,13 +2647,13 @@ uint voxelFoliageSeen(Frame* frame, VoxelVolumes* volumes, float2 pixel)
         return 0u;
     }
     uint* bits = volume.bricks + uint(brick) * VOXEL_BRICK_WORDS;
-    return voxelFoliageBrick(bits) ? (voxelLeafBrick(bits) ? 2u : 1u) : 0u;
+    return voxelFoliageBrick(bits) && voxelFoliageVoxel(volume, bits, cell & 7) ? (voxelLeafBrick(bits) ? 2u : 1u) : 0u;
 }
 
-// Whether a brick of foliage is of leaves, rather than grass and flowers.
+// Whether a brick of foliage is of leaves, rather than grass and flowers: a print's foliage is taken as leaves.
 bool voxelLeafBrick(uint* bits)
 {
-    return (bits[19] & VOXEL_LEAFY) != 0u || ((bits[19] >> VOXEL_SWAY_SHIFT) & 3u) == VOXEL_SWAY_LEAVES;
+    return (bits[19] & VOXEL_LEAFY) != 0u || ((bits[19] >> VOXEL_SWAY_SHIFT) & 3u) >= VOXEL_SWAY_LEAVES;
 }
 
 // Of the sun's light, what a voxel of foliage the view meets at `hit` along `d` sends on to the eye of what came into
@@ -2533,7 +2668,8 @@ float3 voxelFoliageScatter(Frame* frame, VoxelVolume volume, VoxelHit hit, float
 {
     VoxelVolumes* volumes = voxelVolumes();
     if (volumes->shadowMask == NO_TEXTURE || hit.brick < 0
-        || !voxelFoliageBrick(volume.bricks + uint(hit.brick) * VOXEL_BRICK_WORDS))
+        || !voxelFoliageBrick(volume.bricks + uint(hit.brick) * VOXEL_BRICK_WORDS)
+        || !voxelFoliageVoxel(volume, volume.bricks + uint(hit.brick) * VOXEL_BRICK_WORDS, hit.cell & 7))
     {
         return 0.0;
     }

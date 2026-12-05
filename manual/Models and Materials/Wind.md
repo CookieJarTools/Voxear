@@ -114,6 +114,10 @@ A block of [[Blocks#Bushy leaves|bushy leaves]] sways its tufts with its corners
 
 Only the world's own blocks sway, not the larger ones of its far rings. Swaying faces are drawn a block at a time, not joined into larger ones, so a forest of swaying leaves is a little more to draw than a still one.
 
+### Voxels that sway
+
+A [[Voxel Volumes|Voxel Volume]]'s own grass, flowers and trees sway with nothing to set up. So do the colours of a [[Voxel Prints|Voxel Print]] made **Leaves**, as block leaves do: a voxel of them touching a still voxel of the print, its wood, or at the print's foot on the ground, does not move, so leaves stay fixed to their twigs; and the further out a voxel is from those, the more it moves, so a long spray swings from its twig and a grass tuft's blade leans from its foot. They part round what walks into them and spring back, as **Interaction**, **Push strength** and **Spring back** say, and their shadows move with them. A print's leaves move at most about two of their voxels at a sway of 1, and the print's `sway` takes them up to twice as far (see [[Voxel Prints#Leaves]]).
+
 ## Plants from other tools
 
 Without more to go by, a plant bends as one piece and its leaves flutter all over, trunk too. A tree's branches can sway on their own, and only its leaves flutter, when its model has **wind masks**. Set them in the model's Import Settings, under **Wind masks**:
@@ -137,7 +141,7 @@ Add a **Foliage Interaction** to anything else that should push plants: vehicles
 | Radius | How far round the Obj plants are pushed, in metres. About a character's width for a character, wider for a vehicle |
 | Strength | How hard: 1 bends grass well over, 0.3 just stirs it |
 
-Pushing works with or without a Wind Zone, on any plant whose material has a **Wind bend**, and on leaf blocks that sway. A pusher bends the plants rooted about as high as it stands, within its radius and a metre and a half above or below it, so a field under a bridge is left alone by whoever crosses. A plant bends as far up as the pusher reaches, and above that it is carried along: a pole taller than someone leans from where they push it. A tall plant is pushed where it stands, so a crown over a path does not part round someone walking under it; leaf blocks are pushed only as high as the pusher reaches. Plants are pushed within about 32 metres of the camera, by the 16 pushers nearest it. **Project Settings ▸ Foliage** turns pushing off for the whole game, or makes it harder or slower to spring back.
+Pushing works with or without a Wind Zone, on any plant whose material has a **Wind bend**, on leaf blocks that sway, and on a Voxel Print's leaves. A pusher bends the plants rooted about as high as it stands, within its radius and a metre and a half above or below it, so a field under a bridge is left alone by whoever crosses. A plant bends as far up as the pusher reaches, and above that it is carried along: a pole taller than someone leans from where they push it. A tall plant is pushed where it stands, so a crown over a path does not part round someone walking under it; leaf blocks are pushed only as high as the pusher reaches. Plants are pushed within about 32 metres of the camera, by the 16 pushers nearest it. **Project Settings ▸ Foliage** turns pushing off for the whole game, or makes it harder or slower to spring back.
 
 ## Shadows
 

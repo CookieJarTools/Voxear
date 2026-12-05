@@ -34,9 +34,16 @@ pub enum PrintChange {
 }
 
 /// What a colour of a print can be made, as its Glass and Lights choices:
-/// how see-through and how bright a light, each from 0 to 15.
-const LOOKS: [(&str, u8, u8); 5] =
-    [("Solid", 0, 0), ("Glass", 14, 0), ("Frosted Glass", 9, 0), ("Light", 0, 15), ("Dim Light", 0, 9)];
+/// how see-through and how bright a light, each from 0 to 15, and
+/// whether it sways as leaves.
+const LOOKS: [(&str, u8, u8, bool); 6] = [
+    ("Solid", 0, 0, false),
+    ("Glass", 14, 0, false),
+    ("Frosted Glass", 9, 0, false),
+    ("Light", 0, 15, false),
+    ("Dim Light", 0, 9, false),
+    ("Leaves", 0, 0, true),
+];
 
 /// A field of a print that names an asset: its model, or the picture of one
 /// of the model's parts.
@@ -69,7 +76,7 @@ pub struct VoxelPrintFields {
     slots: Vec<RefSlot>,
     make: NodeId,
     /// Each colour of its palette and its choice of what it is.
-    looks: Vec<([u8; 3], NodeId)>,
+    looks: Vec<Look>,
 }
 
 impl VoxelPrintFields {
@@ -211,13 +218,20 @@ impl VoxelPrintFields {
         {
             settings.fill = fill;
         }
-        if self.looks.iter().any(|(_, choice)| ui.changed(*choice)) {
+        if self.looks.iter().any(|look| ui.changed(look.choice)) {
             let materials = self
                 .looks
                 .iter()
-                .filter_map(|&(colour, choice)| {
-                    let (_, glass, light) = LOOKS.get(ui.selected_option(choice)).copied()?;
-                    (glass > 0 || light > 0).then_some(VoxelPrintMaterial { colour, glass, light })
+                .filter_map(|look| {
+                    let (_, glass, light, sways) = LOOKS.get(ui.selected_option(look.choice)).copied()?;
+                    // Leaves keep the sway the file gave them, as far as they were made to sway.
+                    let sway = if sways { look.sway.unwrap_or(1.0) } else { 0.0 };
+                    (glass > 0 || light > 0 || sways).then_some(VoxelPrintMaterial {
+                        colour: look.colour,
+                        glass,
+                        light,
+                        sway,
+                    })
                 })
                 .collect::<Vec<_>>();
             self.settings.materials = materials.clone();
@@ -227,9 +241,17 @@ impl VoxelPrintFields {
     }
 }
 
+/// A colour of a print in its Glass and Lights: the colour, its choice, and
+/// the sway its file gave it, where it sways.
+struct Look {
+    colour: [u8; 3],
+    choice: NodeId,
+    sway: Option<f32>,
+}
+
 /// Its colours, each with its swatch and a choice of what it is: solid,
-/// glass or a light.
-fn glass_and_lights(ui: &mut Ui, root: NodeId, print: &VoxelPrint) -> Vec<([u8; 3], NodeId)> {
+/// glass, a light or leaves.
+fn glass_and_lights(ui: &mut Ui, root: NodeId, print: &VoxelPrint) -> Vec<Look> {
     let rows = part(ui, root, "Glass and Lights", "light");
     let mut looks = Vec::new();
     for colour in &print.palette {
@@ -244,12 +266,20 @@ fn glass_and_lights(ui: &mut Ui, root: NodeId, print: &VoxelPrint) -> Vec<([u8; 
         ui.set_inline_style(swatch, &format!("background-color: {hex}"));
         let given = print.settings.materials.iter().find(|material| material.colour == rgb);
         let picked = given
-            .and_then(|given| LOOKS.iter().position(|&(_, glass, light)| given.glass == glass && given.light == light))
+            .and_then(|given| {
+                LOOKS.iter().position(|&(_, glass, light, sways)| {
+                    given.glass == glass && given.light == light && given.sways() == sways
+                })
+            })
             .unwrap_or_default();
-        let choice = ui.dropdown(holder, &LOOKS.map(|(name, _, _)| name), picked);
+        let choice = ui.dropdown(holder, &LOOKS.map(|(name, ..)| name), picked);
         ui.add_class(choice, "value-choice");
-        ui.set_tooltip(row, "Glass is seen through; a light glows and lights what is round it", None);
-        looks.push((rgb, choice));
+        ui.set_tooltip(
+            row,
+            "Glass is seen through; a light glows and lights what is round it; leaves sway in the wind and part round what pushes them",
+            None,
+        );
+        looks.push(Look { colour: rgb, choice, sway: given.filter(|given| given.sways()).map(|given| given.sway) });
     }
     looks
 }

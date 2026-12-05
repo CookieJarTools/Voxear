@@ -107,9 +107,31 @@ uint paletteKind(uint* palette, uint place)
 {
     return (palette[PALETTE_KINDS + (place >> 2)] >> ((place & 3u) * 8u)) & 255u;
 }
+// Where an endless volume's palette's sway bytes are (VOXEL_PALETTE_SWAYS in voxels.slang), and the mark of one that
+// is a print's foliage.
+static const uint PALETTE_SWAYS = 6336u;
+static const uint FOLIAGE_PLACE = 0x80u;
+
+// Whether a palette place's colour is a print's foliage.
+bool paletteSways(uint* palette, uint place)
+{
+    return ((palette[PALETTE_SWAYS + 1u + (place >> 2)] >> ((place & 3u) * 8u)) & FOLIAGE_PLACE) != 0u;
+}
+
+// The step of sway a palette place's colour moves at, 0 for one that keeps still.
+uint paletteStep(uint* palette, uint place)
+{
+    uint sway = (palette[PALETTE_SWAYS + 1u + (place >> 2)] >> ((place & 3u) * 8u)) & 255u;
+    return (sway & FOLIAGE_PLACE) != 0u ? sway & 0x7Fu : 0u;
+}
+
+// A brick of a print's foliage keeps after its materials two bytes more, a bit for each step of sway its voxels move
+// at (voxelPrintSteps in voxels.slang), so a walk of it walks only those.
+static const uint PRINT_STEP_BYTES = 2u;
 static const uint SWAY_STILL = 0u;
 static const uint SWAY_GRASS = 1u;
 static const uint SWAY_LEAVES = 2u;
+static const uint SWAY_PRINT = 3u;
 // The shared room: a page of bricks, the most pages a slot has, a page of material bytes, and the most a slot has.
 static const uint PAGE_BRICKS = 64;
 static const uint SLOT_PAGES = 68;
@@ -3947,6 +3969,8 @@ void voxelWorldBricks(uint3 group: SV_GroupID, uint index: SV_GroupIndex)
         if ((lastHeld & HELD_COLOUR) != 0u)
         {
             m = m != 0 ? editColour(make, uint(lastEdit), lastHeld & 0xFFFFu) : 0u;
+            // A print's foliage moves as its colour says, the rest of it keeps still.
+            moves = m != 0 && paletteSways(make->palette, m - 1u) ? SWAY_PRINT : SWAY_STILL;
         }
         else if ((lastHeld & HELD_FILL) != 0u)
         {
@@ -4054,6 +4078,7 @@ void voxelWorldBricks(uint3 group: SV_GroupID, uint index: SV_GroupIndex)
             count += countbits(sharedMask[w]);
         }
         sharedCount = count;
+        count += count > 0u && (sharedSway & (1u << SWAY_PRINT)) != 0u ? PRINT_STEP_BYTES : 0u;
         sharedKept = 0;
         // The bank most of its voxels' colours are in; those of another take the shared colour nearest theirs.
         sharedBank = 0;
@@ -4099,6 +4124,14 @@ void voxelWorldBricks(uint3 group: SV_GroupID, uint index: SV_GroupIndex)
         uint place = m - 1u;
         uint byte = place < SHARED_COLOURS ? place : (bankOf(place) == sharedBank ? place - sharedBank * BANK_COLOURS : make->palette[place] >> 24);
         InterlockedOr(make->staging[at >> 2], byte << ((at & 3u) * 8u));
+        if ((sharedSway & (1u << SWAY_PRINT)) != 0u)
+        {
+            // The step of the colour it is drawn in, which is another's where its bank is not the brick's.
+            uint drawn = place < SHARED_COLOURS || bankOf(place) == sharedBank ? place : byte;
+            uint step = paletteStep(make->palette, drawn);
+            uint mark = materialBase + sharedOffset + sharedCount + step / 8u;
+            InterlockedOr(make->staging[mark >> 2], (1u << (step & 7u)) << ((mark & 3u) * 8u));
+        }
     }
     uint* record = make->loose + (job * make->brickRoom + sharedSlot) * BRICK_WORDS;
     if (index < 16)
@@ -4123,7 +4156,7 @@ void voxelWorldBricks(uint3 group: SV_GroupID, uint index: SV_GroupIndex)
     else if (index == 18)
     {
         // Where its materials are in the job's own, and how many: placed in the shared room by the pack pass.
-        record[18] = sharedOffset | (sharedCount << 20);
+        record[18] = sharedOffset | ((sharedCount + ((sharedSway & (1u << SWAY_PRINT)) != 0u ? PRINT_STEP_BYTES : 0u)) << 20);
     }
     else if (index == 19)
     {
@@ -4133,8 +4166,10 @@ void voxelWorldBricks(uint3 group: SV_GroupID, uint index: SV_GroupIndex)
             uint dirt = make->palette[1];
             avg = uint3(dirt & 255u, (dirt >> 8) & 255u, (dirt >> 16) & 255u);
         }
-        // A brick with any ground or wood stays still in the wind; else its leaves sway, or its grass leans.
+        // A brick with any ground or wood stays still in the wind; else its leaves sway, or its grass leans. One with a
+        // print's foliage moves that alone, each voxel as its colour says, whatever else it holds.
         uint sway = (sharedSway & (1u << SWAY_STILL)) != 0 ? 0u : ((sharedSway & (1u << SWAY_LEAVES)) != 0 ? SWAY_LEAVES : SWAY_GRASS);
+        sway = (sharedSway & (1u << SWAY_PRINT)) != 0 ? SWAY_PRINT : sway;
         record[19] = avg.x | (avg.y << 8) | (avg.z << 16) | (sharedTreeVoxels * 2u >= sharedCount && sharedCount > 0 ? LEAFY : 0u)
             | (sway << SWAY_SHIFT) | (sharedBank << BANK_SHIFT);
         // Marked in the lowest bits of its average red and green where any voxel of it glows or is see-through.

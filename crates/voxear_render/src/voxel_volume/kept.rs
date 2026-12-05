@@ -251,11 +251,40 @@ impl<'a> Reader<'a> {
     }
 }
 
-/// A hash of the first `used` of `colours`, at most all of them: what a
-/// column's materials name.
-pub(crate) fn palette_hash(colours: &[[u8; 4]], used: usize) -> (u32, u64) {
+/// An endless volume's palette as kept columns name it: its colours, and
+/// beside them their sway bytes, none for none.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Palette<'a> {
+    pub colours: &'a [[u8; 4]],
+    pub sways: &'a [u8],
+}
+
+impl<'a> From<&'a [[u8; 4]]> for Palette<'a> {
+    fn from(colours: &'a [[u8; 4]]) -> Self {
+        Self { colours, sways: &[] }
+    }
+}
+
+impl<'a> From<&'a Vec<[u8; 4]>> for Palette<'a> {
+    fn from(colours: &'a Vec<[u8; 4]>) -> Self {
+        Self { colours, sways: &[] }
+    }
+}
+
+/// A hash of the first `used` of a palette's colours, at most all of them:
+/// what a column's materials name. With their sway bytes where any of
+/// those sway, so a palette of no foliage hashes as one kept before there
+/// was any.
+pub(crate) fn palette_hash<'a>(palette: impl Into<Palette<'a>>, used: usize) -> (u32, u64) {
+    let Palette { colours, sways } = palette.into();
     let used = used.min(colours.len());
-    (used as u32, stable(colours[..used].as_flattened()))
+    let swaying = &sways[..used.min(sways.len())];
+    if swaying.iter().all(|&sway| sway == 0) {
+        return (used as u32, stable(colours[..used].as_flattened()));
+    }
+    let mut bytes = colours[..used].as_flattened().to_vec();
+    bytes.extend_from_slice(swaying);
+    (used as u32, stable(&bytes))
 }
 
 /// A hash that is the same in every run and on every machine.
@@ -570,7 +599,13 @@ pub(crate) fn level_of(voxel_metres: f32) -> u32 {
 
 /// Column `column` of a ring at `level` kept in `folder` made from `stamp`,
 /// read back where it is, and its palette's colours are still `colours`'.
-pub(crate) fn read(folder: &Path, level: u32, column: [i32; 2], stamp: u64, colours: &[[u8; 4]]) -> Option<KeptColumn> {
+pub(crate) fn read<'a>(
+    folder: &Path,
+    level: u32,
+    column: [i32; 2],
+    stamp: u64,
+    colours: impl Into<Palette<'a>>,
+) -> Option<KeptColumn> {
     let bytes = store::read(folder, store::Kind::Built, level, column, stamp)?;
     let kept = KeptColumn::from_bytes(&bytes).ok()?;
     (kept.column == column && palette_hash(colours, kept.palette.0 as usize) == kept.palette).then_some(kept)
@@ -857,7 +892,8 @@ impl Keeping {
 
     /// Column `column` with stamp `stamp` as kept, where it is, and its
     /// palette is still `colours`': as read ahead, where it was.
-    pub fn read(&self, column: [i32; 2], stamp: u64, colours: &[[u8; 4]]) -> Option<KeptColumn> {
+    pub fn read<'a>(&self, column: [i32; 2], stamp: u64, colours: impl Into<Palette<'a>>) -> Option<KeptColumn> {
+        let colours = colours.into();
         let ahead = self.ahead.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).remove(&column);
         self.asked_ahead.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).remove(&column);
         let kept = match ahead {
@@ -872,8 +908,8 @@ impl Keeping {
 
     /// Whether the palette's first colours, as many as `palette` says, hash
     /// as it says.
-    fn palette_starts(&self, colours: &[[u8; 4]], (used, hash): (u32, u64)) -> bool {
-        if used as usize > colours.len() {
+    fn palette_starts(&self, colours: Palette<'_>, (used, hash): (u32, u64)) -> bool {
+        if used as usize > colours.colours.len() {
             return false;
         }
         self.palette_of(colours, used as usize) == (used, hash)
@@ -881,8 +917,8 @@ impl Keeping {
 
     /// How many of the palette's first `used` colours there are, and their
     /// hash.
-    fn palette_of(&self, colours: &[[u8; 4]], used: usize) -> (u32, u64) {
-        let used = used.min(colours.len()) as u32;
+    fn palette_of(&self, colours: Palette<'_>, used: usize) -> (u32, u64) {
+        let used = used.min(colours.colours.len()) as u32;
         let mut palettes = self.palettes.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         (used, *palettes.entry(used).or_insert_with(|| palette_hash(colours, used as usize).1))
     }
@@ -893,7 +929,7 @@ impl Keeping {
         &self,
         columns: &[[i32; 2]],
         stamps: &[Option<u64>],
-        colours: &[[u8; 4]],
+        colours: Palette<'_>,
     ) -> Vec<Option<KeptColumn>> {
         type Read = (std::sync::Mutex<(Vec<Option<KeptColumn>>, usize)>, std::sync::Condvar);
         let read: Arc<Read> =
@@ -1003,7 +1039,7 @@ impl Keeping {
         &self,
         record: usize,
         (put_back, keep): (&[KeptColumn], Vec<(usize, u64)>),
-        colours: &[[u8; 4]],
+        colours: Palette<'_>,
     ) -> Vec<u32> {
         self.take_kept(record, colours);
         let Some((kept, unkept)) = self.rooms.get(record).and_then(Option::as_ref) else { return Vec::new() };
@@ -1034,7 +1070,7 @@ impl Keeping {
     /// has finished with the record.
     /// Gives how many of the columns asked to be kept were not: left out
     /// for want of room, or with bricks left out of them.
-    pub fn take_kept(&self, record: usize, colours: &[[u8; 4]]) -> usize {
+    pub fn take_kept(&self, record: usize, colours: Palette<'_>) -> usize {
         let asked = std::mem::take(&mut *self.asked[record].lock().unwrap_or_else(|poisoned| poisoned.into_inner()));
         let (Some(folder), Some((kept, _))) = (&self.write_to, self.rooms.get(record).and_then(Option::as_ref)) else {
             return asked.len();
@@ -1205,6 +1241,13 @@ mod tests {
         more.push([1, 2, 3, 255]);
         // Colours added after those it uses leave it as it was; one changed among them does not.
         assert_eq!(palette_hash(&colours, 512), palette_hash(&more, 512));
+        // A palette with no foliage hashes as one kept before there was any; foliage's steps are hashed with it.
+        let still = vec![0u8; 600];
+        assert_eq!(palette_hash(Palette { colours: &colours, sways: &still }, 512), palette_hash(&colours, 512));
+        let mut swaying = still.clone();
+        swaying[300] = 0x82;
+        assert_ne!(palette_hash(Palette { colours: &colours, sways: &swaying }, 512), palette_hash(&colours, 512));
+        assert_eq!(palette_hash(Palette { colours: &colours, sways: &swaying }, 300), palette_hash(&colours, 300));
         more[3] = [9, 9, 9, 255];
         assert_ne!(palette_hash(&colours, 512), palette_hash(&more, 512));
     }

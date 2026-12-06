@@ -59,6 +59,12 @@ static const float VOXEL_SWAY_MOST = 2.0;
 // How far a voxel's shadow is traced towards the sun, in metres: from the ground past the top of a tree 90 m tall
 // with the sun a third of the way up the sky, so a tall tree's crown isn't cut off where the walk ends.
 static const float VOXEL_SHADOW_REACH = 160.0;
+// How far out from its surface a voxel's shadow ray is walked voxel by voxel before it goes by the pixel's size, in
+// metres, and the furthest along the ray that takes. Taken in groups or bricks from the start, a low sun's ray leaving
+// a wall or the ground at a shallow angle meets the surface's own relief, its sills and balconies, grown to groups, and
+// a lit face far off is shaded where it is lit near by.
+static const float VOXEL_SHADOW_FINE = 1.5;
+static const float VOXEL_SHADOW_FINE_MOST = 12.0;
 // Light through foliage, as it is scattered on through leaves and grass: how much of it a voxel of foliage lets on,
 // and how many such voxels a walk passes before it takes the light as gone.
 static const float VOXEL_FOLIAGE_PASSES = 0.6;
@@ -1419,17 +1425,28 @@ float3 voxelNormal(VoxelVolume volume, VoxelHit hit, float3 d)
     return voxelOutOf(volume, normalize(side + float3(0.0, VOXEL_FAR_SIDE_UP, 0.0)));
 }
 
-// Where a hit's shadow rays start from before they are lifted out along its normal: where the ray met a voxel, or the
-// middle of a group or a brick met far off, so its top and its side are shadowed alike.
-float3 voxelShadowFrom(VoxelVolume volume, VoxelHit hit, float3 world)
+// Where a hit's sun shadow ray starts, `world` where the view's ray met it, lifted out `lift` metres along `normal`:
+// a voxel met near by, or the face of a group or a brick met far off, half a voxel out along that face. Walked voxel by
+// voxel from there (voxelSunBlocked), the ray clears the wall's own sills and pilasters; started from the group's
+// middle, lifted out along a far side's upturned normal, it began barely outside the wall, a low sun's ray met them, and
+// a lit face far off was shaded. Foliage, which the ray passes through counting its voxels, starts from the middle of
+// its group or brick, so its top and its side are lit alike and its own voxels are not counted.
+void voxelShadowStart(VoxelVolume volume, VoxelHit hit, float3 d, inout float3 world, inout float3 normal, out float lift)
 {
+    lift = voxelLift(hit.level) * volume.voxel;
     if (hit.level == 0u || hit.axis < 0)
     {
-        return world;
+        return;
     }
-    int shift = hit.level == 1u ? 1 : 3;
-    float3 middle = float3((hit.cell >> shift) << shift) + 0.5 * float(1 << shift);
-    return volume.corner + voxelOutOf(volume, middle * volume.voxel);
+    if (hit.brick >= 0 && voxelFoliageBrick(volume.bricks + uint(hit.brick) * VOXEL_BRICK_WORDS))
+    {
+        int shift = hit.level == 1u ? 1 : 3;
+        float3 middle = float3((hit.cell >> shift) << shift) + 0.5 * float(1 << shift);
+        world = volume.corner + voxelOutOf(volume, middle * volume.voxel);
+        return;
+    }
+    normal = voxelFace(volume, hit.axis, d);
+    lift = 0.52 * volume.voxel;
 }
 
 // The world-space ray through pixel `pixel` (in the drawn image's pixels), as the frame's jittered camera sees it.
@@ -1590,8 +1607,22 @@ bool voxelSunBlocked(Frame* frame, VoxelVolumes* volumes, float2 pixel, float3 w
     VoxelHit wetHit;
     float wetThrough;
     float3 from = world + normal * lift;
-    bool met = voxelsTraceDry(volumes, from, -frame->sunDirection, 0.0, VOXEL_SHADOW_REACH, foot, 0.0, 3, nearVoxel, blocked, wetThrough, wetHit, false, true);
-    tint = met ? 1.0 : voxelGlassTint(blocked);
+    float3 toSun = -frame->sunDirection;
+    // Walked by the pixel's size from the start where that is the finest level anyway; else voxel by voxel until it is
+    // clear of the surface's relief.
+    float finest = volumes->volumes[volumes->count - 1].voxel;
+    float fine = foot >= 2.0 * finest ? min(VOXEL_SHADOW_FINE / max(dot(toSun, normal), 1e-3), VOXEL_SHADOW_FINE_MOST) : 0.0;
+    tint = 1.0;
+    if (fine > 0.0)
+    {
+        if (voxelsTraceDry(volumes, from, toSun, 0.0, fine, 0.0, 0.0, 3, nearVoxel, blocked, wetThrough, wetHit, false, true))
+        {
+            return true;
+        }
+        tint = voxelGlassTint(blocked);
+    }
+    bool met = voxelsTraceDry(volumes, from, toSun, fine, VOXEL_SHADOW_REACH, foot, 0.0, 3, nearVoxel, blocked, wetThrough, wetHit, false, true);
+    tint = met ? 1.0 : tint * voxelGlassTint(blocked);
     return met;
 }
 
@@ -2115,10 +2146,16 @@ VoxelOut voxelOpaque(VoxelVertex input)
     // The voxels are in no shadow map: their shadow on themselves, and on each other, is traced through them, by the
     // voxels' shadows pass where it is drawn (read with the contact shadows), else here.
     float3 voxelTint = 1.0;
-    if (shadow > 0.0 && volumes->shadowMask == NO_TEXTURE
-        && voxelSunBlocked(frame, volumes, pixel, voxelShadowFrom(volume, hit, world), normal, hit.metres, voxelLift(hit.level) * volume.voxel, volume.voxel, voxelTint))
+    if (shadow > 0.0 && volumes->shadowMask == NO_TEXTURE)
     {
-        shadow = 0.0;
+        float3 from = world;
+        float3 away = normal;
+        float lift;
+        voxelShadowStart(volume, hit, d, from, away, lift);
+        if (voxelSunBlocked(frame, volumes, pixel, from, away, hit.metres, lift, volume.voxel, voxelTint))
+        {
+            shadow = 0.0;
+        }
     }
     // Foliage's mask holds the share of the sun that comes through the foliage between: its own face takes the sun
     // straight only where none was in the way, the rest it scatters (voxelFoliageScatter).
@@ -2558,20 +2595,29 @@ bool voxelShadowPixel(Frame* frame, VoxelVolumes* volumes, float2 pixel, out flo
             VoxelVolume of = volumes->volumes[min(volume, volumes->count - 1)];
             hit.brick = hit.level == 0u ? -1 : voxelBrickAt(of, hit.cell >> 3);
             normal = hit.axis >= 0 ? voxelNormal(of, hit, d) : float3(0.0);
-            world = voxelShadowFrom(of, hit, eye + d * met);
+            world = eye + d * met;
             metres = met;
-            lift = voxelLift(hit.level) * voxel;
             near = voxel;
-            // Water's ray starts a cell of the level its walk goes by out, a level early, as voxelWaterLit's own did:
-            // started on the water, a walk of groups or bricks meets the water's own brick, its bed in it, and the
-            // water shadows itself.
+            // Water's ray starts a cell of the level its walk goes by out, a level early, as voxelWaterLit's own did,
+            // from the middle of the group or brick met: started on the water, a walk of groups or bricks meets the
+            // water's own brick, its bed in it, and the water shadows itself.
             VoxelHit wet = hit;
             wet.brick = voxelBrickAt(of, hit.cell >> 3);
             water = voxelWaterOf(of, wet);
             if (water)
             {
+                if (hit.level != 0u && hit.axis >= 0)
+                {
+                    int shift = hit.level == 1u ? 1 : 3;
+                    float3 middle = float3((hit.cell >> shift) << shift) + 0.5 * float(1 << shift);
+                    world = of.corner + voxelOutOf(of, middle * voxel);
+                }
                 float walk = metres * voxelPixelAngle(frame, pixel) * volumes->lodScale / voxel;
                 lift = voxelLift(walk >= 4.0 ? 2u : (walk >= 1.0 ? 1u : 0u)) * voxel;
+            }
+            else
+            {
+                voxelShadowStart(of, hit, d, world, normal, lift);
             }
         }
     }

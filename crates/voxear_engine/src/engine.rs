@@ -858,8 +858,14 @@ impl Engine {
             {
                 profile_scope!("Physics");
                 let wet = crate::modules::has(&self.world, crate::modules::Module::Water);
-                let floating = if wet { crate::water::float(&self.world, &mut physics) } else { Default::default() };
+                let floating = if wet {
+                    profile_scope!("Floating");
+                    crate::water::float(&self.world, &mut physics)
+                } else {
+                    Default::default()
+                };
                 physics.step(&mut self.world, dt);
+                profile_scope!("Splashes");
                 crate::water::splash(&mut self.world, floating, self.time.elapsed);
             }
             let events = physics.take_events();

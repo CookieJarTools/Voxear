@@ -906,6 +906,17 @@ Later:
   - [x] a debug view of wheel contacts, slip and suspension, drawn while playing for a Vehicle's Debug view, the
     Gizmos menu's Vehicle Debug, `ShowDebug` and `Physics.DebugVehicles`; each Wheel's contact point and normal,
     compression, slip, slip angle and spin read by scripts
+- **A step that looks only at colliders that changed (2026-12-06).** In a level of about 8,700 still colliders
+  (CubeGame's Greywater Basin: furniture and loot), each fixed step read every collider's place, layer and shape,
+  walking up its parents, before the solver ran: 7.6 ms of the step's 8.1, and five steps a frame once frames were
+  slow, about 50 ms. The world marks each chunk of Objs with the tick it was last written at, so a step now looks
+  again only at colliders whose own components were written, those under an Obj that moved, was switched or was
+  given another parent, those with a Rigidbody, and those still without a body; the first step looks at all.
+  Measured headless over 900 frames there: the sync 7.6 → 0.45 ms, the step 8.1 → 0.84 ms, half the frames under
+  31 ms against 47. The profiler shows the step's parts: Sync (Colliders, Terrains, Plants, Characters, Voxel Bodies,
+  Block Bodies), Solver and Write Back, and Floating and Splashes for water. Tests: a collider under a moved
+  grandparent, one given another parent, one whose Obj above is switched off and on, and colliders added, taken away
+  and being destroyed between steps.
 
 ## M5 — Lighting ✅ (done)
 

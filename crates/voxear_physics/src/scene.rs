@@ -48,6 +48,7 @@ use voxear_core::curve::Curve;
 use voxear_ecs::{Component, Entity, World};
 use voxear_scene::{Destroying, Layer, Layers, Parent, Plant, PlantSet, Plants, Transform, Trunk, WorldTransform};
 
+mod looked;
 mod vehicles;
 mod voxels;
 
@@ -770,6 +771,8 @@ pub struct PhysicsScene {
     plant_bodies: HashMap<BodyId, u32>,
     /// Each Voxel Collider's bodies, a mesh for each chunk round what moves.
     voxel_bodies: HashMap<Entity, voxels::VoxelBodies>,
+    /// What the last step's look at the colliders found, so the next looks only at what changed.
+    looked: looked::Looked,
 }
 
 /// The most an Obj far from the middle can be from its body after the
@@ -939,6 +942,7 @@ impl PhysicsScene {
             plants: HashMap::new(),
             plant_bodies: HashMap::new(),
             voxel_bodies: HashMap::new(),
+            looked: Default::default(),
         }
     }
 
@@ -972,7 +976,7 @@ impl PhysicsScene {
     /// so that a script's question in `Start` finds them.
     pub fn ready(&mut self, world: &World) {
         if !self.stepped {
-            self.sync(world, 0.0);
+            self.sync(world, 0.0, true);
         }
     }
 
@@ -1088,9 +1092,16 @@ impl PhysicsScene {
     /// as their Objs are now, the step, the dynamic bodies' Objs moved to
     /// where physics put them, and the step's contacts noted.
     pub fn step(&mut self, world: &mut World, dt: f32) {
-        self.sync(world, dt);
+        self.sync(world, dt, false);
+        // Writes from here on come after the tick the colliders were looked at by.
+        self.looked.tick = world.change_tick();
+        world.advance_tick();
         self.stepped = true;
-        self.world.step(dt, 1);
+        {
+            voxear_core::profile_scope!("Solver");
+            self.world.step(dt, 1);
+        }
+        voxear_core::profile_scope!("Write Back");
         self.write_back(world);
         self.write_back_vehicles(world);
         self.note_contacts();
@@ -1170,34 +1181,32 @@ impl PhysicsScene {
         }
     }
 
-    fn sync(&mut self, world: &World, dt: f32) {
+    /// Brings physics to the world: every collider's body (each one where `all`, else those that may have
+    /// changed since the last step), and the terrains, blocks, plants, characters, voxels, joints and vehicles.
+    fn sync(&mut self, world: &World, dt: f32, all: bool) {
+        voxear_core::profile_scope!("Sync");
         let collide = world.resource::<Layers>().map_or([u32::MAX; 32], Layers::matrix);
         if collide != self.collide {
             self.collide = collide;
             self.world.set_layers(&collide);
         }
-        // A Collider switched off, or on an Obj that is, leaves physics, its body with it, until it is back.
-        let switched = voxear_scene::Switched::of(world);
-        let colliders: Vec<(Entity, Collider)> = world
-            .query_ref::<(Entity, &Collider)>()
-            .without::<Destroying>()
-            .into_iter()
-            .filter(|(entity, _)| switched.is_on(world, *entity, voxear_scene::Switch::Collider))
-            .map(|(entity, collider)| (entity, *collider))
-            .collect();
-        let kept: voxear_ecs::EntitySet = colliders.iter().map(|(entity, _)| *entity).collect();
-        let gone: Vec<Entity> = self.bodies.keys().copied().filter(|entity| !kept.contains(entity)).collect();
-        for entity in gone {
-            self.remove(entity);
-            self.forget(entity);
+        {
+            voxear_core::profile_scope!("Colliders");
+            self.sync_colliders(world, dt, all);
         }
-        for (entity, collider) in colliders {
-            self.sync_body(world, entity, collider, dt);
+        {
+            voxear_core::profile_scope!("Terrains");
+            self.sync_terrains(world);
         }
-        self.sync_terrains(world);
         self.sync_block_worlds(world);
-        self.sync_plants(world);
-        self.sync_characters(world);
+        {
+            voxear_core::profile_scope!("Plants");
+            self.sync_plants(world);
+        }
+        {
+            voxear_core::profile_scope!("Characters");
+            self.sync_characters(world);
+        }
         self.sync_voxels(world);
         self.sync_joints(world);
         self.sync_vehicles(world);

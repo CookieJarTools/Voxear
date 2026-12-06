@@ -1355,6 +1355,7 @@ impl VoxelVolumes {
                             over += 1;
                         }
                         made[k].keep_free = true;
+                        made[k].last_resort = k + 1 == rings.len() && ring_fit.smaller().is_none();
                         made[k].kept_in.clone_from(&self.kept_in);
                         if fit(gpu, frames, &mut made[k], ring, (volume.voxels_per_metre, self.beside.as_ref()))? {
                             over += 1;

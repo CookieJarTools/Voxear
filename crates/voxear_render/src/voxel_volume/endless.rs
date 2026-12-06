@@ -36,7 +36,7 @@
 
 use std::sync::Arc;
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use voxear_core::math::{IVec3, Vec3};
 use voxear_rhi::{Bindless, Buffer, Gpu, MemoryLocation, vk};
 use voxear_terrain::generate::{BETWEEN_ROW, GpuProgram, GpuVolume, WorldGen};
@@ -517,6 +517,13 @@ pub(crate) struct Endless {
     /// the GPU's memory, as every ring's does: past that it
     /// fails as if the memory had run out.
     pub keep_free: bool,
+    /// Whether nothing smaller is left to make it again as when its room
+    /// cannot grow for want of the GPU's memory: the last ring of the
+    /// smallest size. It then goes on in the room it has, its columns that
+    /// ran short of it left short, and grows once the memory is there.
+    pub last_resort: bool,
+    /// Whether it has said it could not grow, so it says so once.
+    starved: bool,
     /// The bytes of the GPU's memory it took when made, which a ring made
     /// beside it is reckoned to take too.
     pub made_bytes: u64,
@@ -1601,6 +1608,8 @@ impl Endless {
             shorts_seen: 0,
             grows: 0,
             keep_free: false,
+            last_resort: false,
+            starved: false,
             made_bytes: 0,
             grow_pages: [0; 4],
             pages,
@@ -2895,13 +2904,19 @@ impl Endless {
         // Never so much that the rest of what is drawn would find the GPU's memory gone: as if it had run out.
         let more: u64 = (0..2).map(|k| u64::from(to[k] - self.bound[k]) * page_bytes[k]).sum();
         if self.keep_free && gpu.memory_left().is_some_and(|left| left < more + MEMORY_KEPT_FREE) {
-            return Err(anyhow::Error::new(vk::Result::ERROR_OUT_OF_DEVICE_MEMORY))
+            let error = anyhow::Error::new(vk::Result::ERROR_OUT_OF_DEVICE_MEMORY)
                 .context(format!("growing an endless ring of {} m voxels by {} MB", self.voxel(), more >> 20));
+            return self.go_on_short(error);
         }
         let names = ["voxel world bricks", "voxel world materials"];
-        for (k, buffer) in [&mut self.bricks, &mut self.materials].into_iter().enumerate() {
-            gpu.bind_sparse_queued(buffer, names[k], u64::from(self.reserved[k] + to[k]) * page_bytes[k])?;
+        let reserved = self.reserved;
+        let bound = [&mut self.bricks, &mut self.materials].into_iter().enumerate().try_for_each(|(k, buffer)| {
+            gpu.bind_sparse_queued(buffer, names[k], u64::from(reserved[k] + to[k]) * page_bytes[k])
+        });
+        if let Err(error) = bound {
+            return self.go_on_short(error);
         }
+        self.starved = false;
         let first: [u32; 2] = std::array::from_fn(|k| self.reserved[k] + self.bound[k]);
         self.grow_pages = [first[0], to[0] - self.bound[0], first[1], to[1] - self.bound[1]];
         self.grows += 1;
@@ -2912,6 +2927,17 @@ impl Endless {
             u64::from(to[0]) * page_bytes[0] >> 20,
             u64::from(to[1]) * page_bytes[1] >> 20
         );
+        Ok(None)
+    }
+
+    /// Fails with `error`, or as the last resort goes on in the room it has.
+    fn go_on_short(&mut self, error: anyhow::Error) -> Result<Option<f64>> {
+        if !self.last_resort || !voxear_rhi::out_of_memory(&error) {
+            return Err(error);
+        }
+        if !std::mem::replace(&mut self.starved, true) {
+            tracing::warn!("an endless Voxel Volume goes on in the room it has, some columns left short: {error:#}");
+        }
         Ok(None)
     }
 

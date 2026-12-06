@@ -5282,6 +5282,10 @@ horizon, editable a voxel at a time. Research, measurements and the plan:
   - **Capped for testing.** `VOXEAR_GPU_MEMORY=3G` makes allocations past 3 GB fail as if the GPU had run out.
     Under it, Basin opens with 1 of 5 rings (2.5 of 3.0 GB, the voxel world 1.09 GB, against 2.84 GB uncapped)
     and looks the same from the start.
+  - **The last ring goes on (2026-12-06).** A ring's room that could not grow failed the frame where nothing
+    smaller was left to make, and `vox render` with it. The last ring of Ring Size 1 now goes on in the room it has,
+    the columns that ran short left short, with one Console warning, and grows once the memory is there. Under
+    `VOXEAR_GPU_MEMORY=2G`, Basin renders with that one ring where before it failed.
   - **Left.** A ring's size is guessed from the ring before it, and the first ring is the largest, so a cap stops
     one or two rings sooner than it needs to. The render-scale cut works only where TAA upscales.
 - **Stage 6 begun (2026-11-26): shadows, light indoors and glass.**

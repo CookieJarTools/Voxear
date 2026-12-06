@@ -248,6 +248,11 @@ Done so far:
 - **Editing Objs:** context menus and dragging rows in Voxear UI; the Hierarchy makes, duplicates, deletes and
   reparents Objs, with undo, keeping each in its scene with its id; values marked "Keep value after play" in the
   Inspector come back into the edited level when play stops.
+- **A Hierarchy that costs the same however many Objs (2026-12-06).** With CubeGame's Greywater Basin open, about
+  9,000 Objs across seven scenes, the Hierarchy listed every row again each frame: 18.8–24.3 ms of the editor's
+  frame, its largest cost. It now lists them again only when what a row shows changes, by the world's change ticks:
+  an Obj made, renamed, given another parent, switched or deleted. 0.11–0.12 ms a frame there. Test: the Hierarchy
+  lists its rows again only when what they show changes.
 - **Components in the Inspector:** Mesh Renderer, Light and Camera values edited in place; script fields described
   from the scripts' build by a .NET tool (`Voxear.ScriptInfo`), rebuilt in the background when a script changes,
   with their starting values; references picked in a searchable object picker or dragged from the Hierarchy and
@@ -2194,6 +2199,11 @@ The sea, lakes, rivers and lava, built in. Manual: `manual/Water`.
   `COOKED_VERSION` 21 cooks such clips again. A fitted clip keeps each bone's turn on one side from frame to frame
   (`retarget::keep_signs`), and sampling between frames already took the short way. Tests: a turn keyed across the
   half turn, a fitted walk whose frames flip sign, a pose between flipped frames.
+- **No clip hitches after a level loads (2026-12-06).** Clip files were read on the main thread as characters asked
+  for them, after the level was already shown: in CubeGame's Greywater Basin, 44 frames of 24.7 s in all, the worst
+  5.9 s. A level's clips are now read on threads as it loads, all at once, and a clip a script asks for later is read
+  behind the game and found once it is read. No frame after loading spends more than 0.6 ms on clips. Test: a clip
+  scripts ask for is read behind the game and found once read.
 - **Box models**, for the blocky characters of block worlds, in parts: the asset; a window to build and paint one
   in; bones made from its shape; motion made from how it moves; a raised second layer; walking in a block world;
   clips keyed on a timeline.

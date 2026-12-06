@@ -55,7 +55,7 @@ impl Editor {
         self.ui.add_class(content, "dock-content");
         let mut hierarchy = build(&mut self.ui, content);
         let game = (&self.game.levels, &self.game.content);
-        hierarchy.update(&mut self.ui, &self.game.engine.world, game, self.inspector.types());
+        hierarchy.update(&mut self.ui, &mut self.game.engine.world, game, self.inspector.types());
         if let Some(selected) = self.selected() {
             hierarchy.select(&mut self.ui, &self.game.engine.world, selected);
         }
@@ -74,6 +74,12 @@ impl Editor {
     /// How many Hierarchies there are, the first included.
     pub fn hierarchy_count(&self) -> usize {
         1 + self.extra_hierarchies.len()
+    }
+
+    /// How many times the first Hierarchy listed its rows afresh, which it
+    /// does only when what they show may have changed.
+    pub fn hierarchy_rebuilds(&self) -> u64 {
+        self.hierarchy.rebuilds()
     }
 
     /// Runs every Hierarchy's frame: the first's, then each other's,
@@ -95,9 +101,9 @@ impl Editor {
     fn hierarchy_frame(&mut self, renderer: &mut Renderer, delta: f32) {
         self.hierarchy.fade_ping(&mut self.ui, delta);
         let game = (&self.game.levels, &self.game.content);
-        self.hierarchy.update(&mut self.ui, &self.game.engine.world, game, self.inspector.types());
+        self.hierarchy.update(&mut self.ui, &mut self.game.engine.world, game, self.inspector.types());
         self.hear_hierarchy_selection();
-        if let Some(action) = self.hierarchy.action(&mut self.ui) {
+        if let Some(action) = self.hierarchy.action(&mut self.ui, &self.game.engine.world) {
             self.obj_action(action, renderer);
         }
         // Again, as a click on nothing clears the selection in `action`, and a
@@ -153,12 +159,13 @@ impl Editor {
         }
     }
 
-    /// Lists the Objs as they are now in every Hierarchy.
+    /// Lists the Objs as they are now in every Hierarchy, whatever changed.
     pub(super) fn refresh_hierarchies(&mut self) {
-        let (ui, world, types) = (&mut self.ui, &self.game.engine.world, self.inspector.types());
+        let (ui, world, types) = (&mut self.ui, &mut self.game.engine.world, self.inspector.types());
         let game = (&self.game.levels, &self.game.content);
         let extras = self.extra_hierarchies.iter_mut().map(|extra| &mut extra.hierarchy);
         for hierarchy in std::iter::once(&mut self.hierarchy).chain(extras) {
+            hierarchy.refresh();
             hierarchy.update(ui, world, game, types);
         }
     }

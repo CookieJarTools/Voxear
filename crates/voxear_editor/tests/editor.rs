@@ -1809,6 +1809,63 @@ fn the_hierarchys_lines_run_from_under_each_open_item_to_its_last_child() {
     shot(&mut renderer, "hierarchy-guides.png");
 }
 
+/// Whether a row showing the Obj called `name` is in sight in the Hierarchy.
+fn listed(ui: &Ui, name: &str) -> bool {
+    hierarchy_names(ui).iter().any(|shown| shown == name)
+}
+
+/// The text of a Hierarchy row's count of the Objs inside it.
+fn row_count(ui: &Ui, name: &str) -> String {
+    let row = hierarchy_row(ui, name).unwrap_or_else(|| panic!("{name} in the Hierarchy"));
+    ui.text(first_with(ui, row, "row-count").unwrap())
+}
+
+#[test]
+fn the_hierarchy_lists_its_rows_again_only_when_what_they_show_changes() {
+    let Some((mut renderer, mut editor)) = open() else { return };
+    // With an Obj selected, so the Inspector shows it all the while.
+    let sun = (editor.game.engine.world.query_ref::<(voxear_ecs::Entity, &Name)>())
+        .into_iter()
+        .find_map(|(entity, name)| (name.0 == "Sun").then_some(entity))
+        .expect("Hello has a Sun");
+    editor.select(Some(sun));
+    for _ in 0..3 {
+        frame(&mut editor, &mut renderer);
+    }
+    let rebuilds = editor.hierarchy_rebuilds();
+    for _ in 0..5 {
+        frame(&mut editor, &mut renderer);
+    }
+    assert_eq!(editor.hierarchy_rebuilds(), rebuilds, "nothing changed, so the rows are not listed again");
+
+    // Objs made, renamed, reparented and deleted straight in the world, as scripts do, show the next frame.
+    let world = &mut editor.game.engine.world;
+    let holder = world.spawn((Name("Lamp Holder".into()), Transform::default()));
+    let lamp = world.spawn((Name("Signal Lamp".into()), Transform::default()));
+    frame(&mut editor, &mut renderer);
+    assert!(listed(&editor.ui, "Signal Lamp"), "a new Obj is listed: {:?}", hierarchy_names(&editor.ui));
+    assert_eq!(row_count(&editor.ui, "Lamp Holder"), "");
+
+    editor.game.engine.world.get_mut::<Name>(lamp).unwrap().0 = "Signal Lantern".into();
+    frame(&mut editor, &mut renderer);
+    assert!(listed(&editor.ui, "Signal Lantern") && !listed(&editor.ui, "Signal Lamp"), "renamed");
+
+    editor.game.engine.world.insert(lamp, (voxear_scene::Parent(holder),));
+    frame(&mut editor, &mut renderer);
+    assert_eq!(row_count(&editor.ui, "Lamp Holder"), "1", "the Signal Lantern is in the Lamp Holder now");
+
+    editor.game.engine.world.despawn(lamp);
+    frame(&mut editor, &mut renderer);
+    assert!(!listed(&editor.ui, "Signal Lantern"), "deleted");
+    assert_eq!(row_count(&editor.ui, "Lamp Holder"), "", "nothing in the Lamp Holder");
+
+    let rebuilds = editor.hierarchy_rebuilds();
+    for _ in 0..3 {
+        frame(&mut editor, &mut renderer);
+    }
+    assert_eq!(editor.hierarchy_rebuilds(), rebuilds, "and still once it has caught up");
+}
+
 /// Logs a line as the engine would, for the Console to take in.
 fn log_line(log: &LogCapture, line: voxear_core::logging::LogLine) {
     let mut log = log.lock().unwrap();

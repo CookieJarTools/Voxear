@@ -6,6 +6,13 @@
 //! names of prefab instances are tinted. A filter narrows it to Objs whose
 //! names match, as a flat list.
 //!
+//! The rows are listed afresh only when what they show may have changed:
+//! an Obj made, deleted or given a component or losing one, a name, parent,
+//! script or dimension written, the scenes or their order, the scripts'
+//! types, the filter or the listed models' parts. The world's change ticks
+//! tell what was written, so a frame where nothing was costs about the same
+//! with thousands of Objs as with a few.
+//!
 //! Its + button makes new Objs, as Unity's GameObject menu does. A context
 //! click on an Obj offers to duplicate or delete it, or make an Obj inside
 //! it, and on a prefab instance's root to unpack it; on a scene's header or
@@ -35,12 +42,13 @@
 
 use std::{
     cell::{Cell, RefCell},
-    collections::{HashMap, HashSet},
+    collections::{HashMap, HashSet, hash_map::DefaultHasher},
+    hash::{Hash, Hasher},
     rc::Rc,
 };
 
 use voxear_assets::AssetGuid;
-use voxear_ecs::{Entity, World};
+use voxear_ecs::{ComponentId, Entity, World};
 use voxear_engine::{
     Content, EditBehaviours, Levels,
     audio::AudioSource,
@@ -49,7 +57,7 @@ use voxear_engine::{
     script_types::{ScriptMenuItem, ScriptTypes},
 };
 use voxear_render::{Camera, Light, LodGroup, MeshRenderer, ModelRenderer};
-use voxear_scene::{Destroying, InstanceMarker, Name, Parent};
+use voxear_scene::{Destroying, InDimension, Inactive, InstanceMarker, Name, Parent};
 use voxear_ui::{DragSource, DropPlace, MenuItem, NodeId, TreeItems, Ui};
 
 use crate::objs::{Destination, NEW_OBJS};
@@ -102,8 +110,6 @@ struct Row {
     part: bool,
     /// Switched off, by its own tick or one above it, and shown dimmed.
     inactive: bool,
-    /// Its scripts, by their full names, for the menu's script items.
-    scripts: Vec<String>,
 }
 
 /// What the tree shows, rebuilt from the world when it changes.
@@ -119,6 +125,8 @@ struct Snapshot {
     level: Option<String>,
     /// Each model part's Obj, by the part's item.
     owners: HashMap<u64, Entity>,
+    /// The row each row is listed under, a header's or an Obj's.
+    parents: HashMap<u64, u64>,
 }
 
 impl Snapshot {
@@ -126,11 +134,11 @@ impl Snapshot {
     fn header_of(&self, item: u64) -> Option<u64> {
         let mut at = item;
         for _ in 0..1024 {
-            let (parent, _) = self.children.iter().find(|(_, kids)| kids.contains(&at))?;
-            if is_header(*parent) {
-                return Some(*parent);
+            let parent = *self.parents.get(&at)?;
+            if is_header(parent) {
+                return Some(parent);
             }
-            at = *parent;
+            at = parent;
         }
         None
     }
@@ -268,6 +276,18 @@ pub struct Hierarchy {
     /// The prefabs the scripts add to the menu (`[CreateObject]`), each by
     /// its place among the scripts' with its folder and name, in order.
     script_objects: Vec<(usize, String, String)>,
+    /// What of the scripts' types the rows and the menu show, as a hash.
+    types_seen: u64,
+    /// The world's change tick when it was last looked at: what was written
+    /// after it is new.
+    checked: u32,
+    /// What the rows were last listed from, besides what the world's change
+    /// ticks tell, as a hash.
+    inputs: u64,
+    /// Whether the rows must be listed afresh whatever changed.
+    stale: bool,
+    /// How many times the rows were listed afresh.
+    rebuilds: u64,
 }
 
 impl Hierarchy {
@@ -294,11 +314,16 @@ impl Hierarchy {
             script_objects: Vec::new(),
             submenus: Vec::new(),
             script_items: Vec::new(),
+            types_seen: 0,
+            checked: 0,
+            inputs: 0,
+            stale: true,
+            rebuilds: 0,
         }
     }
 
     /// What the + button, a context click or a dropped row asks for.
-    pub fn action(&mut self, ui: &mut Ui) -> Option<ObjAction> {
+    pub fn action(&mut self, ui: &mut Ui, world: &World) -> Option<ObjAction> {
         let toggled = self.part_buttons.borrow().iter().find_map(|&(button, item)| item.filter(|_| ui.clicked(button)));
         if let Some(item) = toggled {
             let owner = Entity::from_bits(item);
@@ -319,7 +344,7 @@ impl Hierarchy {
         }
         if ui.clicked(self.add) {
             let [x, y, _, height] = ui.rect(self.add);
-            self.open_menu(ui, self.add, (x, y + height + 4.0), None);
+            self.open_menu(ui, world, self.add, (x, y + height + 4.0), None);
         } else if let Some(item) = ui.item_at_pointer(self.tree).filter(|&item| !is_header(item))
             && ui.double_clicked(self.tree)
         {
@@ -333,7 +358,7 @@ impl Hierarchy {
                 self.clear(ui);
             }
             let at = ui.pointer_position().unwrap_or_default();
-            self.open_menu(ui, self.tree, at, on);
+            self.open_menu(ui, world, self.tree, at, on);
         }
         None
     }
@@ -369,13 +394,14 @@ impl Hierarchy {
 
     /// The menu of what can be done to the Obj or scene `on`, or made at
     /// the top.
-    fn open_menu(&mut self, ui: &mut Ui, owner: NodeId, at: (f32, f32), on: Option<u64>) {
+    fn open_menu(&mut self, ui: &mut Ui, world: &World, owner: NodeId, at: (f32, f32), on: Option<u64>) {
         let mut items = Vec::new();
         self.menu.clear();
         self.submenus.clear();
         let shown = self.shown.borrow();
         let row = on.and_then(|item| shown.rows.get(&item));
-        let scripts = row.filter(|row| !row.header && !row.part).map(|row| row.scripts.clone());
+        let obj = on.filter(|_| row.is_some_and(|row| !row.header && !row.part)).map(Entity::from_bits);
+        let scripts = obj.map(|obj| scripts_of(world, obj));
         let name = row.map(|row| row.name.clone()).unwrap_or_default();
         let in_prefab = row.is_some_and(|row| row.prefab.is_some());
         let instance_root = row.is_some_and(|row| row.prefab == Some(true));
@@ -515,18 +541,28 @@ impl Hierarchy {
 
     /// Shows the world as it is now, if anything changed. `types` say which
     /// scripts are `IInstance`s while their behaviours are not running.
-    pub fn update(&mut self, ui: &mut Ui, world: &World, (levels, content): (&Levels, &Content), types: &ScriptTypes) {
+    /// Starts a new change tick in `world`, so what is written after this
+    /// look is told from what was written before it.
+    pub fn update(
+        &mut self,
+        ui: &mut Ui,
+        world: &mut World,
+        (levels, content): (&Levels, &Content),
+        types: &ScriptTypes,
+    ) {
         self.modules = world.resource::<Modules>().copied().unwrap_or_else(Modules::all);
-        let mut objects: Vec<(usize, String, String)> = (types.create_objects.iter().enumerate())
-            .map(|(entry, made)| (entry, made.place().0.to_string(), made.place().1.to_string()))
-            .collect();
-        objects.sort_by(|a, b| (&a.1, &a.2).cmp(&(&b.1, &b.2)));
-        self.script_objects = objects;
-        if self.script_items != types.menu_items.objs {
-            self.script_items = types.menu_items.objs.clone();
-        }
+        self.take_types(types);
         let filter = ui.text(self.filter).to_lowercase();
         self.showing_parts.retain(|&owner| world.has::<ModelRenderer>(owner));
+        let written = written_since(world, self.checked, !self.showing_parts.is_empty());
+        self.checked = world.change_tick();
+        world.advance_tick();
+        let inputs = inputs(world, (levels, content), &filter, &self.showing_parts, self.types_seen);
+        if !written && !self.stale && inputs == self.inputs {
+            return;
+        }
+        (self.stale, self.inputs) = (false, inputs);
+        self.rebuilds += 1;
         let snapshot = snapshot(world, (levels, content), types, (&filter, &self.showing_parts));
         if *self.shown.borrow() == snapshot {
             return;
@@ -539,6 +575,40 @@ impl Hierarchy {
             }
         }
         ui.refresh_list(self.tree);
+    }
+
+    /// Lists the rows afresh at the next [`update`](Self::update), whatever
+    /// changed.
+    pub fn refresh(&mut self) {
+        self.stale = true;
+    }
+
+    /// How many times the rows were listed afresh, which a frame where
+    /// nothing they show changed does not do.
+    pub fn rebuilds(&self) -> u64 {
+        self.rebuilds
+    }
+
+    /// Takes the scripts' menu items and the prefabs they add to the menu,
+    /// when they changed, and notes which types are `IInstance`s.
+    fn take_types(&mut self, types: &ScriptTypes) {
+        let mut hasher = DefaultHasher::new();
+        types.create_objects.iter().for_each(|made| made.place().hash(&mut hasher));
+        let instances = types.behaviours.iter().filter(|behaviour| behaviour.is_a(INSTANCE));
+        instances.for_each(|behaviour| behaviour.name.hash(&mut hasher));
+        let seen = hasher.finish();
+        if self.script_items != types.menu_items.objs {
+            self.script_items = types.menu_items.objs.clone();
+        }
+        if seen == self.types_seen && self.script_objects.len() == types.create_objects.len() {
+            return;
+        }
+        self.types_seen = seen;
+        let mut objects: Vec<(usize, String, String)> = (types.create_objects.iter().enumerate())
+            .map(|(entry, made)| (entry, made.place().0.to_string(), made.place().1.to_string()))
+            .collect();
+        objects.sort_by(|a, b| (&a.1, &a.2).cmp(&(&b.1, &b.2)));
+        self.script_objects = objects;
     }
 
     /// The Obj being dragged, when it is a row of this tree, as the
@@ -748,9 +818,7 @@ fn snapshot(
         let badge = if is_instance(world, types, entity) { "Instance" } else { "" };
         let model = world.has::<ModelRenderer>(entity).then(|| showing_parts.contains(&entity));
         let inactive = !switched.is_active(entity);
-        let scripts = scripts_of(world, entity);
-        let row =
-            Row { name: name.0.clone(), icon, header: false, badge, prefab, model, part: false, inactive, scripts };
+        let row = Row { name: name.0.clone(), icon, header: false, badge, prefab, model, part: false, inactive };
         snapshot.rows.insert(entity.to_bits(), row);
         let own = || {
             let at = made.iter().position(|id| *id == dimensioned.of_obj(entity))?;
@@ -787,7 +855,6 @@ fn snapshot(
                 model: None,
                 part: false,
                 inactive: false,
-                scripts: Vec::new(),
             });
         snapshot.scenes.insert(header, *guid);
         if alongside {
@@ -811,7 +878,6 @@ fn snapshot(
             model: None,
             part: false,
             inactive: false,
-            scripts: Vec::new(),
         });
         snapshot.roots.push(header);
         snapshot.children.insert(header, Vec::new());
@@ -826,6 +892,7 @@ fn snapshot(
             None => scene as u64 + 1,
         };
         snapshot.children.entry(under).or_default().push(entity.to_bits());
+        snapshot.parents.insert(entity.to_bits(), under);
     }
     // A listed model's parts, after its own Objs.
     let listed: Vec<Entity> =
@@ -838,23 +905,96 @@ fn snapshot(
             let name = names.get(part.node as usize).filter(|name| !name.is_empty()).cloned();
             let name = name.unwrap_or_else(|| format!("Part {}", part.node + 1));
             let inactive = !switched.is_active(owner);
-            let row = Row {
-                name,
-                icon: "box",
-                header: false,
-                badge: "",
-                prefab: None,
-                model: None,
-                part: true,
-                inactive,
-                scripts: Vec::new(),
-            };
+            let row =
+                Row { name, icon: "box", header: false, badge: "", prefab: None, model: None, part: true, inactive };
             snapshot.rows.insert(item, row);
             snapshot.owners.insert(item, owner);
             snapshot.children.entry(owner.to_bits()).or_default().push(item);
+            snapshot.parents.insert(item, owner.to_bits());
         }
     }
     snapshot
+}
+
+/// Whether a name, parent, script or dimension of an Obj was written after
+/// the change tick `since`, or with `models`, an Obj's model. The ticks are
+/// kept per chunk, so this looks at chunks, not Objs.
+fn written_since(world: &World, since: u32, models: bool) -> bool {
+    let components = world.components();
+    let mut watched: Vec<ComponentId> = [
+        components.id_of::<Name>(),
+        components.id_of::<Parent>(),
+        components.id_of::<EditBehaviours>(),
+        components.id_of::<InDimension>(),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    if models {
+        watched.extend(components.id_of::<ModelRenderer>());
+    }
+    world.archetypes().iter().any(|archetype| {
+        let ids: Vec<ComponentId> = watched.iter().copied().filter(|&id| archetype.has(id)).collect();
+        !ids.is_empty()
+            && (0..archetype.chunk_count())
+                .any(|chunk| ids.iter().any(|&id| archetype.chunk_version(chunk, id).is_some_and(|v| v > since)))
+    })
+}
+
+/// A hash of what the rows show besides what [`written_since`] tells: how
+/// many Objs each kind of Obj has, which changes as one is made, deleted, or
+/// given a component or loses one; the open scenes, their Objs in order and
+/// the level; the dimensions made by code; the filter, the listed models'
+/// parts and the scripts' types.
+fn inputs(
+    world: &World,
+    (levels, content): (&Levels, &Content),
+    filter: &str,
+    showing_parts: &HashSet<Entity>,
+    types: u64,
+) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    (world.id(), filter, types).hash(&mut hasher);
+    let components = world.components();
+    let kinds = [
+        components.id_of::<Name>(),
+        components.id_of::<Parent>(),
+        components.id_of::<Inactive>(),
+        components.id_of::<InDimension>(),
+    ];
+    for (at, archetype) in world.archetypes().iter().enumerate() {
+        if kinds.iter().flatten().any(|&id| archetype.has(id)) {
+            (at, archetype.len()).hash(&mut hasher);
+        }
+    }
+    (levels.current(), levels.active_scene_guid()).hash(&mut hasher);
+    for (guid, path, objs) in levels.scene_order() {
+        // Thousands of Objs, so folded by hand rather than hashed one by one.
+        let order = objs.iter().fold(0u64, |order, obj| (order ^ obj.to_bits()).wrapping_mul(0x100_0000_01b3));
+        (guid, path, order, objs.len(), levels.opened_alongside(guid)).hash(&mut hasher);
+        levels.dimension_of_scene(guid).hash(&mut hasher);
+    }
+    if let Some(dimensions) = world.resource::<voxear_engine::dimensions::Dimensions>() {
+        for made in dimensions.made() {
+            let dungeon = made.settings.kind == voxear_engine::dimensions::DimensionKind::Dungeon;
+            (made.id, made.asset.is_none(), dungeon, levels.dimension_scene(made.id)).hash(&mut hasher);
+            voxear_engine::dimensions::name_of(world, content, made.id).hash(&mut hasher);
+        }
+    }
+    let mut listed: Vec<u64> = showing_parts.iter().map(|owner| owner.to_bits()).collect();
+    listed.sort_unstable();
+    for owner in listed {
+        listed_parts(world, content, Entity::from_bits(owner)).hash(&mut hasher);
+    }
+    hasher.finish()
+}
+
+/// A listed model's Obj and the names of its parts, as far as they are
+/// loaded.
+fn listed_parts(world: &World, content: &Content, owner: Entity) -> (u64, Vec<String>, usize) {
+    let model = world.get::<ModelRenderer>(owner);
+    let names = model.map(|model| part_names(content, model)).unwrap_or_default();
+    (owner.to_bits(), names, model.map_or(0, |model| model.parts.len()))
 }
 
 /// The names a model gives its nodes, in order; none when it is not

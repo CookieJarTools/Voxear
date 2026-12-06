@@ -717,7 +717,9 @@ pub fn extract(
     sphere: &dyn Fn(MeshHandle) -> Option<(Vec3, f32)>,
     through: Option<&crate::portals::Through>,
     cull_size: Option<(u32, u32)>,
+    kept: &mut KeptInstances,
 ) -> ExtractedFrame {
+    let viewing = voxear_core::profile_marker!("View").scope();
     let aspect = width as f32 / height.max(1) as f32;
     // Nothing switched off draws, lights or looks: neither an Obj that is off nor a component.
     let switched = Switched::of(world);
@@ -1030,7 +1032,11 @@ pub fn extract(
         Some((culler, at, ..)) => LodCamera::of(at, &culler),
         None => LodCamera::of(seen_from, &camera),
     };
+    drop(viewing);
+    let choosing = voxear_core::profile_marker!("LODs").scope();
     let lods = LodChoices::new(world, lod_camera, sphere);
+    drop(choosing);
+    let lighting = voxear_core::profile_marker!("Lights").scope();
     let mut lights = Vec::new();
     // The local lights that may cast shadows, by their index in `lights`.
     let mut shadowed = Vec::new();
@@ -1143,6 +1149,8 @@ pub fn extract(
     // Lamps cast no shadows through a Portal.
     let shadowed = if through.is_some() { Vec::new() } else { shadowed };
     let shadow_lights = shadow_lights(&frame, shadowed);
+    drop(lighting);
+    let around = voxear_core::profile_marker!("Surroundings").scope();
     // What pushes through foliage, the nearest the camera first.
     let pushing = world.query_ref::<(Entity, &crate::FoliageInteraction, &Transform, Option<&WorldTransform>)>();
     let walkers = world.resource::<crate::Walkers>().map(|walkers| walkers.0.as_slice()).unwrap_or_default();
@@ -1241,6 +1249,7 @@ pub fn extract(
     frame.seasons.weather_snow = weathered.ground().snow;
     frame.lighting.clouds.flash = flash;
 
+    drop(around);
     if sun_found {
         let view = shadows::View { position, rotation, fov_y: fov, aspect: lens.aspect, near: camera.near, ortho: lens.ortho, origin };
         let (distance, split) = sun_look.map_or((shadows::SHADOW_DISTANCE, shadows::SHADOW_SPLIT), |look| {
@@ -1261,7 +1270,9 @@ pub fn extract(
         }
     }
 
-    let mut entities = Vec::new();
+    let gathering = voxear_core::profile_marker!("Renderers").scope();
+    let (mut instances, mut entities) = std::mem::take(&mut kept.spare);
+    (instances.clear(), entities.clear());
     let any_hidden = world.query_ref::<&Hidden>().into_iter().next().is_some();
     // A camera that sees only some layers leaves the rest's Objs out; one that sees them all asks nothing.
     let layered = camera.layers != crate::camera::EVERY_LAYER;
@@ -1271,66 +1282,43 @@ pub fn extract(
     let shown = |entity: Entity| {
         !lods.hidden.contains(&entity) && !(any_hidden && hidden(world, entity)) && on_layer(entity)
     };
-    let instances: Vec<GpuInstance> = world
-        .query_ref::<(Entity, &MeshRenderer, &Transform, Option<&WorldTransform>)>()
-        .without::<Destroying>()
-        .into_iter()
-        .filter(|(entity, ..)| shown(*entity) && on(*entity, Switch::Renderer))
-        .map(|(entity, renderer, transform, world_transform)| {
-            entities.push(Owner { entity, plant: None, part: None, far_side: false });
-            let model = world_transform.map_or_else(
-                || Mat4::from_scale_rotation_translation(transform.scale, transform.rotation, transform.position),
-                |w| w.0,
-            );
-            let normal = Mat3::from_mat4(model).inverse().transpose();
-            GpuInstance {
-                model: cols(model),
-                prev_model: cols(model),
-                normal: [normal.x_axis, normal.y_axis, normal.z_axis].map(|c| Vec4::from((c, 0.0)).to_array()),
-                mesh: renderer.mesh.0,
-                material: renderer.material.0,
-                flags: renderer.lod_bits().0,
-                lod_bias: renderer.lod_bits().1,
-                lod_screen: renderer.lod_bits().2,
-                fade: [0.0; 4],
-                ..GpuInstance::default()
-            }
-        })
-        .collect();
-    let mut instances = instances;
+    // What each Obj drew last frame stands for it where nothing it is drawn from was written since.
+    let written = kept.written(world);
+    let renderers = world.query_ref::<(Entity, &MeshRenderer, &Transform, Option<&WorldTransform>)>();
+    for (entity, renderer, transform, world_transform) in renderers.without::<Destroying>() {
+        if !shown(entity) || !on(entity, Switch::Renderer) {
+            continue;
+        }
+        entities.push(Owner { entity, plant: None, part: None, far_side: false });
+        let first = instances.len();
+        let found = kept.meshes.find(entity).filter(|_| !written.contains(&entity));
+        match found {
+            Some((at, count)) => instances.extend_from_slice(&kept.drawn[at as usize..(at + count) as usize]),
+            None => instances.push(mesh_instance(renderer, placed(transform, world_transform))),
+        }
+        kept.meshes.drew(entity, first, instances.len() - first, found.is_some());
+    }
+    drop(gathering);
+    let parting = voxear_core::profile_marker!("Model Parts").scope();
     // Each part of a model an Obj draws whole, where the model puts it.
     let models = world.query_ref::<(Entity, &crate::ModelRenderer, &Transform, Option<&WorldTransform>)>();
     for (entity, drawn, transform, world_transform) in models.without::<Destroying>() {
         if !shown(entity) || !on(entity, Switch::Model) {
             continue;
         }
-        let obj = world_transform.map_or_else(
-            || Mat4::from_scale_rotation_translation(transform.scale, transform.rotation, transform.position),
-            |w| w.0,
-        );
-        let lod = MeshRenderer { lod_bias: drawn.lod_bias, ..MeshRenderer::new(MeshHandle(0), MaterialHandle(0)) };
-        let (flags, lod_bias, lod_screen) = lod.lod_bits();
-        let tints = drawn.gpu_tints();
-        let glow = drawn.gpu_glow();
-        for (index, part) in drawn.parts.iter().enumerate() {
-            entities.push(Owner { entity, plant: None, part: Some(index as u32), far_side: false });
-            let model = obj * part.transform;
-            let normal = Mat3::from_mat4(model).inverse().transpose();
-            instances.push(GpuInstance {
-                model: cols(model),
-                prev_model: cols(model),
-                normal: [normal.x_axis, normal.y_axis, normal.z_axis].map(|c| Vec4::from((c, 0.0)).to_array()),
-                mesh: part.mesh.0,
-                material: part.material.0,
-                flags,
-                lod_bias,
-                lod_screen,
-                fade: [0.0, 0.0, 0.0, glow],
-                tints,
-                ..GpuInstance::default()
-            });
+        let first = instances.len();
+        let found = kept.models.find(entity).filter(|_| !written.contains(&entity));
+        match found {
+            Some((at, count)) => instances.extend_from_slice(&kept.drawn[at as usize..(at + count) as usize]),
+            None => instances.extend(model_instances(drawn, placed(transform, world_transform))),
         }
+        let count = instances.len() - first;
+        entities.extend((0..count as u32).map(|part| Owner { entity, plant: None, part: Some(part), far_side: false }));
+        kept.models.drew(entity, first, count, found.is_some());
     }
+    kept.keep(&instances);
+    drop(parting);
+    let straddling = voxear_core::profile_marker!("Straddles").scope();
     // An Obj part-way through a Portal is drawn on both sides: here, and where the Portal takes it.
     for index in 0..instances.len() {
         let Some(straddles) = world.get::<crate::portals::Straddles>(entities[index].entity) else { continue };
@@ -1344,6 +1332,7 @@ pub fn extract(
             ..instances[index]
         });
     }
+    drop(straddling);
     frame.instance_count = instances.len() as u32;
     // Into the view's own space, whose middle is a whole number of metres from the world's.
     if through.is_some() {
@@ -1414,6 +1403,169 @@ pub fn extract(
 /// How far from the camera the sun casts shadows in a view through a
 /// Portal, in metres.
 const PORTAL_SHADOW_REACH: f32 = 48.0;
+
+/// What each Obj's renderer drew as instances in a view's last frame, so an
+/// Obj none of whose drawing has changed is copied rather than worked out
+/// again: one whose renderer, Transform and World Transform are in chunks
+/// the world's change ticks say were not written since. Also the lists the
+/// last frame's instances were in, to be filled again without growing.
+#[derive(Default)]
+pub struct KeptInstances {
+    /// The world they were kept from, and its change tick then, less one:
+    /// what was written in that tick after the view looked counts too.
+    world: u64,
+    since: Option<u32>,
+    /// Last frame's instances of Mesh and Model Renderers as they were
+    /// worked out, and which Obj drew which of them, each kind in the order
+    /// the world gave them: where in `drawn` its instances start, and how
+    /// many.
+    drawn: Vec<GpuInstance>,
+    meshes: KeptOrder,
+    models: KeptOrder,
+    /// The last frame's instance lists, emptied, for this one's.
+    pub(crate) spare: (Vec<GpuInstance>, Vec<Owner>),
+}
+
+/// Which Obj drew which of the kept instances, in the order the world gave
+/// them, and this frame's as it is made.
+#[derive(Default)]
+struct KeptOrder {
+    last: Vec<(Entity, u32, u32)>,
+    now: Vec<(Entity, u32, u32)>,
+    /// Where the next Obj is looked for in `last`: most come in the order
+    /// they did. Those that do not are looked up by where each Obj is.
+    next: usize,
+    index: voxear_ecs::EntityMap<usize>,
+    indexed: bool,
+    /// Every Obj came where it did last frame, with the same instances.
+    unmoved: bool,
+}
+
+impl KeptOrder {
+    fn start(&mut self, keep: bool) {
+        std::mem::swap(&mut self.last, &mut self.now);
+        self.now.clear();
+        if !keep {
+            self.last.clear();
+        }
+        (self.next, self.indexed, self.unmoved) = (0, false, true);
+        self.index.clear();
+    }
+
+    /// Where `entity`'s instances were in last frame's, if it drew any.
+    fn find(&mut self, entity: Entity) -> Option<(u32, u32)> {
+        if let Some(&(_, first, count)) = self.last.get(self.next).filter(|(kept, ..)| *kept == entity) {
+            self.next += 1;
+            return Some((first, count));
+        }
+        if !self.indexed {
+            self.indexed = true;
+            self.index.extend(self.last.iter().enumerate().map(|(at, (kept, ..))| (*kept, at)));
+        }
+        let at = *self.index.get(&entity)?;
+        self.next = at + 1;
+        let (_, first, count) = self.last[at];
+        Some((first, count))
+    }
+
+    /// Notes where `entity`'s instances are this frame, `kept` if they were
+    /// copied from last frame's.
+    fn drew(&mut self, entity: Entity, first: usize, count: usize, kept: bool) {
+        let place = (entity, first as u32, count as u32);
+        self.unmoved &= kept && self.last.get(self.now.len()) == Some(&place);
+        self.now.push(place);
+    }
+
+    fn all_unmoved(&self) -> bool {
+        self.unmoved && self.now.len() == self.last.len()
+    }
+}
+
+impl KeptInstances {
+    /// Starts a frame: the Objs whose drawing may have changed since the
+    /// last; none are kept of another world, or from before its ticks
+    /// started again.
+    fn written(&mut self, world: &World) -> voxear_ecs::EntitySet {
+        let tick = world.change_tick();
+        let since = self.since.filter(|&since| self.world == world.id() && since <= tick);
+        (self.world, self.since) = (world.id(), Some(tick.saturating_sub(1)));
+        self.meshes.start(since.is_some());
+        self.models.start(since.is_some());
+        let mut written = voxear_ecs::EntitySet::default();
+        let Some(since) = since else { return written };
+        let chunks = |written: &mut voxear_ecs::EntitySet, query: voxear_ecs::Query<'_, Entity>| written.extend(query);
+        let meshes = || world.query_ref::<Entity>().with::<MeshRenderer>();
+        let models = || world.query_ref::<Entity>().with::<crate::ModelRenderer>();
+        chunks(&mut written, meshes().changed::<MeshRenderer>(since));
+        chunks(&mut written, models().changed::<crate::ModelRenderer>(since));
+        chunks(&mut written, meshes().changed::<Transform>(since));
+        chunks(&mut written, models().changed::<Transform>(since));
+        chunks(&mut written, meshes().changed::<WorldTransform>(since));
+        chunks(&mut written, models().changed::<WorldTransform>(since));
+        written
+    }
+
+    /// Keeps this frame's instances of Objs, `drawn`, for the next.
+    fn keep(&mut self, drawn: &[GpuInstance]) {
+        if !(self.meshes.all_unmoved() && self.models.all_unmoved() && self.drawn.len() == drawn.len()) {
+            self.drawn.clear();
+            self.drawn.extend_from_slice(drawn);
+        }
+    }
+}
+
+/// Where an Obj is in the world: its World Transform, or for one without,
+/// its own Transform.
+fn placed(transform: &Transform, world_transform: Option<&WorldTransform>) -> Mat4 {
+    world_transform.map_or_else(
+        || Mat4::from_scale_rotation_translation(transform.scale, transform.rotation, transform.position),
+        |w| w.0,
+    )
+}
+
+/// The instance a Mesh Renderer draws at `model`.
+fn mesh_instance(renderer: &MeshRenderer, model: Mat4) -> GpuInstance {
+    let normal = Mat3::from_mat4(model).inverse().transpose();
+    let (flags, lod_bias, lod_screen) = renderer.lod_bits();
+    GpuInstance {
+        model: cols(model),
+        prev_model: cols(model),
+        normal: [normal.x_axis, normal.y_axis, normal.z_axis].map(|c| Vec4::from((c, 0.0)).to_array()),
+        mesh: renderer.mesh.0,
+        material: renderer.material.0,
+        flags,
+        lod_bias,
+        lod_screen,
+        fade: [0.0; 4],
+        ..GpuInstance::default()
+    }
+}
+
+/// The instances of each of a model's parts, its Obj at `obj`.
+fn model_instances(drawn: &crate::ModelRenderer, obj: Mat4) -> impl Iterator<Item = GpuInstance> + '_ {
+    let lod = MeshRenderer { lod_bias: drawn.lod_bias, ..MeshRenderer::new(MeshHandle(0), MaterialHandle(0)) };
+    let (flags, lod_bias, lod_screen) = lod.lod_bits();
+    let tints = drawn.gpu_tints();
+    let glow = drawn.gpu_glow();
+    let part = move |part: &crate::ModelPart| {
+        let model = obj * part.transform;
+        let normal = Mat3::from_mat4(model).inverse().transpose();
+        GpuInstance {
+            model: cols(model),
+            prev_model: cols(model),
+            normal: [normal.x_axis, normal.y_axis, normal.z_axis].map(|c| Vec4::from((c, 0.0)).to_array()),
+            mesh: part.mesh.0,
+            material: part.material.0,
+            flags,
+            lod_bias,
+            lod_screen,
+            fade: [0.0, 0.0, 0.0, glow],
+            tints,
+            ..GpuInstance::default()
+        }
+    };
+    drawn.parts.iter().map(part)
+}
 
 /// Moves a model matrix into a space whose middle is `offset` from the
 /// world's: by whole metres, so what is near that middle loses nothing.
@@ -1581,6 +1733,70 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn still_objs_keep_what_they_drew_and_what_is_written_is_drawn_anew() {
+        let part = |mesh: u32| crate::ModelPart {
+            mesh: MeshHandle(mesh),
+            material: MaterialHandle(0),
+            transform: Mat4::from_translation(Vec3::Y),
+            node: 0,
+            skin: None,
+        };
+        let at = |x: f32| Transform::from_position(Vec3::new(x, 0.0, 0.0));
+        let mesh = |mesh: u32| MeshRenderer::new(MeshHandle(mesh), MaterialHandle(0));
+        let level = |x: f32| {
+            let mut world = World::new();
+            world.spawn((Camera::default(), Transform::from_position(Vec3::new(0.0, 1.0, -5.0))));
+            let still = world.spawn((mesh(1), at(x)));
+            let moving = world.spawn((mesh(2), at(x + 1.0)));
+            let model = world.spawn((crate::ModelRenderer::new(vec![part(3), part(4)]), at(x + 2.0)));
+            (world, [still, moving, model])
+        };
+        // A frame as the game draws one: the transforms placed, the view extracted, the tick moved on.
+        let frame = |world: &mut World, kept: &mut KeptInstances| {
+            voxear_scene::propagate_transforms(world);
+            let extracted = extract(world, (64, 64), (0.0, 0), &ViewOptions::default(), &|_| None, None, None, kept);
+            world.advance_tick();
+            let drawn: Vec<(Owner, u32, f32)> = extracted
+                .entities
+                .iter()
+                .zip(&extracted.instances)
+                .map(|(owner, instance)| (*owner, instance.mesh, instance.model[3][0]))
+                .collect();
+            kept.spare = (extracted.instances, extracted.entities);
+            drawn
+        };
+        let found = |drawn: &[(Owner, u32, f32)], entity: Entity| -> Vec<(u32, f32)> {
+            drawn.iter().filter(|(owner, ..)| owner.entity == entity).map(|(_, mesh, x)| (*mesh, *x)).collect()
+        };
+        let (mut world, [still, moving, model]) = level(0.0);
+        let mut kept = KeptInstances::default();
+        let first = frame(&mut world, &mut kept);
+        assert_eq!(first.len(), 4);
+        assert_eq!(frame(&mut world, &mut kept), first, "nothing written, nothing drawn differently");
+
+        world.get_mut::<Transform>(moving).unwrap().position.x = 5.0;
+        let drawn = frame(&mut world, &mut kept);
+        assert_eq!(found(&drawn, moving), [(2, 5.0)], "a moved Obj is drawn where it went");
+        assert_eq!(found(&drawn, still), [(1, 0.0)]);
+        assert_eq!(found(&drawn, model), [(3, 2.0), (4, 2.0)]);
+
+        world.get_mut::<crate::ModelRenderer>(model).unwrap().parts = vec![part(5)].into();
+        let drawn = frame(&mut world, &mut kept);
+        assert_eq!(found(&drawn, model), [(5, 2.0)], "a model whose parts change draws its new ones");
+
+        world.despawn(still);
+        let drawn = frame(&mut world, &mut kept);
+        assert!(found(&drawn, still).is_empty(), "what is gone is not drawn");
+        assert_eq!(found(&drawn, moving), [(2, 5.0)]);
+
+        // Another world's Objs may have the same entities: nothing kept of the last one stands for them.
+        let (mut other, [still, ..]) = level(10.0);
+        let drawn = frame(&mut other, &mut kept);
+        assert_eq!(found(&drawn, still), [(1, 10.0)]);
+        assert_eq!(drawn.len(), 4);
+    }
 
     fn inside(planes: &[[f32; 4]; 6], point: Vec3, radius: f32) -> bool {
         planes.iter().all(|p| Vec3::new(p[0], p[1], p[2]).dot(point) + p[3] >= -radius)

@@ -3131,6 +3131,34 @@ impl Drop for Renderer {
     }
 }
 
+/// A view's last frame's Objs in their instances' order, and each one's model
+/// matrix: none for a plant's, or once forgotten. Looked up by its place in
+/// the list, which most keep from frame to frame, or else by its Obj.
+#[derive(Default)]
+struct LastModels {
+    owners: Vec<scene::Owner>,
+    models: Vec<Option<Mat4Cols>>,
+    /// Where each Obj with a model is in the list, made when first needed.
+    index: HashMap<scene::Owner, usize>,
+    indexed: bool,
+}
+
+impl LastModels {
+    fn index(&mut self) -> &HashMap<scene::Owner, usize> {
+        if !self.indexed {
+            self.indexed = true;
+            let with_models =
+                self.owners.iter().zip(&self.models).enumerate().filter(|(_, (_, model))| model.is_some());
+            self.index.extend(with_models.map(|(at, (owner, _))| (*owner, at)));
+        }
+        &self.index
+    }
+
+    fn clear(&mut self) {
+        self.models.iter_mut().for_each(|model| *model = None);
+    }
+}
+
 /// One 3D view drawn each frame: where in the output, through which camera,
 /// and what it keeps from frame to frame, so two views never share it: its
 /// buffers for each frame in flight, which instances it saw and the LOD each
@@ -3174,10 +3202,11 @@ struct View {
     trail_memory: water_trails::TrailMemory,
     /// Auto exposure's adapted EV and whether it has started.
     exposure: Buffer,
-    /// Last frame's model matrices and camera, for motion vectors.
-    prev_models: HashMap<scene::Owner, Mat4Cols>,
-    /// Last frame's Objs in their instances' order.
-    prev_entities: Vec<scene::Owner>,
+    /// Last frame's Objs in their instances' order, and their model
+    /// matrices, for motion vectors.
+    prev_models: LastModels,
+    /// What each Obj drew last frame, kept for those that have not changed.
+    kept: scene::KeptInstances,
     /// Every Foliage's plants, built once (see `foliage`).
     foliage: foliage::FoliageCache,
     /// Its instances' baked light (see `lightmaps`).
@@ -3465,8 +3494,8 @@ impl View {
             track_memory: tracks::TrackMemory::default(),
             trail_memory: water_trails::TrailMemory::default(),
             exposure,
-            prev_models: HashMap::new(),
-            prev_entities: Vec::new(),
+            prev_models: LastModels::default(),
+            kept: scene::KeptInstances::default(),
             foliage: foliage::FoliageCache::default(),
             baked: Default::default(),
             warned_instances: false,
@@ -3736,7 +3765,7 @@ impl View {
         if let Some(before) = self.prev_view_proj.as_mut() {
             *before = (Mat4::from_cols_array_2d(before) * Mat4::from_translation(-by)).to_cols_array_2d();
         }
-        for model in self.prev_models.values_mut() {
+        for model in self.prev_models.models.iter_mut().flatten() {
             model[3] = (Vec4::from(model[3]) + moved).to_array();
         }
         if let Some((camera, _)) = self.prev_camera.as_mut() {
@@ -3812,21 +3841,20 @@ impl View {
         }
         // What was drawn of each on the far side is now what is drawn of it on the near side, and the other way
         // round: an Obj part-way through was drawn on both.
-        let went: Vec<scene::Owner> = self.prev_models.keys().filter(|owner| !owner.far_side).copied().collect();
-        for owner in went {
+        let last = &mut self.prev_models;
+        last.index();
+        let went: Vec<(scene::Owner, usize)> =
+            last.index.iter().filter(|(owner, _)| !owner.far_side).map(|(owner, at)| (*owner, *at)).collect();
+        for (owner, here) in went {
             let Some((_, by)) = objs.iter().find(|(entity, _)| *entity == owner.entity) else { continue };
-            let far = scene::Owner { far_side: true, ..owner };
-            let (here, there) = (self.prev_models.remove(&owner), self.prev_models.remove(&far));
-            match (here, there) {
-                (Some(here), Some(there)) => {
-                    self.prev_models.insert(owner, there);
-                    self.prev_models.insert(far, here);
+            let there = last.index.get(&scene::Owner { far_side: true, ..owner }).copied();
+            match there {
+                Some(there) => last.models.swap(here, there),
+                None => {
+                    let carried =
+                        last.models[here].map(|here| (*by * Mat4::from_cols_array_2d(&here)).to_cols_array_2d());
+                    last.models[here] = carried;
                 }
-                (Some(here), None) => {
-                    let carried = (*by * Mat4::from_cols_array_2d(&here)).to_cols_array_2d();
-                    self.prev_models.insert(owner, carried);
-                }
-                _ => {}
             }
         }
     }
@@ -3863,18 +3891,29 @@ impl View {
     /// always do. An instance in a place in the list another held last frame
     /// is marked new there.
     fn track_motion(&mut self, extracted: &mut scene::ExtractedFrame) {
+        let last = &mut self.prev_models;
         for (index, (instance, owner)) in extracted.instances.iter_mut().zip(&extracted.entities).enumerate() {
-            if let Some(previous) = owner.plant.is_none().then(|| self.prev_models.get(owner)).flatten() {
-                instance.prev_model = *previous;
+            // Most are where they were in last frame's list: only those that are not are looked for.
+            let same_place = last.owners.get(index) == Some(owner);
+            if owner.plant.is_none() {
+                let previous = match same_place {
+                    true => last.models.get(index).copied().flatten(),
+                    false => last.index().get(owner).copied().and_then(|at| last.models[at]),
+                };
+                if let Some(previous) = previous {
+                    instance.prev_model = previous;
+                }
             }
-            if self.prev_entities.get(index) != Some(owner) {
+            if !same_place {
                 instance.flags |= gpu::INSTANCE_NEW;
             }
         }
-        self.prev_entities.clone_from(&extracted.entities);
-        self.prev_models.clear();
-        let objs = extracted.entities.iter().zip(&extracted.instances).filter(|(owner, _)| owner.plant.is_none());
-        self.prev_models.extend(objs.map(|(owner, instance)| (*owner, instance.model)));
+        last.owners.clone_from(&extracted.entities);
+        last.models.clear();
+        let objs = extracted.entities.iter().zip(&extracted.instances);
+        last.models.extend(objs.map(|(owner, instance)| owner.plant.is_none().then_some(instance.model)));
+        last.index.clear();
+        last.indexed = false;
         let current = extracted.frame.unjittered_view_proj;
         extracted.frame.prev_view_proj = self.prev_view_proj.replace(current).unwrap_or(current);
         // How far the camera moved, for TAA: 2 cm, or about a quarter of a degree, counts as moving.
@@ -3911,6 +3950,7 @@ impl View {
         // Where the view's own space has its middle: the world's, but for a view through a Portal.
         let offset = through.map_or(voxear_core::math::Vec3::ZERO, |through| through.offset);
         let extracting = profile_marker!("Extract").scope();
+        let scening = profile_marker!("Scene").scope();
         let options = setup.memory_fit.options(&self.options);
         let mut extracted = scene::extract(
             world,
@@ -3920,7 +3960,9 @@ impl View {
             &|mesh| assets.mesh_sphere(mesh),
             through.as_ref(),
             setup.cull.and_then(|source| source.size),
+            &mut self.kept,
         );
+        drop(scening);
         setup.memory_fit.extracted(&mut extracted);
         // Culled from another view's camera, it reads that view's depth pyramid rather than its own.
         let cull_pyramid = setup.cull.and_then(|source| source.pyramid).filter(|_| extracted.frame.cull.borrowed != 0);
@@ -3950,6 +3992,7 @@ impl View {
         }
         // The light its Portals' far sides shed into the camera's own place, each a picture kept from frame to
         // frame where it shines as one (see `portal_light`); none in a view through a Portal.
+        let glowing = profile_marker!("Portal Glows").scope();
         let portal_quality = world.resource::<portals::PortalQuality>().copied().unwrap_or_default();
         let mut portal_lit = Vec::new();
         if portal.is_none() {
@@ -3973,6 +4016,7 @@ impl View {
                 portal_lit.push((lit, picture, fresh));
             }
         }
+        drop(glowing);
         // What the project's modules leave out is not drawn.
         let features = world.resource::<RenderFeatures>().copied().unwrap_or_default();
         // What presses into the ground, from where each was last frame.
@@ -4011,10 +4055,12 @@ impl View {
             blocks::in_dimension(&setup.blocks, extracted.dimension),
         );
         // Each terrain's meshes for rays, among the Objs the GI traces and the sea floor is drawn from.
+        let proxying = profile_marker!("Proxies").scope();
         if portal.is_none() {
             terrain::add_proxies(&seen_terrains, &mut extracted);
             blocks::add_proxies(&seen_blocks, &mut extracted);
         }
+        drop(proxying);
         if features.vegetation {
             // The plants round the camera the view culls from where the world has it, moved into the view's own
             // space.
@@ -4040,7 +4086,10 @@ impl View {
         }
         let instancing = profile_marker!("Instances").scope();
         // Glass after the rest, past what culling, shadows and the GI's rays see.
+        let sorting = profile_marker!("Glass Sort").scope();
         let opaque = glass::sort_last(&mut extracted.instances, &mut extracted.entities, camera, assets);
+        drop(sorting);
+        let baking = profile_marker!("Baked Light").scope();
         // Each instance's baked light, from the level's bake, and while a bake traces, what is to be in it.
         let gi = extracted.post.global_illumination;
         let wanted = (gi.enabled && gi.source.uses_bake()) || self.options.debug_view == gpu::DEBUG_VIEW_LIGHTMAP_DENSITY;
@@ -4051,6 +4100,7 @@ impl View {
             (wanted, gi.texels_per_metre, offset),
             slot,
         )?;
+        drop(baking);
         if !(gi.enabled && gi.source.uses_bake()) {
             extracted.frame.bake = gpu::GpuBake { sun_mode: LightMode::Realtime.order(), ..extracted.frame.bake };
             extracted.frame.bake.source = gpu::GI_REALTIME;
@@ -4063,7 +4113,9 @@ impl View {
         }
         let instance_count = extracted.instances.len().min(MAX_INSTANCES as usize);
         let opaque_count = opaque.min(instance_count);
+        let moving = profile_marker!("Motion").scope();
         self.track_motion(&mut extracted);
+        drop(moving);
         // Drawn again on a Portal's far side, it is posed as it is on the near one. A Foliage's plants never are.
         let objs = extracted.instances.iter_mut().zip(&extracted.entities).filter(|(_, owner)| owner.plant.is_none());
         for (instance, owner) in objs.filter(|_| !setup.posed.is_empty()) {
@@ -4094,6 +4146,7 @@ impl View {
         };
         // The sun's shadows as virtual shadow maps, which, as the lamps' kept shadows, follow what stands still.
         let virtual_sun = extracted.has_sun && portal.is_none() && extracted.sun_shadows == SunShadows::Virtual;
+        let marking = profile_marker!("Mark Still").scope();
         if caching || virtual_sun || virtual_lamps {
             self.shadow_cache.mark_still(&mut extracted, opaque_count, assets);
             self.shadow_cache.note_blocks(&seen_blocks);
@@ -4101,6 +4154,7 @@ impl View {
         } else {
             self.shadow_cache.forget();
         }
+        drop(marking);
         let mut lamps = if shadowing {
             let fresh = kept_shadows.is_some_and(|kept| fg.is_new(kept));
             let lights = std::mem::take(&mut extracted.shadow_lights);
@@ -4160,6 +4214,7 @@ impl View {
                 None
             }
         };
+        let paging = profile_marker!("Sun Pages").scope();
         let (moving, changed, everything) = self.shadow_cache.take_for_sun();
         let virtual_shadows = match virtual_sun {
             true => {
@@ -4205,6 +4260,7 @@ impl View {
                 None
             }
         };
+        drop(paging);
         let taa = extracted.post.anti_aliasing.mode == AntiAliasingMode::Taa;
         let taa_reset = self.taa_history != Some(extent);
         self.taa_history = taa.then_some(extent);
@@ -5424,6 +5480,8 @@ impl View {
         let debug = (pipelines.debug, pipelines.debug_solid, push);
         debug_pass::record(fg, debug, (&buffers.debug_lines, &buffers.debug_triangles), (output, view), depth, gizmos);
         let pyramid = Some((pyramid, pyramid_desc));
+        // Its lists, emptied, to be filled again next frame without growing.
+        self.kept.spare = (std::mem::take(&mut extracted.instances), std::mem::take(&mut extracted.entities));
         Ok(ViewRecorded {
             push,
             backdrop,

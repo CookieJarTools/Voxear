@@ -5,6 +5,12 @@
 //! body, and what lets a clip play on a humanoid whose rig names its bones
 //! otherwise (see `retarget`).
 
+use std::{
+    collections::HashMap,
+    hash::{DefaultHasher, Hash, Hasher},
+    sync::{Mutex, OnceLock},
+};
+
 use voxear_render::Skeleton;
 
 use super::motion_database::side_of;
@@ -56,7 +62,25 @@ pub struct Rig {
 
 impl Rig {
     /// The rig of a skeleton, when its bones are named as a humanoid's.
+    /// Each skeleton's is worked out once, by its bones' names and parents,
+    /// and remembered: posing asks for it many times a frame.
     pub fn find(skeleton: &Skeleton) -> Option<Rig> {
+        static FOUND: OnceLock<Mutex<HashMap<u64, Option<Rig>>>> = OnceLock::new();
+        let mut hasher = DefaultHasher::new();
+        for bone in &skeleton.bones {
+            (&bone.name, bone.parent).hash(&mut hasher);
+        }
+        let key = hasher.finish();
+        let found = FOUND.get_or_init(Mutex::default);
+        if let Some(rig) = found.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).get(&key) {
+            return rig.clone();
+        }
+        let rig = Self::work_out(skeleton);
+        found.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).insert(key, rig.clone());
+        rig
+    }
+
+    fn work_out(skeleton: &Skeleton) -> Option<Rig> {
         let names: Vec<String> = skeleton.bones.iter().map(|bone| bone.name.to_lowercase()).collect();
         let central = |part: &str| {
             names.iter().position(|name| name.contains(part) && side_of(name).is_none() && !name.ends_with("end"))

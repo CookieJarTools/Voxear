@@ -2204,6 +2204,12 @@ The sea, lakes, rivers and lava, built in. Manual: `manual/Water`.
   5.9 s. A level's clips are now read on threads as it loads, all at once, and a clip a script asks for later is read
   behind the game and found once it is read. No frame after loading spends more than 0.6 ms on clips. Test: a clip
   scripts ask for is read behind the game and found once read.
+- **Reading clips from scripts without hitches (2026-12-06).** A script measuring clips through `ClipFrame` took
+  100–146 ms in some frames in CubeGame's Greywater Basin: each of its 3,000-odd reads a frame worked out the humanoid
+  rig again from the bones' names, and posed the skeleton even to find a bone or say how many there are. A skeleton's
+  rig is now worked out once and remembered, for every caller of `Rig::find`, and a read poses the skeleton only when
+  the answer needs a pose. The worst such frame is 14 ms, and the level's 99th-percentile frame went from 28.8 ms to
+  11.9 ms. Tests: the clip frame, rig and pose tests.
 - **Box models**, for the blocky characters of block worlds, in parts: the asset; a window to build and paint one
   in; bones made from its shape; motion made from how it moves; a raised second layer; walking in a block world;
   clips keyed on a timeline.

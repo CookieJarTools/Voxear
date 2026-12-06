@@ -180,42 +180,47 @@ fn on_clip(
     text: &str,
     out: &mut [f32],
 ) -> Option<usize> {
+    voxear_core::profile_scope!("Clip Frame");
     let (reference, name) = text.split_once('\n').unwrap_or((text, ""));
     let Some(source) = clip_source(world, reference)? else { return Some(0) };
     let (time, looping, rest) = (*floats.first()?, floats.get(1) == Some(&1.0), floats.get(2) == Some(&1.0));
     // Generation zero is the null entity: no Obj, so the clip's own skeleton.
-    let (animation, pose) = if entity.to_bits() >> 32 == 0 {
-        let mut pose = source.animation.skeleton.rest();
-        if !rest {
-            source.clip().sample(time, looping, &mut pose);
-        }
-        (source.animation.clone(), pose)
-    } else {
-        let body = world.get::<ModelRenderer>(entity)?.animation.clone()?;
-        let mut pose = body.skeleton.rest();
-        if !rest {
-            super::retarget::fitted(world, &source, &body).sample(time, looping, &mut pose);
-        }
-        (body, pose)
-    };
+    let own = entity.to_bits() >> 32 == 0;
+    let animation =
+        if own { source.animation.clone() } else { world.get::<ModelRenderer>(entity)?.animation.clone()? };
     let skeleton = &animation.skeleton;
+    // What needs only the skeleton is answered without posing it.
+    match op {
+        FIND_BONE => return put(out, &[skeleton.find(name).map_or(-1.0, |bone| bone as f32)]),
+        RIG => return put(out, &rig_layout(&Rig::find(skeleton)?)),
+        // Too little room says only how many bones there are, for asking again with enough.
+        CLIP_FRAME if out.len() < 1 + skeleton.bones.len() * FRAME_BONE => {
+            return put(out, &[skeleton.bones.len() as f32]);
+        }
+        _ => {}
+    }
+    let mut pose = skeleton.rest();
+    if !rest {
+        if own {
+            source.clip().sample(time, looping, &mut pose);
+        } else {
+            super::retarget::fitted(world, &source, &animation).sample(time, looping, &mut pose);
+        }
+    }
     let matrices = skeleton.model_matrices(&pose);
+    if op == CLIP_FRAME {
+        let mut frame = Vec::with_capacity(1 + matrices.len() * FRAME_BONE);
+        frame.push(matrices.len() as f32);
+        for (matrix, local) in matrices.iter().zip(&pose) {
+            frame.extend(matrix.to_cols_array());
+            frame.extend(local.rotation.to_array());
+            frame.extend(local.translation.to_array());
+        }
+        return put(out, &frame);
+    }
     let edit = PoseEdit::new(skeleton, &matrices);
     let arm = || -> Option<Arm> { Rig::find(skeleton)?.arms.get(usize::try_from(*ints.first()?).ok()?).cloned() };
     match op {
-        CLIP_FRAME => {
-            let mut frame = vec![matrices.len() as f32];
-            for (matrix, local) in matrices.iter().zip(&pose) {
-                frame.extend(matrix.to_cols_array());
-                frame.extend(local.rotation.to_array());
-                frame.extend(local.translation.to_array());
-            }
-            debug_assert_eq!(frame.len(), 1 + matrices.len() * FRAME_BONE);
-            // Too little room says only how many bones there are, for asking again with enough.
-            put(out, if out.len() < frame.len() { &frame[..1] } else { &frame })
-        }
-        FIND_BONE => put(out, &[skeleton.find(name).map_or(-1.0, |bone| bone as f32)]),
-        RIG => put(out, &rig_layout(&Rig::find(skeleton)?)),
         HAND_AXES => {
             let (fingers, palm) = hand_axes(&edit, &arm()?)?;
             put(out, &[fingers.normalize_or_zero().to_array(), palm.normalize_or_zero().to_array()].concat())

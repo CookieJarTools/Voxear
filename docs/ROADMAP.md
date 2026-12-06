@@ -60,6 +60,16 @@ Done so far:
 - **Scene-view fly camera** in the window, with Unity's controls.
 - **GPU integration tests** for occlusion, clustering and LOD fading, rendering offscreen. They skip on machines
   without a GPU.
+- **Still Objs cost the view next to nothing (2026-12-06).** In CubeGame's Greywater Basin, about 8,950 still
+  instances of furniture and loot, a view's Extract built every instance again each frame into a new list, so the
+  list grew and touched new memory every frame, and looked up each instance's last model matrix by its Obj in a map
+  of them all. A view now keeps what each Obj drew and copies it while the chunks its renderer, Transform and World
+  Transform are in have not been written since (the world's change ticks), keeps its lists from frame to frame, and
+  finds last frame's matrix by the instance's place in last frame's list, by its Obj only where that differs.
+  Measured with `vox render --profile` back to back on the same machine: Extract 4.2 → 1.1–1.2 ms a frame, Model
+  Parts by itself 0.6 ms; on a busy machine 25 → 2 ms. The pictures match. The profiler shows Extract's parts: Scene
+  (View, LODs, Lights, Surroundings, Renderers, Model Parts, Straddles), Portal Glows, Proxies, Glass Sort, Baked
+  Light, Motion, Mark Still and Sun Pages.
 
 Moved to M5 (Lighting), where they belong with the rest of the shadow and geometry work:
 - Shadows for point and spot lights.

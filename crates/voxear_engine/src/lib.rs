@@ -11,6 +11,7 @@ pub mod cameras;
 pub mod caves;
 pub mod dungeons;
 pub mod towns;
+mod clip_reads;
 mod content;
 pub mod content_build;
 pub mod debug_texts;

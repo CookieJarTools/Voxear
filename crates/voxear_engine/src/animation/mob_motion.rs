@@ -399,6 +399,10 @@ pub fn give_mob_bones(world: &mut World, content: &mut Content) {
         .map(|(entity, _, source)| (entity, source.0.model.clone()))
         .filter(|(entity, model)| world.get::<MobBones>(*entity).is_none_or(|bones| bones.model != *model))
         .collect();
+    // The files of models not loaded to draw, read together.
+    let files: Vec<_> =
+        wanting.iter().filter_map(|(_, model)| content.parse(model).ok().and_then(|parsed| parsed.guid())).collect();
+    content.read_clip_files(&files);
     for (entity, model) in wanting {
         let guid = content.parse(&model).ok().and_then(|parsed| parsed.guid());
         let roles = guid.map(|guid| content.bone_roles(guid)).unwrap_or_default();

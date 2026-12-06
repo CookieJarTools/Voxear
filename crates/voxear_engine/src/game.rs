@@ -835,6 +835,12 @@ impl Game {
         let change =
             self.levels.load_with(&mut self.engine, &mut self.content, renderer.as_deref_mut(), level, options)?;
         log_change("level", level, &change);
+        // The clips its Objs play, read as it loads rather than in its first frames.
+        {
+            profile_scope!("Clips");
+            crate::animation::give_clips(&mut self.engine.world, &mut self.content);
+            crate::animation::give_mob_bones(&mut self.engine.world, &mut self.content);
+        }
         if options.tidy_up {
             self.release_unused(renderer);
         }

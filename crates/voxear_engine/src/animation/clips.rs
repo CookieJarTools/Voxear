@@ -91,7 +91,10 @@ pub fn clips_found_for_scripts(world: &mut World) -> bool {
 
 /// Resolves the clips and Motion Sets the world's Objs play that it has
 /// not yet, and every one again after a clip file, its settings or a set
-/// changed.
+/// changed. The files of those the world's Objs play are read together,
+/// on threads, and waited for, as a level does as it loads; those scripts
+/// ask for are read behind the game, and scripts told they are being found
+/// meanwhile.
 pub fn give_clips(world: &mut World, content: &mut Content) {
     let mut wanted: Vec<String> = world
         .query_ref::<&Animator>()
@@ -106,9 +109,10 @@ pub fn give_clips(world: &mut World, content: &mut Content) {
         .filter(|set| !set.is_empty())
         .collect();
     wanted.extend(crate::guns::handling::clips_wanted(world));
-    if let Some(asked) = world.resource::<super::pose_ops::ScriptClips>() {
-        wanted.extend(asked.0.iter().cloned());
-    }
+    let asked: Vec<String> = world
+        .resource::<super::pose_ops::ScriptClips>()
+        .map(|asked| asked.0.iter().cloned().collect())
+        .unwrap_or_default();
     if world.resource::<Clips>().is_none() {
         world.insert_resource(Clips::default());
     }
@@ -125,11 +129,27 @@ pub fn give_clips(world: &mut World, content: &mut Content) {
         });
         wanted.extend(set.iter().flat_map(|set| set.clips()).map(str::to_string));
     }
+    wanted.retain(|reference| !clips.found.contains_key(reference));
+    let files: Vec<_> =
+        wanted.iter().filter_map(|reference| content.parse(reference).ok().and_then(|parsed| parsed.guid())).collect();
+    content.read_clip_files(&files);
     for reference in wanted {
         if clips.found.contains_key(&reference) {
             continue;
         }
         let source = content.parse(&reference).ok().and_then(|parsed| content.clip(&parsed));
         clips.found.insert(reference, source);
+    }
+    for reference in asked {
+        if clips.found.contains_key(&reference) {
+            continue;
+        }
+        let source = match content.parse(&reference) {
+            Ok(parsed) => content.ask_clip(&parsed),
+            Err(_) => Some(None),
+        };
+        if let Some(source) = source {
+            clips.found.insert(reference, source);
+        }
     }
 }

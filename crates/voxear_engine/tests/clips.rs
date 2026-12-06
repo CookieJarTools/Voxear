@@ -127,6 +127,36 @@ fn the_clips_animators_play_are_given_to_the_world() {
     assert!(clips.get("Models/Walks.gltf#clip:Run").is_none());
 }
 
+#[test]
+fn a_clip_scripts_ask_for_is_read_behind_the_game_and_found_once_read() {
+    use voxear_engine::animation::ScriptClips;
+    let dir = project();
+    let mut content = Content::open(dir.path()).unwrap();
+    let mut world = World::new();
+    let reference = "Models/Walks.gltf#clip:Walk";
+    world.insert_resource(ScriptClips([reference.to_string(), "Models/Walks.gltf#clip:Run".into()].into()));
+    give_clips(&mut world, &mut content);
+    assert!(!world.resource::<Clips>().unwrap().tried(reference), "still being read");
+    assert!(content.reading_clips());
+    let started = std::time::Instant::now();
+    while !world.resource::<Clips>().unwrap().tried(reference) {
+        assert!(started.elapsed().as_secs() < 30, "read within half a minute");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        give_clips(&mut world, &mut content);
+    }
+    assert!(!content.reading_clips());
+    let clips = world.resource::<Clips>().unwrap();
+    assert_eq!(clips.get(reference).map(|source| source.clip().frames), Some(61));
+    assert!(clips.tried("Models/Walks.gltf#clip:Run") && clips.get("Models/Walks.gltf#clip:Run").is_none());
+
+    // Asked for while it is read, by what cannot wait, it is waited for.
+    let guid = content.parse(reference).unwrap().guid().unwrap();
+    content.forget_clips(guid);
+    assert!(content.ask_clip_file(guid).is_none(), "read again behind the game");
+    assert_eq!(content.clip_file(guid).map(|animation| animation.clips.len()), Some(2));
+    assert!(!content.reading_clips());
+}
+
 /// A character drawing the Walks model, playing the Hero set, moved along
 /// at `velocity` for `seconds`, facing ahead; what it plays most.
 fn walk(world: &mut World, content: &mut Content, hero: Entity, velocity: Vec3, seconds: f32) -> String {

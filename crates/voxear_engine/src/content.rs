@@ -510,6 +510,8 @@ pub struct Content {
     clip_files: HashMap<AssetGuid, Option<Arc<ModelAnimation>>>,
     /// What part of a body each bone moves, for the model files read that say: box models.
     file_roles: HashMap<AssetGuid, Arc<[voxear_render::BoneRole]>>,
+    /// Clip files being read behind the game, for the clips scripts ask for.
+    clip_reads: crate::clip_reads::ClipReads,
     /// Each clip file's clip settings, from its `.meta`.
     clip_settings: HashMap<AssetGuid, ClipSettings>,
     /// Goes up whenever a clip file or its settings change.
@@ -727,6 +729,7 @@ impl Content {
             remaps: HashMap::new(),
             clip_files: HashMap::new(),
             file_roles: HashMap::new(),
+            clip_reads: Default::default(),
             clip_settings: HashMap::new(),
             clips_version: 0,
             motion_sets: HashMap::new(),
@@ -845,15 +848,7 @@ impl Content {
 
     /// A second reader over the same content, for a loading thread.
     pub(crate) fn worker_reader(&self) -> Box<dyn AssetReader> {
-        match &self.source {
-            Source::Folder(_, mounts) => Box::new(FolderReader::mounted(mounts.clone())),
-            Source::Bundles(_, layers) => {
-                let (base_dir, base) = &layers[0];
-                let mut reader = BundleReader::new(base_dir, base);
-                layers[1..].iter().for_each(|(dir, catalog)| reader.mount(dir, catalog));
-                Box::new(reader)
-            }
-        }
+        worker_reader(&self.source)
     }
 
     pub(crate) fn shared_db(&self) -> Arc<AssetDb> {
@@ -1173,30 +1168,111 @@ impl Content {
         if let Some(model) = self.models.get(&guid) {
             return model.animation.clone();
         }
+        // One queued behind the game is read here; one a thread has begun is waited for.
+        let unstarted = self.clip_reads.take_unstarted(guid);
+        self.take_clip_reads(Some(guid));
         if let Some(found) = self.clip_files.get(&guid) {
             return found.clone();
         }
-        let found = self.read_clip_file(guid).unwrap_or_else(|error| {
-            tracing::warn!("no clips from {guid}: {error:#}");
-            None
-        });
+        let job = match unstarted {
+            Some(job) => Ok(job),
+            None => self.clip_job(guid),
+        };
+        let file = job.and_then(|job| crate::clip_reads::read(&job, self.reader()));
+        self.keep_clip_file(guid, file)
+    }
+
+    /// A model file's skeleton, skins and clips, as [`clip_file`](Self::clip_file)
+    /// gives them, without waiting: `None` while the file is read behind
+    /// the game, a read begun here when it has not been.
+    pub fn ask_clip_file(&mut self, guid: AssetGuid) -> Option<Option<Arc<ModelAnimation>>> {
+        if let Some(model) = self.models.get(&guid) {
+            return Some(model.animation.clone());
+        }
+        self.take_clip_reads(None);
+        if let Some(found) = self.clip_files.get(&guid) {
+            return Some(found.clone());
+        }
+        match self.clip_job(guid) {
+            Ok(job) => {
+                let source = &self.source;
+                self.clip_reads.start(job, || worker_reader(source));
+                None
+            }
+            Err(error) => Some(self.keep_clip_file(guid, Err(error))),
+        }
+    }
+
+    /// Whether clip files are still being read behind the game.
+    pub fn reading_clips(&self) -> bool {
+        self.clip_reads.any()
+    }
+
+    /// Reads the clip files at `guids` not read yet, all at once on threads
+    /// of their own, and waits for them.
+    pub fn read_clip_files(&mut self, guids: &[AssetGuid]) {
+        self.take_clip_reads(None);
+        let mut jobs = Vec::new();
+        for &guid in guids {
+            let read = self.models.contains_key(&guid) || self.clip_files.contains_key(&guid);
+            if read || jobs.iter().any(|job: &crate::clip_reads::ClipJob| job.guid == guid) {
+                continue;
+            }
+            // One a thread behind the game has begun is waited for when asked for.
+            if self.clip_reads.is_reading(guid) && self.clip_reads.take_unstarted(guid).is_none() {
+                continue;
+            }
+            match self.clip_job(guid) {
+                Ok(job) => jobs.push(job),
+                Err(error) => {
+                    self.keep_clip_file(guid, Err(error));
+                }
+            }
+        }
+        if jobs.is_empty() {
+            return;
+        }
+        voxear_core::profile_scope!("Read Clip Files");
+        let source = &self.source;
+        let read = crate::clip_reads::read_all(jobs, || worker_reader(source));
+        for (job, file) in read {
+            self.keep_clip_file(job.guid, file);
+        }
+    }
+
+    /// What reading the clip file at `guid` takes.
+    fn clip_job(&self, guid: AssetGuid) -> Result<crate::clip_reads::ClipJob> {
+        let entry = self.db.get(guid).with_context(|| format!("no asset with GUID {guid}"))?;
+        ensure!(entry.kind == AssetKind::Model, "{} is not a model", entry.path);
+        Ok(crate::clip_reads::ClipJob { guid, path: entry.path.clone(), cooked: self.cooked.contains(&guid) })
+    }
+
+    /// Keeps what a clip file gave, or that it could not be read.
+    fn keep_clip_file(
+        &mut self,
+        guid: AssetGuid,
+        file: Result<crate::clip_reads::ClipFile>,
+    ) -> Option<Arc<ModelAnimation>> {
+        let found = match file {
+            Ok(file) => {
+                self.file_roles.insert(guid, file.roles);
+                file.animation
+            }
+            Err(error) => {
+                tracing::warn!("no clips from {guid}: {error:#}");
+                None
+            }
+        };
         self.clip_files.insert(guid, found.clone());
         found
     }
 
-    fn read_clip_file(&mut self, guid: AssetGuid) -> Result<Option<Arc<ModelAnimation>>> {
-        let entry = self.db.get(guid).with_context(|| format!("no asset with GUID {guid}"))?;
-        ensure!(entry.kind == AssetKind::Model, "{} is not a model", entry.path);
-        let path = entry.path.clone();
-        if self.cooked.contains(&guid) {
-            let cooked = CookedModel::from_bytes(&path, &self.read(&path)?)?;
-            self.file_roles.insert(guid, cooked.roles().into());
-            return Ok(cooked.animation().cloned().map(Arc::new));
+    /// Keeps the clip files read behind the game since last asked, waiting
+    /// for `wait`'s if it is being read.
+    fn take_clip_reads(&mut self, wait: Option<AssetGuid>) {
+        for (guid, file) in self.clip_reads.finished(wait) {
+            self.keep_clip_file(guid, file);
         }
-        let reader = self.reader();
-        let model = voxear_render::prepare_model(&path, &mut |file| reader.read(file))?;
-        self.file_roles.insert(guid, model.roles().into());
-        Ok(model.animation().cloned().map(Arc::new))
     }
 
     /// What part of a body each bone of a model moves, one for each bone of
@@ -1215,9 +1291,31 @@ impl Content {
     /// The clip a reference names, `Models/Walks.glb#clip:Walk_Loop`, with
     /// the settings its file's `.meta` gives it.
     pub fn clip(&mut self, reference: &AssetRef) -> Option<crate::animation::ClipSource> {
+        reference.part()?.strip_prefix(crate::animation::CLIP_PART)?;
+        let animation = self.clip_file(reference.guid()?)?;
+        self.clip_in(reference, animation)
+    }
+
+    /// The clip a reference names, as [`clip`](Self::clip) gives it,
+    /// without waiting: `None` while its file is read behind the game.
+    pub fn ask_clip(&mut self, reference: &AssetRef) -> Option<Option<crate::animation::ClipSource>> {
+        let Some(guid) = reference
+            .guid()
+            .filter(|_| reference.part().is_some_and(|part| part.starts_with(crate::animation::CLIP_PART)))
+        else {
+            return Some(None);
+        };
+        let animation = self.ask_clip_file(guid)?;
+        Some(animation.and_then(|animation| self.clip_in(reference, animation)))
+    }
+
+    fn clip_in(
+        &mut self,
+        reference: &AssetRef,
+        animation: Arc<ModelAnimation>,
+    ) -> Option<crate::animation::ClipSource> {
         let name = reference.part()?.strip_prefix(crate::animation::CLIP_PART)?;
         let guid = reference.guid()?;
-        let animation = self.clip_file(guid)?;
         let index = animation.clips.iter().position(|clip| clip.name == name)?;
         let settings = self.clip_settings_of(guid).get(name);
         Some(crate::animation::ClipSource { animation, index, settings })
@@ -1260,6 +1358,7 @@ impl Content {
     pub fn forget_clips(&mut self, guid: AssetGuid) {
         self.clip_files.remove(&guid);
         self.file_roles.remove(&guid);
+        self.clip_reads.forget(guid);
         self.clip_settings.remove(&guid);
         self.clips_version += 1;
     }
@@ -3086,5 +3185,18 @@ pub fn maps_file(world: &str) -> String {
     match world.strip_suffix(".blockworld") {
         Some(stem) => format!("{stem}.maps"),
         None => format!("{world}.maps"),
+    }
+}
+
+/// A reader over the same content as `source`, for a thread of its own.
+fn worker_reader(source: &Source) -> Box<dyn AssetReader> {
+    match source {
+        Source::Folder(_, mounts) => Box::new(FolderReader::mounted(mounts.clone())),
+        Source::Bundles(_, layers) => {
+            let (base_dir, base) = &layers[0];
+            let mut reader = BundleReader::new(base_dir, base);
+            layers[1..].iter().for_each(|(dir, catalog)| reader.mount(dir, catalog));
+            Box::new(reader)
+        }
     }
 }

@@ -54,7 +54,7 @@ use std::{collections::HashMap, sync::Arc, thread::JoinHandle};
 use anyhow::{Context, Result};
 use voxear_core::math::{Mat4, Quat, Vec3};
 use voxear_ecs::{Component, Entity, World};
-use voxear_rhi::{Bindless, Buffer, Frames, Gpu, MemoryLocation, Retired, vk};
+use voxear_rhi::{Bindless, Buffer, Frames, Gpu, KeptBatch, MemoryLocation, Retired, vk};
 use voxear_scene::DimensionId;
 
 pub use changes::{
@@ -909,6 +909,12 @@ pub(crate) struct VoxelVolumes {
     /// each volume's were made by.
     rocks: HashMap<(Entity, [i32; 2]), RockMade>,
     rocks_of: HashMap<Entity, VoxelRocks>,
+    /// The copies that bring up the volumes and rocks made this frame, done
+    /// by the frame's own commands ahead of what draws them rather than each
+    /// submitted and waited for, which waits on every frame still being
+    /// drawn; and the staging they used, let go once that frame is done.
+    uploads: Vec<KeptBatch>,
+    uploaded: Vec<Buffer>,
     /// Where each volume of a fixed size and each floating rock was drawn
     /// last frame and this, its corner and turn, by its Obj and a rock's
     /// place ([`NOT_A_ROCK`] for a volume's own): what its voxels' motion is
@@ -1247,6 +1253,9 @@ impl VoxelVolumes {
 
     pub fn prepare(&mut self, gpu: &Gpu, frames: &mut Frames, world: &World, looking: Option<Entity>, time: f32) -> Result<()> {
         voxear_core::profile_scope!("Voxel Volumes");
+        for buffer in self.uploaded.drain(..) {
+            frames.retire(Retired::Buffer(buffer));
+        }
         self.drawn.clear();
         self.drawn_in.clear();
         self.horizon_place = None;
@@ -1331,6 +1340,7 @@ impl VoxelVolumes {
                     old.into_buffers().into_iter().for_each(|buffer| frames.retire(Retired::Buffer(buffer)));
                 }
                 let ringed = rings.len() > 1;
+                let fitting = voxear_core::profile_marker!("Rings").scope();
                 let mut failed = None;
                 let mut fewer = None;
                 for (k, ring) in rings.iter().enumerate() {
@@ -1384,6 +1394,7 @@ impl VoxelVolumes {
                         made[k].move_to(corner, follow);
                     }
                 }
+                drop(fitting);
                 // Too many rings for what is left of the GPU's memory, they end where those made end.
                 if let Some((k, left)) = fewer {
                     let distance = rings[k - 1].reach;
@@ -1415,7 +1426,12 @@ impl VoxelVolumes {
                     continue;
                 }
                 // The columns every ring wants, weighed together: as many made this frame as the GPU has time for.
-                let look = look.filter(|_| camera == Some(follow));
+                // Made round a Portal's far side, it is seen only through an opening, whose mist covers it until its
+                // ground is made: its columns are made at the pace of the camera's own as it walks, never at the
+                // pace of a jump, which would take as much of each frame again as the camera's own world.
+                let round_camera = camera == Some(follow);
+                let look = look.filter(|_| round_camera);
+                let wanting = voxear_core::profile_marker!("Wants").scope();
                 let wants: Vec<(Vec<endless::Want>, usize)> = match self.held {
                     true => Vec::new(),
                     false => {
@@ -1427,9 +1443,11 @@ impl VoxelVolumes {
                             .collect()
                     }
                 };
-                let bare = wants.iter().any(|(wants, _)| wants.iter().any(|want| want.bare));
-                let behind = (0..wants.len()).any(|k| wants[k].1 > 2 * made[k].window_side());
+                let bare = round_camera && wants.iter().any(|(wants, _)| wants.iter().any(|want| want.bare));
+                let behind = round_camera && (0..wants.len()).any(|k| wants[k].1 > 2 * made[k].window_side());
                 let (picks, picked) = schedule(&wants, budgets[usize::from(bare)][usize::from(behind)]);
+                drop(wanting);
+                let following = voxear_core::profile_marker!("Follow").scope();
                 let mut inner = None;
                 let mut finer_held = 0;
                 for k in 0..made.len() {
@@ -1459,6 +1477,8 @@ impl VoxelVolumes {
                     *now += more;
                 }
                 self.making_now.prints += picked.prints;
+                drop(following);
+                let _rocks = voxear_core::profile_marker!("Rocks").scope();
                 self.hang_rocks(gpu, frames, (entity, &volume, dimension), (corner, follow), time)?;
                 // Its ground past the last ring, as far as it asks for.
                 if self.horizon_place.is_none() && volume.horizon > volume.distance && volume.distance > 0.0 {
@@ -1499,7 +1519,7 @@ impl VoxelVolumes {
                 let making = self.making.remove(&entity).expect("found above");
                 let (packed, palette) =
                     making.job.join().map_err(|_| anyhow::anyhow!("making a Voxel Volume failed"))?;
-                let resident = upload(gpu, &making.from, &packed, &palette)?;
+                let resident = self.upload_in_frame(gpu, &making.from, &packed, &palette)?;
                 self.made_over += 1;
                 if let Some((_, old)) = self.resident.insert(entity, (making.from, resident)) {
                     frames.retire(Retired::Buffer(old.buffer));
@@ -1604,7 +1624,7 @@ impl VoxelVolumes {
         for key in finished {
             let Some(RockMade::Making(rock, job)) = self.rocks.remove(&key) else { continue };
             let (made, packed, palette, ground) = job.join().map_err(|_| anyhow::anyhow!("making a floating rock failed"))?;
-            let resident = upload(gpu, &made, &packed, &palette)?;
+            let resident = self.upload_in_frame(gpu, &made, &packed, &palette)?;
             tracing::debug!("floating rock {:?}, {:.0} m across, made: {} bricks", key.1, rock.size, resident.bricks);
             self.rocks.insert(key, RockMade::Made(rock, resident, made.size, ground));
         }
@@ -1634,6 +1654,27 @@ impl VoxelVolumes {
             }
         }
         Ok(())
+    }
+
+    /// A volume's voxels brought up by this frame's own commands, ahead of
+    /// what draws them (see `uploads`); at once while a game loads, which
+    /// draws no frames.
+    fn upload_in_frame(
+        &mut self,
+        gpu: &Gpu,
+        volume: &VoxelVolume,
+        packed: &Packed,
+        palette: &[[u8; 4]],
+    ) -> Result<Resident> {
+        if self.loading {
+            return upload(gpu, volume, packed, palette);
+        }
+        let batch = gpu.batch();
+        let resident = upload(gpu, volume, packed, palette)?;
+        if let Some(kept) = batch.keep()? {
+            self.uploads.push(kept);
+        }
+        Ok(resident)
     }
 
     /// `record` drawn at `corner` this frame, with where it was last frame
@@ -1712,6 +1753,17 @@ impl VoxelVolumes {
         (pipelines, bindless): (Pipelines, &Bindless),
         slot: usize,
     ) -> Result<(Vec<BufferId>, Option<light::LightView>)> {
+        if !self.uploads.is_empty() {
+            let mut uploads = std::mem::take(&mut self.uploads);
+            for kept in &mut uploads {
+                self.uploaded.extend(kept.take_buffers());
+            }
+            fg.add_pass("Voxel volume uploads", &[], &[], move |ctx| {
+                for kept in &uploads {
+                    ctx.gpu.record_kept(ctx.cmd, kept);
+                }
+            });
+        }
         let pools = self.record_making(gpu, fg, (pipelines, bindless), slot)?;
         let Some(camera) = self.camera.filter(|_| !self.drawn.is_empty()) else {
             return Ok((pools, None));

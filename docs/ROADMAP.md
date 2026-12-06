@@ -2461,6 +2461,16 @@ plain C# in a package (see Packages). They build on input and physics (M4) and, 
   onto glowing walls lit and dark again once it closes, red and blue walls leaning each side of the ground to its
   own colour. Still to come: bringing a far side in an endless world under +1.5 ms, the far side's own lamps and
   sun shining through, shadows and sound through Portals, bodies resting part-way through, Portals to other levels.
+- **Smoother near a Portal into a dimension (2026-12-06).** Coming near CubeGame's Void rift made its dimension's
+  world without end round the far side with the budget of a jump: no camera looks along it, so every column still to
+  make counted as one showing nothing, and 5 to 15 ms of each frame went to making it for seconds. Each floating rock
+  it hung (up to 32) was copied to the GPU in four submits that waited on the frames in flight, 20 to 27 ms each on the
+  CPU. A world made round a far side now makes its columns at a walking camera's pace, and volumes and rocks are copied
+  in by the frame's own commands. Walking from 6 m in front of the gate through it at 1.5 m/s, 1080p on an RTX 3070,
+  two runs each: frames over 33 ms 23 and 37 before, 5 and 2 after; the slowest 5% from 31.8 and 40.2 ms to 26.4 and
+  25.2 ms; the worst from 251 and 144 ms to 53 and 43 ms. The middle frame is 1 to 2 ms slower while the far side is
+  being made, as rays through its opening cross more of it unmade. Left: a 40 ms hitch in the audio's update half a
+  second after going through, and 16 ms of physics taking up the far side's ground as a body crosses.
 - **Dimensions (in progress).** Built, in the engine: worlds of their own in the one game, each with its own Block
   Worlds, sky, sun, post-processing and weather, at coordinates that may be another's. An Obj is in its root's
   dimension (`InDimension`), the level's with none; a `.dimension` asset is a scene's Objs and lighting under a

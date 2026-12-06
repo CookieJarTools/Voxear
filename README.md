@@ -1,7 +1,8 @@
 # Voxear
 
-A game engine for people who like how Unity works, and want an engine that is fast, open and theirs to change. It
-has a Rust core, a Vulkan renderer, C# scripting on .NET, and an editor laid out the way Unity users expect.
+A game engine inspired by Unity, for people who want more control over their engine. It is completely free to use
+and open all the way down, with a Rust core, a Vulkan renderer, C# scripting on .NET, and an editor that feels
+familiar from the first minute.
 
 ## Screenshots
 

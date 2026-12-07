@@ -2469,8 +2469,17 @@ plain C# in a package (see Packages). They build on input and physics (M4) and, 
   in by the frame's own commands. Walking from 6 m in front of the gate through it at 1.5 m/s, 1080p on an RTX 3070,
   two runs each: frames over 33 ms 23 and 37 before, 5 and 2 after; the slowest 5% from 31.8 and 40.2 ms to 26.4 and
   25.2 ms; the worst from 251 and 144 ms to 53 and 43 ms. The middle frame is 1 to 2 ms slower while the far side is
-  being made, as rays through its opening cross more of it unmade. Left: a 40 ms hitch in the audio's update half a
-  second after going through, and 16 ms of physics taking up the far side's ground as a body crosses.
+  being made, as rays through its opening cross more of it unmade.
+  Later the same day (2026-12-07): the weather's sounds, made the first time a storm was heard, were made in a frame,
+  a 40 to 59 ms hitch half a second after going through; they are now made on a thread of their own as the game
+  starts. And every endless volume had the whole making budget of a frame to itself, with one cost guessed for the
+  same ring of each: a column of the rift's finest ring, 110 m of carved rock, takes 8 to 10 ms, and was made one a
+  frame for seconds once the level's own world was made. The volumes now share one budget, each ring of each has a
+  cost of its own, and a frame that goes over is paid for by the frames after it. Standing near the gate facing away:
+  the making pass from 3.6 to 1.4 ms a frame, frames over 5 ms of it from 235 to 64, the slowest 5% of frames from
+  24.6 to 18.0 ms. Walking through, making frames over 9 ms after going through from 22 to 8. Left: the view through
+  the opening costs 3 to 6 ms of voxel depth from close up, and 16 ms of physics taking up the far side's ground as a
+  body crosses.
 - **Dimensions (in progress).** Built, in the engine: worlds of their own in the one game, each with its own Block
   Worlds, sky, sun, post-processing and weather, at coordinates that may be another's. An Obj is in its root's
   dimension (`InDimension`), the level's with none; a `.dimension` asset is a scene's Objs and lighting under a

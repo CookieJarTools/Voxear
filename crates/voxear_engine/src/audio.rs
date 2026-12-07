@@ -686,7 +686,9 @@ impl GameAudio {
     /// voice in line with it and moves the listener. `dt` is the frame's
     /// time, by which how far each moved since the last tells its speed.
     pub fn update(&mut self, world: &World, content: &mut Content, running: bool, dt: f32) {
+        let mixing = voxear_core::profile_marker!("Mixer").scope();
         self.audio.update();
+        drop(mixing);
         if !running {
             if std::mem::take(&mut self.running) {
                 self.stop_game();
@@ -717,8 +719,11 @@ impl GameAudio {
         }
         self.sources.retain(|entity, _| alive.contains(entity));
         let ear = hearing.map(|listener| listener.position);
+        let tracing = voxear_core::profile_marker!("Tracer").scope();
         self.tracer.begin(ear);
         self.tracer.keep_only(&|entity| alive.contains(&entity));
+        drop(tracing);
+        let sourcing = voxear_core::profile_marker!("Sources").scope();
         for (entity, source, at) in found.iter().copied() {
             let playback = *self.sources.entry(entity).or_insert_with(|| Playback::new(&source, source.play_on_start));
             let heard_at = playback.heard_at(at, ear);
@@ -729,12 +734,16 @@ impl GameAudio {
             playback.was = Some(at);
             self.sources.insert(entity, playback);
         }
+        drop(sourcing);
         if let Some(listener) = hearing {
+            voxear_core::profile_scope!("Muffle");
             self.muffle_sources(world, &listener, &found);
         }
         if let Some(listener) = hearing.filter(|_| self.reverb_on) {
+            voxear_core::profile_scope!("Room");
             self.hear_room(world, &listener);
         }
+        voxear_core::profile_scope!("Storm");
         self.storm.update(&mut self.audio, world, dt);
     }
 
@@ -839,6 +848,7 @@ impl GameAudio {
         if self.walls.level() == level && self.paths_read {
             return;
         }
+        voxear_core::profile_scope!("Hear Level");
         let file = level.and_then(|level| content.read(&crate::acoustics::paths_file(level)).ok());
         self.walls.set_paths(level, file);
         self.paths_read = true;

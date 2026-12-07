@@ -1728,6 +1728,7 @@ impl Game {
                 self.audio.hear_level(self.levels.current(), &mut self.content);
             }
             self.audio.update(&self.engine.world, &mut self.content, running, delta);
+            profile_scope!("Sound Tracing");
             self.audio.trace_sound(renderer.as_deref_mut());
         }
         // A server tells its clients the level it plays and shares new networked Objs, then whatever this

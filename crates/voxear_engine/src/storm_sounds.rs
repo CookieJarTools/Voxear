@@ -4,8 +4,8 @@
 //! it is taken to be. Under a roof the rain drums muffled overhead and the
 //! wind drops.
 //!
-//! The sounds are made here, from filtered noise, once, the first time
-//! they are wanted: nothing ships for them. How loud they all are is the
+//! The sounds are made here, from filtered noise, once, on a thread of
+//! their own as the game starts: nothing ships for them. How loud they all are is the
 //! Storms component's **Sounds** (`StormRules::sounds`), none at 0.
 
 use std::sync::{Arc, OnceLock};
@@ -35,7 +35,7 @@ const SILENT: f32 = 0.002;
 const ROOFED_RAIN: Muffle = Muffle([0.9, 0.45, 0.15]);
 const ROOFED_WIND: Muffle = Muffle([0.7, 0.35, 0.15]);
 
-/// The sounds, made once.
+/// The sounds, made once (see [`made`]).
 struct Made {
     rain: Arc<Sound>,
     wind: Arc<Sound>,
@@ -44,8 +44,30 @@ struct Made {
     far: Arc<Sound>,
 }
 
-fn made() -> &'static Made {
-    static MADE: OnceLock<Made> = OnceLock::new();
+static MADE: OnceLock<Made> = OnceLock::new();
+
+/// The sounds, once made. Making them takes tens of milliseconds, which a
+/// frame would stall for, so the first ask starts them on a thread of
+/// their own and they are there a moment later; none until then.
+fn made() -> Option<&'static Made> {
+    static STARTED: std::sync::Once = std::sync::Once::new();
+    if let Some(made) = MADE.get() {
+        return Some(made);
+    }
+    STARTED.call_once(|| {
+        let making = std::thread::Builder::new().name("Storm sounds".into()).spawn(|| {
+            made_now();
+        });
+        if let Err(error) = making {
+            tracing::warn!(target: "audio", "the weather's sounds are made in a frame: {error}");
+            made_now();
+        }
+    });
+    MADE.get()
+}
+
+/// The sounds, made here if no thread has made them yet.
+fn made_now() -> &'static Made {
     MADE.get_or_init(|| Made {
         rain: Arc::new(stereo(RAIN_LOOP, true, Rain::default())),
         wind: Arc::new(stereo(WIND_LOOP, true, Wind::default())),
@@ -264,9 +286,12 @@ pub struct StormSounds {
 impl StormSounds {
     /// Each frame the game runs: every loop brought towards how loud the
     /// weather where the listener is makes it, and thunder after each
-    /// stroke of lightning.
+    /// stroke of lightning. The first starts the sounds being made, so they
+    /// are there before any weather wants them; until they are, nothing
+    /// plays and thunder waits.
     pub fn update(&mut self, audio: &mut Audio, world: &World, dt: f32) {
         self.clock += f64::from(dt.max(0.0));
+        let made = made();
         let Some(listener) = crate::audio::listener(world) else {
             self.quiet(audio);
             return;
@@ -276,12 +301,10 @@ impl StormSounds {
             return;
         }
         let ease = (dt / EASE).min(1.0);
-        let made = made();
         let muffles = [(ROOFED_RAIN, heard.rain), (ROOFED_WIND, heard.wind), (Muffle::NONE, heard.surf)];
+        let loops = made.map(|made| [&made.rain, &made.wind, &made.surf]).into_iter().flatten();
         for ((sound, voice), (roofed, wanted)) in
-            [(&made.rain, &mut self.rain), (&made.wind, &mut self.wind), (&made.surf, &mut self.surf)]
-                .into_iter()
-                .zip(muffles)
+            loops.zip([&mut self.rain, &mut self.wind, &mut self.surf]).zip(muffles)
         {
             voice.volume += (wanted - voice.volume) * ease;
             if voice.volume <= SILENT && wanted <= SILENT {
@@ -318,6 +341,7 @@ impl StormSounds {
             self.thunder.push((self.clock + f64::from(delay), loud, near));
         }
         self.flash = flash;
+        let Some(made) = made else { return };
         let clock = self.clock;
         for (_, loud, near) in self.thunder.iter().filter(|(at, ..)| *at <= clock) {
             let sound = if *near { &made.near } else { &made.far };
@@ -359,7 +383,7 @@ mod tests {
 
     #[test]
     fn the_sounds_are_made_as_loud_as_heard_and_their_loops_go_round_without_a_seam() {
-        let made = made();
+        let made = made_now();
         for (name, sound, seconds) in
             [("rain", &made.rain, RAIN_LOOP), ("wind", &made.wind, WIND_LOOP), ("surf", &made.surf, SURF_LOOP)]
         {
@@ -395,6 +419,8 @@ mod tests {
         // No sea, no surf.
         assert_eq!(storm.surf, 0.0);
 
+        // Made before the first frame, as a game's are long before any weather.
+        made_now();
         let mut audio = Audio::quiet();
         let mut sounds = StormSounds::default();
         for _ in 0..(90 * 10) {

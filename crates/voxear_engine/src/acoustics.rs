@@ -96,6 +96,7 @@ impl Walls {
         }
         let (acoustics, has) = self.occlusion.as_mut()?;
         if *has != self.built {
+            voxear_core::profile_scope!("Occlusion Geometry");
             acoustics.set_geometry(&self.walls.iter().map(Wall::mesh).collect::<Vec<_>>());
             *has = self.built;
         }
@@ -148,6 +149,7 @@ impl Walls {
         }
         let (room, has) = self.room.as_mut()?;
         if *has != self.built {
+            voxear_core::profile_scope!("Room Walls");
             room.set_walls(self.walls.clone());
             *has = self.built;
         }
@@ -162,6 +164,7 @@ impl Walls {
 
     /// Builds the walls again when a collider changed since the last time.
     fn keep_up(&mut self, world: &World) {
+        voxear_core::profile_scope!("Walls");
         let colliders = still_colliders(world);
         let key = fingerprint(&colliders);
         if self.built == Some(key) {

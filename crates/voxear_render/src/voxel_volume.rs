@@ -978,6 +978,10 @@ pub(crate) struct VoxelVolumes {
     making_cost: MakingCost,
     making_now: MadeNow,
     made_in_slot: Vec<Option<MadeNow>>,
+    /// How many milliseconds the making pass has taken past what the frames
+    /// allowed it: a column that takes longer than a frame's budget is paid
+    /// for by the frames after it, which make none until it is.
+    owed: f32,
     /// An endless volume's bake under way, or the last finished, which says
     /// how far it got.
     bake: Option<bake::Bake>,
@@ -1044,8 +1048,9 @@ impl RingFit {
     }
 }
 
-/// How many rings' columns the making cost tells apart: a ring further out
-/// is taken as the last.
+/// How many rings' columns the making cost tells apart, the rings of each
+/// endless volume a frame makes for after those before it: a ring further
+/// out is taken as the last.
 const COST_RINGS: usize = 8;
 /// What a frame's making is weighed by: that it made any, how many columns
 /// of each ring, and how many prints reach them.
@@ -1110,8 +1115,9 @@ impl MakingCost {
         let mut a = self.sums;
         let mut b = self.times;
         for i in 0..COST_TERMS {
-            // A frame's own cost has nothing first taken to draw it towards.
-            let pull = if i == 0 { 1e-6 } else { FIT_PRIOR * (0.001 * a[i][i] + 1.0) };
+            // A frame's own cost is drawn towards none, as weakly as a column's: else a frame that makes one costly
+            // column at a time takes that column's cost as its own, and every other frame is taken to cost it too.
+            let pull = FIT_PRIOR * (0.001 * a[i][i] + 1.0);
             a[i][i] += pull;
             b[i] += pull * first[i];
         }
@@ -1141,11 +1147,16 @@ impl MakingCost {
 }
 
 /// What a frame picked to make: how many columns of each ring and how many
-/// prints reach them.
+/// prints reach them, what they were taken to cost, and the most the frame
+/// allowed its making, in milliseconds.
 #[derive(Clone, Copy, Debug, Default)]
 struct MadeNow {
     columns: [f32; COST_RINGS],
     prints: f32,
+    spent: f32,
+    allowed: f32,
+    /// How many rings of the frame's endless volumes were weighed before.
+    rings: usize,
 }
 
 /// How long the GPU may spend making columns a frame, in milliseconds: while
@@ -1445,7 +1456,8 @@ impl VoxelVolumes {
                 };
                 let bare = round_camera && wants.iter().any(|(wants, _)| wants.iter().any(|want| want.bare));
                 let behind = round_camera && (0..wants.len()).any(|k| wants[k].1 > 2 * made[k].window_side());
-                let (picks, picked) = schedule(&wants, budgets[usize::from(bare)][usize::from(behind)]);
+                let first_ring = self.making_now.rings;
+                let (picks, picked) = schedule(&wants, budgets[usize::from(bare)][usize::from(behind)], first_ring);
                 drop(wanting);
                 let following = voxear_core::profile_marker!("Follow").scope();
                 let mut inner = None;
@@ -1477,6 +1489,9 @@ impl VoxelVolumes {
                     *now += more;
                 }
                 self.making_now.prints += picked.prints;
+                self.making_now.spent += picked.spent;
+                self.making_now.rings += wants.len();
+                self.making_now.allowed = self.making_now.allowed.max(self.making_allowed((bare, behind)));
                 drop(following);
                 let _rocks = voxear_core::profile_marker!("Rocks").scope();
                 self.hang_rocks(gpu, frames, (entity, &volume, dimension), (corner, follow), time)?;
@@ -1714,7 +1729,22 @@ impl VoxelVolumes {
     /// of the camera showing nothing), with what a column and a print take
     /// of late; none while a level loads, which makes as many as there is
     /// room for.
+    ///
+    /// Shared by every endless volume a frame makes columns for: what those
+    /// before it took comes off it. Below nothing while the making pass owes
+    /// the frames before it time, or the volumes before it took it all: then
+    /// none but columns kept on disk are made.
     fn making_budget(&self, (bare, behind): (bool, bool)) -> Option<(f32, ([f32; COST_RINGS], f32))> {
+        // What any frame making columns takes comes off the budget first.
+        let (base, rings, print) = self.making_cost.per();
+        let taken = self.making_now.spent > 0.0;
+        let left = (self.making_allowed((bare, behind)) - base - self.making_now.spent).max(0.0);
+        let ms = if self.owed > 0.0 || (taken && left <= 0.0) { -1.0 } else { left };
+        (!self.loading).then_some((ms, (rings, print)))
+    }
+
+    /// The most the making pass may take in a frame, before what it owes.
+    fn making_allowed(&self, (bare, behind): (bool, bool)) -> f32 {
         // Made beside the frames with time to spare, the more.
         let more = if self.beside_now { self.more.max(1) as f32 } else { 1.0 };
         let ms = match (bare, behind) {
@@ -1722,9 +1752,7 @@ impl VoxelVolumes {
             (false, true) => MAKING_BEHIND_MS,
             (false, false) => MAKING_MS,
         };
-        // What any frame making columns takes comes off the budget first.
-        let (base, rings, print) = self.making_cost.per();
-        (!self.loading).then(|| ((ms * more - base).max(0.0), (rings, print)))
+        ms * more
     }
 
     /// Whether any volume is still being made, or an endless one has columns
@@ -1844,8 +1872,13 @@ impl VoxelVolumes {
             &mut self.made_in_slot[slot],
             (any && !rings.is_empty() && !self.beside_now).then_some(made_now),
         );
+        // What this frame allows pays off what is owed; what the making pass took a frame or two before is owed.
+        self.owed = if self.loading { 0.0 } else { (self.owed - made_now.allowed).max(0.0) };
         if let (Some(made), Some(ms)) = (last, fg.timing("Voxel world making")) {
             self.making_cost.add(&made, ms);
+            if !self.loading {
+                self.owed += ms;
+            }
         }
         // A frame's time as the frames come, not its passes' on the GPU, which runs beside the making.
         let now = std::time::Instant::now();
@@ -2197,11 +2230,14 @@ impl VoxelVolumes {
 /// ring's and how many it wants in all) to make this frame: the most wanted
 /// first, as many as take `budget` milliseconds, by what a column of each
 /// ring and a print take, the first whatever it takes, and as many as a ring's jobs
-/// have room for; with no budget, as a level loads, as many as there is room
-/// for. Gives how many columns and prints are picked too.
+/// have room for; none but those kept on disk with a budget below nothing;
+/// with no budget, as a level loads, as many as there is room for. Gives how
+/// many columns and prints are picked too, and what they are taken to cost.
+/// Its rings are weighed after the `first_ring` of the volumes before it.
 fn schedule(
     wants: &[(Vec<endless::Want>, usize)],
     budget: Option<(f32, ([f32; COST_RINGS], f32))>,
+    first_ring: usize,
 ) -> (Vec<Vec<[i32; 2]>>, MadeNow) {
     let more = |a: &(usize, usize), b: &(usize, usize)| wants[b.0].0[b.1].score.total_cmp(&wants[a.0].0[a.1].score);
     let mut order: Vec<(usize, usize)> =
@@ -2214,7 +2250,7 @@ fn schedule(
         if picks[k].len() >= endless::MAX_JOBS {
             continue;
         }
-        let ring = k.min(COST_RINGS - 1);
+        let ring = (first_ring + k).min(COST_RINGS - 1);
         // A column kept on disk is read back and placed, which costs next to nothing beside making one.
         if want.kept {
             spent += KEPT_COLUMN_MS;
@@ -2223,7 +2259,7 @@ fn schedule(
         }
         if let Some((ms, (rings, print))) = budget {
             let takes = rings[ring] + print * want.prints as f32;
-            if spent > 0.0 && spent + takes > ms {
+            if (spent > 0.0 || ms < 0.0) && spent + takes > ms {
                 break;
             }
             spent += takes;
@@ -2232,6 +2268,7 @@ fn schedule(
         picked.prints += want.prints as f32;
         picks[k].push(want.column);
     }
+    picked.spent = spent;
     (picks, picked)
 }
 

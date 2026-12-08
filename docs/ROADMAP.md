@@ -5305,6 +5305,14 @@ horizon, editable a voxel at a time. Research, measurements and the plan:
     smaller was left to make, and `vox render` with it. The last ring of Ring Size 1 now goes on in the room it has,
     the columns that ran short left short, with one Console warning, and grows once the memory is there. Under
     `VOXEAR_GPU_MEMORY=2G`, Basin renders with that one ring where before it failed.
+  - **Prints held round each ring (2026-12-08).** Greywater Basin's 45,000 printed edits use 1,496 prints, 1.87 GB
+    of voxels at a byte each, which every ring shared in one buffer: beside the open editor, `vox render` failed
+    at load allocating it. Each ring now holds only the prints whose edits reach round its window (half a window
+    more each way), taking in others as it moves, and a coarser ring holds them halved once for each doubling of its
+    voxels, a voxel solid where any of those it covers is. From the start of the level: 124 MB in the full detail,
+    252 MB over all five rings; it loads and renders with the editor open. A town seen from 460 m looks as before
+    (14 pixels of 1.44 million apart). Where the full detail reaches every print, the halves cost an eighth more
+    (407 MB against 359).
   - **Left.** A ring's size is guessed from the ring before it, and the first ring is the largest, so a cap stops
     one or two rings sooner than it needs to. The render-scale cut works only where TAA upscales.
 - **Stage 6 begun (2026-11-26): shadows, light indoors and glass.**

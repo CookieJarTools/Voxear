@@ -5356,6 +5356,12 @@ horizon, editable a voxel at a time. Research, measurements and the plan:
     by its own sills and pilasters, so in Greywater Basin a tower's sunlit face went dark from about 60 m and lit
     again as the camera came near, the change running across it in a jagged line. Its shadow ray now starts at the
     face the view met, and is walked voxel by voxel until it is a metre and a half clear of the wall.
+  - 3D far rings past 10 km (2026-12-08): rings now begin where their voxels are a pixel across, not half a pixel,
+    so each holds a quarter of the columns. Greywater Basin's 3 km of rings take 0.99 GB in place of 1.84 GB, and
+    rings out to 12 km 1.35 GB, so the ground is drawn in voxels, cliffs and all, many kilometres further before
+    the flat horizon takes over, and the rings are no longer cut on a card shared with an open editor and game.
+    Pictures at the same distance are alike to about a level in 255. A ring's sun shadow ray now starts a voxel out,
+    clear of one step of its ground, so a low sun no longer draws each step's shadow as a dark line along a slope.
 - **Ground hundreds of metres tall (2026-11-26).** An endless Voxel Volume may be 256 sectors tall, 1,024 m at 16
   voxels a metre, in place of 64 m, so a world of mountains such as the Realm (54 m under its sea to 655 m) is shown
   whole. Each 4 m column keeps only a band of 24 sectors round its own ground, and the walk stops at the highest

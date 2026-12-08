@@ -3150,7 +3150,9 @@ fn an_endless_volume_flown_over_in_rings_is_drawn_the_same_made_beside_the_frame
 fn flown_over_in_rings(beside: bool) -> Option<Vec<Vec<u8>>> {
     let mut renderer = renderer()?;
     renderer.make_voxel_columns_beside(Some(beside));
-    let mut scene = far_view(24.0, 400.0, 30.0);
+    // Full detail to 234 m: a crown coming in a frame later at the edge of a finer window, as near as 117 m, covers
+    // more of the picture than the 1% the two may differ by.
+    let mut scene = far_view(234.0, 400.0, 30.0);
     render(&mut renderer, &scene, 3);
     let mut time = 1.0;
     let mut frames = Vec::new();

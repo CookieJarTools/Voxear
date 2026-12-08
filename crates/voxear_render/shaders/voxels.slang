@@ -84,6 +84,9 @@ static const float VOXEL_LEAVES_THROUGH_FAR = 64.0;
 // finer ring's voxels: just under a column of the coarser ring, the most of it that ring makes inside its hole.
 static const float VOXEL_RING_BAND = 112.0;
 
+// How far out from a ring's voxel its sun shadow ray starts, in its voxels: past one step of its ground (voxelShadowStart).
+static const float VOXEL_RING_SHADOW_LIFT = 1.02;
+
 // A walk's footprint, in voxels, that takes every brick as solid, glass and all: the coarse rays'.
 static const float VOXEL_BRICKS_SOLID = 1e6;
 
@@ -1430,12 +1433,19 @@ float3 voxelNormal(VoxelVolume volume, VoxelHit hit, float3 d)
 // voxel from there (voxelSunBlocked), the ray clears the wall's own sills and pilasters; started from the group's
 // middle, lifted out along a far side's upturned normal, it began barely outside the wall, a low sun's ray met them, and
 // a lit face far off was shaded. Foliage, which the ray passes through counting its voxels, starts from the middle of
-// its group or brick, so its top and its side are lit alike and its own voxels are not counted.
+// its group or brick, so its top and its side are lit alike and its own voxels are not counted. In a ring, the ground
+// is stepped a ring's voxel at a time where the finest is smooth, and a low sun drew each step's shadow as a dark line
+// along the slope: a ring's ray starts a voxel out (VOXEL_RING_SHADOW_LIFT), clear of one step, still shaded by
+// anything taller.
 void voxelShadowStart(VoxelVolume volume, VoxelHit hit, float3 d, inout float3 world, inout float3 normal, out float lift)
 {
     lift = voxelLift(hit.level) * volume.voxel;
     if (hit.level == 0u || hit.axis < 0)
     {
+        if (volume.finer != 0u)
+        {
+            lift = max(lift, VOXEL_RING_SHADOW_LIFT * volume.voxel);
+        }
         return;
     }
     if (hit.brick >= 0 && voxelFoliageBrick(volume.bricks + uint(hit.brick) * VOXEL_BRICK_WORDS))

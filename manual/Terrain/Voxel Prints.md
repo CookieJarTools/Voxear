@@ -117,7 +117,7 @@ tint = [204, 158, 76]
 
 A print's voxels go to the GPU only where a ring of the volume makes columns near it. Each ring holds the voxels of the prints whose edits reach round its window, half a window further each way, and a record of nothing for the rest; moving on past that, it takes in those it has come to in place of those it left. A coarser ring holds each print at its own voxels: halved once for each time its voxels are twice the finest's, each voxel of the half solid where any of the eight it is made of is, in the colour most of them are, so a wall or a pole a voxel thick still shows from far off.
 
-Greywater Basin prints 1,496 kinds of print, 1.87 GB of voxels at 16 a metre, which every ring held before. From the start of its level the five rings hold 252 MB of them: 124 MB in the full detail, 72, 29, 17 and 10 MB in the rings round it. Where every print is near, as in a town the full detail reaches all of, the halves the coarser rings hold come to an eighth more than the prints themselves.
+Greywater Basin prints 1,496 kinds of print, 1.87 GB of voxels at 16 a metre, which every ring held before. From the start of its level its six rings hold 169 MB of them, 119 MB of that in the full detail. Where every print is near, as in a town the full detail reaches all of, the halves the coarser rings hold come to an eighth more than the prints themselves.
 
 ## What it doesn't do yet
 

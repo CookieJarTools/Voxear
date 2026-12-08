@@ -191,6 +191,10 @@ impl Bake {
             );
             let (made, left) = maker.bake_round(camera, &columns, &self.made_here);
             if made > 0 {
+                // Each round is waited for before the next: the prints the last one read may go.
+                for buffer in maker.ready_prints(gpu, || Ok(()))? {
+                    frames.retire(Retired::Buffer(buffer));
+                }
                 self.made_here.extend(maker.making());
                 maker.ready_keeping(gpu, endless::LOADING_RECORD, true)?;
                 if let Some(make) = maker.write(endless::LOADING_RECORD) {

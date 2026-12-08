@@ -4988,6 +4988,93 @@ fn a_game_reading_a_bake_holds_only_the_edits_and_prints_of_the_columns_it_makes
 }
 
 #[test]
+fn a_ring_holds_the_prints_round_its_window_alone_and_takes_in_the_others_as_its_window_comes_to_them() {
+    // Rolling Hills in rings to 800 m with a tower printed 600 m off, past the prints the finest ring holds, which
+    // reaches 234 m. No ring holds the tower whole: the rings that reach it hold it halved. The camera taken over the
+    // tower, the finest ring takes it in and makes the columns round it as a renderer started there does, voxel for
+    // voxel.
+    let mut scene = far_view(48.0, 800.0, 50.0);
+    let (entity, volume) = scene
+        .query_ref::<(voxear_ecs::Entity, &VoxelVolume)>()
+        .into_iter()
+        .map(|(entity, volume)| (entity, volume.clone()))
+        .next()
+        .unwrap();
+    let ground = |x: f32, z: f32| {
+        voxear_render::voxel_raycast(&volume, Vec3::ZERO, Vec3::new(x, 60.0, z), -Vec3::Y, 64.0)
+            .expect("the ground")
+            .point
+    };
+    // A tower 9 m a side and 7.5 m tall, a voxel's shell, its origin at the middle of its foot.
+    let (side, tall) = (144u32, 120u32);
+    let half = side as f32 * 0.5;
+    let colours = vec![[120, 120, 130, 255], [60, 40, 40, 255]];
+    let tower = Arc::new(VoxelPrint::from_voxels(
+        [side, tall, side],
+        16,
+        Vec3::new(half, 0.0, half),
+        colours,
+        VoxelPrintSettings::default(),
+        |c| {
+            let wall = c[0] == 0 || c[0] == side - 1 || c[2] == 0 || c[2] == side - 1;
+            u8::from(wall) + u8::from(c[1] == tall - 1) * (2 - u8::from(wall))
+        },
+    ));
+    let at = ground(600.0, 8.0);
+    scene.query::<&mut VoxelVolume>().into_iter().next().unwrap().edits =
+        VoxelEdits::from(vec![VoxelEdit::printed(tower.clone(), at, Quat::IDENTITY)]);
+    // Rings to 800 m take longer to make than `render` waits.
+    let made = |renderer: &mut Renderer, scene: &World| {
+        let started = std::time::Instant::now();
+        let mut time = 0.0;
+        while time < 0.1 || renderer.voxel_volumes_making() {
+            time += 1.0 / 60.0;
+            renderer.render(scene, time).expect("frame renders");
+            assert!(started.elapsed().as_secs() < 300, "the volume is made within five minutes");
+        }
+        eprintln!("made in {:.1} s", started.elapsed().as_secs_f32());
+        renderer.read_pixels().expect("pixels").2
+    };
+    let prints = |renderer: &Renderer| -> Vec<u64> {
+        let memory = renderer.gpu_memory();
+        memory.allocations.iter().filter(|(name, _)| name == "voxel world prints").map(|(_, b)| *b).collect()
+    };
+    let Some(mut renderer) = renderer() else { return };
+    made(&mut renderer, &scene);
+    let cuts = renderer.memory_use().cuts;
+    if !cuts.is_empty() {
+        return eprintln!("skipping: other programs hold the GPU's memory, its rings cut: {cuts:?}");
+    }
+    let far = prints(&renderer);
+    eprintln!("the tower, {} bytes, held far off as {far:?}", tower.bytes());
+    assert!(far.iter().any(|&b| b > 1024), "a ring that reaches the tower holds it");
+    assert!(far.iter().all(|&b| (b as usize) < tower.bytes() / 2), "held halved, never whole: {far:?}");
+    // Over the tower.
+    let over = |scene: &mut World| {
+        let camera = scene.query::<(&Camera, &mut Transform)>().into_iter().next().unwrap().1;
+        camera.position = Vec3::new(at.x, at.y + 40.0, at.z - 30.0);
+    };
+    over(&mut scene);
+    made(&mut renderer, &scene);
+    let near = prints(&renderer);
+    eprintln!("over the tower: {near:?}");
+    assert!(near.iter().any(|&b| b as usize >= tower.bytes()), "the finest ring holds the tower whole");
+    let [cx, cy, cz] = [at.x, at.y, at.z].map(|a| (a * 16.0).round() as i32);
+    let cells: Vec<[i32; 3]> = (cx - 90..cx + 90).flat_map(|x| (cy - 16..cy + 136).map(move |y| [x, y, cz])).collect();
+    let came = renderer.voxels_on_gpu(entity, &cells).unwrap().unwrap().0;
+    drop(renderer);
+    let mut fresh = self::renderer().unwrap();
+    let picture = made(&mut fresh, &scene);
+    keep_image("prints round the window, over the tower.png", &picture);
+    let started = fresh.voxels_on_gpu(entity, &cells).unwrap().unwrap().0;
+    // Through its middle: its two walls and its roof, 384 voxels, and the ground.
+    let walls = cells.iter().zip(&came).filter(|(c, v)| **v != 0 && c[1] >= cy + 8).count();
+    eprintln!("{walls} voxels made a voxel over the ground or higher");
+    assert!(walls >= 300, "the tower's walls are made: {walls} voxels");
+    assert_eq!(came, started, "made as where the renderer started over it");
+}
+
+#[test]
 fn a_bake_whose_columns_cannot_be_kept_still_finishes_making_each_once() {
     // A bake over a square of the full detail, 256 columns, kept in a folder that cannot be written: under a file.
     // No column it makes can be kept, so each is made once and the bake finishes; it made the same 32 again and again

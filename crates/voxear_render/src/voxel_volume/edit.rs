@@ -337,10 +337,15 @@ impl VoxelEdit {
     /// leaves no gap between voxels that meet only at their edges, and a
     /// thin pole is not missed. Nothing else is.
     pub fn widened(&self, voxel: f32) -> bool {
+        self.print().is_some_and(|printed| self.widened_at(voxel, printed.print.voxels_per_metre))
+    }
+
+    /// [`VoxelEdit::widened`] for its print at `per_metre` voxels a metre.
+    fn widened_at(&self, voxel: f32, per_metre: u32) -> bool {
         let Some(printed) = self.print() else { return false };
         let turn = Mat3::from_quat(printed.rotation);
         let quarter = turn.to_cols_array().iter().all(|a| a.abs() < 1e-4 || (a.abs() - 1.0).abs() < 1e-4);
-        !quarter || printed.print.voxels_per_metre as f32 * voxel > 1.001
+        !quarter || per_metre as f32 * voxel > 1.001
     }
 
     /// What it makes of voxel `cell` of a volume of voxels `voxel` metres
@@ -432,6 +437,22 @@ impl Fixed {
                 fixed.per_metre = [i64::from(printed.print.voxels_per_metre.max(1)), volume.max(1)];
                 fixed.widened = edit.widened(voxel);
             }
+        }
+        fixed
+    }
+
+    /// [`Fixed::of`] with its print halved `halvings` times, as a coarser
+    /// ring prints it ([`VoxelPrint::coarser`]): as many voxels a metre as
+    /// the half has, and its origin among them, without making the half.
+    pub fn of_halved(edit: &VoxelEdit, voxel: f32, halvings: u32) -> Self {
+        let mut fixed = Self::of(edit, voxel);
+        if let Some(printed) = edit.print().filter(|_| halvings > 0) {
+            let halvings = printed.print.halvings(halvings);
+            let per_metre = printed.print.voxels_per_metre.max(1) >> halvings;
+            let o = printed.print.origin / (1u32 << halvings) as f32;
+            fixed.origin = [o.x, o.y, o.z].map(units);
+            fixed.per_metre[0] = i64::from(per_metre.max(1));
+            fixed.widened = edit.widened_at(voxel, per_metre);
         }
         fixed
     }
@@ -612,6 +633,39 @@ mod tests {
     use super::*;
 
     const VOXEL: f32 = 1.0 / 16.0;
+
+    #[test]
+    fn a_print_halved_for_a_coarser_ring_is_looked_up_where_its_half_holds_what_the_print_did() {
+        // A print 16 voxels a metre, turned a quarter, in a ring of voxels four times as large: halved twice, each
+        // voxel of the ring is looked up in the voxel of the half its middle is in, which is made of the voxels of the
+        // print it covers.
+        let print = Arc::new(VoxelPrint::from_voxels(
+            [24, 16, 8],
+            16,
+            Vec3::new(12.0, 0.0, 4.0),
+            vec![[200, 200, 200, 255]],
+            Default::default(),
+            |_| 1,
+        ));
+        let edit = VoxelEdit::printed(
+            print.clone(),
+            Vec3::new(3.3, 1.0, -2.1),
+            Quat::from_rotation_y(std::f32::consts::FRAC_PI_2),
+        );
+        let voxel = 4.0 * VOXEL;
+        let whole = Fixed::of(&edit, voxel);
+        let halved = Fixed::of_halved(&edit, voxel, 2);
+        assert_eq!(halved.per_metre, [4, 4]);
+        assert!(!halved.widened && whole.widened, "a voxel of the half is the ring's: no corners looked at");
+        for z in -40..40 {
+            for x in -40..40 {
+                let cell = IVec3::new(x, 18, z);
+                let fine = whole.print_cell(cell, IVec3::ZERO);
+                assert_eq!(halved.print_cell(cell, IVec3::ZERO), fine.map(|a| a.div_euclid(4)), "{cell}");
+            }
+        }
+        assert_eq!(Fixed::of_halved(&edit, VOXEL, 0), Fixed::of(&edit, VOXEL));
+    }
 
     fn count(edit: &VoxelEdit, low: IVec3, high: IVec3, ground: i32, want: fn(VoxelHeld) -> bool) -> usize {
         let mut found = 0;

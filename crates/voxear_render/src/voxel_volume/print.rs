@@ -16,6 +16,7 @@
 //! sandbags at 16 voxels a metre is a few kilobytes.
 
 use std::hash::{Hash, Hasher};
+use std::sync::Arc;
 
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
@@ -502,6 +503,128 @@ impl VoxelPrint {
         out
     }
 
+    /// It halved `halvings` times, for a ring of voxels as many times twice
+    /// the size of the finest's: as many voxels a metre as the ring's
+    /// rather than the finest's, an eighth of the voxels each time. It
+    /// stays as it is once its voxels are a metre or more, or an odd number
+    /// make a metre. Made anew each time, from its own voxels: a ring holds
+    /// the halves only on the GPU.
+    pub fn coarser(self: &Arc<Self>, halvings: u32) -> Arc<Self> {
+        match self.halvings(halvings) {
+            0 => self.clone(),
+            n => Arc::new(self.shrunk(1 << n)),
+        }
+    }
+
+    /// How many of `halvings` [`coarser`](Self::coarser) halves it by: as
+    /// many as leave a whole number of its voxels to a metre.
+    pub fn halvings(&self, halvings: u32) -> u32 {
+        let mut per_metre = self.voxels_per_metre;
+        let mut n = 0;
+        while n < halvings && per_metre >= 2 && per_metre % 2 == 0 {
+            per_metre /= 2;
+            n += 1;
+        }
+        n
+    }
+
+    /// It at `f` times fewer voxels a metre, `f` a power of two: each voxel
+    /// of it solid where any of the `f`³ it is made of is, so a wall or a
+    /// pole a voxel thick stays, in the colour most of them are (the first
+    /// of those as many). Its palette, places and number are its own, so its
+    /// colour tables are the same.
+    fn shrunk(&self, f: u32) -> Self {
+        let size = self.size.map(|a| a.div_ceil(f));
+        let across = bricks_across(size);
+        let from = self.bricks_across();
+        let places = 256;
+        let mut grid = vec![EMPTY; (across[0] * across[1] * across[2]) as usize];
+        let mut bricks = Vec::new();
+        let mut materials = Vec::new();
+        let mut solid = 0;
+        // For each voxel of a brick of it, how many of its voxels are of each place, and the voxels and places met,
+        // in the order met.
+        let mut counts = vec![0u32; BRICK_CELLS * places];
+        let mut met: Vec<(u16, u8)> = Vec::new();
+        let mut best = [(0u32, 0u8); BRICK_CELLS];
+        for bz in 0..across[2] {
+            for by in 0..across[1] {
+                for bx in 0..across[0] {
+                    let b = [bx, by, bz];
+                    for sz in bz * f..((bz + 1) * f).min(from[2]) {
+                        for sy in by * f..((by + 1) * f).min(from[1]) {
+                            for sx in bx * f..((bx + 1) * f).min(from[0]) {
+                                let brick = self.grid[(sx + from[0] * (sy + from[1] * sz)) as usize];
+                                if brick == EMPTY {
+                                    continue;
+                                }
+                                let s = [sx, sy, sz];
+                                let words = &self.bricks[brick as usize * BRICK_WORDS..][..BRICK_WORDS];
+                                let mut rank = words[16] as usize;
+                                for (w, &word) in words[..16].iter().enumerate() {
+                                    let mut bits = word;
+                                    while bits != 0 {
+                                        let index = (w as u32) * 32 + bits.trailing_zeros();
+                                        bits &= bits - 1;
+                                        let l = [index % 8, index / 8 % 8, index / 64];
+                                        let h = [0, 1, 2].map(|a| (s[a] * BRICK + l[a]) / f - b[a] * BRICK);
+                                        let into = (h[0] + 8 * (h[1] + 8 * h[2])) as usize;
+                                        let m = self.materials[rank];
+                                        let count = &mut counts[into * places + m as usize];
+                                        if *count == 0 {
+                                            met.push((into as u16, m));
+                                        }
+                                        *count += 1;
+                                        rank += 1;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if met.is_empty() {
+                        continue;
+                    }
+                    // The most of each voxel's places, the first met of those as many.
+                    best.fill((0, 0));
+                    for &(into, m) in &met {
+                        let count = std::mem::take(&mut counts[into as usize * places + m as usize]);
+                        if count > best[into as usize].0 {
+                            best[into as usize] = (count, m);
+                        }
+                    }
+                    met.clear();
+                    let mut words = [0u32; BRICK_WORDS];
+                    words[16] = materials.len() as u32;
+                    for (index, &(count, m)) in best.iter().enumerate() {
+                        if count > 0 {
+                            words[index >> 5] |= 1 << (index & 31);
+                            materials.push(m);
+                            solid += 1;
+                        }
+                    }
+                    grid[(bx + across[0] * (by + across[1] * bz)) as usize] = (bricks.len() / BRICK_WORDS) as u32;
+                    bricks.extend_from_slice(&words);
+                }
+            }
+        }
+        let mut print = Self {
+            size,
+            voxels_per_metre: self.voxels_per_metre / f,
+            origin: self.origin / f as f32,
+            palette: self.palette.clone(),
+            settings: self.settings.clone(),
+            grid,
+            bricks,
+            materials,
+            solid,
+            swaying: self.swaying.clone(),
+            id: self.id,
+            stands: Vec::new(),
+        };
+        print.stands = print.columns_stood();
+        print
+    }
+
     /// How many bricks its box is along each side.
     pub fn bricks_across(&self) -> [u32; 3] {
         bricks_across(self.size)
@@ -860,6 +983,43 @@ impl Mask {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_half_is_solid_where_any_of_its_eight_are_in_the_colour_most_are() {
+        // A post a voxel thick, which a half keeps; a block of three reds and five greens, which halves to green; and a
+        // block of four of each, which halves to the colour of the first of them, red.
+        let palette = vec![[200, 40, 40, 255], [40, 200, 40, 255]];
+        let print = Arc::new(VoxelPrint::from_voxels(
+            [20, 18, 6],
+            16,
+            Vec3::new(10.0, 0.0, 3.0),
+            palette,
+            VoxelPrintSettings::default(),
+            |c| match c {
+                [1, _, 1] => 1,
+                [x @ 10..=11, y @ 0..=1, z @ 4..=5] => {
+                    let i = (x - 10) + 2 * (y + 2 * (z - 4));
+                    if i < 3 { 1 } else { 2 }
+                }
+                [x @ 16..=17, y @ 0..=1, z @ 4..=5] => 1 + u8::from((x - 16) + 2 * (y + 2 * (z - 4)) >= 4),
+                _ => 0,
+            },
+        ));
+        let half = print.coarser(1);
+        assert_eq!((half.size, half.voxels_per_metre, half.id), ([10, 9, 3], 8, print.id));
+        assert_eq!(half.origin, Vec3::new(5.0, 0.0, 1.5));
+        assert!((0..9).all(|y| half.get([0, y, 0]) == 1), "the post stays, a voxel of the half thick");
+        assert_eq!(half.get([5, 0, 2]), 2, "five greens of eight");
+        assert_eq!(half.get([8, 0, 2]), 1, "four of each: the first's, red");
+        assert_eq!(half.solid, 9 + 2);
+        assert!(half.stands_over(0, 0) && half.stands_over(5, 2) && !half.stands_over(3, 1));
+        // Halved twice, the post still stands; never to fewer than a voxel a metre.
+        let quarter = print.coarser(2);
+        assert_eq!(quarter.size, [5, 5, 2]);
+        assert!((0..5).all(|y| quarter.get([0, y, 0]) == 1));
+        assert_eq!(print.coarser(9).voxels_per_metre, 1);
+        assert_eq!(print.halvings(9), 4);
+    }
 
     fn ball() -> VoxelPrint {
         let palette = vec![[200, 40, 40, 255], [40, 200, 40, 255]];

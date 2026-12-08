@@ -480,15 +480,23 @@ pub(crate) struct Endless {
     job_edits: Buffer,
     /// How many of its edits are prints reaching each column, by the column, where any are.
     prints_in: std::collections::HashMap<[i32; 2], u32>,
-    /// Every print its edits have printed, in the order first printed;
-    /// their voxels as the GPU reads them; the places in the palette of
-    /// each print's colours in each tint it is printed in, and of each
-    /// paving's or ground's tinted; and the palette's colours before
-    /// theirs. Prints and colours are only ever added, so the columns made
-    /// keep theirs.
+    /// Every print its edits have printed, in the order first printed, as
+    /// many voxels a metre as its own ([`VoxelPrint::coarser`]); the
+    /// places in the palette of each print's colours in each tint it is
+    /// printed in, and of each paving's or ground's tinted; and the
+    /// palette's colours before theirs. Prints and colours are only ever
+    /// added, so the edits' words and the columns made keep theirs.
     prints: Vec<Arc<VoxelPrint>>,
     tables: std::collections::HashMap<Tinted, Vec<u32>>,
+    /// The prints as the GPU reads them: a record for each, but voxels only
+    /// for those whose edits reach the sectors of `print_area`, by their
+    /// numbers, with the words' key. A city of prints takes gigabytes; a
+    /// ring makes columns only round its window, which holds a few of
+    /// them. None held until it knows where its window is.
     print_buffer: Option<Shared>,
+    held_prints: std::collections::HashSet<u64>,
+    print_key: Option<(u64, u64)>,
+    print_area: Option<[i32; 4]>,
     colours: Vec<[u8; 4]>,
     /// Each colour's sway byte: [`FOLIAGE`](super::print::FOLIAGE) over the
     /// step it moves at for a print's foliage, else 0.
@@ -1596,6 +1604,9 @@ impl Endless {
             prints: Vec::new(),
             tables: std::collections::HashMap::new(),
             print_buffer: None,
+            held_prints: std::collections::HashSet::new(),
+            print_key: None,
+            print_area: None,
             base_colours: colours.len(),
             sways: vec![0; colours.len()],
             colours,
@@ -1802,9 +1813,19 @@ impl Endless {
     /// need where its ring was baked, else all; then takes in the edits
     /// that reach each column it makes from edits this frame, which a game
     /// reading a bake does only where players changed the ground or the
-    /// bake has no column. `idle` is waited for before anything the GPU may
-    /// still read is written. Gives back the buffers let go.
+    /// bake has no column; and holds the prints those columns need
+    /// ([`Endless::ready_prints`]). `idle` is waited for before anything the
+    /// GPU may still read is written. Gives back the buffers let go.
     pub fn ready_edits(&mut self, gpu: &Gpu, idle: impl FnOnce() -> Result<()>) -> Result<Vec<Buffer>> {
+        let mut idle = Some(idle);
+        let mut wait = || idle.take().map_or(Ok(()), |idle| idle());
+        let mut gone = self.ready_held_edits(gpu, &mut wait)?;
+        // After the edits, whose prints are then among those it has.
+        gone.extend(self.ready_prints(gpu, &mut wait)?);
+        Ok(gone)
+    }
+
+    fn ready_held_edits(&mut self, gpu: &Gpu, idle: impl FnOnce() -> Result<()>) -> Result<Vec<Buffer>> {
         let made = self.jobs.len() - self.put_back.len();
         if self.hold == Hold::Undecided {
             if self.keeping_corner.is_none() && made == 0 {
@@ -1895,7 +1916,7 @@ impl Endless {
     /// palette, and their words, outlines and colour tables. Gives back the
     /// buffers let go.
     fn write_edits(&mut self, gpu: &Gpu, edits: &[VoxelEdit]) -> Result<Vec<Buffer>> {
-        let mut gone = self.add_prints(gpu, edits)?;
+        let mut gone = self.add_prints(gpu, edits, true)?;
         let voxel = self.voxel();
         let colours_before = self.colours.len();
         let changes = self.changes.clone();
@@ -2025,7 +2046,7 @@ impl Endless {
         if first != self.edits.len() || first + added.len() > self.written.room || self.edit_buffer.is_none() {
             return Ok(None);
         }
-        let mut gone = self.add_prints(gpu, added)?;
+        let mut gone = self.add_prints(gpu, added, false)?;
         let voxel = self.voxel();
         let colours_before = self.colours.len();
         let tail = self.written.words.len();
@@ -2136,7 +2157,8 @@ impl Endless {
         let fill = edit.fill.map_or(0, |material| material as u32 + 1);
         let corner = |i: usize| Vec3::new([low.x, high.x][i & 1], [low.y, high.y][i >> 1 & 1], [low.z, high.z][i >> 2]);
         let mut radius = (0..8).map(|i| corner(i).distance(at)).fold(0.0, f32::max) + 1.0;
-        let fixed = edit::Fixed::of(edit, voxel);
+        // A print in the ring's own voxels: its print as many voxels a metre as the ring's.
+        let fixed = edit::Fixed::of_halved(edit, voxel, self.halvings());
         let whole = |v: i64| v as i32 as u32;
         let mut put = |at: usize, values: &[i64]| {
             for (k, &v) in values.iter().enumerate() {
@@ -2192,34 +2214,76 @@ impl Endless {
         (words, points)
     }
 
-    /// Takes in the prints `edits` print that it has none of yet, their
-    /// voxels to the prints' buffer. Gives back the buffer let go.
-    fn add_prints(&mut self, gpu: &Gpu, edits: &[VoxelEdit]) -> Result<Vec<Buffer>> {
-        let mut added = false;
+    /// Takes in the prints `edits` print that it has none of yet, and holds
+    /// the voxels of those whose edits reach its print area: those of
+    /// `edits` alone where `all` of its edits are `edits`, else those it
+    /// held already too. Gives back the buffer let go.
+    fn add_prints(&mut self, gpu: &Gpu, edits: &[VoxelEdit], all: bool) -> Result<Vec<Buffer>> {
         for printed in edits.iter().filter_map(VoxelEdit::print) {
             if self.prints.iter().any(|print| print.id == printed.print.id) {
                 continue;
             }
             self.prints.push(printed.print.clone());
-            added = true;
         }
-        if !added {
+        let mut held = self.prints_near(edits);
+        if !all {
+            held.extend(self.held_prints.iter().copied());
+        }
+        self.hold_prints(gpu, held)
+    }
+
+    /// How many times this ring halves its prints ([`VoxelPrint::coarser`]):
+    /// once for each time its voxels are twice the size of the finest ring's.
+    fn halvings(&self) -> u32 {
+        coarser_than(&self.from, self.fine).trailing_zeros()
+    }
+
+    /// The prints whose edits among `edits` reach its print area, with the
+    /// border round each column the GPU looks for edits in.
+    fn prints_near(&self, edits: &[VoxelEdit]) -> std::collections::HashSet<u64> {
+        let Some([x0, z0, x1, z1]) = self.print_area else { return Default::default() };
+        let metres = sector_metres(&self.from);
+        let trees = self.forest.as_ref().map_or(0.0, |(_, _, reach)| reach + 1.5 + trees::CELL);
+        let border = trees + 2.0 * self.voxel();
+        let (least, most) =
+            ([x0, z0].map(|a| a as f32 * metres - border), [x1, z1].map(|a| a as f32 * metres + border));
+        edits
+            .iter()
+            .filter(|edit| edit.print().is_some())
+            .filter(|edit| {
+                let (low, high) = edit.reach();
+                high.x >= least[0] && low.x <= most[0] && high.z >= least[1] && low.z <= most[1]
+            })
+            .filter_map(|edit| edit.print().map(|printed| printed.print.id))
+            .collect()
+    }
+
+    /// Writes its prints for the GPU again where `held`, the prints whose
+    /// voxels it holds, or the prints, changed. Every ring of a volume that
+    /// holds the same prints in the same order shares one buffer of them.
+    /// Gives back the buffer let go.
+    fn hold_prints(&mut self, gpu: &Gpu, mut held: std::collections::HashSet<u64>) -> Result<Vec<Buffer>> {
+        if self.prints.is_empty() {
             return Ok(Vec::new());
         }
-        // Every ring prints the same prints in the same order: the first to take them makes their buffer, the rest
-        // share it. Known by each print's number and where its voxels are held, which no other print takes while
-        // the buffer keeps them.
-        let named: Vec<u32> = self
-            .prints
-            .iter()
-            .flat_map(|print| {
+        held.retain(|id| self.prints.iter().any(|print| print.id == *id));
+        // Known by how many times it halves them, each print's number, where its voxels are held, which no other
+        // print takes while the buffer keeps them, and whether it holds them.
+        let halvings = self.halvings();
+        let named: Vec<u32> = std::iter::once(halvings)
+            .chain(self.prints.iter().flat_map(|print| {
                 let at = Arc::as_ptr(print) as u64;
-                [print.id as u32, (print.id >> 32) as u32, at as u32, (at >> 32) as u32]
-            })
+                let holds = u32::from(held.contains(&print.id));
+                [print.id as u32, (print.id >> 32) as u32, at as u32, (at >> 32) as u32, holds]
+            }))
             .collect();
+        let key = key_of(&named);
+        if self.print_key == Some(key) {
+            return Ok(Vec::new());
+        }
         let prints = &self.prints;
-        let buffer = shared(gpu, key_of(&named), || {
-            let words = prints_words(prints);
+        let buffer = shared(gpu, key, || {
+            let words = prints_words(&ring_prints(prints, &held, halvings));
             let usage = vk::BufferUsageFlags::STORAGE_BUFFER
                 | vk::BufferUsageFlags::TRANSFER_DST
                 | vk::BufferUsageFlags::SHADER_DEVICE_ADDRESS;
@@ -2230,7 +2294,45 @@ impl Endless {
             }
             Ok(buffer)
         })?;
+        tracing::debug!(
+            "endless ring of {} m voxels holds {} of {} prints, {} MB",
+            self.voxel(),
+            held.len(),
+            self.prints.len(),
+            buffer.size >> 20
+        );
+        self.held_prints = held;
+        self.print_key = Some(key);
         Ok(self.print_buffer.replace(buffer).and_then(Shared::release).into_iter().collect())
+    }
+
+    /// Holds the voxels of the prints this frame's columns need, before they
+    /// are recorded: where a column made is outside its print area, the
+    /// area is moved round its window, half a window further each way, and
+    /// the prints whose edits reach it are held in place of the others.
+    /// `idle` is waited for before the prints the GPU may still read are
+    /// let go. Gives back the buffers let go.
+    pub fn ready_prints(&mut self, gpu: &Gpu, idle: impl FnOnce() -> Result<()>) -> Result<Vec<Buffer>> {
+        let made = &self.jobs[..self.jobs.len() - self.put_back.len()];
+        let inside =
+            |area: [i32; 4], c: [i32; 2]| c[0] >= area[0] && c[1] >= area[1] && c[0] < area[2] && c[1] < area[3];
+        if made.iter().all(|&(column, _)| self.print_area.is_some_and(|area| inside(area, column))) {
+            return Ok(Vec::new());
+        }
+        let (w, margin) = (self.window as i32, (self.window / 2) as i32);
+        let [x, _, z] = self.window_sector;
+        let mut area = [x - margin, z - margin, x + w + margin, z + w + margin];
+        for &(c, _) in made {
+            area = [area[0].min(c[0]), area[1].min(c[1]), area[2].max(c[0] + 1), area[3].max(c[1] + 1)];
+        }
+        self.print_area = Some(area);
+        let edits = self.edits.clone();
+        let held = self.prints_near(&edits);
+        if self.prints.is_empty() {
+            return Ok(Vec::new());
+        }
+        idle()?;
+        self.hold_prints(gpu, held)
     }
 
     /// Its palette made again with `finishes`, its voxels as they are:
@@ -3572,11 +3674,14 @@ impl Endless {
 /// where its origin is, and where its footprint starts; then each one's
 /// grid, bricks and materials, these four to a word, as places in its own
 /// palette (which each edit's colour table makes places in the volume's),
-/// and its footprint.
-fn prints_words(prints: &[Arc<VoxelPrint>]) -> Vec<u32> {
+/// and its footprint. A print it does not hold has a record of noughts
+/// alone.
+fn prints_words(prints: &[Option<Arc<VoxelPrint>>]) -> Vec<u32> {
     let mut words = vec![0u32; PRINTS_AT + prints.len() * PRINT_WORDS];
     words[0] = prints.len() as u32;
     for (i, print) in prints.iter().enumerate() {
+        // One whose voxels are not held is nothing a voxel across, which no edit reaching a column made has.
+        let Some(print) = print else { continue };
         let across = print.bricks_across();
         let grid = words.len() as u32;
         words.extend_from_slice(&print.grid);
@@ -3610,6 +3715,40 @@ fn prints_words(prints: &[Arc<VoxelPrint>]) -> Vec<u32> {
     }
     debug_assert_eq!(print::BRICK_WORDS, 17);
     words
+}
+
+/// `prints` as a ring holds them: those `held` halved `halvings` times,
+/// the halves made on as many threads as there are, the rest not held.
+fn ring_prints(
+    prints: &[Arc<VoxelPrint>],
+    held: &std::collections::HashSet<u64>,
+    halvings: u32,
+) -> Vec<Option<Arc<VoxelPrint>>> {
+    let threads = std::thread::available_parallelism().map_or(4, |n| n.get());
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let made: Vec<Vec<(usize, Arc<VoxelPrint>)>> = std::thread::scope(|scope| {
+        let workers: Vec<_> = (0..threads)
+            .map(|_| {
+                scope.spawn(|| {
+                    let mut made = Vec::new();
+                    loop {
+                        let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        let Some(print) = prints.get(i) else { break };
+                        if held.contains(&print.id) {
+                            made.push((i, print.coarser(halvings)));
+                        }
+                    }
+                    made
+                })
+            })
+            .collect();
+        workers.into_iter().map(|worker| worker.join().unwrap_or_default()).collect()
+    });
+    let mut out = vec![None; prints.len()];
+    for (i, print) in made.into_iter().flatten() {
+        out[i] = Some(print);
+    }
+    out
 }
 
 /// The colour table edit `edit` is printed or filled with, where it has one

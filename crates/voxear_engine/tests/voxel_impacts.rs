@@ -116,38 +116,59 @@ fn velocity(game: &mut Game, car: Entity) -> Vec3 {
 }
 
 /// Puts the car `back` metres from the wall's face, at rest, then sends it at the wall at `speed`; plays until it hit
-/// and what it broke has settled: what each hit did.
-fn ram(game: &mut Game, car: Entity, x: f32, back: f32, speed: f32) -> Vec<VoxelImpact> {
+/// and what it broke has settled: what each hit did, and the volume as it was the moment it broke through, before what
+/// fell from over the breach lands in it.
+fn ram(game: &mut Game, car: Entity, x: f32, back: f32, speed: f32) -> (Vec<VoxelImpact>, Option<VoxelVolume>) {
     {
         let place = game.engine.world.get_mut::<Transform>(car).unwrap();
         (place.position, place.rotation) = (Vec3::new(x, 1.8, FACE - 2.0 - back), Quat::IDENTITY);
     }
-    // Once the wall's collision round it is made.
-    let volume = ground(game);
+    // Once the wall's collision round it is made, and the car has come to rest on its wheels.
+    let wall = ground(game);
+    let mut still = 0;
     for _ in 0..600 {
         tick(game);
         let physics = game.engine.world.resource::<PhysicsScene>().unwrap();
-        if physics.voxels_ready(volume, Vec3::new(x - 3.0, 1.0, FACE - 1.0), Vec3::new(x + 3.0, 5.0, FACE + 1.0)) {
+        let made = physics.voxels_made(wall, Vec3::new(x - 3.0, 1.0, FACE - 1.0), Vec3::new(x + 3.0, 3.0, FACE + 1.0));
+        let id = physics.body(car).unwrap();
+        let (going, turning) = physics.world().velocity(id);
+        still = if going.length() < 0.05 && turning.length() < 0.05 { still + 1 } else { 0 };
+        if made && still >= 30 {
             break;
         }
-        std::thread::sleep(std::time::Duration::from_millis(5));
+        std::thread::sleep(std::time::Duration::from_millis(2));
     }
     let mut physics = game.engine.world.remove_resource::<PhysicsScene>().unwrap();
     let id = physics.body(car).unwrap();
+    // Square to the wall where it was put, at the height it rests at on its wheels.
+    let at = Vec3::new(x, physics.world().transform(id).0.y, FACE - 2.0 - back);
+    physics.world_mut().set_transform(id, at, Quat::IDENTITY);
     physics.world_mut().set_active(id, true);
     physics.world_mut().set_velocity(id, Vec3::new(0.0, 0.0, speed), Vec3::ZERO);
     game.engine.world.insert_resource(physics);
     let mut hits = Vec::new();
+    let mut breached = None;
+    let mut since_hit = None;
     for _ in 0..240 {
         tick(game);
         for hit in impacts(&game.engine.world) {
             if !hits.contains(&hit) {
                 hits.push(hit);
+                since_hit = Some(0);
             }
+        }
+        // For a second after a hit, as fast as a game plays: what it broke is worked out, and the collision round it
+        // made again, on threads of their own as the game goes on.
+        if let Some(ticks) = since_hit.filter(|ticks| *ticks < 60) {
+            std::thread::sleep(std::time::Duration::from_millis(1000 / 60));
+            since_hit = Some(ticks + 1);
+        }
+        if breached.is_none() && hits.iter().any(|hit| hit.through) {
+            breached = Some(volume(game));
         }
     }
     play_until_settled(game, 20.0);
-    hits
+    (hits, breached)
 }
 
 /// How deep the wall is crushed at the middle of where the car hits it, at X `x`, in metres: how far in from its face
@@ -181,29 +202,29 @@ fn a_car_rammed_into_a_wall_dents_it_then_breaks_through_and_the_wall_over_the_b
     let mut dents = Vec::new();
     let mut broke = None;
     for k in 0..4 {
-        let hits = ram(&mut game, car, 17.0, 3.0, 14.0);
+        let (hits, breached) = ram(&mut game, car, 17.0, 1.0, 14.0);
         let after = volume(&game);
         let depth = dent(&after, 17.0);
-        dents.push(depth);
         eprintln!("ram {}: {hits:?}, crushed {depth:.3} m deep", k + 1);
         assert!(!hits.is_empty(), "ram {} hit the wall", k + 1);
         if hits.iter().any(|hit| hit.through) {
-            broke = Some((k + 1, hits.iter().find(|hit| hit.through).copied().unwrap()));
+            broke = Some((k + 1, hits.iter().find(|hit| hit.through).copied().unwrap(), breached.unwrap()));
             break;
         }
+        dents.push(depth);
         let hit = hits[0];
         assert!(hit.crushed > 0, "ram {} dents the wall: {hit:?}", k + 1);
     }
     // Dents first, a few centimetres to a hand deep each, deeper each time.
     assert!(dents[0] >= 0.03 && dents[0] <= 0.16, "{dents:?}");
     assert!(dents.windows(2).all(|d| d[1] >= d[0]), "{dents:?}");
-    let (rams, hit) = broke.expect("broke through");
+    let (rams, hit, breached) = broke.expect("broke through");
     assert_eq!(rams, 4, "broke through on the fourth ram: {dents:?}");
     // The car went on through, slowed.
     assert!(hit.kept > 0.5 && hit.kept < hit.speed * 0.9, "{hit:?}");
     let after = volume(&game);
     // A breach the size of the bumper, ragged: gone where it hit, the wall either side standing.
-    let breach = wall_in(&after, 16.2, 17.8, 0.5, 1.0);
+    let breach = wall_in(&breached, 16.2, 17.8, 0.5, 1.0);
     let beside = [wall_in(&after, 13.0, 14.5, 0.0, 1.5), wall_in(&after, 19.5, 21.0, 0.0, 1.5)];
     eprintln!("breach {breach:?}, beside {beside:?}");
     assert!(breach.0 * 4 < breach.1, "gone through where it hit: {breach:?}");
@@ -212,7 +233,10 @@ fn a_car_rammed_into_a_wall_dents_it_then_breaks_through_and_the_wall_over_the_b
     }
     // The wall over the breach bears its own weight, and stands.
     let over = wall_in(&after, 16.0, 18.0, 2.5, 4.0);
-    assert!(over.0 * 10 >= over.1 * 9, "the wall over the breach stands: {over:?}");
+    assert!(
+        over.0 * 10 >= over.1 * 8,
+        "the wall over the breach stands, a ragged piece of it fallen at most: {over:?}"
+    );
 }
 
 #[test]
@@ -221,7 +245,7 @@ fn a_soft_hit_raises_dust_and_nothing_more() {
     let car = car(&mut game, 1250.0, 17.0);
     play(&mut game, 1.0);
     let before = volume(&game);
-    let hits = ram(&mut game, car, 17.0, 3.0, 5.0);
+    let (hits, _) = ram(&mut game, car, 17.0, 1.0, 5.0);
     eprintln!("{hits:?}");
     assert!(!hits.is_empty(), "it hit");
     assert!(hits.iter().all(|hit| hit.crushed == 0 && hit.loosened == 0 && !hit.through), "{hits:?}");
@@ -235,12 +259,12 @@ fn a_heavy_car_going_fast_breaks_through_at_once_and_the_wall_over_a_wide_breach
     // Swept as it moves: going half a metre a step, it would pass through the wall between steps.
     game.engine.world.get_mut::<Rigidbody>(car).unwrap().continuous = true;
     play(&mut game, 1.0);
-    let hits = ram(&mut game, car, 6.0, 3.0, 28.0);
+    let (hits, breached) = ram(&mut game, car, 6.0, 3.0, 28.0);
     eprintln!("{hits:?}");
     let hit = hits.iter().find(|hit| hit.through).copied().expect("broke through in one hit");
     assert!(hit.kept > 1.0 && hit.kept < hit.speed * 0.9, "{hit:?}");
     let after = volume(&game);
-    let breach = wall_in(&after, 5.2, 6.8, 0.5, 1.0);
+    let breach = wall_in(&breached.unwrap(), 5.2, 6.8, 0.5, 1.0);
     assert!(breach.0 * 4 < breach.1, "{breach:?}");
     // Wider than the bumper, and the wall over it near the corner came down with it.
     let over = wall_in(&after, 4.0, 8.0, 1.5, 4.0);
@@ -258,7 +282,7 @@ fn a_body_that_breaks_nothing_never_crushes() {
     game.engine.world.get_mut::<Rigidbody>(car).unwrap().breaks = 0.0;
     play(&mut game, 1.0);
     let before = volume(&game);
-    let hits = ram(&mut game, car, 17.0, 3.0, 14.0);
+    let (hits, _) = ram(&mut game, car, 17.0, 1.0, 14.0);
     assert!(hits.is_empty(), "{hits:?}");
     assert_eq!(volume(&game).changes, before.changes);
     let _ = velocity(&mut game, car);

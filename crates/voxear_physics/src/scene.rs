@@ -671,8 +671,8 @@ struct Kept {
     body: BodyId,
     shape: ShapeId,
     key: BodyKey,
-    /// How far its shape reaches from its place, for a shape of boxes: the
-    /// voxels it collides with are made as far round it. 0 for others.
+    /// How far its shape reaches from its place: the voxels it collides
+    /// with are made as far round it.
     reach: f32,
     /// Where it was put last, to tell when the game moved it.
     placed: (Vec3, Quat),
@@ -1849,10 +1849,21 @@ impl PhysicsScene {
             Some(body) if body.kinematic => Motion::Kinematic,
             Some(_) => Motion::Dynamic,
         };
-        let reach = boxes.as_ref().map_or(0.0, |boxes| {
+        let reach = {
             let scale = key.scale.abs().max_element();
-            boxes.boxes.iter().map(|(at, half)| (at.length() + half.length()) * scale).fold(0.0, f32::max)
-        });
+            let collider = &key.collider;
+            let centre = Vec3::from(collider.center).length();
+            let unscaled = match (&boxes, collider.shape) {
+                (Some(boxes), _) => boxes.boxes.iter().map(|(at, half)| at.length() + half.length()).fold(0.0, f32::max),
+                (None, ColliderShape::Box) => centre + Vec3::from(collider.size).length() * 0.5,
+                (None, ColliderShape::Sphere) => centre + collider.radius,
+                (None, ColliderShape::Capsule) => centre + (collider.height * 0.5).max(collider.radius),
+                (None, ColliderShape::Mesh) => {
+                    mesh.as_ref().map_or(0.0, |mesh| mesh.points.iter().map(|p| p.length()).fold(0.0, f32::max))
+                }
+            };
+            unscaled * scale
+        };
         let made = match &boxes {
             Some(boxes) => {
                 let scale = key.scale.abs().max(Vec3::splat(1e-4));

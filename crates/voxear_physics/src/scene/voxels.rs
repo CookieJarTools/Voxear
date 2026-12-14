@@ -55,6 +55,10 @@ const LET_GO: f32 = 4.0;
 /// How far ahead, in seconds, where something moving will be is looked at
 /// as well as where it is.
 const LOOK_AHEAD: f32 = 0.5;
+/// How far ahead, in seconds, the chunks on something's way are made at
+/// once: a body going fast reaches voxels a few steps on before the chunks
+/// made in the background are done.
+const NOW_AHEAD: f32 = 0.1;
 /// How many workers make an Obj's chunks in the background at most.
 const WORKERS: usize = 6;
 
@@ -200,6 +204,20 @@ impl PhysicsScene {
         !kept.stale.iter().any(inside) && !kept.making.keys().any(inside)
     }
 
+    /// Whether every chunk of `entity`'s voxels within the box from `low` to
+    /// `high`, in the world, is made, and from its voxels as they are now:
+    /// [`voxels_ready`](Self::voxels_ready), and none there not yet made
+    /// because nothing came near.
+    pub fn voxels_made(&self, entity: Entity, low: Vec3, high: Vec3) -> bool {
+        let Some(kept) = self.voxel_bodies.get(&entity) else { return true };
+        let side = CHUNK as f32 * kept.voxel;
+        let (least, most) = (((low - kept.corner) / side).floor().as_ivec3(), ((high - kept.corner) / side).floor().as_ivec3());
+        let all_made = (least.z..=most.z).all(|z| {
+            (least.y..=most.y).all(|y| (least.x..=most.x).all(|x| kept.chunks.contains_key(&[x, y, z])))
+        });
+        all_made && self.voxels_ready(entity, low, high)
+    }
+
     /// Gives each Obj with a [`VoxelCollider`] the chunks of its voxels'
     /// faces round what moves, made again where its voxels changed, and
     /// moved with it.
@@ -233,9 +251,11 @@ impl PhysicsScene {
             .filter(|(entity, kept)| kept.key.rigidbody.is_some() && !world.has::<super::NeedsNoVoxels>(**entity))
             .map(|(_, kept)| kept);
         let bodies = bodies.map(|kept| (kept.placed.0, self.world.velocity(kept.body).0, kept.reach));
-        let movers: Vec<(Vec3, bool, f32)> = walkers
-            .chain(bodies)
-            .flat_map(|(at, going, far)| [(at, true, far), (at + going * LOOK_AHEAD, false, far)])
+        let movers: Vec<(Vec3, Vec3, f32)> = walkers.chain(bodies).collect();
+        // Where each is, wanted now, and where it will be, wanted soon.
+        let places: Vec<(Vec3, bool, f32)> = movers
+            .iter()
+            .flat_map(|&(at, going, far)| [(at, true, far), (at + going * LOOK_AHEAD, false, far)])
             .collect();
         for (entity, solids, corner) in found {
             let layer = layer(world, entity);
@@ -296,7 +316,7 @@ impl PhysicsScene {
             // and up and down no further than a chunk, as things go mostly across.
             let mut now: HashSet<[i32; 3]> = HashSet::new();
             let mut wanted: HashMap<[i32; 3], f32> = HashMap::new();
-            for (place, there, far) in &movers {
+            for (place, there, far) in &places {
                 let reach = Vec3::new(AHEAD.max(side) + far, side + far, AHEAD.max(side) + far);
                 let local = *place - corner;
                 let low = ((local - reach) / side).floor().as_ivec3();
@@ -307,12 +327,38 @@ impl PhysicsScene {
                             let key = [x, y, z];
                             let (least, most) = (at(&key), at(&key) + Vec3::splat(side));
                             let off = place.clamp(least, most) - *place;
-                            if *there && off.length() <= AT_ONCE {
+                            if *there && off.length() <= AT_ONCE + far {
                                 now.insert(key);
                             }
                             if (off / reach).abs().max_element() <= 1.0 {
                                 let nearest = wanted.entry(key).or_insert(f32::MAX);
                                 *nearest = nearest.min(off.length());
+                            }
+                        }
+                    }
+                }
+            }
+            // Those on the way of anything going fast, as far as it goes in the next few steps, are wanted now too, so
+            // it never reaches voxels whose chunk is still being made: a car at 100 km/h goes 2.8 m in them.
+            for &(place, going, far) in &movers {
+                let way = going * NOW_AHEAD;
+                if way.length() <= AT_ONCE {
+                    continue;
+                }
+                let steps = (way.length() / (side * 0.5)).ceil() as i32;
+                for k in 1..=steps {
+                    let on = place + way * (k as f32 / steps as f32) - corner;
+                    let low = ((on - Vec3::splat(AT_ONCE + far)) / side).floor().as_ivec3();
+                    let high = ((on + Vec3::splat(AT_ONCE + far)) / side).floor().as_ivec3();
+                    for z in low.z..=high.z {
+                        for y in low.y..=high.y {
+                            for x in low.x..=high.x {
+                                let key = [x, y, z];
+                                let (least, most) = (at(&key), at(&key) + Vec3::splat(side));
+                                let on = on + corner;
+                                if on.clamp(least, most).distance(on) <= AT_ONCE + far {
+                                    now.insert(key);
+                                }
                             }
                         }
                     }
@@ -424,7 +470,7 @@ impl PhysicsScene {
             let keep = 2.0 * side + LET_GO;
             let far = |key: &[i32; 3]| {
                 let (least, most) = (at(key), at(key) + Vec3::splat(side));
-                movers.iter().all(|(place, _, reach)| place.clamp(least, most).distance(*place) > keep + reach)
+                places.iter().all(|(place, _, reach)| place.clamp(least, most).distance(*place) > keep + reach)
             };
             let gone: Vec<[i32; 3]> = kept.chunks.keys().filter(|key| far(key)).copied().collect();
             for key in gone {
@@ -486,6 +532,88 @@ mod tests {
         fn as_any(&self) -> &dyn std::any::Any {
             self
         }
+    }
+
+    /// Flat ground 16 voxels high, and on it a wall 8 voxels thick along X,
+    /// its near face at voxel `face` along Z, 64 voxels high; slow to read,
+    /// as a volume's voxels worked out from its edits can be, so chunks made
+    /// in the background come a few steps late.
+    struct Wall {
+        face: i32,
+    }
+
+    impl VoxelSolids for Wall {
+        fn voxel(&self) -> f32 {
+            1.0 / 16.0
+        }
+
+        fn fill(&self, low: [i32; 3], size: [i32; 3], solid: &mut [bool]) {
+            std::thread::sleep(std::time::Duration::from_millis(40));
+            for z in 0..size[2] {
+                for y in 0..size[1] {
+                    for x in 0..size[0] {
+                        let c = [low[0] + x, low[1] + y, low[2] + z];
+                        let wall = c[2] >= self.face && c[2] < self.face + 8 && c[1] < 16 + 64;
+                        solid[(x + size[0] * (y + size[1] * z)) as usize] = c[1] < 16 || wall;
+                    }
+                }
+            }
+        }
+
+        fn changed_from(&self, _older: &dyn VoxelSolids) -> Option<Vec<([i32; 3], [i32; 3])>> {
+            None
+        }
+
+        fn as_any(&self) -> &dyn std::any::Any {
+            self
+        }
+    }
+
+    #[test]
+    fn a_body_sent_fast_at_a_wall_whose_collision_is_not_made_yet_stops_at_it() {
+        // A car's body sent at a wall half a metre thick 3 m ahead of its front, at once: the chunks of the wall are
+        // not made yet, and those made in the background would come too late at these speeds.
+        for continuous in [false, true] {
+            for speed in [20.0f32, 28.0, 40.0] {
+                let mut world = World::new();
+                voxear_scene::register_obj_components(&mut world);
+                let ground = world.spawn((Transform::from_position(Vec3::ZERO),));
+                world.insert(ground, VoxelCollider(Arc::new(Wall { face: 20 * 16 })));
+                let car = world.spawn((Transform::from_position(Vec3::new(17.0, 1.8, 15.0)),));
+                world.insert(car, Collider { size: [1.8, 0.6, 4.0], ..Collider::default() });
+                world.insert(car, Rigidbody { mass: 1900.0, continuous, ..Rigidbody::default() });
+                let mut physics = PhysicsScene::new();
+                physics.step(&mut world, 1.0 / 60.0);
+                let id = physics.body(car).unwrap();
+                physics.world_mut().set_velocity(id, Vec3::new(0.0, 0.0, speed), Vec3::ZERO);
+                let mut furthest = 0.0f32;
+                for _ in 0..60 {
+                    physics.step(&mut world, 1.0 / 60.0);
+                    furthest = furthest.max(physics.world().transform(id).0.z + 2.0);
+                }
+                // Its front may sink into the face a little in the step it hits, never through the wall.
+                assert!(furthest < 20.4, "continuous {continuous}, {speed} m/s: its front reached {furthest}");
+                assert!(physics.voxels_made(ground, Vec3::new(16.0, 1.0, 19.5), Vec3::new(18.0, 3.0, 20.5)));
+            }
+        }
+        // A ball 0.3 m across at 150 m/s, as a shell, a step taking it 2.5 m: it stops at the wall, as it is swept.
+        let mut world = World::new();
+        voxear_scene::register_obj_components(&mut world);
+        let ground = world.spawn((Transform::from_position(Vec3::ZERO),));
+        world.insert(ground, VoxelCollider(Arc::new(Wall { face: 20 * 16 })));
+        let ball = world.spawn((Transform::from_position(Vec3::new(17.0, 2.0, 15.0)),));
+        world.insert(ball, Collider { shape: ColliderShape::Sphere, radius: 0.15, ..Collider::default() });
+        world.insert(ball, Rigidbody { mass: 5.0, continuous: true, gravity: false, ..Rigidbody::default() });
+        let mut physics = PhysicsScene::new();
+        physics.step(&mut world, 1.0 / 60.0);
+        let id = physics.body(ball).unwrap();
+        physics.world_mut().set_velocity(id, Vec3::new(0.0, 0.0, 150.0), Vec3::ZERO);
+        let mut furthest = 0.0f32;
+        for _ in 0..30 {
+            physics.step(&mut world, 1.0 / 60.0);
+            furthest = furthest.max(physics.world().transform(id).0.z);
+        }
+        assert!(furthest < 20.0, "the ball reached {furthest}");
     }
 
     #[test]

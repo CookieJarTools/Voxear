@@ -55,11 +55,12 @@ const MOST_WAIT: f32 = 0.5;
 const KEPT_FOR: f32 = 1.0;
 /// What share of the patch must have come loose for a body to have broken
 /// through.
-const THROUGH: f32 = 0.4;
-/// How fast a body must go, in metres a second, for its front to be looked
-/// for inside what was built after each step: physics may let one that
-/// fast into a thin wall between steps.
-const FAST: f32 = 12.0;
+const THROUGH: f32 = 0.33;
+/// How long a hit is watched once a body first slows hard, in seconds: it
+/// is worked out from all it lost over that time, so a body whose nose
+/// rides up a dent's lip and then stops against its back is one hit along
+/// the way it was going.
+const HITTING: f32 = 0.05;
 
 /// What a body hitting what was built in an endless volume did: the
 /// volume and the body, where it hit, in the world, and the way it was
@@ -97,11 +98,14 @@ pub fn take_impacts(world: &mut World) -> Vec<VoxelImpact> {
         .map_or_else(Vec::new, |done| std::mem::take(&mut done.0).into_iter().map(|(hit, _)| hit).collect())
 }
 
-/// How fast a body went the step before, and how long since it last hit.
+/// How fast a body went the step before, and how long since it last hit;
+/// while it is hitting, how fast it went before, for how long, and its
+/// shape where it first touched, before the hit turned it.
 #[derive(Clone, Copy, Debug, Default)]
 struct Watched {
     speed: Vec3,
     since: f32,
+    hitting: Option<(Vec3, f32, VoxelImpactShape)>,
 }
 
 impl Component for Watched {}
@@ -118,9 +122,7 @@ struct Carried {
 
 impl Component for Carried {}
 
-/// A body that suddenly lost much of its moving this step, or went so
-/// fast that physics let it into what was built between steps
-/// (`embedded`).
+/// A body that suddenly lost much of its moving.
 struct Slowed {
     body: Entity,
     was: Vec3,
@@ -128,9 +130,7 @@ struct Slowed {
     mass: f32,
     breaks: f32,
     shape: VoxelImpactShape,
-    embedded: bool,
 }
-
 
 /// Looks for bodies that hit what was built hard this step, after the
 /// physics step, and makes what they did.
@@ -172,28 +172,29 @@ pub fn step(world: &mut World, dt: f32) {
         let Some(id) = physics.body(entity) else { continue };
         let (now, _) = physics.world().velocity(id);
         let Some(watched) = world.get_mut::<Watched>(entity) else {
-            world.insert(entity, Watched { speed: now, since: GAP });
+            world.insert(entity, Watched { speed: now, since: GAP, hitting: None });
             continue;
         };
         let was = watched.speed;
         watched.speed = now;
         watched.since += dt;
+        // A hit being watched ends once it is over, or once the body has all but stopped.
+        if let Some((before, long, shape)) = watched.hitting {
+            let long = long + dt;
+            if long < HITTING && now.length() > before.length() * 0.2 {
+                watched.hitting = Some((before, long, shape));
+                continue;
+            }
+            watched.hitting = None;
+            slowed.push(Slowed { body: entity, was: before, now, mass: body.mass, breaks: body.breaks, shape });
+            continue;
+        }
         let lost = 0.5 * body.mass * (was.length_squared() - now.length_squared()) * body.breaks;
-        if watched.since < GAP {
-            continue;
-        }
-        let hard = (was - now).length() >= LEAST_SLOWED && lost >= least;
-        let fast = now.length() >= FAST && 0.5 * body.mass * now.length_squared() * body.breaks >= least;
-        if !hard && !fast {
-            continue;
-        }
-        // Where physics has it now: its Obj may be drawn smoothed between steps.
-        let Some(shape) = shape_of(world, entity, physics.world().transform(id)) else { continue };
-        let (mass, breaks) = (body.mass, body.breaks);
-        if hard {
-            slowed.push(Slowed { body: entity, was, now, mass, breaks, shape, embedded: false });
-        } else if embedded(world, &shape, now, &volumes) {
-            slowed.push(Slowed { body: entity, was: now, now: Vec3::ZERO, mass, breaks, shape, embedded: true });
+        if watched.since >= GAP && (was - now).length() >= LEAST_SLOWED && lost >= least {
+            // Where physics has it now: its Obj may be drawn smoothed between steps.
+            let Some(shape) = shape_of(world, entity, physics.world().transform(id)) else { continue };
+            let Some(watched) = world.get_mut::<Watched>(entity) else { continue };
+            watched.hitting = Some((was, 0.0, shape));
         }
     }
     world.insert_resource(physics);
@@ -252,48 +253,6 @@ fn shape_of(world: &World, entity: Entity, pose: (Vec3, voxear_core::math::Quat)
             VoxelImpactShape::Capsule { a: middle - up * reach, b: middle + up * reach, radius }
         }
         _ => VoxelImpactShape::Box { middle: at(center), half: Vec3::from(collider.size) * 0.5 * scale.abs(), turn },
-    })
-}
-
-/// Whether the front of `shape`, going at `velocity`, is inside the solid
-/// voxels of any of `volumes` by most of a voxel: let into them between
-/// steps.
-fn embedded(world: &World, shape: &VoxelImpactShape, velocity: Vec3, volumes: &[(Entity, Vec3, VoxelImpacts)]) -> bool {
-    let way = velocity.normalize_or_zero();
-    let front: Vec<Vec3> = match *shape {
-        VoxelImpactShape::Box { middle, half, turn } => {
-            let local = turn.inverse() * way;
-            let axis = (0..3).max_by(|&a, &b| local[a].abs().total_cmp(&local[b].abs())).unwrap_or(2);
-            let (u, v) = ((axis + 1) % 3, (axis + 2) % 3);
-            [(0.0, 0.0), (-0.7, -0.7), (0.7, -0.7), (-0.7, 0.7), (0.7, 0.7)]
-                .into_iter()
-                .map(|(a, b)| {
-                    let mut at = Vec3::ZERO;
-                    at[axis] = half[axis] * local[axis].signum();
-                    (at[u], at[v]) = (half[u] * a, half[v] * b);
-                    middle + turn * at
-                })
-                .collect()
-        }
-        VoxelImpactShape::Ball { middle, radius } => vec![middle + way * radius],
-        VoxelImpactShape::Capsule { a, b, radius } => {
-            let lead = if (b - a).dot(way) >= 0.0 { b } else { a };
-            vec![lead + way * radius, (a + b) * 0.5 + way * radius]
-        }
-    };
-    volumes.iter().any(|&(entity, corner, _)| {
-        let Some(collider) = world.get::<crate::physics::VoxelCollider>(entity) else { return false };
-        let voxel = collider.0.voxel();
-        let inside = front
-            .iter()
-            .filter(|at| {
-                let c = ((**at - way * voxel * 0.75 - corner) / voxel).floor().as_ivec3();
-                let mut solid = [false];
-                collider.0.fill(c.to_array(), [1, 1, 1], &mut solid);
-                solid[0]
-            })
-            .count();
-        inside * 2 >= front.len().max(2)
     })
 }
 
@@ -386,8 +345,9 @@ fn struck(world: &mut World, hit: &Slowed, entity: Entity, corner: Vec3, impacts
     for round in &rounds {
         gone.extend(round.dig.iter().copied());
     }
-    let freed = crush.faces.iter().filter(|c| gone.contains(c)).count();
-    done.through = !crush.faces.is_empty() && freed as f32 >= crush.faces.len() as f32 * THROUGH;
+    // Through once enough of where it hit is open: the columns it punched, and of the rest as many as came loose.
+    let freed = crush.faces.iter().filter(|c| gone.contains(c)).count().min(crush.columns - crush.punched);
+    done.through = crush.columns > 0 && (crush.punched + freed) as f32 >= crush.columns as f32 * THROUGH;
     // Gone through, it goes on as fast as what it had left gives it and the pieces it throws ahead of it.
     let thrown: f32 = settled.loosened.pieces.iter().chain(rounds.iter().flat_map(|r| &r.pieces)).map(|p| p.mass).sum();
     let broke = settled.strain.spent.min(strike.as_ref().map_or(0.0, |strike| strike.budget));
@@ -399,10 +359,6 @@ fn struck(world: &mut World, hit: &Slowed, entity: Entity, corner: Vec3, impacts
         job.throw = on.max(speed * 0.3);
         let velocity = hit.was - way * speed + way * on;
         world.insert(hit.body, Carried { volume: entity, velocity, waited: 0.0 });
-    } else if hit.embedded {
-        // Let in between steps, and what it hit held: it stops there, as if physics had caught it.
-        let velocity = hit.was - way * speed;
-        world.insert(hit.body, Carried { volume: entity, velocity, waited: MOST_WAIT });
     }
     let loose = settled.loosened;
     done.loosened = loose.dig.len() + rounds.iter().map(|r| r.dig.len()).sum::<usize>();

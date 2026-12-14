@@ -5415,9 +5415,12 @@ horizon, editable a voxel at a time. Research, measurements and the plan:
     Breaks, crushes the patch it touched as deep as it pays for, never through; repeated hits dent deeper. What is
     left at the wall's skin pushes on the joins round the patch in the strain solve, which pays to break each, and
     what it breaks loose is thrown on the way the body went. The body keeps what was not spent. Only bodies that lose
-    much speed in a step, or go fast enough to pass into a wall between steps, are looked at. Volume settings
+    much speed in a step are looked at, a hit judged over the few steps it takes. Volume settings
     Impacts, Crush From, Impact Strength; Rigidbody Breaks; C# `Voxels.Impacted`. Tested with a car rammed into an
     ashlar wall: four hits to break through at 14 m/s, one at 28 m/s with a heavier car.
+  - Fast bodies no longer pass through thin walls between steps (2026-12-14): the voxels' collision chunks are made
+    as far as each body's collider reaches, and at once along the way it goes in the next tenth of a second.
+    A hit breaks through by pushing the skin out as a plug, and breaks joins further round the more energy it has.
 - **Ways over voxel ground (2026-11-26).** Nav Agents and Block Mobs on an endless Voxel Volume find their way round
   walls, trunks and pits, up banks and through shallow water, with nothing baked. The voxels are gathered into
   cells a quarter of a metre a side, solid where collision finds anything within a quarter of a metre, and walked

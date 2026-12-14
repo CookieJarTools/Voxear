@@ -1077,8 +1077,13 @@ pub struct VoxelStrike {
     pub budget: f32,
 }
 
+/// How much energy a hit has, in joules, for each brick further round
+/// where it hit that it may break joins; and how many bricks round at most.
+const STRIKE_SPREAD: f32 = 1.0e5;
+const STRIKE_FURTHEST: i32 = 6;
+
 /// How many joules breaking a join takes, for each square metre of it.
-fn fracture(stuff: VoxelStuff) -> f64 {
+pub(super) fn fracture(stuff: VoxelStuff) -> f64 {
     match stuff {
         VoxelStuff::Earth => 4.0e3,
         VoxelStuff::Stone => 1.5e4,
@@ -1214,6 +1219,26 @@ pub(super) fn struck(
     let mut budget = strike.map_or(0.0, |strike| f64::from(strike.budget));
     let mut striking = strike.is_some_and(|strike| strike.force != Vec3::ZERO && strike.budget > 0.0);
     let mut struck_last = false;
+    // A hit breaks only the joins round where it hit, a brick on every side of it and one more for each
+    // [`STRIKE_SPREAD`] joules it has: what it leaves standing further off then bears its own weight, or gives way
+    // under it.
+    let spread = strike.map_or(1, |strike| (1 + (strike.budget / STRIKE_SPREAD) as i32).min(STRIKE_FURTHEST));
+    let hit_bricks: HashSet<IVec3> = strike
+        .into_iter()
+        .flat_map(|strike| &strike.cells)
+        .map(|c| c.div_euclid(IVec3::splat(8)))
+        .collect::<HashSet<_>>()
+        .into_iter()
+        .flat_map(|b| {
+            (-spread..=spread).flat_map(move |z| {
+                (-spread..=spread).flat_map(move |y| (-spread..=spread).map(move |x| b + IVec3::new(x, y, z)))
+            })
+        })
+        .collect();
+    let by_hit = |graph: &Graph, j: usize| {
+        let join = &graph.joins[j];
+        hit_bricks.contains(&graph.nodes[join.a].brick) || join.b.is_some_and(|b| hit_bricks.contains(&graph.nodes[b].brick))
+    };
     for _ in 0..MOST_ROUNDS {
         done.rounds += 1;
         // What has come loose first, whatever broke it.
@@ -1303,7 +1328,7 @@ pub(super) fn struck(
             strained[j] = graph.over(j, loads[j], rest_of(&join.key));
         }
         let overs: Vec<(usize, f64)> = (0..graph.joins.len())
-            .filter(|&j| !graph.joins[j].broken && strained[j] > 1.0)
+            .filter(|&j| !graph.joins[j].broken && strained[j] > 1.0 && (!striking || by_hit(&graph, j)))
             .map(|j| (j, strained[j]))
             .collect();
         let worst = overs.iter().map(|(_, o)| *o).fold(0.0, f64::max);

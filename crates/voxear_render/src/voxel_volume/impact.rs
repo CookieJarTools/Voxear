@@ -5,7 +5,7 @@
 //! pushes on the joins round where it hit, through the strain solve
 //! ([`super::VoxelStrike`]), and breaks them where they give.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use voxear_core::math::{IVec3, Quat, Vec3};
 
@@ -153,7 +153,7 @@ pub fn impact_patch(volume: &VoxelVolume, shape: &VoxelImpactShape, way: Vec3, m
 fn crushing(stuff: VoxelStuff) -> f32 {
     match stuff {
         VoxelStuff::Earth => 1.5e5,
-        VoxelStuff::Stone => 6.8e5,
+        VoxelStuff::Stone => 7.0e5,
         VoxelStuff::Brick => 4.5e5,
         VoxelStuff::Wood => 3.5e5,
         VoxelStuff::Glass => 1.0e5,
@@ -171,19 +171,23 @@ const DEEPEST: i32 = 32;
 pub const IMPACT_REACH: f32 = 0.5;
 
 /// What a crush did: the changes after it, the voxels it dug out, how many
-/// joules it took, and whether every column it crushed is down to its skin
-/// with energy left over; what it crushed is mostly made of, and the area
-/// of what was hit, in square metres.
+/// joules it took, and whether half its columns came down to their skin
+/// with energy left over; then how many of its columns it punched through
+/// their skin, of how many; what it crushed is mostly made of, and the
+/// area of what was hit, in square metres.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct VoxelCrush {
     pub changes: VoxelChanges,
     pub crushed: Vec<IVec3>,
     pub spent: f32,
     pub through: bool,
+    pub punched: usize,
+    pub columns: usize,
     pub stuff: VoxelStuff,
     pub area: f32,
-    /// The voxel of each column of the patch facing the body after it:
-    /// where what is left takes the push.
+    /// What faces the body after it, where what is left takes the push:
+    /// the voxel of each column of the patch it didn't punch through, and
+    /// those standing round the hole it punched.
     pub faces: Vec<IVec3>,
 }
 
@@ -245,7 +249,10 @@ pub fn crush(volume: &VoxelVolume, patch: &[IVec3], way: Vec3, energy: f32, stre
     let mut crushed = vec![0; room.len()];
     // What hit goes on a voxel at a time, crushing each column whose face it has reached: what stood out of a dent
     // first, then the whole of where it hit.
+    // Once half of it is crushed to its skin, what hit is through the face where it bears hardest: what it has left
+    // pushes on what stands there, ragged edges and all.
     let furthest = room.iter().map(|(_, ahead, deep, _)| ahead + deep).max().unwrap_or(0);
+    let mut at_skin = false;
     for plane in 0..furthest {
         for (k, &(first, ahead, deep, _)) in room.iter().enumerate() {
             if ahead + crushed[k] != plane || crushed[k] >= deep {
@@ -264,10 +271,73 @@ pub fn crush(volume: &VoxelVolume, patch: &[IVec3], way: Vec3, energy: f32, stre
         if out_of_energy {
             break;
         }
+        if room.iter().zip(&crushed).filter(|((_, _, deep, _), crushed)| **crushed >= *deep).count() * 2 >= room.len() {
+            at_skin = true;
+            break;
+        }
     }
-    done.faces = room.iter().zip(&crushed).map(|(&(first, ..), &deep)| first + step * deep).collect();
+    done.through = (at_skin || !out_of_energy) && left > 0.0;
+    done.columns = room.len();
+    // Through: what it has left pushes the skin of the columns crushed down to it out as a plug, if it pays for breaking
+    // it round its edge; a skin is a few voxels, too thin for its bricks' joins to tell apart from what stands round it.
+    let mut punched = vec![false; room.len()];
+    if done.through {
+        let down: HashSet<[i32; 2]> = room
+            .iter()
+            .zip(&crushed)
+            .filter(|((_, _, deep, _), c)| **c >= *deep)
+            .map(|((first, ..), _)| across(*first))
+            .collect();
+        let edge = down
+            .iter()
+            .flat_map(|&[a, b]| [[a - 1, b], [a + 1, b], [a, b - 1], [a, b + 1]])
+            .filter(|side| !down.contains(side))
+            .count();
+        let price =
+            super::strain::fracture(done.stuff) as f32 * strength.max(0.01) * edge as f32 * voxel * skin as f32 * voxel;
+        if !down.is_empty() && left >= price {
+            left -= price;
+            for (k, &(first, _, deep, _)) in room.iter().enumerate() {
+                if crushed[k] < deep {
+                    continue;
+                }
+                for d in crushed[k]..deep + skin {
+                    let c = first + step * d;
+                    if grid.class(c) != BUILT {
+                        break;
+                    }
+                    done.changes.set(c, None);
+                    done.crushed.push(c);
+                }
+                punched[k] = true;
+                done.punched += 1;
+            }
+        }
+    }
+    // What faces it now: each column's face where it wasn't punched, and what stands beside the hole.
+    let gone: HashSet<IVec3> = done.crushed.iter().copied().collect();
+    let [u, v] = [(axis + 1) % 3, (axis + 2) % 3];
+    let mut faces: HashSet<IVec3> = HashSet::new();
+    for (k, &(first, _, deep, _)) in room.iter().enumerate() {
+        if !punched[k] {
+            faces.insert(first + step * crushed[k].min(deep));
+            continue;
+        }
+        for d in crushed[k]..deep + skin {
+            for side in [-1, 1] {
+                for along in [u, v] {
+                    let mut c = first + step * d;
+                    c[along] += side;
+                    if grid.class(c) == BUILT && !gone.contains(&c) {
+                        faces.insert(c);
+                    }
+                }
+            }
+        }
+    }
+    done.faces = faces.into_iter().collect();
+    done.faces.sort_by_key(|c| (c.x, c.y, c.z));
     done.spent = energy.max(0.0) - left;
-    done.through = !out_of_energy && left > 0.0;
     done
 }
 
@@ -312,7 +382,9 @@ mod tests {
         let hard = crush(&volume, &patch, Vec3::Z, 1.0e7, 1.0);
         assert!(hard.through, "with energy left over once at its skin");
         let deepest = hard.crushed.iter().map(|c| c.z).max().unwrap();
-        assert_eq!(deepest, 64 + 8 - 2 - 1, "crushed to its skin, two voxels");
+        assert_eq!(deepest, 64 + 8 - 1, "crushed to its skin, then punched through it");
+        assert_eq!(hard.punched, hard.columns, "every column punched through");
+        assert!(!hard.faces.is_empty() && hard.faces.iter().all(|c| !hard.crushed.contains(c)), "what stands round it");
         let stronger = crush(&volume, &patch, Vec3::Z, 20_000.0, 2.0);
         assert!(stronger.crushed.len() * 2 <= dent.crushed.len() + 1);
     }

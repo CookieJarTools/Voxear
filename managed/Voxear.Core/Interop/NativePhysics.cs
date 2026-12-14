@@ -35,6 +35,7 @@ internal static unsafe class NativePhysics
 	public const int BodyVelocity = 29;
 	public const int BodyAngularVelocity = 30;
 	public const int BodyAwake = 31;
+	public const int BodyBreaks = 32;
 
 	public const int BuoyancyHas = 80;
 	public const int BuoyancyAdd = 81;

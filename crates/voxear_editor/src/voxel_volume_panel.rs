@@ -117,7 +117,13 @@ pub fn section(prop: &Prop) -> Option<&'static str> {
         | Prop::VoxelRockEmbers
         | Prop::VoxelMostRocks
         | Prop::VoxelRockSeed => "Floating Rocks",
-        Prop::VoxelAnchor | Prop::VoxelStrain | Prop::VoxelBuilt | Prop::VoxelMostPieces => "Building",
+        Prop::VoxelAnchor
+        | Prop::VoxelStrain
+        | Prop::VoxelBuilt
+        | Prop::VoxelMostPieces
+        | Prop::VoxelImpacts
+        | Prop::VoxelCrushFrom
+        | Prop::VoxelImpactStrength => "Building",
         Prop::VoxelStamps => "Stamps",
         _ => return None,
     })

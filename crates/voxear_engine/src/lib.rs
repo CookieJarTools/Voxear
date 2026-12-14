@@ -79,6 +79,7 @@ pub mod voxel_sync;
 pub mod voxel_mobs;
 pub mod voxel_nav;
 pub mod voxel_collapse;
+pub mod voxel_impacts;
 pub mod voxel_felling;
 pub mod voxel_ropes;
 pub mod voxel_rocks;

@@ -24,6 +24,7 @@ pub use bake::VoxelBakeProgress;
 mod beside;
 mod changes;
 mod collapse;
+mod impact;
 mod strain;
 mod edit;
 mod edit_index;
@@ -68,8 +69,12 @@ pub use fell::{
 pub use collapse::{
     CRUMBS as VOXEL_CRUMBS, VoxelAnchor, VoxelBlast, VoxelBlastDone, VoxelLoosened, VoxelSettled, VoxelStuff,
     blast as voxel_blast, blast_dig as voxel_blast_dig, dug_between as voxel_dug_between, loosen as voxel_loosen, settle as voxel_settle,
+    settle_struck as voxel_settle_struck,
 };
-pub use strain::{JoinLoad as VoxelJoinLoad, VoxelHinge, VoxelRound, VoxelStrain, VoxelStrainDone, VoxelStrainMemory};
+pub use strain::{
+    JoinLoad as VoxelJoinLoad, VoxelHinge, VoxelRound, VoxelStrain, VoxelStrainDone, VoxelStrainMemory, VoxelStrike,
+};
+pub use impact::{VoxelCrush, VoxelImpactShape, VoxelImpacts, crush as voxel_crush, impact_patch as voxel_impact_patch, IMPACT_REACH};
 pub use edits::VoxelEdits;
 pub use edit::{PAVING_COLORS, VoxelEdit, VoxelHeld, VoxelMaterial, VoxelPrinted, VoxelShape};
 pub use finish::VoxelFinish;
@@ -182,6 +187,8 @@ pub struct VoxelVolume {
     /// The most pieces of what was built falling at once in an endless
     /// volume: past that the smallest falls to dust.
     pub most_pieces: u32,
+    /// How what was built in an endless volume takes hits from bodies.
+    pub impacts: VoxelImpacts,
     /// How its felled trees fall and rest, and what flies from cut grass.
     pub felling: VoxelFelling,
     /// The rocks that hang in the air over an endless volume's ground, if
@@ -558,6 +565,7 @@ impl Default for VoxelVolume {
             built: VoxelStuff::Stone,
             strain: VoxelStrain::Solved,
             most_pieces: MOST_PIECES,
+            impacts: VoxelImpacts::default(),
             felling: VoxelFelling::default(),
             rocks: None,
         }

@@ -43,7 +43,7 @@ use crate::ui::{
     ui_style, ui_text, ui_value, ui_visible,
 };
 
-pub(crate) const API_VERSION: u32 = 106;
+pub(crate) const API_VERSION: u32 = 107;
 
 /// Engine functions scripts call.
 #[repr(C)]
@@ -710,6 +710,9 @@ pub(crate) struct NativeApi {
     /// `Voxels.SetFinish` and `Voxels.FinishOf`: with `set` 1 gives every Voxel Volume `finish` (roughness,
     /// reflectivity) for ground or paving `material`; 1 with the first one's in `finish`, 0 for none.
     pub voxel_finish: unsafe extern "C" fn(material: i32, set: i32, finish: *mut [f32; 2]) -> i32,
+    /// `Voxels.Impacted`: as many of the hits of bodies on what was built since it was last asked as `room` holds,
+    /// written to `out`; how many there were, or -1.
+    pub voxel_impacts: unsafe extern "C" fn(out: *mut crate::voxels::VoxelImpactData, room: i32) -> i32,
 }
 
 /// What scripts asked of shader packs, for the engine to do after the frame.
@@ -2475,6 +2478,7 @@ pub(crate) fn native_api(time: *const Time) -> NativeApi {
         voxel_blast: crate::voxels::voxel_blast,
         voxel_rope: crate::voxels::voxel_rope,
         voxel_finish: crate::voxels::voxel_finish,
+        voxel_impacts: crate::voxels::voxel_impacts,
     }
 }
 

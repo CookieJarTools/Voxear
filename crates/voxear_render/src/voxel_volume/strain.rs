@@ -300,6 +300,11 @@ pub struct VoxelStrainDone {
     pub broken: usize,
     /// What came loose, a round at a time, the first first.
     pub loose: Vec<VoxelRound>,
+    /// How many of those rounds a hit broke loose, the first: what came
+    /// loose under its own weight after is the rest.
+    pub struck: usize,
+    /// How many joules breaking joins took of a hit's.
+    pub spent: f32,
 }
 
 /// The graph of bricks: a node for each part of a brick whose built voxels
@@ -874,8 +879,9 @@ impl Solver {
         let _ = graph;
     }
 
-    /// Each join's loads under the graph's weight.
-    fn loads(&mut self, graph: &Graph) -> Vec<JoinLoad> {
+    /// Each join's loads under the graph's weight, and `pushed`: a force on
+    /// each of some nodes, in newtons.
+    fn loads(&mut self, graph: &Graph, pushed: &[(usize, D3)]) -> Vec<JoinLoad> {
         if self.stale < self.matrix.first.len() {
             self.matrix.factor(self.stale);
             self.stale = self.matrix.first.len();
@@ -885,6 +891,13 @@ impl Solver {
         for (i, node) in graph.nodes.iter().enumerate() {
             if !node.gone {
                 q[self.place[i] * 6 + 1] = -node.mass * GRAVITY;
+            }
+        }
+        for &(i, force) in pushed {
+            if !graph.nodes[i].gone {
+                for k in 0..3 {
+                    q[self.place[i] * 6 + k] += force[k];
+                }
             }
         }
         self.matrix.solve(&mut q);
@@ -1042,12 +1055,54 @@ fn path_loads(graph: &Graph) -> Vec<JoinLoad> {
     loads
 }
 
-/// The loads of `graph` by `strain`'s way, with `solver` for a solve.
-fn loads_by(strain: VoxelStrain, graph: &Graph, solver: &mut Option<Solver>) -> Vec<JoinLoad> {
+/// The loads of `graph` by `strain`'s way, with `solver` for a solve, and
+/// `pushed`'s forces on some of its nodes: those always solved, as the
+/// load paths carry only weight.
+fn loads_by(strain: VoxelStrain, graph: &Graph, solver: &mut Option<Solver>, pushed: &[(usize, D3)]) -> Vec<JoinLoad> {
     match strain {
-        VoxelStrain::Solved => solver.get_or_insert_with(|| Solver::new(graph)).loads(graph),
+        _ if !pushed.is_empty() => solver.get_or_insert_with(|| Solver::new(graph)).loads(graph, pushed),
+        VoxelStrain::Solved => solver.get_or_insert_with(|| Solver::new(graph)).loads(graph, &[]),
         _ => path_loads(graph),
     }
+}
+
+/// What a body that hit what was built pushed on it: the voxels it
+/// touched (in voxels from the volume's corner), how hard it pushed them,
+/// in newtons, and how much of its moving, in joules, breaking joins may
+/// take: while that lasts the force stays on.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct VoxelStrike {
+    pub cells: Vec<IVec3>,
+    pub force: Vec3,
+    pub budget: f32,
+}
+
+/// How many joules breaking a join takes, for each square metre of it.
+fn fracture(stuff: VoxelStuff) -> f64 {
+    match stuff {
+        VoxelStuff::Earth => 4.0e3,
+        VoxelStuff::Stone => 1.5e4,
+        VoxelStuff::Brick => 1.2e4,
+        VoxelStuff::Wood => 2.0e4,
+        VoxelStuff::Glass => 2.0e3,
+    }
+}
+
+/// The forces of `strike` on the nodes of `graph` its voxels are in, shared
+/// by how many of them each has: none where they have all gone.
+fn strike_forces(graph: &Graph, strike: &VoxelStrike) -> Vec<(usize, D3)> {
+    let mut counts: HashMap<usize, u32> = HashMap::new();
+    for c in &strike.cells {
+        if let Some(i) = graph.node_at(*c).filter(|&i| !graph.nodes[i].gone) {
+            *counts.entry(i).or_default() += 1;
+        }
+    }
+    let total: u32 = counts.values().sum();
+    let force = [f64::from(strike.force.x), f64::from(strike.force.y), f64::from(strike.force.z)];
+    let mut pushed: Vec<(usize, D3)> =
+        counts.into_iter().map(|(i, n)| (i, scale(force, f64::from(n) / f64::from(total.max(1))))).collect();
+    pushed.sort_by_key(|(i, _)| *i);
+    pushed
 }
 
 /// The bricks of built voxels round `near` (voxels of bricks with built
@@ -1083,6 +1138,7 @@ pub(super) fn bricks_round(grid: &mut Grid, near: &[IVec3]) -> Vec<IVec3> {
 /// at rest in `before` (or as `memory` keeps them), and what gives way,
 /// round after round: given back a round at a time, the voxels to dig out
 /// and the pieces they make, each round's taken out of `after_grid` too.
+#[cfg(test)]
 pub(super) fn strain(
     strain: VoxelStrain,
     before: &mut Grid,
@@ -1090,7 +1146,29 @@ pub(super) fn strain(
     near: &[IVec3],
     memory: &mut VoxelStrainMemory,
 ) -> VoxelStrainDone {
+    struck(strain, before, after, near, memory, None)
+}
+
+/// As [`strain`], with what a body that hit it pushes on it for as long as
+/// `strike`'s budget lasts, joins it breaks taking from that, and the
+/// first rounds after given back as what the hit broke loose.
+pub(super) fn struck(
+    strain: VoxelStrain,
+    before: &mut Grid,
+    after: &mut Grid,
+    near: &[IVec3],
+    memory: &mut VoxelStrainMemory,
+    strike: Option<&VoxelStrike>,
+) -> VoxelStrainDone {
     let mut done = VoxelStrainDone::default();
+    let all_near: Vec<IVec3>;
+    let near = match strike {
+        Some(strike) => {
+            all_near = near.iter().chain(&strike.cells).copied().collect();
+            &all_near[..]
+        }
+        None => near,
+    };
     if strain == VoxelStrain::Off || near.is_empty() {
         return done;
     }
@@ -1109,7 +1187,7 @@ pub(super) fn strain(
     // At rest: the loads before the change, for the joins not yet known.
     let at_rest = Graph::of(before, &bricks, &memory.cracked);
     let mut solver = None;
-    let rest_loads = loads_by(strain, &at_rest, &mut solver);
+    let rest_loads = loads_by(strain, &at_rest, &mut solver, &[]);
     for (join, load) in at_rest.joins.iter().zip(&rest_loads) {
         memory.rest.entry(join.key).or_insert(*load);
     }
@@ -1131,6 +1209,11 @@ pub(super) fn strain(
     let mut broke_last = vec![false; graph.joins.len()];
     let mut last_loads: Option<Vec<JoinLoad>> = None;
     let mut bent = vec![false; graph.joins.len()];
+    // What the hit still has to break joins with; and whether what it broke has yet to come loose: what comes loose
+    // next, however many rounds on, is what the hit broke loose.
+    let mut budget = strike.map_or(0.0, |strike| f64::from(strike.budget));
+    let mut striking = strike.is_some_and(|strike| strike.force != Vec3::ZERO && strike.budget > 0.0);
+    let mut struck_last = false;
     for _ in 0..MOST_ROUNDS {
         done.rounds += 1;
         // What has come loose first, whatever broke it.
@@ -1195,11 +1278,20 @@ pub(super) fn strain(
             }
             if !round.dig.is_empty() || round.broken > 0 {
                 done.loose.push(std::mem::take(&mut round));
+                if struck_last {
+                    done.struck = done.loose.len();
+                    struck_last = striking;
+                }
             }
         }
+        let pushed = match strike.filter(|_| striking) {
+            Some(strike) => strike_forces(&graph, strike),
+            None => Vec::new(),
+        };
+        striking &= !pushed.is_empty();
         let solving = std::time::Instant::now();
         let stale = solver.as_ref().map_or(0, |solver| solver.stale);
-        let loads = loads_by(strain, &graph, &mut solver);
+        let loads = loads_by(strain, &graph, &mut solver, &pushed);
         last_loads = Some(loads.clone());
         done.solving += solving.elapsed().as_secs_f32();
         if let Some(solver) = &solver {
@@ -1216,6 +1308,11 @@ pub(super) fn strain(
             .collect();
         let worst = overs.iter().map(|(_, o)| *o).fold(0.0, f64::max);
         if overs.is_empty() {
+            if striking {
+                // The hit broke nothing more: what is left is found again under its own weight.
+                striking = false;
+                continue;
+            }
             break;
         }
         broke_last.fill(false);
@@ -1233,6 +1330,16 @@ pub(super) fn strain(
             }
             round.broken += 1;
             done.broken += 1;
+            if striking {
+                let join = &graph.joins[j];
+                let cost = fracture(join.stuff) * join.section;
+                budget -= cost;
+                done.spent += cost as f32;
+                struck_last = true;
+            }
+        }
+        if striking && budget <= 0.0 {
+            striking = false;
         }
         let ends: Vec<usize> = (0..graph.nodes.len()).collect();
         if let Some(solver) = solver.as_mut() {
@@ -1243,6 +1350,13 @@ pub(super) fn strain(
     }
     if !round.dig.is_empty() {
         done.loose.push(round);
+        if struck_last {
+            done.struck = done.loose.len();
+        }
+    }
+    // Loads found last with the hit's force on are not what the joins bear at rest.
+    if strike.is_some() && striking {
+        last_loads = Some(loads_by(strain, &graph, &mut solver, &[]));
     }
     // Cracks whose bricks are gone are forgotten.
     let gone: HashSet<IVec3> = graph.nodes.iter().filter(|n| n.gone).map(|n| n.brick).collect();
@@ -1657,7 +1771,7 @@ mod tests {
         let paths = path_loads(&graph);
         let path_time = started.elapsed().as_secs_f32();
         let started = std::time::Instant::now();
-        let solved = Solver::new(&graph).loads(&graph);
+        let solved = Solver::new(&graph).loads(&graph, &[]);
         (paths, solved, path_time, started.elapsed().as_secs_f32())
     }
 
@@ -1981,7 +2095,7 @@ mod tests {
             let mut grid = Grid::new(&volume, None);
             let bricks = bricks_round(&mut grid, &[IVec3::new(96, 50, 64)]);
             let graph = Graph::of(&mut grid, &bricks, &HashSet::new());
-            let loads = Solver::new(&graph).loads(&graph);
+            let loads = Solver::new(&graph).loads(&graph, &[]);
             // What each post's foot pushes on the ground with, by post.
             let mut feet = [0.0f64; 3];
             for (j, join) in graph.joins.iter().enumerate() {

@@ -57,6 +57,7 @@ const BODY_CONTINUOUS: i32 = 28;
 const BODY_VELOCITY: i32 = 29;
 const BODY_ANGULAR_VELOCITY: i32 = 30;
 const BODY_AWAKE: i32 = 31;
+const BODY_BREAKS: i32 = 32;
 const BUOYANCY_HAS: i32 = 80;
 const BUOYANCY_ADD: i32 = 81;
 const BUOYANCY_REMOVE: i32 = 82;
@@ -356,6 +357,7 @@ fn read(world: &mut World, entity: Entity, what: i32) -> Option<[f32; 4]> {
         BODY_DRAG => number(body()?.drag),
         BODY_ANGULAR_DRAG => number(body()?.angular_drag),
         BODY_CONTINUOUS => flag(body()?.continuous),
+        BODY_BREAKS => number(body()?.breaks),
         BODY_VELOCITY | BODY_ANGULAR_VELOCITY | BODY_AWAKE => {
             body()?;
             // A body physics has not made yet is still, and awake.
@@ -597,6 +599,7 @@ fn write(world: &mut World, entity: Entity, what: i32, value: [f32; 4]) -> bool 
         BUOYANCY_ANGULAR_DRAG => change(world, entity, |b: &mut Buoyancy| b.angular_drag = n.max(0.0)),
         BODY_ANGULAR_DRAG => change(world, entity, |b: &mut Rigidbody| b.angular_drag = n.max(0.0)),
         BODY_CONTINUOUS => change(world, entity, |b: &mut Rigidbody| b.continuous = on),
+        BODY_BREAKS => change(world, entity, |b: &mut Rigidbody| b.breaks = n.max(0.0)),
         BODY_VELOCITY | BODY_ANGULAR_VELOCITY | BODY_AWAKE => {
             if !world.has::<Rigidbody>(entity) {
                 return false;

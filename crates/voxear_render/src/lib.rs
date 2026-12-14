@@ -192,6 +192,7 @@ pub use voxel_volume::{
     VoxelFelled, VoxelFelledTree, VoxelFelling, VoxelPiece, VoxelRayMeets, VoxelTreeWork, VoxelTreesLoose, voxel_cut, voxel_cut_begun, voxel_stamp, voxel_tree_trunks,
     raycast_meeting as voxel_raycast_meeting, MOST_PIECES, VOXEL_CRUMBS, VoxelAnchor, VoxelBlast, VoxelBlastDone,
     VoxelLoosened, VoxelSettled, VoxelStuff, voxel_blast, voxel_blast_dig, voxel_loosen, voxel_settle, voxel_dug_between, VoxelRound, VoxelHinge,
+    voxel_settle_struck, VoxelStrike, VoxelCrush, VoxelImpactShape, VoxelImpacts, voxel_crush, voxel_impact_patch, IMPACT_REACH,
     VoxelStrain, VoxelStrainDone, VoxelStrainMemory, VoxelJoinLoad, VoxelDelta, VoxelKeptJoin, VOXEL_REGION_BRICKS,
     MOST_POURED, POUR_REACH, VoxelPoured, voxel_water_after_dig, voxel_water_after_edit, voxel_water_fill,
     voxel_placed_water_at, voxel_pour,

@@ -461,6 +461,56 @@ pub(crate) unsafe extern "C" fn voxel_blast(at: *const [f32; 3], radius: f32, pi
     made[0]
 }
 
+/// A hit of a body on what was built in an endless Voxel Volume, as
+/// `Voxels.Impacted` is told of it: the volume's Obj and the body's, where
+/// it hit and the way it was going, how fast it went into it and on, in
+/// metres a second, how many joules it lost, how many voxels it crushed
+/// and how many came loose, in how many pieces, and whether it broke
+/// through (1). Mirrors VoxelImpactData in Voxear.Core.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct VoxelImpactData {
+    pub volume: u64,
+    pub body: u64,
+    pub point: [f32; 3],
+    pub way: [f32; 3],
+    pub speed: f32,
+    pub kept: f32,
+    pub energy: f32,
+    pub crushed: i32,
+    pub loosened: i32,
+    pub pieces: i32,
+    pub through: i32,
+    pub _pad: i32,
+}
+
+const _: () = assert!(size_of::<VoxelImpactData>() == 72, "VoxelImpactData in Voxear.Core is 72 bytes");
+
+/// What gives `Voxels.Impacted` the hits since it was last asked, each
+/// once.
+pub type VoxelImpacts = fn(&mut World) -> Vec<VoxelImpactData>;
+
+static IMPACTS: OnceLock<VoxelImpacts> = OnceLock::new();
+
+/// Sets what gives `Voxels.Impacted` its hits; the first set is kept.
+pub fn set_voxel_impacts(impacts: VoxelImpacts) {
+    let _ = IMPACTS.set(impacts);
+}
+
+/// `Voxels.Impacted`: writes as many of the hits since it was last asked
+/// as `room` holds into `out`; gives how many there were, or -1 while
+/// scripts are not running.
+pub(crate) unsafe extern "C" fn voxel_impacts(out: *mut VoxelImpactData, room: i32) -> i32 {
+    let Some(impacts) = IMPACTS.get() else { return -1 };
+    let Some(hits) = with_world(|world| Some(impacts(world))) else { return -1 };
+    if !out.is_null() {
+        for (i, hit) in hits.iter().take(room.max(0) as usize).enumerate() {
+            unsafe { *out.add(i) = *hit };
+        }
+    }
+    hits.len().min(i32::MAX as usize) as i32
+}
+
 /// What answers `Voxels.Hang` and `Voxels.CutRope`: with `act` 0 a rope
 /// tied at `numbers[0..3]` holding the point `numbers[3..6]`, `numbers[6]`
 /// metres long and snapping at `numbers[7]` newtons (0 for as far as

@@ -702,6 +702,11 @@ pub enum Prop {
     VoxelBuilt,
     /// The most pieces of what was built falling at once in an endless volume.
     VoxelMostPieces,
+    /// Whether bodies hitting what was built in an endless volume dent and
+    /// break it, from how much moving energy, and how hard it is to break.
+    VoxelImpacts,
+    VoxelCrushFrom,
+    VoxelImpactStrength,
     VoxelGround,
     VoxelGroundHeight,
     VoxelHills,
@@ -1109,6 +1114,9 @@ pub enum Prop {
     Drag,
     AngularDrag,
     Continuous,
+    /// How much a body breaks what was built in a Voxel Volume when it hits
+    /// it: 0 never, 1 as its moving energy gives, more to break more.
+    Breaks,
     /// A Character Controller's size, steepest slope and highest step, and
     /// how much flowing water carries it along.
     CharacterHeight,
@@ -1371,6 +1379,9 @@ impl Prop {
             | Prop::VoxelStrain
             | Prop::VoxelBuilt
             | Prop::VoxelMostPieces
+            | Prop::VoxelImpacts
+            | Prop::VoxelCrushFrom
+            | Prop::VoxelImpactStrength
             | Prop::VoxelGround
             | Prop::VoxelGroundHeight
             | Prop::VoxelHills
@@ -1597,7 +1608,7 @@ impl Prop {
             | Prop::Friction
             | Prop::Bounciness
             | Prop::AcousticMaterial => Part::Collider,
-            Prop::Mass | Prop::Kinematic | Prop::UseGravity | Prop::Drag | Prop::AngularDrag | Prop::Continuous => {
+            Prop::Mass | Prop::Kinematic | Prop::UseGravity | Prop::Drag | Prop::AngularDrag | Prop::Continuous | Prop::Breaks => {
                 Part::Rigidbody
             }
             Prop::CharacterHeight | Prop::CharacterRadius | Prop::SlopeLimit | Prop::StepOffset | Prop::WaterPush => {
@@ -1837,6 +1848,9 @@ impl Prop {
             Prop::VoxelStrain => "strain",
             Prop::VoxelBuilt => "built",
             Prop::VoxelMostPieces => "most_pieces",
+            Prop::VoxelImpacts => "impacts",
+            Prop::VoxelCrushFrom => "crush_from",
+            Prop::VoxelImpactStrength => "impact_strength",
             Prop::VoxelGround => "ground",
             Prop::VoxelGroundHeight => "ground_height",
             Prop::VoxelHills => "hills",
@@ -2088,6 +2102,7 @@ impl Prop {
             Prop::Drag => "drag",
             Prop::AngularDrag => "angular_drag",
             Prop::Continuous => "continuous",
+            Prop::Breaks => "breaks",
             Prop::SlopeLimit => "slope_limit",
             Prop::StepOffset => "step_offset",
             Prop::WaterPush => "water_push",
@@ -2549,6 +2564,10 @@ pub fn props(world: &World, entity: Entity, part: &Part, types: &ScriptTypes) ->
                     ]);
                 }
                 props.extend([Prop::VoxelAnchor, Prop::VoxelStrain, Prop::VoxelBuilt, Prop::VoxelMostPieces]);
+                props.push(Prop::VoxelImpacts);
+                if source.is_some_and(|source| source.0.impacts) {
+                    props.extend([Prop::VoxelCrushFrom, Prop::VoxelImpactStrength]);
+                }
                 props.extend(mobs);
             }
             // An endless volume's ground has no stamps yet.
@@ -2915,7 +2934,7 @@ pub fn props(world: &World, entity: Entity, part: &Part, types: &ScriptTypes) ->
             props
         }
         Part::Rigidbody => {
-            vec![Prop::Mass, Prop::Kinematic, Prop::UseGravity, Prop::Drag, Prop::AngularDrag, Prop::Continuous]
+            vec![Prop::Mass, Prop::Kinematic, Prop::UseGravity, Prop::Drag, Prop::AngularDrag, Prop::Continuous, Prop::Breaks]
         }
         Part::Character => {
             vec![Prop::CharacterHeight, Prop::CharacterRadius, Prop::SlopeLimit, Prop::StepOffset, Prop::WaterPush]
@@ -3209,6 +3228,9 @@ pub fn label(prop: &Prop) -> String {
         Prop::VoxelStrain => "Strain",
         Prop::VoxelBuilt => "Built Of",
         Prop::VoxelMostPieces => "Most Pieces",
+        Prop::VoxelImpacts => "Impacts",
+        Prop::VoxelCrushFrom => "Crush From (J)",
+        Prop::VoxelImpactStrength => "Impact Strength",
         Prop::VoxelGround => "Own Ground",
         Prop::VoxelGroundHeight => "Ground Height",
         Prop::VoxelHills => "Hills",
@@ -3470,6 +3492,7 @@ pub fn label(prop: &Prop) -> String {
         Prop::Drag => "Drag",
         Prop::AngularDrag => "Angular drag",
         Prop::Continuous => "Continuous",
+        Prop::Breaks => "Breaks",
         Prop::SlopeLimit => "Slope limit",
         Prop::StepOffset => "Step offset",
         Prop::WaterPush => "Water push",
@@ -4125,6 +4148,7 @@ pub fn get(game: &Game, types: &ScriptTypes, entity: Entity, prop: &Prop) -> Opt
         Prop::Drag => Value::Number(body()?.drag),
         Prop::AngularDrag => Value::Number(body()?.angular_drag),
         Prop::Continuous => Value::Toggle(body()?.continuous),
+        Prop::Breaks => Value::Number(body()?.breaks),
         Prop::CharacterHeight => Value::Number(character()?.height),
         Prop::CharacterRadius => Value::Number(character()?.radius),
         Prop::SlopeLimit => Value::Number(character()?.slope_limit),
@@ -4423,6 +4447,9 @@ pub fn get(game: &Game, types: &ScriptTypes, entity: Entity, prop: &Prop) -> Opt
         | Prop::VoxelStrain
         | Prop::VoxelBuilt
         | Prop::VoxelMostPieces
+        | Prop::VoxelImpacts
+        | Prop::VoxelCrushFrom
+        | Prop::VoxelImpactStrength
         | Prop::VoxelGround
         | Prop::VoxelGroundHeight
         | Prop::VoxelHills
@@ -5981,6 +6008,7 @@ fn set_component(world: &mut World, entity: Entity, prop: &Prop, value: Value) -
         (Prop::Drag, Value::Number(n)) => with(world, entity, |b: &mut Rigidbody| b.drag = n.max(0.0)),
         (Prop::AngularDrag, Value::Number(n)) => with(world, entity, |b: &mut Rigidbody| b.angular_drag = n.max(0.0)),
         (Prop::Continuous, Value::Toggle(on)) => with(world, entity, |b: &mut Rigidbody| b.continuous = on),
+        (Prop::Breaks, Value::Number(n)) => with(world, entity, |b: &mut Rigidbody| b.breaks = n.clamp(0.0, 100.0)),
         (Prop::CharacterHeight, Value::Number(n)) => {
             with(world, entity, |c: &mut CharacterController| c.height = n.max(c.radius * 2.0))
         }
@@ -6641,6 +6669,9 @@ fn voxel_value(data: &voxear_engine::voxel_volumes::VoxelVolumeData, prop: &Prop
             voxear_render::VoxelStuff::ALL.iter().map(|stuff| stuff.name().to_string()).collect(),
         ),
         Prop::VoxelMostPieces => Value::Number(data.most_pieces as f32),
+        Prop::VoxelImpacts => Value::Toggle(data.impacts),
+        Prop::VoxelCrushFrom => Value::Number(data.crush_from),
+        Prop::VoxelImpactStrength => Value::Number(data.impact_strength),
         Prop::VoxelGround => Value::Toggle(data.ground_on),
         Prop::VoxelGroundHeight => Value::Number(ground.height),
         Prop::VoxelHills => Value::Number(ground.hills),
@@ -6708,6 +6739,9 @@ fn set_voxel_volume(world: &mut World, entity: Entity, prop: &Prop, value: Value
             data.built = voxear_render::VoxelStuff::ALL.get(index).copied().unwrap_or_default();
         }
         (Prop::VoxelMostPieces, Value::Number(n)) => data.most_pieces = n.round().clamp(0.0, 48.0) as u32,
+        (Prop::VoxelImpacts, Value::Toggle(on)) => data.impacts = on,
+        (Prop::VoxelCrushFrom, Value::Number(n)) => data.crush_from = n.clamp(0.0, 1.0e9),
+        (Prop::VoxelImpactStrength, Value::Number(n)) => data.impact_strength = n.clamp(0.01, 1000.0),
         (Prop::VoxelGeneratorFloor, Value::Number(n)) => data.generator_floor = Some(n.clamp(-100_000.0, 100_000.0)),
         (Prop::VoxelGeneratorAt, Value::Vector(v)) if v.len() == 2 => {
             data.generator_at = [v[0], v[1]].map(|metres| metres.clamp(-1.0e7, 1.0e7));

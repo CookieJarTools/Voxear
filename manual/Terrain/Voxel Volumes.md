@@ -22,7 +22,7 @@ The rest is in folded sections, each showing only what applies:
 | **Trees** | each kind of tree, Add Tree, Felled |
 | **Crops and Cover** | each crop or ground cover, Add Cover |
 | **Floating Rocks** | Rocks, and how they hang once on |
-| **Building** | Anchor, Strain, Built Of, Most Pieces |
+| **Building** | Anchor, Strain, Built Of, Most Pieces, Impacts, Crush From, Impact Strength |
 | **Mobs** | each kind of mob, Add Mob |
 | **Stamps** | the box models stamped into a volume that ends |
 
@@ -747,6 +747,49 @@ built = "wood"
 most_pieces = 12
 ```
 
+### Hit by bodies
+
+A Rigidbody that hits what was built in an endless volume hard enough dents it, and harder still breaks through it. A car run into a wall of ashlar at 50 km/h crushes the face where its bumper hit a hand deep, chips and dust flying; run into it again it dents deeper, and the fourth time it breaks through, leaving a ragged breach the size of its bumper, the wall over the breach standing on what is left either side. A heavier car going twice as fast breaks through at once, and the wall over a breach that wide near the end of the wall sags and falls with it. Walked into or set down on, nothing happens: only bodies that lose much of their speed in a step, or go so fast that they might pass into a wall between steps, are looked at, and only those over the threshold do any work.
+
+**How hard it hit.** A hit counts the energy the body was moving with along the way it hit, half its mass times its closing speed squared, times its **Breaks** (1 unless set; 0 for a body that never breaks anything, more for a battering ram). Below the volume's **Crush From** (20,000 J unless set: a 1,250 kg car at 5.7 m/s) it raises dust where it hit and nothing more.
+
+**Crushing.** Over it, the energy left over crushes the face the body touched, shaped as its contact was, as deep as the energy pays for: earth crushes most easily, then glass, wood, brick and stone. It never crushes a hole through: it stops two voxels short of the back, at the wall's skin. Hits again dent deeper, each from where the last stopped.
+
+**Breaking through.** What is left once at the skin pushes on the wall where it hit, in the strain solve, as a load on the joins round the patch beside the wall's own weight: joins crack, the ones the push breaks costing what it takes to break them across their section, and what the push breaks loose is thrown on the way the body was going, as chips and pieces, dust flying. A wall narrowed by a notch or a thin pier gives way first, as it bears the push on less. Once the push is spent, what stands works out its weight as after a blast: a wall over a narrow breach bears itself, one over a wide breach near its end may not.
+
+**Its speed after.** The body loses what crushing and breaking took, and what it threw ahead of it: a car that dents a wall stops against it; one that breaks through goes on, slower, once the collision round the breach is made. **Impact Strength** (1 unless set) makes everything in the volume that much harder to dent and break: 2 for a fortress, 0.5 for a shanty town. **Impacts** turns it off for the volume.
+
+```toml
+[obj.voxel_volume]
+endless = true
+impacts = true
+crush_from = 40000.0
+impact_strength = 2.0
+
+[obj.rigidbody]
+mass = 1900.0
+breaks = 1.5
+```
+
+```
+vox editor call field.set '{ "obj": 7, "component": "voxel_volume", "field": "impact_strength", "value": 2.0 }'
+vox editor call field.set '{ "obj": 12, "component": "rigidbody", "field": "breaks", "value": 0 }'
+```
+
+Scripts hear each hit over the threshold:
+
+```csharp
+Voxels.Impacted += hit =>
+{
+    if (hit.BrokeThrough)
+        Audio.Play(crash, hit.Point);
+    else if (hit.Crushed > 0)
+        Log.Info($"dented {hit.Crushed} voxels, {hit.Speed:0.0} m/s down to {hit.SpeedAfter:0.0}");
+};
+```
+
+`VoxelImpact` says which volume and body, where and which way it hit, its speed before and after, the energy it counted, the voxels it crushed and loosened, how many pieces fell, and whether it broke through. On the network the server works hits out, as it does blasts, and players get what they dug; what was crushed and broken is saved in the region files with the other changes.
+
 ### Saved in region files
 
 The voxels set one at a time are kept brick by brick, and saved with the scene in region files beside it, a folder for each volume (`<scene>.voxels/<Obj id>/`) and a file for each region of 64 m a side at 16 voxels a metre: each brick its place, a bit for each of its voxels and a byte for each voxel set, packed with zstd. A tunnel of 320 voxels dug across two regions takes under 2 KB. The scene names the folder and its regions, so it loads them as it loads; a save writes only the regions that changed and takes away those no voxel is set in any more:
@@ -922,4 +965,5 @@ The Profiler's **Voxel coarse rays**, **Depth (voxels)**, **Voxel shadows**, **O
 - A volume of a set size can't be changed yet, only an endless one. A volume of a set size doesn't collide yet; an endless one does.
 - Ways over a volume's ground aren't found more than about 100 m over a column's lowest ground, as on a tall building's roof. Its way may run up to a quarter of a metre past the rim of a drop.
 - What gives way under its own weight is found by parts of half-metre bricks: a load is shared as stiffly as each join's thinnest voxels hold, but within a part of a brick it is one body. A piece stamped back where it came to rest is part of the volume again, not of the house it fell from: it holds as what it lies on does. What was built in a volume of a set size, or in a piece, doesn't come loose.
+- A body's hit is shaped as its collider is: a box, ball or capsule, and the box round a mesh or several boxes. A body that goes faster than about 20 m/s may pass partly into a thin wall before it is found inside; it is stopped there, or breaks through as it would have.
 - Over the network, only volumes placed in the level's scenes are shared, not those in other dimensions. A player's own print, blast or felled tree is shown only once the server has made it. Pieces chipping each other and digging out what they hit are the server's, and reach players as what it dug.

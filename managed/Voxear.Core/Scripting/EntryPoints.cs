@@ -108,6 +108,7 @@ internal static unsafe class EntryPoints
 			Weather.Dispatch();
 			Storms.Dispatch();
 			Trees.Dispatch();
+			Voxels.Dispatch();
 			Portal.Dispatch();
 			Dimensions.Dispatch();
 			ModuleHooks.Dispatch?.Invoke();

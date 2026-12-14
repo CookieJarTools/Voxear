@@ -63,6 +63,16 @@ public readonly struct Rigidbody : IEquatable<Rigidbody>, IObjComponent
 		set { Set(NativePhysics.BodyAngularDrag, new Vector4(value, 0f, 0f, 0f)); }
 	}
 
+	/// <summary>
+	/// How hard it crushes and breaks what was built in an endless Voxel Volume when it hits it: 0 never, 1 as its mass
+	/// and speed say, 2 as a body twice as heavy would. A thrown can at 0 never chips a wall; a truck at 1 rams through.
+	/// </summary>
+	public float Breaks
+	{
+		get { return NativePhysics.Number(Obj, NativePhysics.BodyBreaks, 1f); }
+		set { Set(NativePhysics.BodyBreaks, new Vector4(value, 0f, 0f, 0f)); }
+	}
+
 	/// <summary>Whether its whole path is checked each step, so that something fast cannot pass through a thin wall.</summary>
 	public bool IsContinuous
 	{

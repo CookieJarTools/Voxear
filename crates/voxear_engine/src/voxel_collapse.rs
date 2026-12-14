@@ -30,7 +30,7 @@ use crate::{
 };
 
 /// How long apart the rounds of what gives way come loose, in seconds.
-const ROUND_GAP: f32 = 0.22;
+pub(crate) const ROUND_GAP: f32 = 0.22;
 /// Pieces with fewer voxels than this fall to dust: chips not worth a body.
 pub const DEBRIS: usize = 320;
 /// How much slower a piece must suddenly go, in metres a second, and how
@@ -82,13 +82,13 @@ pub struct BlastDone {
 /// out, where in the world what it cut off is thrown from and how fast,
 /// and what becomes of the pieces.
 #[derive(Clone)]
-struct Job {
-    before: VoxelVolume,
-    dug: Vec<IVec3>,
-    from: Vec3,
-    throw: f32,
-    pieces: CutPieces,
-    rest: Option<PieceRest>,
+pub(crate) struct Job {
+    pub before: VoxelVolume,
+    pub dug: Vec<IVec3>,
+    pub from: Vec3,
+    pub throw: f32,
+    pub pieces: CutPieces,
+    pub rest: Option<PieceRest>,
 }
 
 /// What a volume is settling: the change being worked out on its thread,
@@ -121,7 +121,7 @@ struct PieceSpeed {
 impl Component for PieceSpeed {}
 
 /// Each endless volume (all, or `only`) and its corner in the world.
-fn volumes(world: &World, only: Option<Entity>) -> Vec<(Entity, Vec3)> {
+pub(crate) fn volumes(world: &World, only: Option<Entity>) -> Vec<(Entity, Vec3)> {
     world
         .query_ref::<(Entity, &VoxelVolume, &Transform, Option<&voxear_scene::WorldTransform>)>()
         .without::<voxear_scene::Destroying>()
@@ -242,9 +242,27 @@ fn queue(world: &mut World, entity: Entity, job: Job) {
     collapse.running = Some((job, handle));
 }
 
+/// Lets `rounds` of what gives way under its own weight come loose from
+/// `entity`'s volume after `job`, a round at a time, a moment apart from
+/// now.
+pub(crate) fn later_rounds(world: &mut World, entity: Entity, rounds: Vec<VoxelRound>, job: &Job) {
+    if rounds.is_empty() {
+        return;
+    }
+    if world.get::<VoxelCollapse>(entity).is_none() {
+        world.insert(entity, VoxelCollapse::default());
+    }
+    let Some(collapse) = world.get_mut::<VoxelCollapse>(entity) else { return };
+    let clock = collapse.clock;
+    let after = collapse.rounds.back().map_or(clock, |(at, ..)| at.max(clock));
+    for (k, round) in rounds.into_iter().enumerate() {
+        collapse.rounds.push_back((after + ROUND_GAP * (k + 1) as f32, round, job.clone()));
+    }
+}
+
 /// Keeps what `entity`'s volume's joins bore at rest, as a settle left it,
 /// with its changes.
-fn keep_strain(world: &mut World, entity: Entity, memory: &VoxelStrainMemory) {
+pub(crate) fn keep_strain(world: &mut World, entity: Entity, memory: &VoxelStrainMemory) {
     if let Some(volume) = world.get_mut::<VoxelVolume>(entity) {
         let mut changes = (*volume.changes).clone();
         memory.keep_in(&mut changes);
@@ -292,7 +310,7 @@ fn settle_now(world: &mut World, entity: Entity, job: Job) -> (Vec<FelledPiece>,
 
 /// Digs `dig` out of `entity`'s volume and lets `pieces` fall from it,
 /// thrown from the job's blast where `thrown`, dust where `crumbs` were.
-fn loosen(
+pub(crate) fn loosen(
     world: &mut World,
     entity: Entity,
     dig: &[IVec3],
@@ -555,7 +573,7 @@ fn felled(obj: Option<Entity>, place: Vec3, piece: &VoxelPiece) -> FelledPiece {
 
 /// Dust where what was built crumbled, as many clouds as [`MOST_DUST`] at
 /// most, spread among the places.
-fn raise_dust(world: &mut World, places: impl Iterator<Item = Vec3>) {
+pub(crate) fn raise_dust(world: &mut World, places: impl Iterator<Item = Vec3>) {
     let places: Vec<Vec3> = places.collect();
     if places.is_empty() {
         return;
@@ -645,6 +663,7 @@ pub fn step(world: &mut World, dt: f32, events: &[PhysicsEvent]) {
     bend(world, dt);
     crate::voxel_ropes::tend(world, dt);
     hits(world, dt, events);
+    crate::voxel_impacts::step(world, dt);
     keep_to_most(world);
     settle_dust(world, dt);
 }

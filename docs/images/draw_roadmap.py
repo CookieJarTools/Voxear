@@ -31,7 +31,7 @@ MILESTONES = [
     ("M11", "Modding and platform services", "Content and script mods, Steam, the Workshop", "planned"),
     ("M12", "Ship it", "Builds end to end, scripts as native code, crash reports, store uploads", "now"),
     ("", "Shader packs", "A player's own passes, lighting, tonemap, sky, shadows and menu", "done"),
-    ("", "Small voxels", "Voxels tens of km off, baked, fitted to GPU memory: spires, islands, rivers, digging, collapse, an abyss", "now"),
+    ("", "Small voxels", "Voxels tens of km off, baked, fitted to GPU memory: spires, islands, rivers, digging, collapse, crashes, an abyss", "now"),
     ("M13", "Virtualised geometry", "Clusters of triangles, streamed and rasterised on the GPU", "planned"),
 ]
 

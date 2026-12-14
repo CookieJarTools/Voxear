@@ -218,6 +218,18 @@ pub struct VoxelVolumeData {
     /// volume: past that the smallest falls to dust.
     #[serde(skip_serializing_if = "is_most_pieces")]
     pub most_pieces: u32,
+    /// Whether bodies that hit what was built in an endless volume hard
+    /// crush and break it: on unless written off.
+    #[serde(skip_serializing_if = "is_on")]
+    pub impacts: bool,
+    /// How much of its moving, in joules, a body must lose hitting what was
+    /// built for any of it to be crushed.
+    #[serde(skip_serializing_if = "is_crush_from")]
+    pub crush_from: f32,
+    /// How much harder what was built is to crush and break by a hit than
+    /// as it comes.
+    #[serde(skip_serializing_if = "is_one")]
+    pub impact_strength: f32,
     /// How its felled trees fall and rest, and whether clippings fly from cut
     /// grass: `[obj.voxel_volume.felling]`, left out as it comes.
     #[serde(skip_serializing_if = "is_usual_felling")]
@@ -238,6 +250,10 @@ fn is_solved(strain: &voxear_render::VoxelStrain) -> bool {
 
 fn is_stone(stuff: &voxear_render::VoxelStuff) -> bool {
     *stuff == voxear_render::VoxelStuff::Stone
+}
+
+fn is_crush_from(crush_from: &f32) -> bool {
+    *crush_from == voxear_render::VoxelImpacts::default().crush_from
 }
 
 fn is_most_pieces(most: &u32) -> bool {
@@ -585,6 +601,9 @@ impl Default for VoxelVolumeData {
             strain: made.strain,
             built: made.built,
             most_pieces: made.most_pieces,
+            impacts: made.impacts.on,
+            crush_from: made.impacts.crush_from,
+            impact_strength: made.impacts.strength,
             felling: made.felling,
             rocks: made.rocks,
         }
@@ -694,6 +713,11 @@ pub fn made(content: &mut Content, data: &VoxelVolumeData) -> VoxelVolume {
         strain: data.strain,
         built: data.built,
         most_pieces: data.most_pieces,
+        impacts: voxear_render::VoxelImpacts {
+            on: data.impacts,
+            crush_from: data.crush_from.max(0.0),
+            strength: data.impact_strength.max(0.01),
+        },
         felling: data.felling.kept(),
         rocks: data.rocks.filter(|_| data.endless),
     }
@@ -880,6 +904,25 @@ pub(crate) fn register() {
             crate::voxel_sync::hang(world, tied, holds, n[6], n[7])
         }
         _ => obj.filter(|obj| crate::voxel_sync::cut_rope(world, *obj)),
+    });
+    voxear_scripting::set_voxel_impacts(|world| {
+        crate::voxel_impacts::take_impacts(world)
+            .into_iter()
+            .map(|hit| voxear_scripting::VoxelImpactData {
+                volume: hit.volume.to_bits(),
+                body: hit.body.to_bits(),
+                point: hit.point.to_array(),
+                way: hit.way.to_array(),
+                speed: hit.speed,
+                kept: hit.kept,
+                energy: hit.energy,
+                crushed: hit.crushed.min(i32::MAX as usize) as i32,
+                loosened: hit.loosened.min(i32::MAX as usize) as i32,
+                pieces: hit.pieces.min(i32::MAX as usize) as i32,
+                through: i32::from(hit.through),
+                _pad: 0,
+            })
+            .collect()
     });
     voxear_scripting::set_voxel_blasts(|world, at, radius, pieces, throw| {
         use crate::voxel_collapse::{BlastOptions, blast};

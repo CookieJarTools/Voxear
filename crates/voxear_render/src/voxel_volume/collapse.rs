@@ -27,7 +27,7 @@ use super::{
     GROUND_COLORS, MOST_VOXELS_A_METRE, PAVING_COLORS, VoxelChanges, VoxelHeld, VoxelMaterial, VoxelPiece, VoxelVolume,
     endless::{GENERATED_COLORS, places_of, tinted_colours},
     solid::{Ground, Made},
-    strain::{VoxelStrain, VoxelStrainDone, VoxelStrainMemory, strain},
+    strain::{VoxelStrain, VoxelStrainDone, VoxelStrainMemory, VoxelStrike, struck},
     trees,
 };
 
@@ -635,9 +635,23 @@ pub fn settle(
     dug: &[IVec3],
     memory: &mut VoxelStrainMemory,
 ) -> (VoxelChanges, VoxelSettled) {
+    settle_struck(before, after, dug, None, memory)
+}
+
+/// As [`settle`], what a body that hit the volume pushes on it, `strike`,
+/// loading it too while it lasts ([`VoxelStrike`]): what that breaks loose
+/// is the first [`VoxelStrainDone::struck`] rounds.
+pub fn settle_struck(
+    before: &VoxelVolume,
+    after: &VoxelVolume,
+    dug: &[IVec3],
+    strike: Option<&VoxelStrike>,
+    memory: &mut VoxelStrainMemory,
+) -> (VoxelChanges, VoxelSettled) {
     let mut changes = (*after.changes).clone();
     let mut done = VoxelSettled::default();
-    if !after.endless || after.anchor == VoxelAnchor::Everything || dug.is_empty() {
+    let struck_nothing = strike.is_none_or(|strike| strike.cells.is_empty());
+    if !after.endless || after.anchor == VoxelAnchor::Everything || (dug.is_empty() && struck_nothing) {
         return (changes, done);
     }
     let block = after.voxels_per_metre.clamp(1, MOST_VOXELS_A_METRE);
@@ -647,7 +661,7 @@ pub fn settle(
     take_out(&mut grid, loose, &mut changes, &mut done.loosened);
     if after.strain != VoxelStrain::Off {
         let mut was = Grid::new(before, woods.as_deref());
-        done.strain = strain(after.strain, &mut was, &mut grid, dug, memory);
+        done.strain = struck(after.strain, &mut was, &mut grid, dug, memory, strike);
     }
     (changes, done)
 }

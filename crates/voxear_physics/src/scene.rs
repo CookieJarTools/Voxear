@@ -245,11 +245,24 @@ pub struct Rigidbody {
     /// thin one between steps.
     #[serde(default, skip_serializing_if = "is_false")]
     pub continuous: bool,
+    /// How hard it crushes and breaks what was built in an endless Voxel
+    /// Volume when it hits it: 0 never, 1 as its mass and speed say, 2 as
+    /// a body twice as heavy would.
+    #[serde(default = "one", skip_serializing_if = "is_one")]
+    pub breaks: f32,
 }
 
 impl Default for Rigidbody {
     fn default() -> Self {
-        Self { mass: 1.0, kinematic: false, gravity: true, drag: 0.0, angular_drag: turn_drag(), continuous: false }
+        Self {
+            mass: 1.0,
+            kinematic: false,
+            gravity: true,
+            drag: 0.0,
+            angular_drag: turn_drag(),
+            continuous: false,
+            breaks: 1.0,
+        }
     }
 }
 

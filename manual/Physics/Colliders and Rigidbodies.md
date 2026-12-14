@@ -47,6 +47,7 @@ Turn on **Convex** to wrap the mesh in its convex hull instead: the smallest sha
 | Drag | How quickly it slows down as it moves through the air |
 | Angular drag | How quickly it stops spinning |
 | Continuous | Checks the whole path the body took in each step, so something fast, like a bullet, can't pass through a thin wall between one step and the next. It costs more, so only turn it on for fast, small things |
+| Breaks | How much it breaks what was built in a Voxel Volume when it hits it hard: 1 as its weight and speed give, 0 never, 2 twice as much (see [[Voxel Volumes]]) |
 
 A body that has come to rest goes to sleep and costs nothing until something hits it, or your code moves it. It still counts as touching what it rests on.
 

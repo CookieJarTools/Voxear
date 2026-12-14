@@ -4926,6 +4926,16 @@ fn a_game_reading_a_bake_holds_only_the_edits_and_prints_of_the_columns_it_makes
     let prints_held = |renderer: &Renderer| -> u64 {
         renderer.gpu_memory().allocations.iter().filter(|(name, _)| name == "voxel world prints").map(|(_, b)| b).sum()
     };
+    // A GPU shared with an open editor or a game may have too little memory for every ring: cut to fit, the game's
+    // rings are not the ones baked, and it finds almost nothing to read. Said as such, not as a bake not read.
+    let whole = |renderer: &Renderer, which: &str| {
+        let cuts = renderer.memory_use().cuts;
+        assert!(
+            cuts.is_empty(),
+            "too little GPU memory for this test: the {which}'s rings were cut to fit ({}); run it with less else on the GPU",
+            cuts.join("; ")
+        );
+    };
     // Every ring baked, as the editor bakes the level for its game.
     let Some(mut editor) = renderer() else { return };
     editor.keep_voxel_columns_in(Some(folder.clone()));
@@ -4938,6 +4948,7 @@ fn a_game_reading_a_bake_holds_only_the_edits_and_prints_of_the_columns_it_makes
         editor.render(&scene, time).expect("frame renders");
         assert!(started.elapsed().as_secs() < 300, "the bake is done within five minutes");
     }
+    whole(&editor, "editor");
     assert_eq!(editor.voxel_bake().unwrap().error, None);
     voxear_render::voxel_columns::wait_for_columns();
     let every = editor.stats().voxels;
@@ -4948,6 +4959,7 @@ fn a_game_reading_a_bake_holds_only_the_edits_and_prints_of_the_columns_it_makes
     game.hold_voxel_edits_where_made(true);
     let read = render(&mut game, &scene, 3);
     keep_image("held edits, read from the bake.png", &read);
+    whole(&game, "game");
     let counts = game.stats().voxels;
     eprintln!(
         "read from the bake: {} columns put back, {} of {} edits held, {} bytes of prints against the editor's {}",

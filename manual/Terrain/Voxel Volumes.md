@@ -22,7 +22,7 @@ The rest is in folded sections, each showing only what applies:
 | **Trees** | each kind of tree, Add Tree, Felled |
 | **Crops and Cover** | each crop or ground cover, Add Cover |
 | **Floating Rocks** | Rocks, and how they hang once on |
-| **Building** | Anchor, Strain, Built Of, Most Pieces, Pieces In Plane, Impacts, Crush From, Impact Strength |
+| **Building** | Anchor, Strain, Built Of, Most Pieces, Pieces In Plane, Impacts, Crush From, Impact Strength, Debris, Debris Amount, Most Debris, Debris Lasts |
 | **Mobs** | each kind of mob, Add Mob |
 | **Stamps** | the box models stamped into a volume that ends |
 
@@ -815,6 +815,38 @@ Voxels.Impacted += hit =>
 ```
 
 `VoxelImpact` says which volume and body, where and which way it hit, its speed before and after, the energy it counted, the voxels it crushed and loosened, how many pieces fell, and whether it broke through. On the network the server works hits out, as it does blasts, and players get what they dug; what was crushed and broken is saved in the region files with the other changes.
+
+### Debris
+
+Where what was built breaks, chunks of it fly: a blast throws them out of the hole, what crumbles as a house gives way spills them, a piece too small to fall as a body or past **Most Pieces** falls to them, a falling piece chipped sheds them, and a body crushing a wall sprays them back out of the dent. Each chunk is a small box in the colour of the voxel it came from, one and a half to three voxels across, a body of its own that bounces, settles among the rubble and, near the end of its time, shrinks away. More breaks throw more, though far fewer than one a voxel: a hole 1.6 m across blown in a brick wall half a metre thick throws about fifty.
+
+**Debris** turns it on or off for the volume (on unless set), and **Debris Amount** (1 unless set) throws that many times as many. **Most Debris** (96 unless set, up to 1,024) is the most chunks the volume has at once: they are kept in a pool, and a chunk that has shrunk away waits there, hidden and without a body, to be thrown again; once every one is flying, the oldest is taken from where it lies and thrown anew. However large a collapse, there are never more bodies than that. **Debris Lasts** (6 seconds unless set) is how long each lasts, give or take a quarter, the last second of it shrinking. Throws wait their turn, at most 24 a step, and one that waited more than 0.3 seconds is let go, so a house falling in at once never stalls a frame. A volume with **Pieces In Plane** holds its debris to the play plane as it does its pieces.
+
+```toml
+[obj.voxel_volume.debris]
+on = true
+amount = 2.0
+most = 256
+lasts = 10.0
+```
+
+```
+vox editor call field.set '{ "obj": 7, "component": "voxel_volume", "field": "most_debris", "value": 256 }'
+vox editor call voxels.debris '{ "at": [8, 2, 8], "velocity": [0, 3, 0], "count": 6 }'
+vox editor call voxels.settled
+```
+
+Scripts set every endless volume's debris with `Voxels.Debris`, read how many chunks fly with `Voxels.DebrisFlying`, and throw their own with `Voxels.ThrowDebris`: from a place, going about a velocity, in a colour or the colour of what is built there, from the pool of the volume the place is in, even where its debris is off. It gives how many it threw.
+
+```csharp
+// A pickaxe's swing: chips off the face, back toward the miner.
+Voxels.ThrowDebris(hit.Point, hit.Normal * 3f + Vector3.UnitY, 5);
+
+// More, and lingering, for a siege.
+Voxels.Debris = Voxels.Debris with { Amount = 2f, Most = 256, Lasts = 15f };
+```
+
+Debris is the moment's: a save keeps none of it, and in a networked game it flies only where what was built broke, on the server.
 
 ### Saved in region files
 

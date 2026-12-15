@@ -2590,7 +2590,16 @@ plain C# in a package (see Packages). They build on input and physics (M4) and, 
     wall brings down what rested on it, floor by floor, rather than everything at once or nothing
   - damage from the gun kit's hits, explosions and impacts, with a strength for each material (wood, brick,
     concrete, glass) and pieces that crack before they fall
-  - debris that settles, sleeps and fades, pooled and capped so a collapse never stalls the frame
+  - [x] debris that settles, sleeps and fades, pooled and capped so a collapse never stalls the frame (2026-12-15):
+    in endless Voxel Volumes, a blast, what crumbles as a collapse comes loose, pieces too small for a body or past
+    Most Pieces, a falling piece chipped and a body crushing a wall throw small chunks in the colours of the voxels
+    they came from (`voxear_engine::voxel_debris`), about √voxels of them. Each is a box body that bounces, settles
+    and shrinks away; a volume's chunks are a pool as large as its Most Debris (96), the oldest thrown again once it
+    is full, and those shrunk away wait hidden without bodies. Throws queue, 24 a step, let go after 0.3 s. Debris,
+    Debris Amount, Most Debris and Debris Lasts in the Inspector, scene files and `field.set`; held to the play plane
+    with Pieces In Plane; C# `Voxels.Debris`, `Voxels.DebrisFlying` and `Voxels.ThrowDebris`, and `vox editor call
+    voxels.debris`. Tested with a hole blown in a brick wall (its colours, settling, shrinking, the pool's cap and
+    reuse), debris off, the play plane, a script's throw and a volume taken away
   - dust, sparks and sounds by material, and a whole building drawn as one mesh until it first breaks
 - **For all of them:** input actions bound by default for keyboard, mouse and gamepad; a sample scene each to try
   it in; a VoxDocs page each; and saving and loading their state with the game.

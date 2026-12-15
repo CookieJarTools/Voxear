@@ -48,7 +48,7 @@ Each cut is a warning in the Console. While the game starts, and while it loads 
 
 **What it uses.** The stats panel shows it, and so do **Project Settings ▸ Quality ▸ GPU Memory** in the editor and `vox editor call gpu_memory.get`, which also lists what was cut and what went to the computer's memory. `vox render` prints it after its picture, and `vox render --gpu-memory` lists it pool by pool, the largest first.
 
-**What a small scene takes.** A scene takes memory for what is in it: the space meshes share, each view's lists of what it draws, the sea's waves, the grass and the posed vertices of models with bones are made as the scene needs them, not all at the start. The samples' Hello scene takes about 0.4 GB at 1280 × 720.
+**What a small scene takes.** A scene takes memory for what is in it: the space meshes share, each view's lists of what it draws, the sea's waves, the grass and the posed vertices of models with bones are made as the scene needs them, not all at the start. The sun's and the lamps' shadow pages start with room for a few hundred and grow as more are asked for, keeping those drawn, and the lamps' atlas is as large as the most lamps that have cast shadows at once. The samples' Hello scene takes about 0.27 GB at 1280 × 720.
 
 **Trying a smaller card.** `VOXEAR_GPU_MEMORY=3G` caps what the game or editor may take, as `3G`, `2500M` or a number of bytes: past it, the memory runs out as if the card were that small.
 

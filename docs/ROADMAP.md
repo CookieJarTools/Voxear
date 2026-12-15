@@ -5389,8 +5389,13 @@ horizon, editable a voxel at a time. Research, measurements and the plan:
       is free. Each view's draw lists and ray-tracing scene start small and grow with the instances; the sea's waves
       and the grass are made the first frame either is drawn, the posed vertices once a model with bones is in the
       world, and the skins' pool starts at 4 MB, not 32.
-    - **Measured** on Hello, `vox render` at 1280 × 720: 1279 MB held before, 401 MB after; the driver counted
-      1706 MiB and 838 MiB. The picture is the same to the pixel. `vox render --gpu-memory` lists it pool by pool.
+    - **Shadow pages as they are asked for.** The sun's and the lamps' pools of shadow pages were made whole, 81 MB
+      each. They start with a few rows of slots now, the sun's with room for 256 pages and the lamps' for 128, and grow
+      a few rows at a time once a frame asks for three quarters of what they hold; what was drawn in them is copied
+      over, so nothing is drawn again. The lamps' atlas is as tall as the most lamps that have cast shadows at once
+      take, a row of eight views for one lamp's six, and the moving pages' pool as tall as the most it has held.
+    - **Measured** on Hello, `vox render` at 1280 × 720: 1279 MB held before, 271 MB after; the driver counted
+      1706 MiB and 740 MiB. The picture is the same. `vox render --gpu-memory` lists it pool by pool.
 
       | Pool | Before | After |
       |---|---|---|
@@ -5401,11 +5406,14 @@ horizon, editable a voxel at a time. Research, measurements and the plan:
       | grass blades, two frames | 32 MB | none |
       | the sea's FFT and spectra | 24 MB | none |
       | the view's ray-tracing scene and its scratch | 40 MB | 2.4 MB |
-      | virtual shadow pools, the lamps' atlas | 210 MB | 210 MB |
+      | the sun's pool of shadow pages | 81 MB | 50 MB |
+      | the lamps' pool of shadow pages | 81 MB | 25 MB |
+      | the lamps' atlas | 48 MB | 8 MB |
+      | the moving pages' pool | 20 MB | 19 MB |
 
-      The rest is what the scene asks for: its shadows at the quality set, and pictures the size of the view. A
-      window at a larger size, and the editor with its several views, take more for their pictures; a voxel world
-      takes what its rings hold. The game's own 3.5 GB scene was not measured here.
+      The rest is what the scene asks for: pictures the size of the view. A window at a larger size, and the editor
+      with its several views, take more for their pictures; a voxel world takes what its rings hold. The game's own
+      3.5 GB scene was not measured here.
     - **Splash leaks.** A start that failed, as when the memory ran out or the window closed while pipelines were made,
       let the GPU go before the splash's buffers, frames and window: the allocator warned of leaks and the driver of 28
       objects left over. They are let go first now, and the bindless set, frame graph and assets with them.

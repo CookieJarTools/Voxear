@@ -727,6 +727,18 @@ pub(crate) struct NativeApi {
     /// every one (0): the bytes captured into `out` where they fit, and their length; else how many volumes, or -1.
     pub voxel_edits_state:
         unsafe extern "C" fn(act: i32, obj: u64, data: *const u8, len: i32, out: *mut u8, capacity: i32) -> i32,
+    /// `Voxels.Ghost`: a print's ghost, by its GUID or path, at `at` turned `rotation`, in `tint` (null for green
+    /// or red as it fits).
+    pub voxel_print_ghost: unsafe extern "C" fn(
+        print: *const u8,
+        len: i32,
+        at: *const [f32; 3],
+        rotation: *const [f32; 3],
+        tint: *const [f32; 4],
+    ) -> i32,
+    /// `Voxels.PrintFits`: 1 where it fits, 0 where not, -1 for a print not read yet.
+    pub voxel_print_fits:
+        unsafe extern "C" fn(print: *const u8, len: i32, at: *const [f32; 3], rotation: *const [f32; 3]) -> i32,
 }
 
 /// What scripts asked of shader packs, for the engine to do after the frame.
@@ -2502,6 +2514,8 @@ pub(crate) fn native_api(time: *const Time) -> NativeApi {
         voxel_throw_debris: crate::voxels::voxel_throw_debris,
         voxel_aim: crate::voxels::voxel_aim_at,
         voxel_edits_state: crate::voxels::voxel_edits_state,
+        voxel_print_ghost: crate::voxels::voxel_print_ghost,
+        voxel_print_fits: crate::voxels::voxel_print_fits,
     }
 }
 

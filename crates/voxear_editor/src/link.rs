@@ -539,6 +539,21 @@ pub const CALLS: &[CallInfo] = &[
         returns: "{ reached }",
     },
     CallInfo {
+        name: "voxels.ghost",
+        about: "Shows where a Voxel Print (.voxprint) would be printed, as a script's Voxels.Ghost does: see-through, green where it fits and red where it would land in something solid, for some seconds. Says whether it fits, as Voxels.PrintFits does. Changes nothing.",
+        args: &[
+            arg("print", ArgKind::Asset, "The .voxprint."),
+            arg("at", ArgKind::Vector, "Where its model's origin would go, in metres, in the world."),
+            maybe("turn", ArgKind::Number, "How far it is turned about the up axis, in degrees."),
+            maybe("rotation", ArgKind::Vector, "How it is turned, in degrees about X, Y and Z, in place of `turn`."),
+            maybe("tint", ArgKind::Value, "Its colour, [r, g, b, a] from 0 to 1, a how much of it is seen: green or red as it fits unless given."),
+            maybe("seconds", ArgKind::Number, "How long it shows: 3 unless given."),
+            maybe("obj", ArgKind::Obj, "The Voxel Volume it is to fit in alone."),
+        ],
+        changes: false,
+        returns: "{ fits, triangles }",
+    },
+    CallInfo {
         name: "voxels.box",
         about: "Fills a box with a ground or a paving, or carves it out with no `material`, in every endless Voxel Volume it reaches, or `obj`'s alone, as a script's Voxels.Box does: a paved square, a slab half a metre tall, a cellar. The volume keeps it after what was changed in it before, and its scene saves it. One step to undo.",
         args: &[

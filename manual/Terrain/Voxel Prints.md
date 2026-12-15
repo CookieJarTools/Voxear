@@ -113,6 +113,34 @@ fill = "ashlar"
 tint = [204, 158, 76]
 ```
 
+### Its ghost before it is placed
+
+Before a player places a print, a game shows where it would go: its ghost, see-through, green where it fits and red where it would land in something solid. A ghost is drawn at a quarter of a metre, its faces merged, and shows through what is in front of it, dimmed. It fits where none of its voxels, looked at every quarter of a metre, would land in the ground or in what was built:
+
+```csharp
+public VoxelPrint Wall;
+public VoxelVolume Course;
+float turn;
+
+// Each frame while building: the wall where the player aims, built on a click if it fits.
+if (Voxels.Raycast(camera.Position, camera.Forward, out var hit, 12f))
+{
+    var at = hit.Point + hit.Normal * 0.01f;
+    Voxels.Ghost(Wall, at, turn);
+    if (Input.Pressed(build) && Voxels.PrintFits(Wall, at, turn)) Voxels.Print(Wall, at, turn);
+
+    // Or in a colour of its own, or fitted in one volume alone.
+    Voxels.Ghost(Wall, at, new Vector3(0f, turn, 0f), tint: new Color(0.3f, 0.6f, 1f, 0.3f));
+    Voxels.Ghost(Course, Wall, at, new Vector3(0f, turn, 0f));
+}
+```
+
+A ghost lasts the frame it is drawn in, so a script draws it each frame. The first frame a print is asked of, it is read, and `PrintFits` says false until then. `vox editor call voxels.ghost` shows one for a few seconds and says whether it fits:
+
+```
+vox editor call voxels.ghost '{ "print": "Models/Crate.voxprint", "at": [12, 24, 9], "turn": 30, "seconds": 5 }'
+```
+
 ### Far off, and the GPU's memory
 
 A print's voxels go to the GPU only where a ring of the volume makes columns near it. Each ring holds the voxels of the prints whose edits reach round its window, half a window further each way, and a record of nothing for the rest; moving on past that, it takes in those it has come to in place of those it left. A coarser ring holds each print at its own voxels: halved once for each time its voxels are twice the finest's, each voxel of the half solid where any of the eight it is made of is, in the colour most of them are, so a wall or a pole a voxel thick still shows from far off.

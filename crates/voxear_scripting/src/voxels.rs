@@ -489,6 +489,75 @@ pub struct VoxelPrintRequest {
 
 thread_local! {
     static PRINTS: RefCell<Vec<VoxelPrintRequest>> = const { RefCell::new(Vec::new()) };
+    static GHOSTS: RefCell<Vec<VoxelGhostRequest>> = const { RefCell::new(Vec::new()) };
+}
+
+/// A print's ghost a script asked to see this frame (`Voxels.Ghost`): the
+/// print, where and how it is placed as [`VoxelPrintRequest`] says, its
+/// tint, or none for green or red as it fits, and the volume it is to fit
+/// in alone, as the script aimed it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct VoxelGhostRequest {
+    pub print: String,
+    pub at: [f32; 3],
+    pub rotation: [f32; 3],
+    pub tint: Option<[f32; 4]>,
+    pub volume: Option<Entity>,
+}
+
+/// The ghosts scripts asked to see since this was last called.
+pub fn take_voxel_ghosts() -> Vec<VoxelGhostRequest> {
+    GHOSTS.with_borrow_mut(std::mem::take)
+}
+
+/// `Voxels.Ghost`: `print`'s ghost, placed at `at` and turned `rotation`,
+/// in `tint` (null for green or red as it fits). 1 asked for, 0 for no
+/// print named.
+pub(crate) unsafe extern "C" fn voxel_print_ghost(
+    print: *const u8,
+    length: i32,
+    at: *const [f32; 3],
+    rotation: *const [f32; 3],
+    tint: *const [f32; 4],
+) -> i32 {
+    if print.is_null() || length <= 0 || at.is_null() || rotation.is_null() {
+        return 0;
+    }
+    let print = unsafe { crate::interop::utf8(print, length) }.into_owned();
+    let (at, rotation) = unsafe { (*at, *rotation) };
+    let tint = (!tint.is_null()).then(|| unsafe { *tint });
+    let (volume, _) = voxel_aim();
+    GHOSTS.with_borrow_mut(|ghosts| ghosts.push(VoxelGhostRequest { print, at, rotation, tint, volume }));
+    1
+}
+
+/// What answers `Voxels.PrintFits`: 1 where the print named lands in
+/// nothing solid placed at `at`, turned `rotation`; 0 where it would; -1
+/// for one not read yet, or no print.
+pub type VoxelPrintFits = fn(&mut World, &str, [f32; 3], [f32; 3]) -> i32;
+
+static PRINT_FITS: OnceLock<VoxelPrintFits> = OnceLock::new();
+
+/// Sets what answers `Voxels.PrintFits`; the first set is kept.
+pub fn set_voxel_print_fits(fits: VoxelPrintFits) {
+    let _ = PRINT_FITS.set(fits);
+}
+
+/// `Voxels.PrintFits`, as [`VoxelPrintFits`] answers; -1 while scripts are
+/// not running.
+pub(crate) unsafe extern "C" fn voxel_print_fits(
+    print: *const u8,
+    length: i32,
+    at: *const [f32; 3],
+    rotation: *const [f32; 3],
+) -> i32 {
+    let Some(fits) = PRINT_FITS.get() else { return -1 };
+    if print.is_null() || length <= 0 || at.is_null() || rotation.is_null() {
+        return -1;
+    }
+    let print = unsafe { crate::interop::utf8(print, length) }.into_owned();
+    let (at, rotation) = unsafe { (*at, *rotation) };
+    with_world(|world| Some(fits(world, &print, at, rotation))).unwrap_or(-1)
 }
 
 /// The prints scripts asked for since this was last called, in order.

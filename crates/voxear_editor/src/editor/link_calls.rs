@@ -317,6 +317,7 @@ impl Editor {
             "voxels.raycast" => self.voxels_raycast(args),
             "voxels.water_at" => self.voxels_water_at(args),
             "voxels.print" => self.voxels_print(args),
+            "voxels.ghost" => self.voxels_ghost(args),
             "voxels.box" | "voxels.ramp" | "voxels.area" | "voxels.cover" => self.voxels_shape(call, args),
             "voxels.dig" | "voxels.place" | "voxels.restore" => self.voxels_set(call, args),
             "voxels.cut" => self.voxels_cut(args),
@@ -3070,6 +3071,37 @@ impl Editor {
         }
         self.shown_again();
         done(json!({ "reached": reached }))
+    }
+
+    fn voxels_ghost(&mut self, args: &Json) -> Called {
+        use voxear_engine::voxel_ghosts;
+        let (guid, _, kind) = link::resolve_project_asset(&self.game, need(args, "print")?)?;
+        if kind != AssetKind::VoxelPrint {
+            return Err(refuse(ErrorKind::WrongValue, "`print` is not a .voxprint"));
+        }
+        let at = Vec3::from_array(opt_vector(args, "at")?.ok_or_else(|| bad("`at` is missing"))?);
+        let turn = args.get("turn").and_then(Json::as_f64).unwrap_or(0.0) as f32;
+        let rotation = voxel_ghosts::turn(opt_vector(args, "rotation")?.unwrap_or([0.0, turn, 0.0]));
+        let only = match args.get("obj") {
+            Some(obj) if !obj.is_null() => Some(link::resolve_obj(&self.game, obj)?),
+            _ => None,
+        };
+        let tint = match args.get("tint") {
+            Some(Json::Array(parts)) if parts.len() == 4 && parts.iter().all(Json::is_number) => {
+                Some(std::array::from_fn(|i| parts[i].as_f64().unwrap_or_default() as f32))
+            }
+            None | Some(Json::Null) => None,
+            Some(_) => return Err(bad("`tint` is [r, g, b, a], each from 0 to 1")),
+        };
+        let seconds = args.get("seconds").and_then(Json::as_f64).unwrap_or(3.0).max(0.0) as f32;
+        let Some((_, print)) = self.game.content.voxel_print(&guid.to_string()) else {
+            return Err(refuse(ErrorKind::WrongValue, "the Voxel Print could not be read"));
+        };
+        let shape = voxel_ghosts::shape_of(&print);
+        let fits = voxel_ghosts::fits(&self.game.engine.world, &shape, at, rotation, only);
+        let color = tint.unwrap_or(if fits { voxel_ghosts::FITS } else { voxel_ghosts::DOES_NOT_FIT });
+        voxel_ghosts::draw(&shape, at, rotation, color, seconds);
+        done(json!({ "fits": fits, "triangles": shape.triangles.len() }))
     }
 
     fn voxels_print(&mut self, args: &Json) -> Called {

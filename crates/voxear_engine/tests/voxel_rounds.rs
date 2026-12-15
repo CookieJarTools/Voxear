@@ -9,6 +9,7 @@ use voxear_engine::{
     Engine, Game, Project,
     voxel_collapse::all_settled,
     voxel_felling::VoxelPieceBody,
+    voxel_ghosts,
     voxel_rounds::{apply, apply_waiting, capture, reset},
     voxel_sync::{read_edit, write_edit},
     voxel_volumes::{VoxelEditData, VoxelEditShape, VoxelVolumeSource, set_voxels, shape_edit},
@@ -185,4 +186,35 @@ fn a_volumes_changes_are_captured_reset_and_put_back_as_they_were() {
     let sent = w.finish();
     let read = read_edit(&mut voxear_net::BitReader::new(&sent)).unwrap();
     assert!(read.anchored);
+}
+
+#[test]
+fn a_prints_ghost_fits_in_the_air_and_not_where_something_was_built_or_in_another_volume_alone() {
+    let (_dir, mut game) = game();
+    let (course, other) = (named(&game, "Course"), named(&game, "Other"));
+    shape_edit(
+        &mut game.engine.world,
+        &boxed([8.0, 2.0, 8.0], [2.0, 2.0, 2.0], VoxelMaterial::Bricks, false),
+        Some(course),
+    );
+    // A crate a metre a side, its origin at the middle of its foot.
+    let settings = voxear_render::VoxelPrintSettings::default();
+    let crate_print = voxear_render::VoxelPrint::from_voxels(
+        [16; 3],
+        16,
+        Vec3::new(8.0, 0.0, 8.0),
+        vec![[150, 110, 60, 255]],
+        settings,
+        |_| 1,
+    );
+    let shape = voxel_ghosts::shape_of(&std::sync::Arc::new(crate_print));
+    assert_eq!(shape.triangles.len(), 12, "a box's six faces, merged");
+    let world = &game.engine.world;
+    let fits =
+        |at: Vec3, turn: f32, only| voxel_ghosts::fits(world, &shape, at, voxel_ghosts::turn([0.0, turn, 0.0]), only);
+    assert!(fits(Vec3::new(4.0, 2.0, 4.0), 0.0, None), "in the air beside the box");
+    assert!(!fits(Vec3::new(8.5, 3.0, 8.5), 30.0, None), "in the box");
+    assert!(fits(Vec3::new(8.0, 4.0, 8.0), 45.0, None), "standing on its top");
+    assert!(fits(Vec3::new(8.5, 3.0, 8.5), 0.0, Some(other)), "in the other volume, empty");
+    assert!(!fits(Vec3::new(8.5, 3.0, 8.5), 0.0, Some(course)));
 }

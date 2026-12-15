@@ -901,6 +901,7 @@ fn generator_of(
 /// `Voxels.Place`, `Voxels.Print`, `Voxels.Raycast`, `Voxels.WaterAt` and `Voxels.Sea` in scripts.
 pub(crate) fn register() {
     voxear_scripting::set_voxel_edits_state(crate::voxel_rounds::script_state, crate::voxel_rounds::volumes);
+    voxear_scripting::set_voxel_print_fits(crate::voxel_ghosts::fits_for_script);
     voxear_scripting::set_kind_values(voxear_scripting::ComponentKind::VoxelVolume, crate::voxel_rounds::values);
     voxear_scripting::set_voxel_edits(|world, at, radius, fill| {
         let reach = Vec3::splat(radius.max(0.0));

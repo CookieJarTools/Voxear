@@ -83,6 +83,17 @@ public readonly struct CharacterController : IEquatable<CharacterController>, IO
 		set { Set(NativePhysics.CharacterWaterPush, value); }
 	}
 
+	/// <summary>
+	/// The axes physics holds it on: its position along each, where it was put, whatever it walks into, slides along or
+	/// is shoved by, and its Obj's turning about each, taken back after each move from how it was turned when physics
+	/// made it. Freeze.PositionZ keeps it in a 2.5D game's play plane while it still turns to face either way.
+	/// </summary>
+	public Freeze Freeze
+	{
+		get { return (Freeze)(int)NativePhysics.Number(Obj, NativePhysics.CharacterFreeze, 0f); }
+		set { Set(NativePhysics.CharacterFreeze, (int)value); }
+	}
+
 	/// <summary>How fast it is carried along and shoved now, in metres per second: added to every move it makes.</summary>
 	public Vector3 Pushed => NativePhysics.Vector(Obj, NativePhysics.CharacterPush, Vector3.Zero);
 

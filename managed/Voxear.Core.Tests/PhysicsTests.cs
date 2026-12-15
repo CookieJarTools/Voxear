@@ -28,6 +28,16 @@ internal static class PhysicsTests
 		Check.True(!walker.IsValid && !walker.IsGrounded && walker.GroundNormal == Vector3.UnitY, "no character");
 		Check.True(walker.Up == Vector3.UnitY, "standing up");
 		walker.Move(Vector3.UnitZ);
+		Check.True(body.Freeze == Freeze.None && walker.Freeze == Freeze.None, "held on no axis");
+		body.Freeze = Freeze.Plane;
+		walker.Freeze = Freeze.PositionZ;
+	}
+
+	[Test]
+	private static void FreezeFlagsAddUpToAPlane()
+	{
+		Check.True(Freeze.Plane == (Freeze.PositionZ | Freeze.RotationX | Freeze.RotationY), "a 2.5D game's plane");
+		Check.True(Freeze.All == (Freeze.Position | Freeze.Rotation) && (int)Freeze.All == 63, "six axes, as the engine numbers them");
 	}
 
 	[Test]

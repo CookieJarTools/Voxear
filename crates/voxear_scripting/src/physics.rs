@@ -17,7 +17,7 @@ pub use vehicles::curve_texts as vehicle_curve_texts;
 use voxear_core::math::{Vec2, Vec3};
 use voxear_ecs::{Entity, World};
 use voxear_physics::{
-    EARTH_GRAVITY, Ground, Push,
+    Axes, EARTH_GRAVITY, Ground, Push,
     scene::{
         Acoustic, Buoyancy, CharacterController, Collider, ColliderShape, Joint, JointType, PhysicsEvent, PhysicsScene, Rigidbody,
     },
@@ -58,6 +58,9 @@ const BODY_VELOCITY: i32 = 29;
 const BODY_ANGULAR_VELOCITY: i32 = 30;
 const BODY_AWAKE: i32 = 31;
 const BODY_BREAKS: i32 = 32;
+/// The axes it is held on, as C#'s `Freeze` flags: 1, 2, 4 its position
+/// along X, Y, Z, and 8, 16, 32 its turning about them.
+const BODY_FREEZE: i32 = 33;
 const BUOYANCY_HAS: i32 = 80;
 const BUOYANCY_ADD: i32 = 81;
 const BUOYANCY_REMOVE: i32 = 82;
@@ -79,6 +82,8 @@ const CHARACTER_UP: i32 = 50;
 const CHARACTER_WATER_PUSH: i32 = 51;
 /// Read, how fast it is carried and shoved now; set, a shove added.
 const CHARACTER_PUSH: i32 = 52;
+/// As a Rigidbody's.
+const CHARACTER_FREEZE: i32 = 53;
 // The world's:
 const GRAVITY: i32 = 60;
 // A Joint's; its limits are the least and the greatest, and whether it has them:
@@ -258,6 +263,17 @@ fn flag(on: bool) -> [f32; 4] {
     [if on { 1.0 } else { 0.0 }, 0.0, 0.0, 0.0]
 }
 
+/// Held axes as C#'s `Freeze` flags: position in the low three bits,
+/// turning in the next three.
+fn freeze_bits(position: Axes, rotation: Axes) -> u32 {
+    position.bits() | rotation.bits() << 3
+}
+
+fn freeze_axes(flags: f32) -> (Axes, Axes) {
+    let bits = flags.max(0.0) as u32;
+    (Axes::from_bits(bits), Axes::from_bits(bits >> 3))
+}
+
 fn number(value: f32) -> [f32; 4] {
     [value, 0.0, 0.0, 0.0]
 }
@@ -358,6 +374,10 @@ fn read(world: &mut World, entity: Entity, what: i32) -> Option<[f32; 4]> {
         BODY_ANGULAR_DRAG => number(body()?.angular_drag),
         BODY_CONTINUOUS => flag(body()?.continuous),
         BODY_BREAKS => number(body()?.breaks),
+        BODY_FREEZE => {
+            let body = body()?;
+            number(freeze_bits(body.freeze_position, body.freeze_rotation) as f32)
+        }
         BODY_VELOCITY | BODY_ANGULAR_VELOCITY | BODY_AWAKE => {
             body()?;
             // A body physics has not made yet is still, and awake.
@@ -380,6 +400,10 @@ fn read(world: &mut World, entity: Entity, what: i32) -> Option<[f32; 4]> {
         CHARACTER_SLOPE_LIMIT => number(character()?.slope_limit),
         CHARACTER_STEP_OFFSET => number(character()?.step_offset),
         CHARACTER_WATER_PUSH => number(character()?.water_push),
+        CHARACTER_FREEZE => {
+            let character = character()?;
+            number(freeze_bits(character.freeze_position, character.freeze_rotation) as f32)
+        }
         CHARACTER_PUSH => {
             character()?;
             let scene = world.resource::<PhysicsScene>();
@@ -600,6 +624,12 @@ fn write(world: &mut World, entity: Entity, what: i32, value: [f32; 4]) -> bool 
         BODY_ANGULAR_DRAG => change(world, entity, |b: &mut Rigidbody| b.angular_drag = n.max(0.0)),
         BODY_CONTINUOUS => change(world, entity, |b: &mut Rigidbody| b.continuous = on),
         BODY_BREAKS => change(world, entity, |b: &mut Rigidbody| b.breaks = n.max(0.0)),
+        BODY_FREEZE => change(world, entity, |b: &mut Rigidbody| {
+            (b.freeze_position, b.freeze_rotation) = freeze_axes(n);
+        }),
+        CHARACTER_FREEZE => change(world, entity, |c: &mut CharacterController| {
+            (c.freeze_position, c.freeze_rotation) = freeze_axes(n);
+        }),
         BODY_VELOCITY | BODY_ANGULAR_VELOCITY | BODY_AWAKE => {
             if !world.has::<Rigidbody>(entity) {
                 return false;

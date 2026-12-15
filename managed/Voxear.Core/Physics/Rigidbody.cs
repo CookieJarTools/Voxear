@@ -80,6 +80,16 @@ public readonly struct Rigidbody : IEquatable<Rigidbody>, IObjComponent
 		set { Set(NativePhysics.BodyContinuous, new Vector4(value ? 1f : 0f, 0f, 0f, 0f)); }
 	}
 
+	/// <summary>
+	/// The axes physics holds it on: its position along each, where it was put, whatever hits or pushes it, and its
+	/// turning about each. Freeze.Plane keeps it in a 2.5D game's play plane. Changing it makes its body again, at rest.
+	/// </summary>
+	public Freeze Freeze
+	{
+		get { return (Freeze)(int)NativePhysics.Number(Obj, NativePhysics.BodyFreeze, 0f); }
+		set { Set(NativePhysics.BodyFreeze, new Vector4((int)value, 0f, 0f, 0f)); }
+	}
+
 	/// <summary>How fast it moves, and which way, in metres per second.</summary>
 	public Vector3 Velocity
 	{

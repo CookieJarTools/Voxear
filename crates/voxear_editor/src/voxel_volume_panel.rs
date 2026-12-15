@@ -121,6 +121,7 @@ pub fn section(prop: &Prop) -> Option<&'static str> {
         | Prop::VoxelStrain
         | Prop::VoxelBuilt
         | Prop::VoxelMostPieces
+        | Prop::VoxelPiecesInPlane
         | Prop::VoxelImpacts
         | Prop::VoxelCrushFrom
         | Prop::VoxelImpactStrength => "Building",

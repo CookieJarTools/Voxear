@@ -215,11 +215,23 @@ pub struct VoxelFelling {
     pub wood_density: f32,
     /// Whether clippings fly up where grass is cut.
     pub clippings: bool,
+    /// Whether its felled trees and fallen pieces of what was built are
+    /// held to the XY plane through where each came loose, as a 2.5D
+    /// game's play plane: never moving along Z, and only turning about it.
+    pub in_plane: bool,
 }
 
 impl Default for VoxelFelling {
     fn default() -> Self {
-        Self { push: 0.6, rest_after: 1.0, press_depth: 0.7, press_to: 0.45, wood_density: 650.0, clippings: true }
+        Self {
+            push: 0.6,
+            rest_after: 1.0,
+            press_depth: 0.7,
+            press_to: 0.45,
+            wood_density: 650.0,
+            clippings: true,
+            in_plane: false,
+        }
     }
 }
 
@@ -237,6 +249,7 @@ impl VoxelFelling {
             press_to: keep(self.press_to, 0.0, 1.0, made.press_to),
             wood_density: keep(self.wood_density, 1.0, 20_000.0, made.wood_density),
             clippings: self.clippings,
+            in_plane: self.in_plane,
         }
     }
 }

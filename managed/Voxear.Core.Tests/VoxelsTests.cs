@@ -33,7 +33,7 @@ internal static class VoxelsTests
 		Voxels.Regrow = 60f;
 		Voxels.Felling = new VoxelFelling(Push: 0.2f, Clippings: false);
 		Check.True(Voxels.Felled == VoxelFelled.Body && Voxels.Regrow == 0f && Voxels.Felling == new VoxelFelling(), "no volume to set");
-		Check.True(new VoxelFelling().Push == 0.6f && new VoxelFelling().Clippings, "as a volume comes");
+		Check.True(new VoxelFelling().Push == 0.6f && new VoxelFelling().Clippings && !new VoxelFelling().InPlane, "as a volume comes");
 		Voxels.Sea = true;
 		Check.True(!Voxels.Sea && float.IsNaN(Voxels.SeaLevel), "no sea");
 		Voxels.WaterLook = VoxelWaterLook.Smooth;

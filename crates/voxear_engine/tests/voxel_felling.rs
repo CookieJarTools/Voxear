@@ -180,6 +180,35 @@ fn a_tree_cut_through_its_trunk_falls_the_way_it_was_cut_and_comes_to_rest_on_th
 }
 
 #[test]
+fn a_tree_felled_in_a_volume_holding_pieces_in_plane_falls_and_rests_in_its_plane() {
+    use voxear_engine::physics::{Axes, Rigidbody};
+    let (_dir, mut game) = game(VoxelFelled::Body);
+    let held = voxear_render::VoxelFelling { in_plane: true, ..voxear_render::VoxelFelling::default() };
+    voxear_engine::voxel_volumes::set_felling(&mut game.engine.world, held, None);
+    let (trunk, pieces) = fell_one(&mut game);
+    let piece = pieces[0];
+    let body = *game.engine.world.get::<Rigidbody>(piece).unwrap();
+    assert_eq!((body.freeze_position, body.freeze_rotation), (Axes::Z, Axes::new(true, true, false)));
+    let start = game.engine.world.get::<Transform>(piece).unwrap().position;
+    let mut took = 0.0;
+    while took < 60.0 {
+        frame(&mut game);
+        took += 1.0 / 60.0;
+        let place = game.engine.world.get::<Transform>(piece).unwrap().clone();
+        assert!((place.position.z - start.z).abs() < 1e-3, "held to its plane: {} from {start}", place.position);
+        let (axis, angle) = place.rotation.to_axis_angle();
+        assert!(angle < 1e-3 || axis.z.abs() > 0.999, "turned only about Z: {axis} by {angle}");
+        if game.engine.world.get::<VoxelPieceBody>(piece).is_none_or(|body| body.fall == PieceFall::Resting) {
+            break;
+        }
+    }
+    let place = game.engine.world.get::<Transform>(piece).unwrap().clone();
+    let up = place.rotation * Vec3::Y;
+    eprintln!("held in its plane, rested after {took:.1} s at {} (from {start}), its up now {up}", place.position);
+    assert!(up.y < 0.85 && place.position.x > trunk.x + 1.0, "fallen over along +X all the same: up {up}");
+}
+
+#[test]
 fn a_felled_tree_stamped_back_where_it_rests_is_the_volumes_voxels_again() {
     let (_dir, mut game) = game(VoxelFelled::Stamped);
     let (_, pieces) = fell_one(&mut game);

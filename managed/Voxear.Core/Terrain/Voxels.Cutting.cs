@@ -45,12 +45,12 @@ public static unsafe partial class Voxels
 	{
 		get
 		{
-			var n = stackalloc float[6];
+			var n = stackalloc float[7];
 			if (!Native.IsConnected || Native.Api->VoxelFelling(0, n) != 1)
 			{
 				return new VoxelFelling();
 			}
-			return new VoxelFelling(n[0], n[1], n[2], n[3], n[4], n[5] != 0f);
+			return new VoxelFelling(n[0], n[1], n[2], n[3], n[4], n[5] != 0f, n[6] != 0f);
 		}
 		set
 		{
@@ -58,7 +58,11 @@ public static unsafe partial class Voxels
 			{
 				return;
 			}
-			var n = stackalloc float[6] { value.Push, value.RestAfter, value.PressDepth, value.PressTo, value.WoodDensity, value.Clippings ? 1f : 0f };
+			var n = stackalloc float[7]
+			{
+				value.Push, value.RestAfter, value.PressDepth, value.PressTo, value.WoodDensity, value.Clippings ? 1f : 0f,
+				value.InPlane ? 1f : 0f,
+			};
 			Native.Api->VoxelFelling(1, n);
 		}
 	}

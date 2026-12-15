@@ -702,6 +702,9 @@ pub enum Prop {
     VoxelBuilt,
     /// The most pieces of what was built falling at once in an endless volume.
     VoxelMostPieces,
+    /// Whether an endless volume's felled and fallen pieces are held to the
+    /// XY plane, as a 2.5D game's play plane.
+    VoxelPiecesInPlane,
     /// Whether bodies hitting what was built in an endless volume dent and
     /// break it, from how much moving energy, and how hard it is to break.
     VoxelImpacts,
@@ -1387,6 +1390,7 @@ impl Prop {
             | Prop::VoxelStrain
             | Prop::VoxelBuilt
             | Prop::VoxelMostPieces
+            | Prop::VoxelPiecesInPlane
             | Prop::VoxelImpacts
             | Prop::VoxelCrushFrom
             | Prop::VoxelImpactStrength
@@ -1866,6 +1870,7 @@ impl Prop {
             Prop::VoxelStrain => "strain",
             Prop::VoxelBuilt => "built",
             Prop::VoxelMostPieces => "most_pieces",
+            Prop::VoxelPiecesInPlane => "pieces_in_plane",
             Prop::VoxelImpacts => "impacts",
             Prop::VoxelCrushFrom => "crush_from",
             Prop::VoxelImpactStrength => "impact_strength",
@@ -2586,7 +2591,13 @@ pub fn props(world: &World, entity: Entity, part: &Part, types: &ScriptTypes) ->
                         Prop::VoxelRockSeed,
                     ]);
                 }
-                props.extend([Prop::VoxelAnchor, Prop::VoxelStrain, Prop::VoxelBuilt, Prop::VoxelMostPieces]);
+                props.extend([
+                    Prop::VoxelAnchor,
+                    Prop::VoxelStrain,
+                    Prop::VoxelBuilt,
+                    Prop::VoxelMostPieces,
+                    Prop::VoxelPiecesInPlane,
+                ]);
                 props.push(Prop::VoxelImpacts);
                 if source.is_some_and(|source| source.0.impacts) {
                     props.extend([Prop::VoxelCrushFrom, Prop::VoxelImpactStrength]);
@@ -3269,6 +3280,7 @@ pub fn label(prop: &Prop) -> String {
         Prop::VoxelStrain => "Strain",
         Prop::VoxelBuilt => "Built Of",
         Prop::VoxelMostPieces => "Most Pieces",
+        Prop::VoxelPiecesInPlane => "Pieces In Plane",
         Prop::VoxelImpacts => "Impacts",
         Prop::VoxelCrushFrom => "Crush From (J)",
         Prop::VoxelImpactStrength => "Impact Strength",
@@ -4494,6 +4506,7 @@ pub fn get(game: &Game, types: &ScriptTypes, entity: Entity, prop: &Prop) -> Opt
         | Prop::VoxelStrain
         | Prop::VoxelBuilt
         | Prop::VoxelMostPieces
+        | Prop::VoxelPiecesInPlane
         | Prop::VoxelImpacts
         | Prop::VoxelCrushFrom
         | Prop::VoxelImpactStrength
@@ -6728,6 +6741,7 @@ fn voxel_value(data: &voxear_engine::voxel_volumes::VoxelVolumeData, prop: &Prop
             voxear_render::VoxelStuff::ALL.iter().map(|stuff| stuff.name().to_string()).collect(),
         ),
         Prop::VoxelMostPieces => Value::Number(data.most_pieces as f32),
+        Prop::VoxelPiecesInPlane => Value::Toggle(data.felling.in_plane),
         Prop::VoxelImpacts => Value::Toggle(data.impacts),
         Prop::VoxelCrushFrom => Value::Number(data.crush_from),
         Prop::VoxelImpactStrength => Value::Number(data.impact_strength),
@@ -6798,6 +6812,7 @@ fn set_voxel_volume(world: &mut World, entity: Entity, prop: &Prop, value: Value
             data.built = voxear_render::VoxelStuff::ALL.get(index).copied().unwrap_or_default();
         }
         (Prop::VoxelMostPieces, Value::Number(n)) => data.most_pieces = n.round().clamp(0.0, 48.0) as u32,
+        (Prop::VoxelPiecesInPlane, Value::Toggle(on)) => data.felling.in_plane = on,
         (Prop::VoxelImpacts, Value::Toggle(on)) => data.impacts = on,
         (Prop::VoxelCrushFrom, Value::Number(n)) => data.crush_from = n.clamp(0.0, 1.0e9),
         (Prop::VoxelImpactStrength, Value::Number(n)) => data.impact_strength = n.clamp(0.01, 1000.0),

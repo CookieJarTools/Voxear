@@ -1060,12 +1060,14 @@ pub(crate) fn register() {
         (counts, done.pieces.iter().map(script_piece).collect(), done.mown.iter().map(|at| at.to_array()).collect())
     });
     voxear_scripting::set_voxel_felling(|world, given| {
-        if let Some([push, rest_after, press_depth, press_to, wood_density, clippings]) = given {
-            let felling = VoxelFelling { push, rest_after, press_depth, press_to, wood_density, clippings: clippings != 0.0 };
+        if let Some([push, rest_after, press_depth, press_to, wood_density, clippings, in_plane]) = given {
+            let (clippings, in_plane) = (clippings != 0.0, in_plane != 0.0);
+            let felling = VoxelFelling { push, rest_after, press_depth, press_to, wood_density, clippings, in_plane };
             set_felling(world, felling, None);
         }
         felling(world).map(|f| {
-            [f.push, f.rest_after, f.press_depth, f.press_to, f.wood_density, f32::from(u8::from(f.clippings))]
+            let flag = |on: bool| f32::from(u8::from(on));
+            [f.push, f.rest_after, f.press_depth, f.press_to, f.wood_density, flag(f.clippings), flag(f.in_plane)]
         })
     });
     voxear_scripting::set_voxel_pieces(|world, entity, act| {

@@ -627,8 +627,9 @@ pub(crate) unsafe extern "C" fn voxel_cutting(felled: i32, regrow: f32, found: *
 /// What answers `Voxels.Felling`: given 1, sets how every endless Voxel
 /// Volume's felled trees fall and rest to `numbers` (the push, how long
 /// still to rest, how deep and to what share leaves are pressed, the wood's
-/// density, and 1 for clippings), and either way gives the first one's.
-pub type VoxelFellingCall = fn(&mut World, Option<[f32; 6]>) -> Option<[f32; 6]>;
+/// density, 1 for clippings, and 1 for pieces held to the XY plane), and
+/// either way gives the first one's.
+pub type VoxelFellingCall = fn(&mut World, Option<[f32; 7]>) -> Option<[f32; 7]>;
 
 static FELLING: OnceLock<VoxelFellingCall> = OnceLock::new();
 
@@ -640,7 +641,7 @@ pub fn set_voxel_felling(felling: VoxelFellingCall) {
 /// `Voxels.Felling`: `set` 1 sets every endless volume's to `numbers`, 0
 /// only asks; 1 with the first one's in `numbers`, 0 where there is none,
 /// -1 while scripts are not running.
-pub(crate) unsafe extern "C" fn voxel_felling(set: i32, numbers: *mut [f32; 6]) -> i32 {
+pub(crate) unsafe extern "C" fn voxel_felling(set: i32, numbers: *mut [f32; 7]) -> i32 {
     let Some(felling) = FELLING.get() else { return -1 };
     if numbers.is_null() {
         return -1;

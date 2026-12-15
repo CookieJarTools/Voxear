@@ -27,7 +27,7 @@ use voxear_ecs::{Component, Entity, World};
 use voxear_render::{VoxelChanges, VoxelCut, VoxelFelled, VoxelPiece, VoxelTreesLoose, VoxelVolume};
 use voxear_scene::Transform;
 
-use crate::physics::{Acoustic, Collider, ColliderBoxes, PhysicsScene, Rigidbody};
+use crate::physics::{Acoustic, Axes, Collider, ColliderBoxes, PhysicsScene, Rigidbody};
 
 /// How many steps cut grass grows back in: each makes its columns again.
 const GROW_STEPS: f32 = 16.0;
@@ -505,7 +505,12 @@ fn spawn_body_of(
     let key =
         place.to_array().iter().fold(piece.voxels.len() as u64, |key, a| key.rotate_left(17) ^ u64::from(a.to_bits()));
     let collider = Collider { friction: 0.8, acoustic, ..Collider::default() };
-    let rigidbody = Rigidbody { mass, kinematic: true, angular_drag: 0.3, ..Rigidbody::default() };
+    let mut rigidbody = Rigidbody { mass, kinematic: true, angular_drag: 0.3, ..Rigidbody::default() };
+    // Held to the play plane, as its volume says, once it falls.
+    if world.get::<VoxelVolume>(volume).is_some_and(|volume| volume.felling.in_plane) {
+        rigidbody.freeze_position = Axes::Z;
+        rigidbody.freeze_rotation = Axes::new(true, true, false);
+    }
     let reach = boxes.iter().map(|(at, half)| at.length() + half.length()).fold(0.0, f32::max);
     let piece = Arc::new(piece);
     let entity = world.spawn((Transform::from_position(place), voxear_scene::Name(name.into())));

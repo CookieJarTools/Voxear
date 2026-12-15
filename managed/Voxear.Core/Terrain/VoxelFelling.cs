@@ -16,13 +16,17 @@ namespace Voxear;
 /// <param name="WoodDensity">How heavy the wood is, in kilograms a cubic metre.</param>
 /// <param name="Clippings">Whether clippings fly up where grass is cut; off, <see cref="VoxelCutDone.Mown"/> says
 /// where, for a game's own effect.</param>
+/// <param name="InPlane">Whether felled trees and fallen pieces of what was built are held to the XY plane through
+/// where each came loose, as a 2.5D game's play plane: never moving along Z, and only turning about it, as
+/// <see cref="Freeze.Plane"/> holds a Rigidbody.</param>
 public readonly record struct VoxelFelling(
 	float Push = 0.6f,
 	float RestAfter = 1f,
 	float PressDepth = 0.7f,
 	float PressTo = 0.45f,
 	float WoodDensity = 650f,
-	bool Clippings = true)
+	bool Clippings = true,
+	bool InPlane = false)
 {
 	/// <summary>As a volume comes.</summary>
 	public VoxelFelling() : this(0.6f)

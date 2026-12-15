@@ -691,7 +691,7 @@ pub(crate) struct NativeApi {
     pub voxel_cutting: unsafe extern "C" fn(felled: i32, regrow: f32, found: *mut [f32; 2]) -> i32,
     /// `Voxels.Felling`: with `set` 1 sets every endless Voxel Volume's felling to `numbers` (push, rest after, press
     /// depth, press to, wood density, clippings); 1 with the first one's in `numbers`, 0 for none.
-    pub voxel_felling: unsafe extern "C" fn(set: i32, numbers: *mut [f32; 6]) -> i32,
+    pub voxel_felling: unsafe extern "C" fn(set: i32, numbers: *mut [f32; 7]) -> i32,
     pub voxel_raycast_meeting: unsafe extern "C" fn(
         origin: *const [f32; 3],
         direction: *const [f32; 3],

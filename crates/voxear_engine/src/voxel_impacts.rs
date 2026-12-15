@@ -163,6 +163,7 @@ pub fn step(world: &mut World, dt: f32) {
         .query_ref::<(Entity, &Rigidbody)>()
         .without::<VoxelPieceBody>()
         .without::<NeedsNoVoxels>()
+        .without::<crate::voxel_debris::VoxelDebrisBit>()
         .into_iter()
         .filter(|(_, body)| !body.kinematic && body.breaks > 0.0)
         .map(|(entity, body)| (entity, *body))
@@ -310,6 +311,8 @@ fn struck(world: &mut World, hit: &Slowed, entity: Entity, corner: Vec3, impacts
     let over = energy - impacts.crush_from;
     let crush = voxear_render::voxel_crush(&before, &patch, way, over, impacts.strength);
     done.crushed = crush.crushed.len();
+    // What it crushed sprays back out of the dent.
+    crate::voxel_debris::from_cells(world, entity, &before, corner, &crush.crushed, point + way, 1.0 + speed * 0.25);
     let mut after = before.clone();
     after.changes = Arc::new(crush.changes.clone());
     if let Some(volume) = world.get_mut::<VoxelVolume>(entity) {

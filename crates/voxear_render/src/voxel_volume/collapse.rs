@@ -127,7 +127,8 @@ pub(super) struct Look {
     pub stuff: VoxelStuff,
 }
 
-const B: i32 = 8;
+/// How many voxels a brick measures each way.
+pub const B: i32 = 8;
 const CELLS: usize = 512;
 
 /// Which of its four colours paving `paving` (cobbles 0, flagstones,
@@ -595,6 +596,28 @@ pub(super) fn piece_of(grid: &mut Grid, found: &[IVec3]) -> VoxelPiece {
     VoxelPiece { low: least, size, voxels, palette, wood, voxel, mass }
 }
 
+/// The colour of each of `cells` (in voxels from the volume's corner) as
+/// what was built there looks in `volume`: for the debris that flies where
+/// it broke. A stone grey where nothing built is.
+pub fn built_colours(volume: &VoxelVolume, cells: &[IVec3]) -> Vec<[u8; 4]> {
+    let block = volume.voxels_per_metre.clamp(1, MOST_VOXELS_A_METRE);
+    let woods = trees::woods(&volume.trees, block);
+    let mut grid = Grid::new(volume, woods.as_deref());
+    cells
+        .iter()
+        .map(|c| match grid.class(*c) {
+            BUILT => {
+                let look = usize::from(grid.look_of(*c));
+                grid.looks.get(look).map_or(STONE_GREY, |look| look.colour)
+            }
+            _ => STONE_GREY,
+        })
+        .collect()
+}
+
+/// What debris of nothing known to be built is coloured.
+const STONE_GREY: [u8; 4] = [160, 150, 140, 255];
+
 /// Where a blast goes: every built voxel whose middle is within `radius`
 /// metres of `at`, in metres from the volume's corner.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -777,6 +800,21 @@ pub(super) mod tests {
             Quat::IDENTITY,
             Some(VoxelMaterial::Planks),
         ));
+    }
+
+    #[test]
+    fn debris_takes_the_colours_of_what_was_built_where_it_broke() {
+        let mut volume = flat();
+        house(&mut volume, Vec3::new(4.0, 1.0, 4.0), 6.0, 6.0, 3.0);
+        let block = volume.voxels_per_metre as f32;
+        let cell = |metres: Vec3| (metres * block).floor().as_ivec3();
+        // A wall's brick, the roof's plank, the room's air.
+        let cells = [cell(Vec3::new(4.1, 2.0, 7.0)), cell(Vec3::new(7.0, 4.1, 7.0)), cell(Vec3::new(7.0, 2.0, 7.0))];
+        let colours = built_colours(&volume, &cells);
+        assert_ne!(colours[0], STONE_GREY, "a wall's brick");
+        assert_ne!(colours[1], STONE_GREY, "a plank");
+        assert_ne!(colours[0], colours[1], "bricks and planks alike");
+        assert_eq!(colours[2], STONE_GREY, "air");
     }
 
     #[test]

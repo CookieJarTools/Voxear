@@ -67,7 +67,7 @@ pub use fell::{
     stamp as voxel_stamp, tree_trunks as voxel_tree_trunks,
 };
 pub use collapse::{
-    CRUMBS as VOXEL_CRUMBS, VoxelAnchor, VoxelBlast, VoxelBlastDone, VoxelLoosened, VoxelSettled, VoxelStuff,
+    CRUMBS as VOXEL_CRUMBS, B as VOXEL_BRICK, built_colours as voxel_built_colours, VoxelAnchor, VoxelBlast, VoxelBlastDone, VoxelLoosened, VoxelSettled, VoxelStuff,
     blast as voxel_blast, blast_dig as voxel_blast_dig, dug_between as voxel_dug_between, loosen as voxel_loosen, settle as voxel_settle,
     settle_struck as voxel_settle_struck,
 };
@@ -191,6 +191,9 @@ pub struct VoxelVolume {
     pub impacts: VoxelImpacts,
     /// How its felled trees fall and rest, and what flies from cut grass.
     pub felling: VoxelFelling,
+    /// The small pieces that fly where what was built in an endless volume
+    /// breaks, crumbles or is crushed.
+    pub debris: VoxelDebris,
     /// The rocks that hang in the air over an endless volume's ground, if
     /// it has any.
     pub rocks: Option<VoxelRocks>,
@@ -250,6 +253,49 @@ impl VoxelFelling {
             wood_density: keep(self.wood_density, 1.0, 20_000.0, made.wood_density),
             clippings: self.clippings,
             in_plane: self.in_plane,
+        }
+    }
+}
+
+/// The debris that flies where what was built in an endless Voxel Volume
+/// breaks: small chunks in its colours, each a body of its own that
+/// bounces, settles and shrinks away. They are kept in a pool as large as
+/// `most`, the oldest thrown again once it is full, so a large collapse
+/// never makes more bodies than that.
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct VoxelDebris {
+    /// Whether any flies.
+    pub on: bool,
+    /// How much flies, against as it comes: 2 throws twice as many.
+    pub amount: f32,
+    /// The most there are at once.
+    pub most: u32,
+    /// How long each lasts, in seconds, the last of it shrinking away.
+    pub lasts: f32,
+}
+
+impl Default for VoxelDebris {
+    fn default() -> Self {
+        Self { on: true, amount: 1.0, most: 96, lasts: 6.0 }
+    }
+}
+
+impl VoxelDebris {
+    /// The most a volume's pool may hold.
+    pub const LARGEST: u32 = 1024;
+
+    /// These with every number kept to what makes sense.
+    pub fn kept(self) -> Self {
+        let keep = |value: f32, low: f32, high: f32, otherwise: f32| {
+            if value.is_finite() { value.clamp(low, high) } else { otherwise }
+        };
+        let made = Self::default();
+        Self {
+            on: self.on,
+            amount: keep(self.amount, 0.0, 8.0, made.amount),
+            most: self.most.min(Self::LARGEST),
+            lasts: keep(self.lasts, 0.1, 120.0, made.lasts),
         }
     }
 }
@@ -580,6 +626,7 @@ impl Default for VoxelVolume {
             most_pieces: MOST_PIECES,
             impacts: VoxelImpacts::default(),
             felling: VoxelFelling::default(),
+            debris: VoxelDebris::default(),
             rocks: None,
         }
     }

@@ -1544,6 +1544,9 @@ impl Game {
             crate::trees::update(&mut self.engine.world, &mut self.content, delta);
             crate::saplings::update(&mut self.engine.world, &mut self.content, delta);
             crate::item_drops::update(&mut self.engine.world, &mut self.content, renderer.as_deref_mut(), delta);
+            if let Some(renderer) = renderer.as_deref_mut() {
+                crate::voxel_debris::give_looks(&mut self.engine.world, &mut self.content, renderer);
+            }
             self.show_dropped_prefabs(renderer.as_deref_mut());
         }
         {

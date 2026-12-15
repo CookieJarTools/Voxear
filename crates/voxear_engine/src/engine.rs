@@ -883,6 +883,8 @@ impl Engine {
         }
         // What was built comes loose and gives way, whether or not anything has a body yet.
         crate::voxel_collapse::step(&mut self.world, dt, &stepped);
+        // Debris thrown where it broke flies, settles and shrinks away.
+        crate::voxel_debris::step(&mut self.world, dt);
         let scene = self.world.remove_resource::<PhysicsScene2D>();
         let flat = crate::modules::has(&self.world, crate::modules::Module::Physics2D);
         let made_2d = || {

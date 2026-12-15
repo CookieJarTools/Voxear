@@ -154,6 +154,7 @@ pub fn blast(world: &mut World, at: Vec3, radius: f32, options: BlastOptions, on
         }
         crate::voxel_sync::hint_change(world, entity, &volume, &changes, crate::voxel_sync::HintWhat::Blast(local));
         raise_dust(world, dust.iter().map(|p| corner + *p));
+        crate::voxel_debris::from_cells(world, entity, &volume, corner, &dug, at, options.throw + 2.0);
         let job =
             Job { before: volume, dug, from: at, throw: options.throw, pieces: options.pieces, rest: options.rest };
         if options.wait {
@@ -321,10 +322,12 @@ pub(crate) fn loosen(
     thrown: bool,
 ) -> Vec<FelledPiece> {
     let Some((_, corner)) = volumes(world, Some(entity)).pop() else { return Vec::new() };
+    if dig.is_empty() && pieces.is_empty() {
+        return Vec::new();
+    }
+    // What crumbled flies as debris, coloured as it was before it is dug out.
+    crate::voxel_debris::from_crumbs(world, entity, corner, dig, crumbs);
     if let Some(volume) = world.get_mut::<VoxelVolume>(entity) {
-        if dig.is_empty() && pieces.is_empty() {
-            return Vec::new();
-        }
         let changes = Arc::make_mut(&mut volume.changes);
         for c in dig {
             changes.set(*c, None);
@@ -339,6 +342,12 @@ pub(crate) fn loosen(
         if gone || piece.voxels.len() < DEBRIS {
             if !gone {
                 raise_dust(world, std::iter::once(place));
+                let velocity = match thrown && job.throw > 0.0 {
+                    true => (place - job.from).normalize_or(Vec3::Y) * job.throw,
+                    false => Vec3::ZERO,
+                };
+                let low = corner + piece.low.as_vec3() * piece.voxel;
+                crate::voxel_debris::from_piece(world, entity, &piece, low, Quat::IDENTITY, velocity);
             }
             made.push(felled(None, place, &piece));
             continue;
@@ -756,9 +765,21 @@ pub fn chip(world: &mut World, entity: Entity, at: Vec3, radius: f32) -> usize {
     }
     raise_dust(world, std::iter::once(at));
     if kept.len() < DEBRIS {
+        fall_to_bits(world, entity);
         crate::voxel_felling::remove_piece(world, entity);
         return taken;
     }
+    // What was chipped off flies from where it was hit, out of the piece.
+    let chipped: Vec<([u16; 3], u8)> = piece
+        .voxels
+        .iter()
+        .copied()
+        .filter(|(c, _)| (Vec3::new(f32::from(c[0]), f32::from(c[1]), f32::from(c[2])) + 0.5).distance(local) <= r)
+        .collect();
+    let corner = position - rotation * body.middle;
+    let going = world.get::<PieceSpeed>(entity).map_or(Vec3::ZERO, |s| s.speed);
+    let out = going + (at - position).normalize_or(Vec3::Y) * 2.0;
+    crate::voxel_debris::from_voxels(world, body.volume, piece, chipped, corner, rotation, out);
     let left = kept.len() as f32 / piece.voxels.len() as f32;
     let chipped = VoxelPiece { voxels: kept, mass: piece.mass * left, ..(**piece).clone() };
     world.insert(body.look, crate::voxel_felling::piece_volume(&chipped));
@@ -788,10 +809,21 @@ fn keep_to_most(world: &mut World) {
         let end = live[at..].iter().position(|l| l.1 != volume).map_or(live.len(), |n| at + n);
         for (entity, _, _, place) in live[(at + most).min(end)..end].to_vec() {
             raise_dust(world, std::iter::once(place));
+            fall_to_bits(world, entity);
             crate::voxel_felling::remove_piece(world, entity);
         }
         at = end;
     }
+}
+
+/// Throws debris from built piece `entity` as it falls to dust, going as
+/// fast as it was.
+fn fall_to_bits(world: &mut World, entity: Entity) {
+    let Some(body) = world.get::<VoxelPieceBody>(entity).cloned() else { return };
+    let Some((position, rotation)) = world.get::<Transform>(entity).map(|t| (t.position, t.rotation)) else { return };
+    let speed = world.get::<PieceSpeed>(entity).map_or(Vec3::ZERO, |s| s.speed);
+    let corner = position - rotation * body.middle;
+    crate::voxel_debris::from_piece(world, body.volume, &body.piece, corner, rotation, speed);
 }
 
 /// Whether every endless volume has settled: nothing being worked out and

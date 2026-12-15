@@ -715,6 +715,12 @@ pub enum Prop {
     VoxelImpacts,
     VoxelCrushFrom,
     VoxelImpactStrength,
+    /// Whether debris flies where what was built in an endless volume
+    /// breaks, how much, the most at once, and how long each lasts.
+    VoxelDebris,
+    VoxelDebrisAmount,
+    VoxelMostDebris,
+    VoxelDebrisLasts,
     VoxelGround,
     VoxelGroundHeight,
     VoxelHills,
@@ -1402,6 +1408,10 @@ impl Prop {
             | Prop::VoxelImpacts
             | Prop::VoxelCrushFrom
             | Prop::VoxelImpactStrength
+            | Prop::VoxelDebris
+            | Prop::VoxelDebrisAmount
+            | Prop::VoxelMostDebris
+            | Prop::VoxelDebrisLasts
             | Prop::VoxelGround
             | Prop::VoxelGroundHeight
             | Prop::VoxelHills
@@ -1883,6 +1893,10 @@ impl Prop {
             Prop::VoxelImpacts => "impacts",
             Prop::VoxelCrushFrom => "crush_from",
             Prop::VoxelImpactStrength => "impact_strength",
+            Prop::VoxelDebris => "debris",
+            Prop::VoxelDebrisAmount => "debris_amount",
+            Prop::VoxelMostDebris => "most_debris",
+            Prop::VoxelDebrisLasts => "debris_lasts",
             Prop::VoxelGround => "ground",
             Prop::VoxelGroundHeight => "ground_height",
             Prop::VoxelHills => "hills",
@@ -2612,6 +2626,10 @@ pub fn props(world: &World, entity: Entity, part: &Part, types: &ScriptTypes) ->
                 if source.is_some_and(|source| source.0.impacts) {
                     props.extend([Prop::VoxelCrushFrom, Prop::VoxelImpactStrength]);
                 }
+                props.push(Prop::VoxelDebris);
+                if source.is_some_and(|source| source.0.debris.on) {
+                    props.extend([Prop::VoxelDebrisAmount, Prop::VoxelMostDebris, Prop::VoxelDebrisLasts]);
+                }
                 props.extend(mobs);
             }
             // An endless volume's ground has no stamps yet.
@@ -3296,6 +3314,10 @@ pub fn label(prop: &Prop) -> String {
         Prop::VoxelImpacts => "Impacts",
         Prop::VoxelCrushFrom => "Crush From (J)",
         Prop::VoxelImpactStrength => "Impact Strength",
+        Prop::VoxelDebris => "Debris",
+        Prop::VoxelDebrisAmount => "Debris Amount",
+        Prop::VoxelMostDebris => "Most Debris",
+        Prop::VoxelDebrisLasts => "Debris Lasts (s)",
         Prop::VoxelGround => "Own Ground",
         Prop::VoxelGroundHeight => "Ground Height",
         Prop::VoxelHills => "Hills",
@@ -4526,6 +4548,10 @@ pub fn get(game: &Game, types: &ScriptTypes, entity: Entity, prop: &Prop) -> Opt
         | Prop::VoxelImpacts
         | Prop::VoxelCrushFrom
         | Prop::VoxelImpactStrength
+        | Prop::VoxelDebris
+        | Prop::VoxelDebrisAmount
+        | Prop::VoxelMostDebris
+        | Prop::VoxelDebrisLasts
         | Prop::VoxelGround
         | Prop::VoxelGroundHeight
         | Prop::VoxelHills
@@ -6779,6 +6805,10 @@ fn voxel_value(data: &voxear_engine::voxel_volumes::VoxelVolumeData, prop: &Prop
         Prop::VoxelImpacts => Value::Toggle(data.impacts),
         Prop::VoxelCrushFrom => Value::Number(data.crush_from),
         Prop::VoxelImpactStrength => Value::Number(data.impact_strength),
+        Prop::VoxelDebris => Value::Toggle(data.debris.on),
+        Prop::VoxelDebrisAmount => Value::Number(data.debris.amount),
+        Prop::VoxelMostDebris => Value::Number(data.debris.most as f32),
+        Prop::VoxelDebrisLasts => Value::Number(data.debris.lasts),
         Prop::VoxelGround => Value::Toggle(data.ground_on),
         Prop::VoxelGroundHeight => Value::Number(ground.height),
         Prop::VoxelHills => Value::Number(ground.hills),
@@ -6850,6 +6880,12 @@ fn set_voxel_volume(world: &mut World, entity: Entity, prop: &Prop, value: Value
         (Prop::VoxelImpacts, Value::Toggle(on)) => data.impacts = on,
         (Prop::VoxelCrushFrom, Value::Number(n)) => data.crush_from = n.clamp(0.0, 1.0e9),
         (Prop::VoxelImpactStrength, Value::Number(n)) => data.impact_strength = n.clamp(0.01, 1000.0),
+        (Prop::VoxelDebris, Value::Toggle(on)) => data.debris.on = on,
+        (Prop::VoxelDebrisAmount, Value::Number(n)) => data.debris.amount = n.clamp(0.0, 8.0),
+        (Prop::VoxelMostDebris, Value::Number(n)) => {
+            data.debris.most = n.round().clamp(0.0, voxear_render::VoxelDebris::LARGEST as f32) as u32;
+        }
+        (Prop::VoxelDebrisLasts, Value::Number(n)) => data.debris.lasts = n.clamp(0.1, 120.0),
         (Prop::VoxelGeneratorFloor, Value::Number(n)) => data.generator_floor = Some(n.clamp(-100_000.0, 100_000.0)),
         (Prop::VoxelGeneratorAt, Value::Vector(v)) if v.len() == 2 => {
             data.generator_at = [v[0], v[1]].map(|metres| metres.clamp(-1.0e7, 1.0e7));
@@ -6877,6 +6913,7 @@ fn set_voxel_volume(world: &mut World, entity: Entity, prop: &Prop, value: Value
         volume.water = data.water;
         volume.felled = data.felled;
         volume.regrow = data.regrow;
+        volume.debris = data.debris.kept();
         volume.rocks = data.rocks.filter(|_| data.endless);
         if let Some(generator) = &mut volume.generator {
             generator.at = data.generator_at;

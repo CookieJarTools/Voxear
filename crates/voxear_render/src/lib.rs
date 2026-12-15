@@ -189,7 +189,7 @@ pub use voxel_volume::{
     VoxelFinish, VoxelPrinted, VoxelRayHit, VoxelSet, VoxelShape, VoxelSolids, VoxelStamp, VoxelTrees, VoxelVolume, VoxelWaterLook,
     VoxelWaterPoint, MOST_COVER_KINDS, voxel_areas_allow, voxel_ground_at, print::MOST_COLOURS as MOST_PRINT_COLOURS, print::MOST_SWAY as MOST_PRINT_SWAY,
     raycast as voxel_raycast, voxel_print_model, water_at as voxel_water_at, UNCUT, VoxelCut, VoxelCutColumns, VoxelCutDone,
-    VoxelFelled, VoxelFelledTree, VoxelFelling, VoxelPiece, VoxelRayMeets, VoxelTreeWork, VoxelTreesLoose, voxel_cut, voxel_cut_begun, voxel_stamp, voxel_tree_trunks,
+    VoxelFelled, VoxelFelledTree, VoxelFelling, VoxelDebris, voxel_built_colours, VOXEL_BRICK, VoxelPiece, VoxelRayMeets, VoxelTreeWork, VoxelTreesLoose, voxel_cut, voxel_cut_begun, voxel_stamp, voxel_tree_trunks,
     raycast_meeting as voxel_raycast_meeting, MOST_PIECES, VOXEL_CRUMBS, VoxelAnchor, VoxelBlast, VoxelBlastDone,
     VoxelLoosened, VoxelSettled, VoxelStuff, voxel_blast, voxel_blast_dig, voxel_loosen, voxel_settle, voxel_dug_between, VoxelRound, VoxelHinge,
     voxel_settle_struck, VoxelStrike, VoxelCrush, VoxelImpactShape, VoxelImpacts, voxel_crush, voxel_impact_patch, IMPACT_REACH,

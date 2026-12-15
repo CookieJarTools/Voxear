@@ -124,7 +124,11 @@ pub fn section(prop: &Prop) -> Option<&'static str> {
         | Prop::VoxelPiecesInPlane
         | Prop::VoxelImpacts
         | Prop::VoxelCrushFrom
-        | Prop::VoxelImpactStrength => "Building",
+        | Prop::VoxelImpactStrength
+        | Prop::VoxelDebris
+        | Prop::VoxelDebrisAmount
+        | Prop::VoxelMostDebris
+        | Prop::VoxelDebrisLasts => "Building",
         Prop::VoxelStamps => "Stamps",
         _ => return None,
     })

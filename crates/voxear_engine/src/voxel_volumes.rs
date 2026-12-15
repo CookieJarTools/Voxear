@@ -234,6 +234,10 @@ pub struct VoxelVolumeData {
     /// grass: `[obj.voxel_volume.felling]`, left out as it comes.
     #[serde(skip_serializing_if = "is_usual_felling")]
     pub felling: VoxelFelling,
+    /// The debris that flies where what was built in an endless volume
+    /// breaks: `[obj.voxel_volume.debris]`, left out as it comes.
+    #[serde(skip_serializing_if = "is_usual_debris")]
+    pub debris: voxear_render::VoxelDebris,
     /// The rocks that hang in the air over an endless volume's ground:
     /// `[obj.voxel_volume.rocks]`, none unless written.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -262,6 +266,10 @@ fn is_most_pieces(most: &u32) -> bool {
 
 fn is_usual_felling(felling: &VoxelFelling) -> bool {
     *felling == VoxelFelling::default()
+}
+
+fn is_usual_debris(debris: &voxear_render::VoxelDebris) -> bool {
+    *debris == voxear_render::VoxelDebris::default()
 }
 
 fn is_body(felled: &VoxelFelled) -> bool {
@@ -605,6 +613,7 @@ impl Default for VoxelVolumeData {
             crush_from: made.impacts.crush_from,
             impact_strength: made.impacts.strength,
             felling: made.felling,
+            debris: made.debris,
             rocks: made.rocks,
         }
     }
@@ -719,6 +728,7 @@ pub fn made(content: &mut Content, data: &VoxelVolumeData) -> VoxelVolume {
             strength: data.impact_strength.max(0.01),
         },
         felling: data.felling.kept(),
+        debris: data.debris.kept(),
         rocks: data.rocks.filter(|_| data.endless),
     }
 }
@@ -1070,6 +1080,22 @@ pub(crate) fn register() {
             [f.push, f.rest_after, f.press_depth, f.press_to, f.wood_density, flag(f.clippings), flag(f.in_plane)]
         })
     });
+    voxear_scripting::set_voxel_debris(|world, ask| match ask {
+        voxear_scripting::VoxelDebrisAsk::Settings(given) => {
+            if let Some([on, amount, most, lasts]) = given {
+                let most = most.round().max(0.0) as u32;
+                set_debris(world, voxear_render::VoxelDebris { on: on != 0.0, amount, most, lasts }, None);
+            }
+            let flying = crate::voxel_debris::live(world) as f32;
+            debris(world).map(|d| [f32::from(u8::from(d.on)), d.amount, d.most as f32, d.lasts, flying])
+        }
+        voxear_scripting::VoxelDebrisAsk::Throw { at, velocity, count, colour } => {
+            let colour = (colour != 0).then(|| colour.to_le_bytes());
+            let thrown =
+                crate::voxel_debris::throw(world, at.into(), velocity.into(), count as usize, colour);
+            Some([thrown as f32, 0.0, 0.0, 0.0, 0.0])
+        }
+    });
     voxear_scripting::set_voxel_pieces(|world, entity, act| {
         let piece = crate::voxel_felling::piece(world, entity)?;
         let _ = match act {
@@ -1333,6 +1359,28 @@ pub fn set_felling(world: &mut World, felling: VoxelFelling, only: Option<Entity
         }
     }
     reached.len()
+}
+
+/// Sets the debris that flies where what was built in every endless Voxel
+/// Volume breaks, or in `only`'s alone, and its scene writes it: how many
+/// it reached.
+pub fn set_debris(world: &mut World, debris: voxear_render::VoxelDebris, only: Option<Entity>) -> usize {
+    let debris = debris.kept();
+    let reached = endless_volumes(world, only);
+    for &entity in &reached {
+        if let Some(volume) = world.get_mut::<VoxelVolume>(entity) {
+            volume.debris = debris;
+        }
+        if let Some(source) = world.get_mut::<VoxelVolumeSource>(entity) {
+            source.0.debris = debris;
+        }
+    }
+    reached.len()
+}
+
+/// The debris of the first endless Voxel Volume, if there is one.
+pub fn debris(world: &World) -> Option<voxear_render::VoxelDebris> {
+    world.query_ref::<&VoxelVolume>().into_iter().find(|volume| volume.endless).map(|volume| volume.debris)
 }
 
 /// How the first endless Voxel Volume's felled trees fall and rest, if

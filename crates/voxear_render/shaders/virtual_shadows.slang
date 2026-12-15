@@ -75,7 +75,7 @@ struct VsmTap
     float2 corner;
     float metres;
     uint texture;
-    float poolSize;
+    float2 poolSize;
 };
 
 // Where `across` falls in a page's slot, as uv over the pool, kept within the slot, whose border reaches as far as
@@ -114,7 +114,11 @@ VsmTap vsmTap(Frame* frame, float2 across, uint level)
         uint slot = copied ? moving - 1 : (entry & 0xFFFF) - 1;
         uint slots = copied ? VSM_MOVING_POOL_SLOTS : VSM_POOL_SLOTS;
         tap.texture = copied ? frame->vsm.movingPool : frame->vsm.pool;
-        tap.poolSize = float(copied ? VSM_MOVING_POOL : VSM_POOL);
+        // Each pool is as tall as the rows of slots it holds.
+        uint width;
+        uint height;
+        textures[NonUniformResourceIndex(tap.texture)].GetDimensions(width, height);
+        tap.poolSize = float2(width, height);
         // The slot holds the page with VSM_BORDER texels of border all round.
         tap.found = true;
         tap.level = k;

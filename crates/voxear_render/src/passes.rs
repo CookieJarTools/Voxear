@@ -29,10 +29,10 @@ use voxear_rhi::{StorageImageId, TextureId, vk};
 use crate::{
     ambient_occlusion, atmosphere, ddgi, glass,
     gpu::{
-        CLUSTER_COUNT, DRAW_COMMAND_SIZE, DRAWS_AGAIN, DRAWS_INSTANCES, DRAWS_MESHLETS, LIST_EARLY, LIST_LATE,
-        LAMP_PAGE_VIEW, LIST_LOCAL_SHADOW, LIST_SHADOW, LIST_TWO_SIDED, LOCAL_SHADOW_ATLAS, LOCAL_SHADOW_COLUMNS,
-        LOCAL_SHADOW_TILE, Push, VSM_CULL, VSM_CULL_MOVING, VSM_PAGE_VIEW, cleared_draw_counts, draw_count_offset,
-        meshlet_count_offset, meshlet_list, stat, two_sided_shadow,
+        CLUSTER_COUNT, DRAW_COMMAND_SIZE, DRAWS_AGAIN, DRAWS_INSTANCES, DRAWS_MESHLETS, LAMP_PAGE_VIEW, LIST_EARLY,
+        LIST_LATE, LIST_LOCAL_SHADOW, LIST_SHADOW, LIST_TWO_SIDED, LOCAL_SHADOW_COLUMNS, LOCAL_SHADOW_TILE, Push,
+        VSM_CULL, VSM_CULL_MOVING, VSM_PAGE_VIEW, cleared_draw_counts, draw_count_offset, meshlet_count_offset,
+        meshlet_list, stat, two_sided_shadow,
     },
     graph::{BufferAccess, BufferId, FrameGraph, ImageAccess, ImageId, PassContext},
     pipelines::Pipelines,
@@ -467,9 +467,8 @@ pub fn record(
             meshlet_pass(fg, "Local shadow meshlets (still)", &[], [LIST_LOCAL_SHADOW, LIST_LOCAL_SHADOW + count]);
             let (views, blocks, terrains) = (local.views.clone(), blocks.clone(), terrains.clone());
             fg.add_pass("Kept local shadows", &[(kept, ImageAccess::DepthAttachment)], &lamp_drawing, move |ctx| {
-                let [width, height] = LOCAL_SHADOW_ATLAS;
                 let depth = attachment(ctx.view(kept), vk::ImageLayout::DEPTH_ATTACHMENT_OPTIMAL, None);
-                begin_rendering(ctx, vk::Extent2D { width, height }, &[], Some(&depth));
+                begin_rendering(ctx, ctx.extent(kept), &[], Some(&depth));
                 let drawn: Vec<(u32, u32)> = views
                     .iter()
                     .enumerate()
@@ -541,9 +540,8 @@ pub fn record(
         let (atlas, views, lamps) = (local.atlas, local.views.clone(), local.lamps.clone());
         let copies = local.kept.is_some() && lamps.cached != 0;
         fg.add_pass("Local shadows", &images, &lamp_drawing, move |ctx| {
-            let [width, height] = LOCAL_SHADOW_ATLAS;
             let depth = attachment(ctx.view(atlas), vk::ImageLayout::DEPTH_ATTACHMENT_OPTIMAL, Some(clear_depth(1.0)));
-            begin_rendering(ctx, vk::Extent2D { width, height }, &[], Some(&depth));
+            begin_rendering(ctx, ctx.extent(atlas), &[], Some(&depth));
             let all = || {
                 views
                     .iter()
@@ -1275,9 +1273,8 @@ fn record_virtual_shadows(
         }
         let (blocks, terrains) = (blocks.clone(), terrains.clone());
         fg.add_pass("Virtual shadow pages", &[(pool, ImageAccess::DepthAttachment)], &page_drawing, move |ctx| {
-            let side = crate::vsm::POOL;
             let depth = attachment(ctx.view(pool), vk::ImageLayout::DEPTH_ATTACHMENT_OPTIMAL, None);
-            begin_rendering(ctx, vk::Extent2D { width: side, height: side }, &[], Some(&depth));
+            begin_rendering(ctx, ctx.extent(pool), &[], Some(&depth));
             let slot_at = |slot: u16| {
                 let (column, row) =
                     (u32::from(slot) % crate::vsm::POOL_SLOTS, u32::from(slot) / crate::vsm::POOL_SLOTS);
@@ -1383,9 +1380,8 @@ fn record_virtual_shadows(
             &[(moving_pool, ImageAccess::DepthAttachment)],
             drawing,
             move |ctx| {
-                let side = crate::vsm::MOVING_POOL;
                 let depth = attachment(ctx.view(moving_pool), vk::ImageLayout::DEPTH_ATTACHMENT_OPTIMAL, None);
-                begin_rendering(ctx, vk::Extent2D { width: side, height: side }, &[], Some(&depth));
+                begin_rendering(ctx, ctx.extent(moving_pool), &[], Some(&depth));
                 let extent = vk::Extent2D { width: crate::vsm::SLOT, height: crate::vsm::SLOT };
                 let pages = || {
                     batch.iter().enumerate().flat_map(|(at, (_, pages))| {
@@ -1462,9 +1458,8 @@ fn record_lamp_pages(
     let (blocks, terrains) = (frame.blocks.clone(), frame.terrain.clone());
     let (pool, drawn) = (pages.pool, pages.drawn.clone());
     fg.add_pass("Lamp shadow pages", &[(pool, ImageAccess::DepthAttachment)], drawing, move |ctx| {
-        let side = crate::lamp_vsm::POOL;
         let depth = attachment(ctx.view(pool), vk::ImageLayout::DEPTH_ATTACHMENT_OPTIMAL, None);
-        begin_rendering(ctx, vk::Extent2D { width: side, height: side }, &[], Some(&depth));
+        begin_rendering(ctx, ctx.extent(pool), &[], Some(&depth));
         let slot_at = |slot: u16| {
             let (column, row) =
                 (u32::from(slot) % crate::lamp_vsm::POOL_SLOTS, u32::from(slot) / crate::lamp_vsm::POOL_SLOTS);

@@ -49,10 +49,13 @@ pub const PAGE: u32 = 128;
 /// own, and texels a side of a page's slot in the pool.
 pub const BORDER: u32 = 8;
 pub const SLOT: u32 = PAGE + 2 * BORDER;
-/// Slots a side of the pool, and the pool's texels a side.
+/// Slots across the pool, and its texels across. It is as many rows of
+/// slots tall as it needs, up to as many as it has across (`PoolRows`).
 pub const POOL_SLOTS: u32 = 32;
 pub const POOL: u32 = SLOT * POOL_SLOTS;
-const SLOTS: usize = (POOL_SLOTS * POOL_SLOTS) as usize;
+/// Rows of slots the pool starts with: the pages always kept round the
+/// camera and a small scene's fit.
+pub const FIRST_ROWS: u32 = 8;
 /// Pages a side of each level round the camera.
 pub const WINDOW: i32 = 64;
 const WINDOW_PAGES: usize = (WINDOW * WINDOW) as usize;
@@ -66,8 +69,9 @@ const DEPTH_STEP: f32 = 1000.0;
 pub const PAGES_A_FRAME: usize = 96;
 /// The most of those that are pages drawn before and gone stale.
 pub const STALE_A_FRAME: usize = 12;
-/// Slots a side of the moving pool, which holds this frame's copies of the
-/// pages what moves stands in, with it drawn over them, and how many.
+/// Slots across the moving pool, which holds this frame's copies of the
+/// pages what moves stands in, with it drawn over them, and the most it
+/// holds: it is as many rows tall as the most it has held.
 pub const MOVING_POOL_SLOTS: u32 = 16;
 pub const MOVING_POOL: u32 = SLOT * MOVING_POOL_SLOTS;
 pub const MOVING_SLOTS: usize = (MOVING_POOL_SLOTS * MOVING_POOL_SLOTS) as usize;
@@ -237,6 +241,48 @@ pub(crate) fn gpu(
     gpu
 }
 
+/// How many rows of slots a pool of shadow pages is made with. It starts
+/// with a few; once a frame asks for more than three quarters of its slots,
+/// it grows to room for half as many again as were asked for, up to its
+/// most, and what it held is copied into the larger pool, so its pages keep
+/// their slots (see `FrameGraph::grown_history_image`).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct PoolRows {
+    made: u32,
+    wanted: u32,
+    most: u32,
+    across: u32,
+}
+
+impl PoolRows {
+    pub const fn new(first: u32, most: u32, across: u32) -> Self {
+        Self { made: first, wanted: first, most, across }
+    }
+
+    /// The slots the pool holds as made.
+    pub fn slots(&self) -> usize {
+        (self.made * self.across) as usize
+    }
+
+    /// The rows to make the pool with.
+    pub fn wanted(&self) -> u32 {
+        self.wanted
+    }
+
+    /// Notes that the pool was made with `rows` rows.
+    pub fn made_with(&mut self, rows: u32) {
+        self.made = rows;
+    }
+
+    /// Notes how many pages a frame asks for.
+    pub fn asked(&mut self, pages: usize) {
+        if pages * 4 > self.slots() * 3 {
+            let rows = (pages * 3 / 2).div_ceil(self.across as usize) as u32;
+            self.wanted = self.wanted.max(rows.min(self.most));
+        }
+    }
+}
+
 /// A view's virtual shadow maps, kept from frame to frame.
 pub(crate) struct VirtualShadows {
     basis: Option<Basis>,
@@ -245,17 +291,14 @@ pub(crate) struct VirtualShadows {
     free: Vec<u16>,
     /// The windows' origins each frame in flight asked for its pages with.
     asked_with: [Option<[[i32; 2]; LEVELS]>; FRAMES_IN_FLIGHT],
+    rows: PoolRows,
+    /// The most rows the moving pool has needed.
+    moving_rows: u32,
 }
 
 impl Default for VirtualShadows {
     fn default() -> Self {
-        Self {
-            basis: None,
-            depth_min: 0.0,
-            pages: HashMap::new(),
-            free: (0..SLOTS as u16).rev().collect(),
-            asked_with: [None; FRAMES_IN_FLIGHT],
-        }
+        Self::emptied(PoolRows::new(FIRST_ROWS, POOL_SLOTS, POOL_SLOTS), 1)
     }
 }
 
@@ -275,9 +318,47 @@ pub(crate) struct VsmInput<'a> {
 }
 
 impl VirtualShadows {
-    /// Forgets every page, as when the pool is made anew.
+    fn emptied(rows: PoolRows, moving_rows: u32) -> Self {
+        Self {
+            basis: None,
+            depth_min: 0.0,
+            pages: HashMap::new(),
+            free: (0..rows.slots() as u16).rev().collect(),
+            asked_with: [None; FRAMES_IN_FLIGHT],
+            rows,
+            moving_rows,
+        }
+    }
+
+    /// Forgets every page, as when the sun turns.
     pub fn forget(&mut self) {
-        *self = Self::default();
+        *self = Self::emptied(self.rows, self.moving_rows);
+    }
+
+    /// The rows of slots to make the pool with.
+    pub fn rows(&self) -> u32 {
+        self.rows.wanted()
+    }
+
+    /// Notes the pool's rows of slots this frame: one just made starts
+    /// again with nothing held, one grown into a larger one keeps its pages
+    /// and has the new rows' slots free.
+    pub fn held_in(&mut self, rows: u32, new: bool) {
+        if new {
+            self.rows.made_with(rows);
+            self.forget();
+        } else if rows as usize * POOL_SLOTS as usize > self.rows.slots() {
+            let (from, to) = (self.rows.slots(), rows as usize * POOL_SLOTS as usize);
+            self.free.splice(0..0, (from..to).rev().map(|slot| slot as u16));
+            self.rows.made_with(rows);
+        }
+    }
+
+    /// The rows to make the moving pool with for `pages` pages: as many as
+    /// the most it has held, so it is seldom made anew.
+    pub fn moving_rows(&mut self, pages: usize) -> u32 {
+        self.moving_rows = self.moving_rows.max(pages.div_ceil(MOVING_POOL_SLOTS as usize) as u32);
+        self.moving_rows
     }
 
     /// Brings the pages up to this frame: gives the pages asked for slots,
@@ -339,6 +420,7 @@ impl VirtualShadows {
             }
         }
         asked.retain(within);
+        self.rows.asked(asked.len());
 
         // Pages out of their window go.
         let free = &mut self.free;
@@ -589,6 +671,28 @@ mod tests {
         for frame in 22..=60 {
             vsm.update(input(Vec3::new(9000.0, 0.0, 0.0), frame, None, &[]));
         }
-        assert!(vsm.pages.len() + vsm.free.len() == SLOTS, "every slot held or free");
+        assert!(vsm.pages.len() + vsm.free.len() == vsm.rows.slots(), "every slot held or free");
+    }
+
+    #[test]
+    fn the_pool_grows_with_the_pages_asked_for_and_keeps_those_it_holds() {
+        let mut vsm = VirtualShadows::default();
+        vsm.update(input(Vec3::ZERO, 1, None, &[]));
+        vsm.update(input(Vec3::ZERO, 2, None, &[]));
+        assert_eq!(vsm.rows(), FIRST_ROWS, "the kept coarse pages fit");
+        // Four hundred pages of the finest level asked for, as the frame in flight on slot 1 saw them.
+        let mut words = vec![0u32; REQUEST_WORDS];
+        (0..400).for_each(|index| words[index / 32] |= 1 << (index % 32));
+        vsm.update(input(Vec3::ZERO, 3, Some(&words), &[]));
+        let asked = 400 + vsm.pages.keys().filter(|key| key.level != 0).count();
+        assert_eq!(vsm.rows(), (asked * 3 / 2).div_ceil(POOL_SLOTS as usize) as u32, "room for half again");
+        assert_eq!(vsm.pages.len(), vsm.rows.slots(), "every slot it had is held");
+        // Grown into a larger pool, it keeps its pages; made anew, it starts again.
+        let (held, rows) = (vsm.pages.len(), vsm.rows());
+        vsm.held_in(rows, false);
+        assert_eq!(vsm.pages.len(), held);
+        assert_eq!(vsm.pages.len() + vsm.free.len(), (rows * POOL_SLOTS) as usize);
+        vsm.held_in(rows, true);
+        assert!(vsm.pages.is_empty() && vsm.free.len() == (rows * POOL_SLOTS) as usize);
     }
 }

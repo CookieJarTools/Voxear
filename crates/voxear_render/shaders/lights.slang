@@ -512,12 +512,12 @@ void localLightAcross(Light light, float3 position, out float3 u, out float3 v)
     v -= dot(v, way) * way;
 }
 
-// Where in the atlas a point falls in local shadow view `view`.
-float2 localAtlasUv(Frame* frame, uint view, float3 position)
+// Where in the atlas, `size` texels, a point falls in local shadow view `view`.
+float2 localAtlasUv(Frame* frame, uint view, float3 position, float2 size)
 {
     float4 clip = transform(frame->localShadows.viewProj[view], float4(position, 1.0));
     float2 corner = float2(view % LOCAL_SHADOW_COLUMNS, view / LOCAL_SHADOW_COLUMNS) * float(LOCAL_SHADOW_TILE);
-    return (corner + (clip.xy / max(clip.w, 1e-6) * 0.5 + 0.5) * float(LOCAL_SHADOW_TILE)) / float2(LOCAL_SHADOW_ATLAS);
+    return (corner + (clip.xy / max(clip.w, 1e-6) * 0.5 + 0.5) * float(LOCAL_SHADOW_TILE)) / size;
 }
 
 // A shaped light's shadow at `uv` in its view `view`, at a depth of
@@ -528,7 +528,11 @@ float2 localAtlasUv(Frame* frame, uint view, float3 position)
 float localSoftShadow(Frame* frame, Light light, Texture2D atlas, uint view, float2 uv, float depth, float2 low,
     float2 high, float3 position)
 {
-    float2 texelUv = 1.0 / float2(LOCAL_SHADOW_ATLAS);
+    uint width;
+    uint height;
+    atlas.GetDimensions(width, height);
+    float2 size = float2(width, height);
+    float2 texelUv = 1.0 / size;
     float receiver = localShadowDistance(light, depth);
     float angle = frac(52.9829189 * frac(dot(position.xz * 37.0 + position.y * 11.0, float2(0.06711056, 0.00583715)))) * 2.0 * PI;
     angle += float(frame->frameIndex % 64) * 2.39996323;
@@ -537,9 +541,9 @@ float localSoftShadow(Frame* frame, Light light, Texture2D atlas, uint view, flo
     float3 u;
     float3 v;
     localLightAcross(light, position, u, v);
-    float2 base = localAtlasUv(frame, view, position);
-    float2 alongU = localAtlasUv(frame, view, position + u) - base;
-    float2 alongV = localAtlasUv(frame, view, position + v) - base;
+    float2 base = localAtlasUv(frame, view, position, size);
+    float2 alongU = localAtlasUv(frame, view, position + u, size) - base;
+    float2 alongV = localAtlasUv(frame, view, position + v, size) - base;
     float widest = max(length(alongU / texelUv), length(alongV / texelUv));
     // A blocker as near the light as its shape reaches still lies within the light's sight of the point this far.
     float nearest = max(light.shadowNear, light.shadowRadius);
@@ -587,6 +591,8 @@ struct LampTap
     uint mip;
     int2 page;
     float2 corner;
+    // The pool's size, as tall as the rows of slots it holds.
+    float2 poolSize;
 };
 
 // The widest, in texels of a level, a soft shadow's taps reach from the page's middle: short of the border, which a
@@ -646,6 +652,10 @@ LampTap lampTap(Frame* frame, uint slot, uint face, float2 uv, uint mip)
     tap.mip = mip;
     tap.page = 0;
     tap.corner = 0.0;
+    uint width;
+    uint height;
+    textures[frame->lampVsm.pool].GetDimensions(width, height);
+    tap.poolSize = float2(width, height);
     for (uint k = mip; k < LAMP_VSM_MIPS; k++)
     {
         int across = int((LAMP_VSM_FINEST / VSM_PAGE) >> k);
@@ -671,7 +681,7 @@ float2 lampPoolUv(LampTap tap, float2 uv)
 {
     float side = float(LAMP_VSM_FINEST >> tap.mip);
     float2 within = uv * side - float2(tap.page) * float(VSM_PAGE) + float(VSM_BORDER);
-    return (tap.corner + clamp(within, 1.0, float(VSM_SLOT) - 1.0)) / float(LAMP_VSM_POOL);
+    return (tap.corner + clamp(within, 1.0, float(VSM_SLOT) - 1.0)) / tap.poolSize;
 }
 
 // A shaped lamp's soft shadow from its pages, as localSoftShadow reads the atlas: blockers searched for at a level
@@ -780,11 +790,16 @@ float localAtlasShadow(Frame* frame, Light light, uint texture, uint view, float
 {
     float tile = float(LOCAL_SHADOW_TILE);
     float2 corner = float2(view % LOCAL_SHADOW_COLUMNS, view / LOCAL_SHADOW_COLUMNS) * tile;
-    float2 low = (corner + 1.5) / float2(LOCAL_SHADOW_ATLAS);
-    float2 high = (corner + tile - 1.5) / float2(LOCAL_SHADOW_ATLAS);
-    float2 uv = (corner + (ndc.xy * 0.5 + 0.5) * tile) / float2(LOCAL_SHADOW_ATLAS);
-    float2 texel = 1.0 / float2(LOCAL_SHADOW_ATLAS);
+    // The atlas is as tall as the rows of views its lights take.
     Texture2D atlas = textures[NonUniformResourceIndex(texture)];
+    uint width;
+    uint height;
+    atlas.GetDimensions(width, height);
+    float2 size = float2(width, height);
+    float2 low = (corner + 1.5) / size;
+    float2 high = (corner + tile - 1.5) / size;
+    float2 uv = (corner + (ndc.xy * 0.5 + 0.5) * tile) / size;
+    float2 texel = 1.0 / size;
     if (soft && light.shadowRadius > 0.0)
     {
         return localSoftShadow(frame, light, atlas, view, uv, ndc.z, low, high, position);

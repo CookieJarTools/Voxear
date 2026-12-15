@@ -227,6 +227,42 @@ impl RenderGraph {
     }
 }
 
+/// Copies all of `old`, as it was left, into the corner of `new`, which is at
+/// least as large, and waits.
+fn copy_into(gpu: &Gpu, (old, state): (&Image, State), new: &Image) -> Result<()> {
+    let aspect = old.desc.aspect();
+    let range = vk::ImageSubresourceRange::default().aspect_mask(aspect).level_count(1).layer_count(1);
+    let barriers = [
+        vk::ImageMemoryBarrier2::default()
+            .src_stage_mask(state.stage)
+            .src_access_mask(state.access)
+            .dst_stage_mask(vk::PipelineStageFlags2::ALL_TRANSFER)
+            .dst_access_mask(vk::AccessFlags2::TRANSFER_READ)
+            .old_layout(state.layout)
+            .new_layout(vk::ImageLayout::TRANSFER_SRC_OPTIMAL)
+            .image(old.handle)
+            .subresource_range(range),
+        vk::ImageMemoryBarrier2::default()
+            .dst_stage_mask(vk::PipelineStageFlags2::ALL_TRANSFER)
+            .dst_access_mask(vk::AccessFlags2::TRANSFER_WRITE)
+            .old_layout(vk::ImageLayout::UNDEFINED)
+            .new_layout(vk::ImageLayout::TRANSFER_DST_OPTIMAL)
+            .image(new.handle)
+            .subresource_range(range),
+    ];
+    let layers = vk::ImageSubresourceLayers::default().aspect_mask(aspect).layer_count(1);
+    let region = vk::ImageCopy::default().src_subresource(layers).dst_subresource(layers).extent(vk::Extent3D {
+        width: old.desc.width,
+        height: old.desc.height,
+        depth: 1,
+    });
+    gpu.immediate(|cmd| unsafe {
+        gpu.device.cmd_pipeline_barrier2(cmd, &vk::DependencyInfo::default().image_memory_barriers(&barriers));
+        let (src, dst) = (vk::ImageLayout::TRANSFER_SRC_OPTIMAL, vk::ImageLayout::TRANSFER_DST_OPTIMAL);
+        gpu.device.cmd_copy_image(cmd, old.handle, src, new.handle, dst, &[region]);
+    })
+}
+
 fn release(gpu: &Gpu, bindless: &mut Bindless, transient: Transient) {
     bindless.remove_texture(transient.texture);
     for id in transient.storage {
@@ -360,7 +396,7 @@ impl<'a> FrameGraph<'a> {
 
     /// A graph-owned image whose contents are discarded every frame.
     pub fn create_image(&mut self, gpu: &Gpu, bindless: &mut Bindless, name: &str, desc: ImageDesc) -> Result<ImageId> {
-        self.transient(gpu, bindless, name, desc, false)
+        self.transient(gpu, bindless, name, desc, false, false)
     }
 
     /// A graph-owned image every 3D view uses in turn, as the shadow atlas:
@@ -368,9 +404,39 @@ impl<'a> FrameGraph<'a> {
     /// Its size must not depend on the view's.
     pub fn shared_image(&mut self, gpu: &Gpu, bindless: &mut Bindless, name: &str, desc: ImageDesc) -> Result<ImageId> {
         let prefix = std::mem::take(&mut self.prefix);
-        let image = self.transient(gpu, bindless, name, desc, false);
+        let image = self.transient(gpu, bindless, name, desc, false, false);
         self.prefix = prefix;
         image
+    }
+
+    /// As `shared_image`, for one that only grows: as large as the largest
+    /// any view has asked for, so views asking for different sizes do not
+    /// make it anew in turn. It is read by its own size.
+    pub fn grown_shared_image(
+        &mut self,
+        gpu: &Gpu,
+        bindless: &mut Bindless,
+        name: &str,
+        desc: ImageDesc,
+    ) -> Result<ImageId> {
+        let prefix = std::mem::take(&mut self.prefix);
+        let image = self.transient(gpu, bindless, name, desc, false, true);
+        self.prefix = prefix;
+        image
+    }
+
+    /// As `history_image`, for one that only grows, as a pool of shadow
+    /// pages does: made anew larger, it is given what the old one held, at
+    /// its corner, so it is not new and what was drawn in it stays.
+    pub fn grown_history_image(
+        &mut self,
+        gpu: &Gpu,
+        bindless: &mut Bindless,
+        name: &str,
+        desc: ImageDesc,
+    ) -> Result<ImageId> {
+        let desc = ImageDesc { usage: desc.usage | vk::ImageUsageFlags::TRANSFER_DST, ..desc };
+        self.transient(gpu, bindless, name, desc, true, true)
     }
 
     /// A graph-owned image whose contents carry over to the next frame.
@@ -381,7 +447,7 @@ impl<'a> FrameGraph<'a> {
         name: &str,
         desc: ImageDesc,
     ) -> Result<ImageId> {
-        self.transient(gpu, bindless, name, desc, true)
+        self.transient(gpu, bindless, name, desc, true, false)
     }
 
     /// Names the images kept from here on with `prefix` before their own
@@ -402,23 +468,55 @@ impl<'a> FrameGraph<'a> {
         name: &str,
         desc: ImageDesc,
         persistent: bool,
+        grows: bool,
     ) -> Result<ImageId> {
         let prefixed = format!("{}{name}", self.prefix);
         let name = prefixed.as_str();
         // Floats a kept image starts out holding NaN when asked, to be cleared from there.
         let fill = self.graph.fill_new_with_nan && persistent && format!("{:?}", desc.format).contains("FLOAT");
         let fill_usage = if fill { vk::ImageUsageFlags::TRANSFER_DST } else { vk::ImageUsageFlags::empty() };
-        let desc = ImageDesc { usage: desc.usage | vk::ImageUsageFlags::TRANSFER_SRC | fill_usage, ..desc };
-        let stale = self.graph.transients.get(name).is_some_and(|t| t.image.desc != desc);
+        let mut desc = ImageDesc { usage: desc.usage | vk::ImageUsageFlags::TRANSFER_SRC | fill_usage, ..desc };
+        // One that only grows keeps its size where it is asked for less.
+        let before = self.graph.transients.get(name).map(|t| t.image.desc);
+        let same_but_size =
+            |before: &ImageDesc| ImageDesc { width: desc.width, height: desc.height, ..*before } == desc;
+        if let Some(before) = before.filter(|before| grows && same_but_size(before)) {
+            (desc.width, desc.height) = (desc.width.max(before.width), desc.height.max(before.height));
+        }
+        let stale = before.is_some_and(|before| before != desc);
+        let mut grown_from = None;
         if stale {
             // A resize: rare enough that waiting for the GPU is simpler than deferring.
             gpu.wait_idle();
             let old = self.graph.transients.remove(name).expect("checked above");
-            release(gpu, bindless, old);
+            let kept = persistent && grows && old.state != UNTOUCHED && old.image.desc.format == desc.format;
+            if kept && old.image.desc.width <= desc.width && old.image.desc.height <= desc.height {
+                grown_from = Some(old);
+            } else {
+                release(gpu, bindless, old);
+            }
         }
         let made = !self.graph.transients.contains_key(name);
         if made {
-            let image = gpu.create_image(name, desc)?;
+            let image = match gpu.create_image(name, desc) {
+                Ok(image) => image,
+                Err(error) => {
+                    if let Some(old) = grown_from {
+                        release(gpu, bindless, old);
+                    }
+                    return Err(error);
+                }
+            };
+            let mut state = UNTOUCHED;
+            if let Some(old) = grown_from.take() {
+                let copied = copy_into(gpu, (&old.image, old.state), &image);
+                release(gpu, bindless, old);
+                if let Err(error) = copied {
+                    gpu.destroy_image(image);
+                    return Err(error);
+                }
+                state = ImageAccess::TransferDst.state();
+            }
             let texture = if desc.usage.contains(vk::ImageUsageFlags::STORAGE) {
                 bindless.add_texture_in(gpu, image.view, vk::ImageLayout::GENERAL)
             } else {
@@ -430,12 +528,12 @@ impl<'a> FrameGraph<'a> {
             } else {
                 storage
             };
-            let transient = Transient { image, state: UNTOUCHED, persistent, texture, storage };
+            let transient = Transient { image, state, persistent, texture, storage };
             self.graph.transients.insert(name.to_string(), transient);
         }
         self.images.push(GraphImage::Transient { name: name.to_string(), first_use: true });
         let id = ImageId(self.images.len() - 1);
-        if made && fill {
+        if made && fill && self.graph.transients[name].state == UNTOUCHED {
             self.filled.push(name.to_string());
             self.add_pass("Fill with NaN", &[(id, ImageAccess::TransferDst)], &[], move |ctx| {
                 let nan = vk::ClearColorValue { float32: [f32::NAN; 4] };
@@ -679,5 +777,59 @@ impl<'a> FrameGraph<'a> {
                 self.graph.transients.get_mut(name.as_str()).expect("transient exists").state = new;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_image_that_grows_keeps_what_it_held_at_its_corner_and_its_size_where_asked_for_less() {
+        let gpu = match Gpu::new_headless() {
+            Ok(gpu) => gpu,
+            Err(error) => return eprintln!("skipping: no usable GPU ({error:#})"),
+        };
+        let mut bindless = Bindless::new(&gpu).unwrap();
+        let mut graph = RenderGraph::new(&gpu, 1).unwrap();
+        let usage = vk::ImageUsageFlags::COLOR_ATTACHMENT | vk::ImageUsageFlags::SAMPLED;
+        let desc = |width, height| ImageDesc::new(width, height, vk::Format::R8G8B8A8_UNORM, usage);
+
+        let mut fg = graph.begin(&gpu, 0);
+        let pool = fg.grown_history_image(&gpu, &mut bindless, "pool", desc(8, 8)).unwrap();
+        assert!(fg.is_new(pool));
+        fg.add_pass("Fill", &[(pool, ImageAccess::TransferDst)], &[], move |ctx| {
+            let colour = vk::ClearColorValue { float32: [0.25; 4] };
+            let all = vk::ImageSubresourceRange::default()
+                .aspect_mask(vk::ImageAspectFlags::COLOR)
+                .level_count(1)
+                .layer_count(1);
+            let layout = vk::ImageLayout::TRANSFER_DST_OPTIMAL;
+            unsafe { ctx.gpu.device.cmd_clear_color_image(ctx.cmd, ctx.image(pool), layout, &colour, &[all]) };
+        });
+        gpu.immediate(|cmd| fg.execute(&gpu, cmd, &bindless)).unwrap();
+
+        // Grown, it is not new, and holds what it did at its corner.
+        let mut fg = graph.begin(&gpu, 0);
+        let pool = fg.grown_history_image(&gpu, &mut bindless, "pool", desc(16, 12)).unwrap();
+        assert!(!fg.is_new(pool));
+        drop(fg);
+        let (image, made) = graph.kept_image("pool").unwrap();
+        assert_eq!((made.width, made.height), (16, 12));
+        let pixels = gpu.read_image(image, made, vk::ImageLayout::TRANSFER_DST_OPTIMAL).unwrap();
+        for y in 0..8 {
+            for x in 0..8 {
+                let at = (y * 16 + x) * 4;
+                assert_eq!(pixels[at..at + 4], [64; 4], "at {x}, {y}");
+            }
+        }
+
+        // Asked for less, it keeps its size.
+        let mut fg = graph.begin(&gpu, 0);
+        let pool = fg.grown_history_image(&gpu, &mut bindless, "pool", desc(8, 8)).unwrap();
+        assert_eq!(fg.image_desc(pool).extent(), vk::Extent2D { width: 16, height: 12 });
+        drop(fg);
+        graph.destroy(&gpu, &mut bindless);
+        bindless.destroy(&gpu);
     }
 }

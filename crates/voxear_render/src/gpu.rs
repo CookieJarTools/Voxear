@@ -309,6 +309,8 @@ pub const LOCAL_SHADOW_VIEWS: usize = 48;
 pub const LOCAL_SHADOW_SLOT_VIEWS: u32 = (LOCAL_SHADOW_VIEWS / LOCAL_SHADOW_LIGHTS) as u32;
 pub const LOCAL_SHADOW_TILE: u32 = 512;
 pub const LOCAL_SHADOW_COLUMNS: u32 = 8;
+/// The atlas at its largest: it is made as many rows tall as the most
+/// lights that have cast shadows at once take (`ShadowCache::atlas_slots`).
 pub const LOCAL_SHADOW_ATLAS: [u32; 2] = [
     LOCAL_SHADOW_TILE * LOCAL_SHADOW_COLUMNS,
     LOCAL_SHADOW_TILE * (LOCAL_SHADOW_VIEWS as u32).div_ceil(LOCAL_SHADOW_COLUMNS),

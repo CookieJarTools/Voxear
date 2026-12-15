@@ -4164,8 +4164,8 @@ impl View {
         // few at a time. The picture's own history stays, as a camera walking through a Portal sees no cut.
         if extracted.dimension != self.dimension {
             self.dimension = extracted.dimension;
-            self.vsm = vsm::VirtualShadows::default();
-            self.lamp_pages = lamp_vsm::LampPages::default();
+            self.vsm.forget();
+            self.lamp_pages.forget();
             self.shadow_cache.forget();
             self.atmosphere_tables = None;
             self.cloud_history = None;
@@ -4326,10 +4326,13 @@ impl View {
             && portal.is_none()
             && extracted.lamp_shadows == LampShadows::Virtual;
         let caching = shadowing && self.options.local_shadow_cache && !virtual_lamps;
-        let [atlas_width, atlas_height] = gpu::LOCAL_SHADOW_ATLAS;
-        let atlas_desc = ImageDesc::new(atlas_width, atlas_height, DEPTH_FORMAT, depth_usage);
+        // The atlases hold as many lights' views as have cast shadows at once, in rows of views.
+        let atlas_slots = self.shadow_cache.atlas_slots(extracted.shadow_lights.len()).max(1) as u32;
+        let atlas_rows = (atlas_slots * gpu::LOCAL_SHADOW_SLOT_VIEWS).div_ceil(gpu::LOCAL_SHADOW_COLUMNS);
+        let atlas_desc =
+            ImageDesc::new(gpu::LOCAL_SHADOW_ATLAS[0], atlas_rows * gpu::LOCAL_SHADOW_TILE, DEPTH_FORMAT, depth_usage);
         let local_shadows = match shadowing {
-            true => Some(fg.shared_image(gpu, bindless, "local shadow atlas", atlas_desc)?),
+            true => Some(fg.grown_shared_image(gpu, bindless, "local shadow atlas", atlas_desc)?),
             false => None,
         };
         let kept_shadows = match caching {
@@ -4362,11 +4365,11 @@ impl View {
         // still and its coarsest pages are drawn; those it draws this frame take what stands still into them.
         let lamp_pages = match virtual_lamps {
             true => {
-                let desc = ImageDesc::new(lamp_vsm::POOL, lamp_vsm::POOL, DEPTH_FORMAT, depth_usage);
-                let pool = fg.history_image(gpu, bindless, "lamp virtual shadow pool", desc)?;
-                if fg.is_new(pool) {
-                    self.lamp_pages.forget();
-                }
+                // As many rows of slots as the pages asked for need, made anew as they grow.
+                let rows = self.lamp_pages.rows();
+                let desc = ImageDesc::new(lamp_vsm::POOL, rows * vsm::SLOT, DEPTH_FORMAT, depth_usage);
+                let pool = fg.grown_history_image(gpu, bindless, "lamp virtual shadow pool", desc)?;
+                self.lamp_pages.held_in(fg.image_desc(pool).height / vsm::SLOT, fg.is_new(pool));
                 let buffers = self.buffers[slot].fit_lamp_vsm(gpu, slot)?;
                 let read = buffers.readback.read();
                 let asked: Option<&[u32]> =
@@ -4410,11 +4413,11 @@ impl View {
         let (moving, changed, everything) = self.shadow_cache.take_for_sun();
         let virtual_shadows = match virtual_sun {
             true => {
-                let desc = ImageDesc::new(vsm::POOL, vsm::POOL, DEPTH_FORMAT, depth_usage);
-                let pool = fg.history_image(gpu, bindless, "virtual shadow pool", desc)?;
-                if fg.is_new(pool) {
-                    self.vsm.forget();
-                }
+                // As many rows of slots as the pages asked for need, made anew as they grow.
+                let rows = self.vsm.rows();
+                let desc = ImageDesc::new(vsm::POOL, rows * vsm::SLOT, DEPTH_FORMAT, depth_usage);
+                let pool = fg.grown_history_image(gpu, bindless, "virtual shadow pool", desc)?;
+                self.vsm.held_in(fg.image_desc(pool).height / vsm::SLOT, fg.is_new(pool));
                 let buffers = self.buffers[slot].fit_vsm(gpu, slot)?;
                 let read = buffers.readback.read();
                 let asked: Option<&[u32]> =
@@ -4437,7 +4440,8 @@ impl View {
                 let moving_pool = match drawn.moving.is_empty() {
                     false => {
                         let usage = depth_usage | vk::ImageUsageFlags::TRANSFER_DST;
-                        let desc = ImageDesc::new(vsm::MOVING_POOL, vsm::MOVING_POOL, DEPTH_FORMAT, usage);
+                        let rows = self.vsm.moving_rows(drawn.moving.len());
+                        let desc = ImageDesc::new(vsm::MOVING_POOL, rows * vsm::SLOT, DEPTH_FORMAT, usage);
                         Some(fg.create_image(gpu, bindless, "virtual shadow moving pool", desc)?)
                     }
                     true => None,

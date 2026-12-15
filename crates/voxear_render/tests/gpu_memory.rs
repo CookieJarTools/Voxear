@@ -211,7 +211,7 @@ fn cubes(renderer: &mut Renderer, count: usize) -> World {
             - Vec3::new(side as f32, 0.0, side as f32);
         world.spawn((MeshRenderer::new(cube, material), Transform::from_position(place)));
     }
-    let down = Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2);
+    let down = Quat::from_rotation_x(std::f32::consts::FRAC_PI_2);
     world.spawn((Camera::default(), Transform::new(Vec3::new(0.0, side as f32 * 1.5, 0.0), down, Vec3::ONE)));
     let sun = Quat::from_rotation_arc(Vec3::Z, Vec3::new(0.3, -0.9, 0.2).normalize());
     world.spawn((Light::directional(Vec3::ONE, 3.0), Transform::new(Vec3::ZERO, sun, Vec3::ONE)));
@@ -265,4 +265,54 @@ fn a_scene_far_past_a_capped_gpu_draws_with_what_does_not_fit_in_the_computers_m
     assert!(capped.describe_gpu().contains("in the computer's memory"), "{}", capped.describe_gpu());
     let (_, _, pixels) = renderer.read_pixels().expect("the picture reads back");
     assert!(pixels.chunks(4).any(|pixel| pixel[0] > 20), "the cubes are drawn");
+}
+
+/// Lamps over the cubes, each casting shadows: the first of a ring of five, from `first` to before `last`.
+fn lamps(world: &mut World, (first, last): (usize, usize)) {
+    for at in first..last {
+        let turn = at as f32 / 5.0 * std::f32::consts::TAU;
+        let place = Vec3::new(turn.cos() * 4.0, 3.0, turn.sin() * 4.0);
+        world.spawn((Light::point(Vec3::new(1.0, 0.8, 0.6), 40.0, 12.0), Transform::from_position(place)));
+    }
+}
+
+/// A hundred cubes under the sun and a lamp, then four more lamps, so the lamps' pool of shadow pages and their
+/// atlas grow while the pool holds the first lamp's, which stay as they were drawn; or, `fresh`, all five from the
+/// start. The picture after as many frames.
+fn grown_or_fresh(fresh: bool) -> Option<Vec<u8>> {
+    let mut renderer = renderer()?;
+    let mut world = cubes(&mut renderer, 100);
+    world.insert_resource(PostProcess {
+        anti_aliasing: AntiAliasing { mode: AntiAliasingMode::Off, ..AntiAliasing::default() },
+        ..PostProcess::neutral()
+    });
+    if fresh {
+        lamps(&mut world, (0, 5));
+        draw(&mut renderer, &world, 12 + 1 + 30).expect("frames render");
+    } else {
+        lamps(&mut world, (0, 1));
+        draw(&mut renderer, &world, 12).expect("frames render");
+        let full = (4608 * 4608 * 4) as u64;
+        let (sun, lamp) = (pool(&renderer, "virtual shadow pool"), pool(&renderer, "lamp virtual shadow pool"));
+        eprintln!("one lamp: sun {} MB, lamps {} MB", sun / MB, lamp / MB);
+        assert!(sun < full * 3 / 4, "the sun's pool starts small");
+        assert!(lamp < full / 2, "the lamps' pool starts small");
+        assert_eq!(pool(&renderer, "local shadow atlas"), 4096 * 512 * 4, "one lamp's six views take a row");
+        lamps(&mut world, (1, 5));
+        draw(&mut renderer, &world, 30).expect("frames render");
+        eprintln!("five lamps: lamps {} MB", pool(&renderer, "lamp virtual shadow pool") / MB);
+        assert!(pool(&renderer, "lamp virtual shadow pool") > lamp, "the lamps' pool grew");
+        assert_eq!(pool(&renderer, "local shadow atlas"), 4096 * 512 * 4 * 4, "thirty views take four rows");
+    }
+    Some(renderer.read_pixels().expect("the picture reads back").2)
+}
+
+#[test]
+fn shadow_pools_start_small_and_grow_keeping_the_pages_they_hold() {
+    let Some(grown) = grown_or_fresh(false) else { return };
+    let fresh = grown_or_fresh(true).unwrap();
+    let differ = |(a, b): (&[u8], &[u8])| a.iter().zip(b).any(|(a, b)| a.abs_diff(*b) > 4);
+    let differing = grown.chunks(4).zip(fresh.chunks(4)).filter(|pair| differ(*pair)).count();
+    eprintln!("{differing} pixels differ");
+    assert!(differing < grown.len() / 4 / 500, "{differing} pixels differ from a renderer that had all five lamps");
 }

@@ -482,13 +482,14 @@ static const uint PACK_COMPARISON_SHADOW = 0;
 struct PackShadowPage
 {
     bool found;
-    // The page, its slot's first texel in its pool, the page's width and a texel's, in metres, and the pool.
+    // The page, its slot's first texel in its pool, the page's width and a texel's, in metres, and the pool: its
+    // texture and size, as tall as the rows of slots it holds.
     int2 page;
     float2 corner;
     float metres;
     float texel;
     uint texture;
-    float poolSize;
+    float2 poolSize;
 };
 
 float2 packPageUv(PackShadowPage page, float2 across)
@@ -533,7 +534,10 @@ PackShadowPage packShadowPage(PackSunShadows* maps, float2 across, uint level)
         found.metres = metres;
         found.texel = metres / float(PACK_VSM_PAGE);
         found.texture = copied ? maps->movingPool : maps->pool;
-        found.poolSize = float(PACK_VSM_SLOT * slots);
+        uint width;
+        uint height;
+        textures[NonUniformResourceIndex(found.texture)].GetDimensions(width, height);
+        found.poolSize = float2(width, height);
         return found;
     }
     return found;

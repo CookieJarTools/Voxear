@@ -33,7 +33,7 @@ use voxear_core::math::{Mat4, Vec3, Vec4};
 use voxear_rhi::FRAMES_IN_FLIGHT;
 
 use crate::gpu::{LOCAL_SHADOW_LIGHTS, LOCAL_SHADOW_SLOT_VIEWS, Mat4Cols};
-use crate::vsm::{BORDER, PAGE, SLOT};
+use crate::vsm::{BORDER, PAGE, PoolRows, SLOT};
 
 /// Texels a side of a view's finest level, and its levels, finest first.
 pub const FINEST: u32 = 4096;
@@ -47,10 +47,12 @@ const SLOT_PAGES: usize = VIEW_PAGES * LOCAL_SHADOW_SLOT_VIEWS as usize;
 pub const TABLE_WORDS: usize = SLOT_PAGES * LOCAL_SHADOW_LIGHTS;
 /// Words of a frame's requests: a bit a page.
 pub const REQUEST_WORDS: usize = TABLE_WORDS.div_ceil(32);
-/// Slots a side of the pool, and its texels a side.
+/// Slots across the pool, and its texels across. It is as many rows of
+/// slots tall as it needs, up to as many as it has across (`PoolRows`).
 pub const POOL_SLOTS: u32 = 32;
 pub const POOL: u32 = SLOT * POOL_SLOTS;
-const SLOTS: usize = (POOL_SLOTS * POOL_SLOTS) as usize;
+/// Rows of slots the pool starts with: a few lamps' fit.
+pub const FIRST_ROWS: u32 = 4;
 /// The most pages drawn in a frame.
 pub const PAGES_A_FRAME: usize = 64;
 /// The level whose pages every view keeps.
@@ -183,24 +185,49 @@ pub(crate) struct LampPages {
     turns: [u32; LOCAL_SHADOW_LIGHTS],
     /// The slots' turns each frame in flight asked for its pages with.
     asked_with: [Option<[u32; LOCAL_SHADOW_LIGHTS]>; FRAMES_IN_FLIGHT],
+    rows: PoolRows,
 }
 
 impl Default for LampPages {
     fn default() -> Self {
-        Self {
-            pages: HashMap::new(),
-            free: (0..SLOTS as u16).rev().collect(),
-            views: Default::default(),
-            turns: [0; LOCAL_SHADOW_LIGHTS],
-            asked_with: [None; FRAMES_IN_FLIGHT],
-        }
+        Self::emptied(PoolRows::new(FIRST_ROWS, POOL_SLOTS, POOL_SLOTS))
     }
 }
 
 impl LampPages {
-    /// Forgets every page, as when the pool is made anew.
+    fn emptied(rows: PoolRows) -> Self {
+        Self {
+            pages: HashMap::new(),
+            free: (0..rows.slots() as u16).rev().collect(),
+            views: Default::default(),
+            turns: [0; LOCAL_SHADOW_LIGHTS],
+            asked_with: [None; FRAMES_IN_FLIGHT],
+            rows,
+        }
+    }
+
+    /// Forgets every page.
     pub fn forget(&mut self) {
-        *self = Self::default();
+        *self = Self::emptied(self.rows);
+    }
+
+    /// The rows of slots to make the pool with.
+    pub fn rows(&self) -> u32 {
+        self.rows.wanted()
+    }
+
+    /// Notes the pool's rows of slots this frame: one just made starts
+    /// again with nothing held, one grown into a larger one keeps its pages
+    /// and has the new rows' slots free.
+    pub fn held_in(&mut self, rows: u32, new: bool) {
+        if new {
+            self.rows.made_with(rows);
+            self.forget();
+        } else if rows as usize * POOL_SLOTS as usize > self.rows.slots() {
+            let (from, to) = (self.rows.slots(), rows as usize * POOL_SLOTS as usize);
+            self.free.splice(0..0, (from..to).rev().map(|slot| slot as u16));
+            self.rows.made_with(rows);
+        }
     }
 
     /// Forgets a slot's pages.
@@ -261,6 +288,7 @@ impl LampPages {
             }
         }
         asked.retain(|page| still[page.slot as usize]);
+        self.rows.asked(asked.len());
 
         // Whatever came, went or changed of what stands still in a page draws it again.
         if input.everything {

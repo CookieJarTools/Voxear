@@ -383,7 +383,9 @@ struct Light
 static const uint NO_SHADOW = 0xFFFFFFFF;
 
 // Local lights' shadows; mirrors GpuLocalShadows in src/gpu.rs. Views are
-// LOCAL_SHADOW_TILE square, LOCAL_SHADOW_COLUMNS to a row of the atlas.
+// LOCAL_SHADOW_TILE square, LOCAL_SHADOW_COLUMNS to a row of the atlas,
+// which is LOCAL_SHADOW_ATLAS at the most: as many rows tall as its
+// lights' views take, so it is read by its own size.
 static const uint LOCAL_SHADOW_VIEWS = 48;
 // Each light's slot: a cube's six views, a spot light's in the first.
 static const uint LOCAL_SHADOW_SLOT_VIEWS = 6;
@@ -1063,6 +1065,7 @@ struct BakeJob
 // The sun's virtual shadow maps (src/vsm.rs); mirrors GpuVirtualShadows in src/gpu.rs. Each level's window is
 // VSM_WINDOW pages of VSM_PAGE texels a side, each level's texels twice the last's; a page is drawn into a slot of the
 // pool VSM_SLOT texels a side, with VSM_BORDER texels of border all round, which a filter centred in the page reads.
+// A pool is VSM_POOL_SLOTS slots across and as many rows tall as it needs, so it is read by its own size.
 static const uint VSM_LEVELS = 10;
 static const uint VSM_PAGE = 128;
 static const uint VSM_BORDER = 8;
@@ -1105,7 +1108,8 @@ struct VirtualShadows
 
 // The lamps' virtual shadow maps (src/lamp_vsm.rs); mirrors GpuLampShadows in src/gpu.rs. Each view of a lamp is
 // LAMP_VSM_FINEST texels a side at its finest, with LAMP_VSM_MIPS levels each half as fine, cut into pages of VSM_PAGE
-// texels drawn into slots of the pool as the sun's are, with VSM_BORDER texels of border all round.
+// texels drawn into slots of the pool as the sun's are, with VSM_BORDER texels of border all round, the pool as tall
+// as it needs.
 static const uint LAMP_VSM_FINEST = 4096;
 static const uint LAMP_VSM_MIPS = 6;
 // The coarsest level a point asks for, as fine as the atlas's views: the coarser stand in until pages are drawn.

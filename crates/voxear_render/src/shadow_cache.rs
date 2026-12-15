@@ -150,6 +150,9 @@ pub(crate) struct ShadowCache {
     lamp_changed: Vec<[f32; 4]>,
     lamp_everything: bool,
     material_writes: u64,
+    /// The most lights that cast shadows at once, whose slots the atlases
+    /// are made to hold.
+    made: usize,
 }
 
 impl ShadowCache {
@@ -313,6 +316,14 @@ impl ShadowCache {
         }
     }
 
+    /// How many lights' slots to make the atlases with, `lights` casting
+    /// shadows this frame: the most that have at once, so the atlases are
+    /// seldom made anew, and a scene with few lamps keeps small ones.
+    pub fn atlas_slots(&mut self, lights: usize) -> usize {
+        self.made = self.made.max(lights.min(LOCAL_SHADOW_LIGHTS));
+        self.made
+    }
+
     /// Gives this frame's lights casting shadows their slots of the atlases,
     /// writes their views and reach into the frame and each its first view,
     /// and says which slots keep what stands still and which draw it again.
@@ -337,7 +348,9 @@ impl ShadowCache {
             }
         }
         for at in (0..lights.len()).filter(|&at| !placed[at]) {
-            let free = (0..LOCAL_SHADOW_LIGHTS).filter(|&slot| taken[slot].is_none());
+            // Among those the atlases hold.
+            let made = self.made.max(lights.len()).min(LOCAL_SHADOW_LIGHTS);
+            let free = (0..made).filter(|&slot| taken[slot].is_none());
             let slot = free.min_by_key(|&slot| self.slots[slot].map_or(0, |slot| slot.used + 1)).expect("a slot each");
             taken[slot] = Some(at);
         }

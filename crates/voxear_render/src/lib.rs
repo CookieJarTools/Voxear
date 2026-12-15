@@ -840,6 +840,9 @@ pub struct Renderer {
     /// with. Only a window's renderer makes them so; one that draws into
     /// images, for tests and tools, makes them before going on.
     building: Option<(pipelines::PipelinesBuild, Rebuilt)>,
+    /// Builds let go while drawing, told to stop: dropped once their threads
+    /// end, so a frame never waits for them.
+    let_go: Vec<pipelines::PipelinesBuild>,
     windowed: bool,
     /// What the window shows until the first frame.
     splash: Option<splash::Splash>,
@@ -1048,6 +1051,7 @@ impl Renderer {
             baked_textures: Default::default(),
             pipeline_cache,
             building,
+            let_go: Vec::new(),
             windowed,
             splash,
         })
@@ -2301,8 +2305,11 @@ impl Renderer {
         // Begun from what is wanted now, so whatever was being made before is let go: a project's custom shaders
         // being made are among these too.
         let rebuilt = match self.building.take() {
-            Some((_, Rebuilt::Custom)) => Rebuilt::Custom,
-            _ => rebuilt,
+            Some((build, was)) => {
+                self.let_go_of(build);
+                if was == Rebuilt::Custom { Rebuilt::Custom } else { rebuilt }
+            }
+            None => rebuilt,
         };
         let cache = self.pipeline_cache.clone();
         let build = pipelines::PipelinesBuild::start(&self.gpu, &self.bindless, formats, drawn, cache)?;
@@ -2328,10 +2335,19 @@ impl Renderer {
         self.pipelines.destroy(&self.gpu);
         self.pipelines = pipelines;
         // These are made with the shaders as they are now, a project's custom shaders being made among them.
-        if let Some((_, Rebuilt::Custom)) = self.building.take() {
-            self.custom.state = CustomShaderState::Ready;
+        if let Some((build, was)) = self.building.take() {
+            self.let_go_of(build);
+            if was == Rebuilt::Custom {
+                self.custom.state = CustomShaderState::Ready;
+            }
         }
         self.make_the_rest();
+    }
+
+    /// Stops `build` and keeps it until its thread ends (see `let_go`).
+    fn let_go_of(&mut self, build: pipelines::PipelinesBuild) {
+        build.stop();
+        self.let_go.push(build);
     }
 
     /// Begins making every pipeline when some were left out.
@@ -2349,6 +2365,7 @@ impl Renderer {
 
     /// Draws with the pipelines made on their own thread, once they are.
     fn finish_building(&mut self) {
+        self.let_go.retain(|build| !build.finished());
         let Some((build, rebuilt)) = &mut self.building else { return };
         let Some(made) = build.take() else { return };
         let rebuilt = *rebuilt;
@@ -3101,8 +3118,10 @@ impl Drop for Renderer {
     fn drop(&mut self) {
         self.gpu.wait_idle();
         // With what was made since it started, as a project's own shaders' pipelines. What is still being made
-        // is let go: the thread making it stops once those begun are made.
+        // is let go: the thread making it stops once those begun are made, waited for a while so it is not cut
+        // off making one as the program ends.
         self.building = None;
+        self.let_go.clear();
         if let Some(cache) = &self.pipeline_cache {
             cache.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).save(&self.gpu);
         }

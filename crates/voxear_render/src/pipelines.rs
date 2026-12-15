@@ -1983,10 +1983,18 @@ fn pipeline_threads() -> usize {
 /// start, or all of them again with a project's custom shaders or a pack's
 /// surface programs, which would otherwise hold up a frame for as long as
 /// the driver takes to compile what changed. Dropped before it is done, it
-/// stops making them and the thread lets go of what it made.
+/// stops making them and the thread lets go of what it made. A drop waits
+/// a while for the thread to end, so none is left making a pipeline as the
+/// program ends and the driver is let go: a build let go while drawing goes
+/// on to [`stop`](Self::stop) and waits for [`finished`](Self::finished)
+/// before it is dropped.
+/// How long dropping a build waits for its thread to stop.
+const LONGEST_WAIT_TO_STOP: std::time::Duration = std::time::Duration::from_secs(10);
+
 pub(crate) struct PipelinesBuild {
     shared: Arc<Building>,
     gpu: Arc<Gpu>,
+    thread: Option<std::thread::JoinHandle<()>>,
 }
 
 #[derive(Default)]
@@ -2037,11 +2045,14 @@ impl PipelinesBuild {
                 _ => *state = Built::Made(made),
             }
         });
-        if let Err(error) = spawned {
-            unsafe { gpu.device.destroy_pipeline_layout(layout, None) };
-            return Err(error.into());
-        }
-        Ok(Self { shared, gpu: gpu.clone() })
+        let thread = match spawned {
+            Ok(thread) => thread,
+            Err(error) => {
+                unsafe { gpu.device.destroy_pipeline_layout(layout, None) };
+                return Err(error.into());
+            }
+        };
+        Ok(Self { shared, gpu: gpu.clone(), thread: Some(thread) })
     }
 
     /// The pipelines once they are made, or why they could not be; `None`
@@ -2055,6 +2066,16 @@ impl PipelinesBuild {
                 None
             }
         }
+    }
+
+    /// Tells the thread to stop making them, after those begun.
+    pub fn stop(&self) {
+        self.shared.stop.store(true, Ordering::Relaxed);
+    }
+
+    /// Whether its thread has ended, so a drop waits for nothing.
+    pub fn finished(&self) -> bool {
+        self.thread.as_ref().is_none_or(|thread| thread.is_finished())
     }
 
     /// Waits until they are made, or `limit` has passed.
@@ -2072,10 +2093,21 @@ impl PipelinesBuild {
 impl Drop for PipelinesBuild {
     fn drop(&mut self) {
         self.shared.stop.store(true, Ordering::Relaxed);
-        let mut state = self.shared.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        match std::mem::replace(&mut *state, Built::Abandoned) {
-            Built::Made(Ok(pipelines)) => pipelines.destroy(&self.gpu),
-            Built::Made(Err(_)) | Built::Taken | Built::Abandoned | Built::Making => {}
+        {
+            let mut state = self.shared.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            match std::mem::replace(&mut *state, Built::Abandoned) {
+                Built::Made(Ok(pipelines)) => pipelines.destroy(&self.gpu),
+                Built::Made(Err(_)) | Built::Taken | Built::Abandoned | Built::Making => {}
+            }
+        }
+        // It stops after the pipelines begun, which the driver may take minutes over the first time: waited for
+        // a while, then left. One it panicked in is let go.
+        let until = std::time::Instant::now() + LONGEST_WAIT_TO_STOP;
+        while !self.finished() && std::time::Instant::now() < until {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        if let Some(thread) = self.thread.take().filter(|thread| thread.is_finished()) {
+            let _ = thread.join();
         }
     }
 }

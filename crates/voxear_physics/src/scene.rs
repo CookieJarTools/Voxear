@@ -55,6 +55,7 @@ mod voxels;
 pub use vehicles::draw_vehicle_debug;
 pub use voxels::{CHUNK as VOXEL_CHUNK, VoxelCollider, VoxelSolids};
 
+pub use crate::Axes;
 use crate::{
     BodyDesc, BodyId, CharacterDesc, CharacterId, CharacterState, JointId, JointKind, Motion, PhysicsWorld, ShapeId,
 };
@@ -250,6 +251,14 @@ pub struct Rigidbody {
     /// a body twice as heavy would.
     #[serde(default = "one", skip_serializing_if = "is_one")]
     pub breaks: f32,
+    /// The axes physics holds its position along, where it was put: a
+    /// 2.5D game's Z keeps it in the play plane, whatever hits it.
+    #[serde(default, skip_serializing_if = "Axes::is_none")]
+    pub freeze_position: Axes,
+    /// The axes physics never turns it about: X and Y in a 2.5D game, so it
+    /// only spins in the play plane.
+    #[serde(default, skip_serializing_if = "Axes::is_none")]
+    pub freeze_rotation: Axes,
 }
 
 impl Default for Rigidbody {
@@ -262,6 +271,8 @@ impl Default for Rigidbody {
             angular_drag: turn_drag(),
             continuous: false,
             breaks: 1.0,
+            freeze_position: Axes::NONE,
+            freeze_rotation: Axes::NONE,
         }
     }
 }
@@ -312,13 +323,65 @@ pub struct CharacterController {
     pub step_offset: f32,
     #[serde(default = "one", skip_serializing_if = "is_one")]
     pub water_push: f32,
+    /// The axes its position is held along, where it was put, whatever it
+    /// is moved, slides along or is shoved by: Z in a 2.5D game.
+    #[serde(default, skip_serializing_if = "Axes::is_none")]
+    pub freeze_position: Axes,
+    /// The axes its Obj is never turned about, from how it was turned when
+    /// physics made it: each move takes back any turn a script gave it
+    /// about them.
+    #[serde(default, skip_serializing_if = "Axes::is_none")]
+    pub freeze_rotation: Axes,
 }
 
 impl Default for CharacterController {
     fn default() -> Self {
         let (height, radius, slope_limit, step_offset) = (body_height(), body_radius(), slope(), step());
-        Self { height, radius, slope_limit, step_offset, water_push: 1.0 }
+        Self {
+            height,
+            radius,
+            slope_limit,
+            step_offset,
+            water_push: 1.0,
+            freeze_position: Axes::NONE,
+            freeze_rotation: Axes::NONE,
+        }
     }
+}
+
+impl CharacterController {
+    /// The same character, held on no axes: what makes it again when it
+    /// changes.
+    fn unfrozen(self) -> Self {
+        Self { freeze_position: Axes::NONE, freeze_rotation: Axes::NONE, ..self }
+    }
+}
+
+/// `rotation` turned back about the `held` axes to how `from` was turned
+/// about them, keeping its turning about the others: all of it about one
+/// free axis, none of it with none free.
+pub fn hold_rotation(rotation: Quat, from: Quat, held: Axes) -> Quat {
+    let free = Axes::from_bits(!held.bits() & 7);
+    let turned = (rotation * from.inverse()).normalize();
+    let twist = |about: Vec3| {
+        let along = Vec3::new(turned.x, turned.y, turned.z).dot(about) * about;
+        let twist = Quat::from_xyzw(along.x, along.y, along.z, turned.w);
+        if twist.length_squared() < 1e-12 { Quat::IDENTITY } else { twist.normalize() }
+    };
+    let axis = |axes: Axes| match (axes.x, axes.y) {
+        (true, _) => Vec3::X,
+        (_, true) => Vec3::Y,
+        _ => Vec3::Z,
+    };
+    let kept = match free.bits().count_ones() {
+        0 => Quat::IDENTITY,
+        // Turning about the one free axis.
+        1 => twist(axis(free)),
+        // All but the turning about the one held axis.
+        2 => turned * twist(axis(held)).inverse(),
+        _ => return rotation,
+    };
+    (kept * from).normalize()
 }
 
 /// How quickly a shove given a character dies away: this share of it a
@@ -709,6 +772,9 @@ struct Walker {
     carried: Vec3,
     /// How fast it was shoved, dying away.
     shoved: Vec3,
+    /// How its Obj was turned when it was made, which its turning about
+    /// the axes its controller freezes is held to.
+    held_turn: Quat,
 }
 
 /// Where an Obj is and where its body was put last are the same place:
@@ -1887,6 +1953,11 @@ impl PhysicsScene {
             desc.angular_damping = body.angular_drag;
             desc.gravity_factor = if body.gravity { 1.0 } else { 0.0 };
             desc.continuous = body.continuous;
+            // Only physics' own moves are held: the game moves a kinematic body where it likes.
+            if motion == Motion::Dynamic {
+                desc.freeze_position = body.freeze_position;
+                desc.freeze_rotation = body.freeze_rotation;
+            }
         }
         let Some(body) = self.world.add_body(&desc) else {
             return tracing::warn!("physics is full; an Obj's collider is left out");
@@ -2082,6 +2153,18 @@ impl PhysicsScene {
         let layer = layer(world, entity);
         let gravity = gravity_at(world, self.gravity, position);
         // Gone into another dimension, or onto another layer, it is put there as it is, still moving as it was.
+        // Held on other axes, it is held there as it is, still moving as it was.
+        if let Some(walker) = self
+            .characters
+            .get_mut(&entity)
+            .filter(|walker| walker.controller != controller && walker.controller.unfrozen() == controller.unfrozen())
+        {
+            if walker.controller.freeze_position != controller.freeze_position {
+                let id = walker.id;
+                self.world.set_character_freeze(id, controller.freeze_position);
+            }
+            walker.controller = controller;
+        }
         if let Some(walker) = self.characters.get_mut(&entity).filter(|walker| walker.controller == controller)
             && walker.layer != layer
         {
@@ -2113,6 +2196,8 @@ impl PhysicsScene {
             ..CharacterDesc::default()
         };
         let character = self.world.add_character(&desc);
+        self.world.set_character_freeze(character, controller.freeze_position);
+        let (_, held_turn, _) = voxear_scene::world_matrix(world, entity).to_scale_rotation_translation();
         if let Some(body) = self.world.character_body(character) {
             self.owners.insert(body, entity);
         }
@@ -2126,6 +2211,7 @@ impl PhysicsScene {
             turn: Quat::IDENTITY,
             carried: Vec3::ZERO,
             shoved: Vec3::ZERO,
+            held_turn,
         };
         self.characters.insert(entity, walker);
         self.stand(entity, gravity);
@@ -2205,10 +2291,21 @@ impl PhysicsScene {
         let walker = self.characters.get_mut(&entity)?;
         walker.placed = state.position;
         walker.state = Some(state);
+        let (held, from) = (walker.controller.freeze_rotation, walker.held_turn);
         let parent = world.get::<Parent>(entity).map(|parent| voxear_scene::world_matrix(world, parent.0));
         let local = parent.map_or(state.position, |parent| parent.inverse().transform_point3(state.position));
+        // Turned by a script about an axis it is held on, it is turned back.
+        let turned = held.any().then(|| {
+            let (_, now, _) = voxear_scene::world_matrix(world, entity).to_scale_rotation_translation();
+            let kept = hold_rotation(now, from, held);
+            let (_, parent_turn, _) = parent.unwrap_or_default().to_scale_rotation_translation();
+            (parent_turn.inverse() * kept).normalize()
+        });
         if let Some(transform) = world.get_mut::<Transform>(entity) {
             transform.position = local;
+            if let Some(turned) = turned.filter(|turned| turned.dot(transform.rotation).abs() < 1.0 - 1e-7) {
+                transform.rotation = turned;
+            }
         }
         Some(state)
     }

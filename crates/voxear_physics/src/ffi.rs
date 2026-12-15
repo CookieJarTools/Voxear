@@ -25,6 +25,7 @@ pub struct VxBodyDesc {
     pub continuous: u32,
     pub user_data: u64,
     pub layer: u32,
+    pub locked: u32,
 }
 
 #[repr(C)]
@@ -205,6 +206,7 @@ unsafe extern "C" {
     pub fn vx_character_add(world: *mut VxWorld, desc: *const VxCharacterDesc) -> u32;
     pub fn vx_character_body(world: *mut VxWorld, character: u32) -> u32;
     pub fn vx_character_remove(world: *mut VxWorld, character: u32);
+    pub fn vx_character_set_locked(world: *mut VxWorld, character: u32, locked: u32);
     pub fn vx_character_move(
         world: *mut VxWorld,
         character: u32,

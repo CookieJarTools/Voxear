@@ -166,6 +166,8 @@ struct Character {
 	float radius;
 	// Its Voxear layer, as it moves.
 	uint32_t layer;
+	// The axes its position is held on: 1, 2, 4 for X, Y, Z.
+	uint32_t locked = 0;
 };
 
 } // namespace
@@ -216,6 +218,7 @@ struct VxBodyDesc {
 	uint32_t continuous;
 	uint64_t user_data;
 	uint32_t layer; // 0 to 31, Voxear's
+	uint32_t locked; // axes held: 1, 2, 4 its position along X, Y, Z; 8, 16, 32 its turning about them
 };
 
 struct VxHit {
@@ -465,6 +468,14 @@ uint32_t vx_body_add(VxWorld *world, const VxBodyDesc *desc) {
 	settings.mMotionQuality = desc->continuous != 0 ? EMotionQuality::LinearCast : EMotionQuality::Discrete;
 	// A kinematic sensor still hears what it touches that does not move.
 	settings.mCollideKinematicVsNonDynamic = desc->sensor != 0;
+	// Held axes are held by the solver itself, a body's speed along them and every step it takes kept to nothing; one
+	// held on every axis can only be moved by the game.
+	EAllowedDOFs allowed = EAllowedDOFs(uint8(EAllowedDOFs::All) & ~uint8(desc->locked & 0x3f));
+	if (allowed == EAllowedDOFs::None && motion == EMotionType::Dynamic) {
+		motion = EMotionType::Kinematic;
+		settings.mMotionType = motion;
+	}
+	settings.mAllowedDOFs = allowed == EAllowedDOFs::None ? EAllowedDOFs::All : allowed;
 	if (desc->mass > 0.0f && motion == EMotionType::Dynamic) {
 		settings.mOverrideMassProperties = EOverrideMassProperties::CalculateInertia;
 		settings.mMassPropertiesOverride.mMass = desc->mass;
@@ -739,7 +750,9 @@ void vx_character_remove(VxWorld *world, uint32_t character) {
 // Moves a character for a step at `velocity`, its own; gravity is the
 // caller's to add, so a jump is a velocity up. `gravity` is what pulls it
 // where it is, which it presses on what it stands on with; its steps are
-// climbed and its floor kept to along its own up.
+// climbed and its floor kept to along its own up. The axes it is held on
+// keep its position where it was before the move, whatever slides or
+// pushes it.
 void vx_character_move(VxWorld *world, uint32_t character, const float velocity[3], float dt, float step_height, const float gravity[3], VxCharacterState *state) {
 	if (character == 0 || character > world->characters.size() || world->characters[character - 1].inner == nullptr) {
 		return;
@@ -754,7 +767,13 @@ void vx_character_move(VxWorld *world, uint32_t character, const float velocity[
 		inner.UpdateGroundVelocity();
 		carried = inner.GetGroundVelocity();
 	}
-	inner.SetLinearVelocity(Vec3(velocity[0], velocity[1], velocity[2]) + carried);
+	const uint32_t locked = world->characters[character - 1].locked;
+	auto keep = [locked](Vec3 v) {
+		return Vec3(locked & 1 ? 0.0f : v.GetX(), locked & 2 ? 0.0f : v.GetY(), locked & 4 ? 0.0f : v.GetZ());
+	};
+	const RVec3 before = inner.GetPosition();
+	carried = keep(carried);
+	inner.SetLinearVelocity(keep(Vec3(velocity[0], velocity[1], velocity[2]) + carried));
 	CharacterVirtual::ExtendedUpdateSettings settings;
 	settings.mWalkStairsStepUp = inner.GetUp() * step_height;
 	settings.mStickToFloorStepDown = inner.GetUp() * -step_height;
@@ -767,6 +786,11 @@ void vx_character_move(VxWorld *world, uint32_t character, const float velocity[
 	DefaultObjectLayerFilter layers(world->layer_pairs, layer);
 	inner.ExtendedUpdate(dt, Vec3(gravity[0], gravity[1], gravity[2]), settings, broad, layers, {}, {}, world->temp);
 	RVec3 at = inner.GetPosition();
+	if ((locked & 7) != 0) {
+		at = RVec3(locked & 1 ? before.GetX() : at.GetX(), locked & 2 ? before.GetY() : at.GetY(), locked & 4 ? before.GetZ() : at.GetZ());
+		inner.SetPosition(at);
+		inner.SetLinearVelocity(keep(inner.GetLinearVelocity()));
+	}
 	Vec3 moving = inner.GetLinearVelocity() - carried;
 	Vec3 ground = inner.GetGroundNormal();
 	state->position[0] = float(at.GetX());
@@ -779,6 +803,14 @@ void vx_character_move(VxWorld *world, uint32_t character, const float velocity[
 	state->ground_normal[0] = ground.GetX();
 	state->ground_normal[1] = ground.GetY();
 	state->ground_normal[2] = ground.GetZ();
+}
+
+// Holds a character's position along X, Y and Z (1, 2, 4) where each move
+// finds it.
+void vx_character_set_locked(VxWorld *world, uint32_t character, uint32_t locked) {
+	if (character > 0 && character <= world->characters.size()) {
+		world->characters[character - 1].locked = locked & 7;
+	}
 }
 
 void vx_character_set_position(VxWorld *world, uint32_t character, const float position[3]) {

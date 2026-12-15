@@ -31,7 +31,65 @@ mod ffi;
 pub mod scene;
 
 use glam::{Quat, Vec3};
+use serde::{Deserialize, Serialize};
 use voxear_core::curve::Curve;
+
+/// Which of X, Y and Z: the axes a body's or a character's position is
+/// held along, or its turning about, by physics itself. A 2.5D game holds
+/// position along Z, keeping what moves in its play plane, and turning
+/// about X and Y, so what tumbles only spins in that plane.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Axes {
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub x: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub y: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub z: bool,
+}
+
+impl Axes {
+    pub const NONE: Self = Self { x: false, y: false, z: false };
+    pub const X: Self = Self { x: true, y: false, z: false };
+    pub const Y: Self = Self { x: false, y: true, z: false };
+    pub const Z: Self = Self { x: false, y: false, z: true };
+    pub const ALL: Self = Self { x: true, y: true, z: true };
+
+    pub const fn new(x: bool, y: bool, z: bool) -> Self {
+        Self { x, y, z }
+    }
+
+    /// X, Y and Z as 1, 2 and 4.
+    pub const fn bits(self) -> u32 {
+        self.x as u32 | (self.y as u32) << 1 | (self.z as u32) << 2
+    }
+
+    pub const fn from_bits(bits: u32) -> Self {
+        Self { x: bits & 1 != 0, y: bits & 2 != 0, z: bits & 4 != 0 }
+    }
+
+    pub const fn any(self) -> bool {
+        self.x || self.y || self.z
+    }
+
+    pub const fn with(self, other: Self) -> Self {
+        Self { x: self.x || other.x, y: self.y || other.y, z: self.z || other.z }
+    }
+
+    pub fn to_array(self) -> [bool; 3] {
+        [self.x, self.y, self.z]
+    }
+
+    pub fn from_array([x, y, z]: [bool; 3]) -> Self {
+        Self { x, y, z }
+    }
+
+    /// `false`, for serde's `skip_serializing_if`.
+    pub fn is_none(&self) -> bool {
+        !self.any()
+    }
+}
 
 /// A shape, kept by its world until released.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -199,6 +257,11 @@ pub struct BodyDesc {
     /// Its layer, from 0 to 31, and its dimension, 32 more for each: bodies
     /// of two dimensions never collide.
     pub layer: u16,
+    /// The axes its position is held along, where it was put: neither
+    /// pushes, hits nor gravity move it off them.
+    pub freeze_position: Axes,
+    /// The axes it never turns about.
+    pub freeze_rotation: Axes,
 }
 
 impl BodyDesc {
@@ -218,6 +281,8 @@ impl BodyDesc {
             continuous: false,
             user_data: 0,
             layer: 0,
+            freeze_position: Axes::NONE,
+            freeze_rotation: Axes::NONE,
         }
     }
 
@@ -504,6 +569,7 @@ impl PhysicsWorld {
             continuous: u32::from(desc.continuous),
             user_data: desc.user_data,
             layer: u32::from(desc.layer % (32 * DIMENSIONS)),
+            locked: desc.freeze_position.bits() | desc.freeze_rotation.bits() << 3,
         };
         let body = unsafe { ffi::vx_body_add(self.world, &raw) };
         (body != u32::MAX).then_some(BodyId(body))
@@ -720,6 +786,12 @@ impl PhysicsWorld {
             },
             ground_normal: Vec3::from_array(state.ground_normal),
         }
+    }
+
+    /// Holds a character's position along `axes` where each move finds it,
+    /// whatever slides or pushes it.
+    pub fn set_character_freeze(&mut self, character: CharacterId, axes: Axes) {
+        unsafe { ffi::vx_character_set_locked(self.world, character.0, axes.bits()) };
     }
 
     pub fn set_character_position(&mut self, character: CharacterId, position: Vec3) {

@@ -67,8 +67,7 @@ pub fn fits(world: &World, print: &VoxelPrint, at: Vec3, rotation: Quat, only: O
 /// voxel of each volume within its box whose middle falls in a solid voxel
 /// of the print. An endless volume's ground, edits and trees' logs, as
 /// collision finds them; a fixed-size volume's ground, stamps and edits,
-/// without their grass, its ground solid down to its floor where it was not
-/// dug.
+/// without their grass, its ground solid down to its floor.
 pub fn overlap(world: &World, print: &VoxelPrint, at: Vec3, rotation: Quat, only: Option<Entity>) -> usize {
     let (low, high) = print.placed_bounds(at, rotation);
     let to_print = (Mat4::from_rotation_translation(rotation, at)
@@ -212,8 +211,8 @@ impl<'a> Solids<'a> {
                 self.fill_box(low, [looked.x, looked.y, 1], out);
             }
         }
-        // A fixed-size volume's own ground is a skin over nothing: under it is solid where its top is still there,
-        // and open where it was dug.
+        // A fixed-size volume's own ground is a skin over nothing where nothing changed it: under it is solid
+        // where its top is still there. Under what was dug the volume fills it in itself.
         let Some(ground) = self.fixed().and_then(|volume| volume.ground.as_ref()) else { return };
         let voxel = self.voxel().unwrap_or(1.0);
         let tallest = self.fixed().map_or(0, |volume| volume.voxel_size()[1] as i32 - 1);
@@ -513,7 +512,7 @@ mod tests {
     }
 
     #[test]
-    fn a_pit_dug_in_a_fixed_volume_s_ground_is_open_down_to_its_floor() {
+    fn a_pit_dug_in_a_fixed_volume_s_ground_is_open_and_solid_under_its_floor() {
         let ground = VoxelGround { height: 2.0, hills: 0.0, ..VoxelGround::default() };
         let volume = VoxelVolume { size: Vec3::splat(4.0), ground: Some(ground), ..VoxelVolume::default() };
         let mut world = world_with(volume);
@@ -531,8 +530,8 @@ mod tests {
         };
         assert_eq!(crate::voxel_volumes::shape_edit(&mut world, &pit, None), 1);
         assert!(fits(&world, &print, at, Quat::IDENTITY, None), "in the pit dug");
-        // As collision finds it: a volume's own ground is a skin, open under where it was dug through.
-        assert!(fits(&world, &print, Vec3::new(1.75, 0.4, 1.75), Quat::IDENTITY, None), "under the pit");
+        // As collision finds it: ground under the pit's floor and round it.
+        assert!(!fits(&world, &print, Vec3::new(1.75, 0.4, 1.75), Quat::IDENTITY, None), "under the pit");
         assert!(!fits(&world, &print, Vec3::new(0.25, 0.4, 0.25), Quat::IDENTITY, None), "under ground not dug");
     }
 

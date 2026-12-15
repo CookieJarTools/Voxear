@@ -25,7 +25,7 @@ Rest the pointer on a setting's name to see what it does, what more or less of i
 | Input | The input actions the game plays with, a button that opens the Input Actions window, the press point and the sticks' deadzone |
 | Localization | The languages the game is in, the one it is written in first, and the fonts each falls back to (see [[Fonts]]) |
 | Modules | A toggle for each of the engine's optional systems (see [[Modules]]) |
-| Network | Tick rate, port, most players, bandwidth and authority (see [[Playing over the Network]]) |
+| Network | Tick rate, port, most players, bandwidth and authority (see [[Playing over the Network]]), and the lobby port and Steam App ID (see [[Lobbies]]) |
 | Physics | Gravity, and the Layer Collision Matrix: which layers' Objs collide |
 | Physics 2D | Gravity for 2D physics (see [[2D Physics]]) |
 | Player | The game's name, the level it opens on, and a button that opens the Build window, where each build profile sets its window, version and defines |

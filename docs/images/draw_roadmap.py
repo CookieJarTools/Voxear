@@ -28,7 +28,7 @@ MILESTONES = [
     ("", "World building", "Ground fits, roads, kits, painted land, areas, routes, worlds of any size", "done"),
     ("M9", "Navigation, cameras, Timeline", "Ways over blocks and meshes, agents, crowds, obstacles, camera rigs, Timeline", "now"),
     ("M10", "2D and networking", "Replication, RPCs and prediction, sprites and tilemaps", "now"),
-    ("M11", "Modding and platform services", "Content and script mods, Steam, the Workshop", "planned"),
+    ("M11", "Modding and platform services", "Lobbies on the local network; mods, Steam, the Workshop", "now"),
     ("M12", "Ship it", "Builds end to end, scripts as native code, crash reports, store uploads", "now"),
     ("", "Shader packs", "A player's own passes, lighting, tonemap, sky, shadows and menu", "done"),
     ("", "Small voxels", "Voxels tens of km off: digging, collapse, crashes, side-on courses, an abyss", "now"),

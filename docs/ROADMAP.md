@@ -4562,10 +4562,26 @@ placed can be moved or deleted and the ground comes back. The plan, with answers
   every player, and everything to a player joining late (see Small voxels).
 - [ ] Multi-instance play mode.
 
-## M11 — Modding and platform services
+## M11 — Modding and platform services (in progress)
 
 - **Platform API.** A provider interface with capability checks, an offline provider, and Steam: achievements,
   stats, leaderboards, cloud saves, rich presence, the overlay, Steam Input, lobbies and Steam Networking Sockets.
+  - [x] **Lobbies on the local network** (2026-12-15, `voxear_platform`): lobbies made, found, joined by search or
+    by an eight-letter code, with data for the lobby and each member, chat, closing and kicking, through one
+    `Lobbies` interface a store's lobbies will answer too. On the local network a game asks on a multicast group
+    and each owner answers; the owner's game holds the lobby as a small `voxear_net` server, so members join it over
+    the same encrypted connections a game is played over. Games on one machine always find each other. Handed over
+    to networked play: the owner starts the game, which hosts it, and everyone in the lobby, and anyone joining it
+    later, joins it as a client. C#: `Lobby.Host()`, `Lobby.QuickJoin()`, `Lobby.JoinCode()` the easy way,
+    `Lobbies.Create/Find/Join` with `LobbyOptions`, `LobbyQuery` and typed `LobbyKey<T>` data the full way;
+    `vox run --lobby create|CODE` and the player's `--lobby`; `lobby.*` in `vox editor call` and `vox mcp`;
+    `[platform]` in `voxear.toml`. Manual: Lobbies.
+  - [ ] **Steam lobbies** through the developer's own Steamworks library, loaded at run time as for the store's
+    language (App ID 480 until the game has its own): matchmaking, the overlay's invites, joining from a friend,
+    and the game's traffic over Steam's relay (`ISteamNetworkingMessages`) as a `voxear_net` transport.
+  - [ ] Per-member connect tokens from the lobby's owner, so the server knows each player's account and strangers
+    can't join; kicks and bans in the game.
+  - [ ] A lobby screen in the 2.5D platformer sample.
 - **Content mods.** Layered catalogs, overridable-asset rules, Definition patches and conflict detection.
 - **Script mods.** The `[ModApi]` surface, the allowlist scan, per-mod load contexts, fault isolation and the
   watchdog.

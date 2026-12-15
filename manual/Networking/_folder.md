@@ -12,5 +12,6 @@ Networking is a module: switch it on in **Project Settings** first (see [[Module
 4. [[Predicting Movement]]: a player's own Objs moving at once, and put right when the server disagrees
 5. [[Lag Compensation]]: checking a player's shots against the world as they saw it
 6. [[Shared Authority]]: players' machines running their own Objs, for games played together
+7. [[Lobbies]]: gathering players before a game, finding each other's games, and joining by a code
 
 For a dedicated server's own build, see [[Server Builds]].

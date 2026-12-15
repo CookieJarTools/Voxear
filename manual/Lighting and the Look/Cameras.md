@@ -4,7 +4,7 @@ order: 3
 
 A camera is what the player sees the world through. The Game view, and the game itself, look through every camera in the level that is switched on, each where its viewport puts it, in order of priority; with one, as most levels have, it fills the screen. Add one with the Hierarchy's **+** button, then **Camera**; new projects start with one, called Main Camera.
 
-A camera looks the way its Obj faces. Select it, and the Scene view shows the shape of what it sees.
+A camera looks the way its Obj faces. Select it, and the Scene view shows the shape of what it sees. To have it follow the players and keep them all in view, give it a [[Camera Rigs|Camera Rig]].
 
 ## A camera's settings
 

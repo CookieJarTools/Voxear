@@ -12,8 +12,9 @@ How a level looks comes from these:
 6. [[Lightmaps and Light Probes]]: bounced light baked once and saved with the level.
 7. [[Reflection Probes]]: what shiny surfaces reflect of the room round them.
 8. [[Cameras]]: what the player sees through, and how bright the picture is.
-9. [[Post-Processing]]: the finishing touches on the picture, such as glow, mist and colour.
-10. [[HDR Displays]]: showing highlights brighter than white on a screen that can.
+9. [[Camera Rigs]]: a camera that keeps every player in view, zooming out as they spread apart, and shakes.
+10. [[Post-Processing]]: the finishing touches on the picture, such as glow, mist and colour.
+11. [[HDR Displays]]: showing highlights brighter than white on a screen that can.
 
 [[Lighting Settings]] keep a level's sky, sun, post-processing and weather together in one file, to light any scene with or to change to as the game runs.
 

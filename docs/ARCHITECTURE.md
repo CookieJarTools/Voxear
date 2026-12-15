@@ -1899,6 +1899,14 @@ output of its own (`add_picture_output`, registered in bindless and left sampled
 frame), and `ViewOptions::over` has a view's picture laid where its depth shows it drew (`post_passes::enlarge` with
 `covered_by`). `voxear_engine::cameras::look_through` also gives Camera Screens a glowing material of the picture.
 
+**Camera Rigs** (`voxear_engine::camera_rigs`) move a camera's Obj while playing, after the scripts' LateUpdate and
+before `propagate_transforms`, reading targets' places with `world_matrix` so nothing waits a frame. Each rig frames
+its targets' box along its turn (+Z with Side View), zoom kept as a half height (`Camera::size`, or a distance by
+`fov_y_for`) for the picture's shape in `ViewAspect`, which the window, `vox render` and the Game view set. What it
+keeps between frames is a `RigMotion` beside it: its aim, size, the turn it was given and where it put the Obj, so a
+script moving or turning the camera is taken as its new place; shakes are hashed noise laid on last. Scripts reach it
+as `ComponentKind::CameraRig`; scene files keep `CameraRigData`, its targets as `FileRef`s.
+
 **Drawing in pixels.** `[post.pixels]` (or a worn pack's `[pixels]`, `PackPixels`) makes `extract` draw the view at
 `pixels::PixelGrid::drawn`: the shown size over a whole pixel size, rounded up, plus a margin of one each side when an
 orthographic camera snaps. The lens grows to cover what is drawn; TAA, FXAA and sharpening are off. Snapping moves

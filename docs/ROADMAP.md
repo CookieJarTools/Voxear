@@ -4517,7 +4517,17 @@ placed can be moved or deleted and the ground comes back. The plan, with answers
   background, layers and far, clip plane, HDR off and a screen showing a camera on the GPU; lens and viewport maths,
   draw order, scene files, C# and the Inspector's rows. Not yet: opening a window on another display (a camera there
   draws where the game gives that display an output), and C# reading a picture as a texture.
-- Camera Rig presets, the composable rig API, blends and shakes.
+- Camera Rig presets, the composable rig API, blends and shakes:
+  - [x] **A Camera Rig for a group** (`voxear_engine::camera_rigs`), the first piece: a component on a camera that
+    keeps its targets framed with a margin, zooming out as they spread and in as they gather between a nearest and a
+    farthest size (an orthographic camera's Size, or a perspective one's distance), following past a dead zone with
+    damping for both; Side View looks along +Z for a side-on game, otherwise it keeps the camera's turn. Shakes of an
+    amount and a duration fade out, with a frequency and a turn, from C# (`rig.Shake`, `CameraRig.ShakeAll`) or when
+    a target stops suddenly. Targets picked and dropped in the Inspector as Obj references; C# (`CameraRig`), scene
+    files and prefabs, `field.set`, `camera_rig.shake` and `vox mcp`. Tests: framing, zoom limits, damping, dead zone,
+    a turned and an orthographic camera, shakes and impacts, script values and scene files (engine); a scene's rig
+    while playing and editing, and saved; picking targets (editor).
+  - [ ] Presets, the composable rig API and blends between rigs.
 - Timeline.
 
 ## M10 — 2D and networking (in progress)

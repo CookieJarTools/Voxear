@@ -4524,9 +4524,10 @@ placed can be moved or deleted and the ground comes back. The plan, with answers
     damping for both; Side View looks along +Z for a side-on game, otherwise it keeps the camera's turn. Shakes of an
     amount and a duration fade out, with a frequency and a turn, from C# (`rig.Shake`, `CameraRig.ShakeAll`) or when
     a target stops suddenly. Targets picked and dropped in the Inspector as Obj references; C# (`CameraRig`), scene
-    files and prefabs, `field.set`, `camera_rig.shake` and `vox mcp`. Tests: framing, zoom limits, damping, dead zone,
-    a turned and an orthographic camera, shakes and impacts, script values and scene files (engine); a scene's rig
-    while playing and editing, and saved; picking targets (editor).
+    files and prefabs, `field.set`, `camera_rig.shake` and `vox mcp`; the selected rig's frame, targets' box and dead
+    zone drawn in the Scene view. Tests: framing, zoom limits, damping, dead zone, a turned and an orthographic
+    camera, shakes and impacts, script values and scene files (engine); a scene's rig while playing and editing, and
+    saved; picking targets and the gizmo (editor).
   - [ ] Presets, the composable rig API and blends between rigs.
 - Timeline.
 

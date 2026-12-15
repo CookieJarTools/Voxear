@@ -12,6 +12,8 @@ A **Camera Rig** moves a camera so a group of Objs stays in view: the players of
 
 Play, and the camera frames both players wherever they go. The rig moves its Obj only while playing; in the editor the camera stays where you put it.
 
+Select the camera and the Scene view shows what the rig frames, for the Game view's usual shape: the frame it keeps in view in blue, the players' box with the margin round it in grey, with a cross on each player, and the dead zone in orange in the middle of the frame. While editing it is where the rig would look with the players where they stand; while playing, where it looks now, easing after them.
+
 ## A side-on game
 
 Turn on **Side View** for a game played from the side, as a platformer. The camera then looks along +Z, square to the X–Y plane, and the players move left, right, up and down on the screen. Lay the level out along X and Y.

@@ -10,7 +10,10 @@
 //! the game plays it and dim otherwise, and the selected 3D one the
 //! distances it is at full volume within and silent past, as rings. While
 //! the Scene view culls from the game's camera, that camera's frustum is
-//! drawn far out, in amber, so where the cut falls can be seen.
+//! drawn far out, in amber, so where the cut falls can be seen. A selected
+//! Camera Rig shows what it frames: the frame it keeps in view, its
+//! targets' box with the margin round them, its dead zone, and a cross on
+//! each target.
 
 use voxear_core::math::{Mat4, Quat, Vec2, Vec3};
 use voxear_ecs::{Entity, World};
@@ -75,6 +78,12 @@ const CAVE_EXIT_DIM: u32 = 0x4f8a64;
 /// How long a Cave Exit's arrow is, and how wide its ring, in metres.
 const EXIT_ARROW: f32 = 3.0;
 const EXIT_RING: f32 = 2.0;
+/// A Camera Rig's frame, its targets' box and crosses, and its dead zone,
+/// and how big a target's cross is, on screen.
+const RIG_FRAME: u32 = 0x7988ff;
+const RIG_TARGETS: u32 = 0xc8ccd1;
+const RIG_DEAD_ZONE: u32 = 0xf2a14c;
+const RIG_CROSS: f32 = 8.0;
 /// How many pieces a capsule's half circle is drawn in.
 const CAP_SEGMENTS: usize = 16;
 
@@ -141,8 +150,36 @@ pub fn shapes(
         water_body(&mut shapes, world, camera, entity);
         path_curve(&mut shapes, world, camera, entity);
         gun_marks(&mut shapes, world, camera, entity);
+        camera_rig(&mut shapes, world, camera, entity);
     }
     shapes
+}
+
+/// The selected Camera Rig's framing, as the rig works it out for the Game
+/// view's usual shape: while editing, where it would look with its targets
+/// where they stand; while playing, where it looks now.
+fn camera_rig(shapes: &mut Vec<Shape>, world: &World, camera: &ViewCamera, entity: Entity) {
+    let Some(framed) = voxear_engine::camera_rigs::framing(world, entity, FRUSTUM_ASPECT) else { return };
+    let (right, up) = (framed.turn * Vec3::X, framed.turn * Vec3::Y);
+    let mut rectangle = |(middle, half): (Vec3, Vec2), color: u32| {
+        let corners = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)]
+            .map(|(x, y)| middle + right * (x * half.x) + up * (y * half.y));
+        for i in 0..4 {
+            line(shapes, camera, corners[i], corners[(i + 1) % 4], Color::hex(color));
+        }
+    };
+    rectangle(framed.view, RIG_FRAME);
+    if framed.dead_zone.x > 0.0 || framed.dead_zone.y > 0.0 {
+        rectangle((framed.view.0, framed.dead_zone), RIG_DEAD_ZONE);
+    }
+    if let Some(targets) = framed.targets_box {
+        rectangle(targets, RIG_TARGETS);
+    }
+    for at in framed.targets {
+        let size = camera.world_size(at, RIG_CROSS);
+        line(shapes, camera, at - right * size, at + right * size, Color::hex(RIG_TARGETS));
+        line(shapes, camera, at - up * size, at + up * size, Color::hex(RIG_TARGETS));
+    }
 }
 
 /// The selected Gun's sockets, or a Gun Part's travel. A gun's grip and
@@ -936,6 +973,27 @@ mod tests {
         assert_eq!(marks(&shapes(&world, &camera, None, Markers::NONE, &|_| false)), 0, "only the selected gun's");
         let bolt = world.spawn((Transform::IDENTITY, voxear_scene::Parent(obj), GunPart::turn_bolt([0.05, 0.05, 0.1])));
         assert_eq!(marks(&shapes(&world, &camera, Some(bolt), Markers::NONE, &|_| false)), 24, "its handle's path");
+    }
+
+    #[test]
+    fn a_selected_camera_rig_shows_its_frame_its_targets_and_its_dead_zone() {
+        use voxear_engine::camera_rigs::CameraRig;
+        let (mut world, camera, obj) = looking_at_an_obj();
+        let places = [Vec3::new(-2.0, 0.0, 0.0), Vec3::new(2.0, 1.0, 0.0)];
+        let players = places.map(|at| world.spawn((Transform::from_position(at),)));
+        let rig = world.spawn((Camera::default(), Transform::from_position(Vec3::new(0.0, 0.0, -8.0))));
+        world.insert(rig, CameraRig { targets: players.to_vec(), side_view: true, ..CameraRig::default() });
+        let lines = |drawn: &[Shape], hex: u32| {
+            let wanted = Color::hex(hex);
+            drawn.iter().filter(|shape| matches!(shape, Shape::Line { color, .. } if *color == wanted)).count()
+        };
+        let drawn = shapes(&world, &camera, Some(rig), Markers::NONE, &|_| false);
+        assert_eq!((lines(&drawn, RIG_FRAME), lines(&drawn, RIG_DEAD_ZONE)), (4, 4), "the frame and the dead zone");
+        assert_eq!(lines(&drawn, RIG_TARGETS), 4 + 2 * 2, "the targets' box and a cross on each");
+        let other = shapes(&world, &camera, Some(obj), Markers::NONE, &|_| false);
+        assert_eq!(lines(&other, RIG_FRAME), 0, "only the selected rig's");
+        world.get_mut::<CameraRig>(rig).unwrap().targets.clear();
+        assert!(shapes(&world, &camera, Some(rig), Markers::NONE, &|_| false).is_empty(), "nothing to frame");
     }
 
     #[test]

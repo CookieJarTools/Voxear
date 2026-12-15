@@ -208,38 +208,19 @@ fn update_rig(world: &mut World, entity: Entity, rig: &CameraRig, delta: f32, as
     let (right, up, ahead) = (turn * Vec3::X, turn * Vec3::Y, turn * Vec3::Z);
 
     let camera = world.get::<Camera>(entity).copied();
-    let window = camera.map_or([1.0, 1.0], |camera| [camera.viewport[2], camera.viewport[3]]);
-    let aspect = aspect * window[0].max(0.01) / window[1].max(0.01);
+    let aspect = picture_aspect(camera.as_ref(), aspect);
     let fov = camera.map_or(60f32.to_radians(), |camera| camera.fov_y_for(aspect));
     let reach = (fov * 0.5).tan().max(1e-3);
 
-    // The targets, sideways, up and deep along the camera's turn.
-    let mut places = Vec::new();
-    for &target in &rig.targets {
-        if target == entity || !world.is_alive(target) || world.has::<Destroying>(target) {
-            continue;
-        }
-        places.push((target, world_matrix(world, target).w_axis.truncate()));
-    }
+    let places = live_targets(world, entity, rig);
     if rig.shake_on_impacts {
         impacts(&mut motion, rig, &places, delta);
     }
     motion.seen = places.iter().map(|&(target, at)| (target, at, seen_speed(&motion, target, at, delta))).collect();
 
     let mut steady = motion.steady.unwrap_or(now_place);
-    let (low_size, high_size) = (rig.min_size.max(0.01), rig.max_size.max(rig.min_size.max(0.01)));
-    if !places.is_empty() {
-        let along = |at: Vec3| Vec3::new(at.dot(right), at.dot(up), at.dot(ahead));
-        let first = along(places[0].1);
-        let (low, high) = places.iter().fold((first, first), |(low, high), &(_, at)| {
-            let at = along(at);
-            (low.min(at), high.max(at))
-        });
-        let middle = (low + high) * 0.5;
-        let half =
-            Vec2::new((high.x - low.x) * 0.5 + rig.margin[0].max(0.0), (high.y - low.y) * 0.5 + rig.margin[1].max(0.0));
-        let wanted = half.y.max(half.x / aspect.max(0.01)).clamp(low_size, high_size);
-        let target = Vec3::new(middle.x, middle.y, low.z);
+    if let Some((target, half)) = target_box(places.iter().map(|&(_, at)| at), turn, rig) {
+        let wanted = wanted_size(rig, half, aspect);
         match motion.aim {
             // The first frame, or after a snap: straight there.
             None => {
@@ -307,6 +288,84 @@ fn update_rig(world: &mut World, entity: Entity, rig: &CameraRig, delta: f32, as
     }
     motion.placed = Some(if unshaken { (now_place, now_turn) } else { (place, shown_turn) });
     world.insert(entity, motion);
+}
+
+/// The shape of the picture a camera draws, width over height: the game's
+/// picture's, `aspect`, as much of it as its viewport takes.
+fn picture_aspect(camera: Option<&Camera>, aspect: f32) -> f32 {
+    let window = camera.map_or([1.0, 1.0], |camera| [camera.viewport[2], camera.viewport[3]]);
+    aspect * window[0].max(0.01) / window[1].max(0.01)
+}
+
+/// A rig's targets that are there, and where each is in the world.
+fn live_targets(world: &World, entity: Entity, rig: &CameraRig) -> Vec<(Entity, Vec3)> {
+    let live = |target: &&Entity| **target != entity && world.is_alive(**target) && !world.has::<Destroying>(**target);
+    rig.targets.iter().filter(live).map(|&target| (target, world_matrix(world, target).w_axis.truncate())).collect()
+}
+
+/// The targets' box along `turn`, the margin round it: its middle, sideways
+/// and up at the nearest one's depth, and half its width and height. None
+/// for no targets.
+fn target_box(places: impl Iterator<Item = Vec3>, turn: Quat, rig: &CameraRig) -> Option<(Vec3, Vec2)> {
+    let (right, up, ahead) = (turn * Vec3::X, turn * Vec3::Y, turn * Vec3::Z);
+    let along = |at: Vec3| Vec3::new(at.dot(right), at.dot(up), at.dot(ahead));
+    let (low, high) = places.map(along).fold(None, |bounds: Option<(Vec3, Vec3)>, at| match bounds {
+        Some((low, high)) => Some((low.min(at), high.max(at))),
+        None => Some((at, at)),
+    })?;
+    let middle = (low + high) * 0.5;
+    let margin = Vec2::new(rig.margin[0].max(0.0), rig.margin[1].max(0.0));
+    let half = Vec2::new(high.x - low.x, high.y - low.y) * 0.5 + margin;
+    Some((Vec3::new(middle.x, middle.y, low.z), half))
+}
+
+/// The size a rig zooms to for a box of `half` on a picture of `aspect`,
+/// within its nearest and farthest.
+fn wanted_size(rig: &CameraRig, half: Vec2, aspect: f32) -> f32 {
+    let (low, high) = (rig.min_size.max(0.01), rig.max_size.max(rig.min_size.max(0.01)));
+    half.y.max(half.x / aspect.max(0.01)).clamp(low, high)
+}
+
+/// What a rig frames, as the editor draws it, along its turn: the middle
+/// of what it keeps in view and half its width and height; the box of its
+/// targets with the margin round them; its dead zone, round the middle;
+/// and where each target is. Middles lie at the nearest target's depth.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Framing {
+    pub turn: Quat,
+    pub view: (Vec3, Vec2),
+    pub targets_box: Option<(Vec3, Vec2)>,
+    pub dead_zone: Vec2,
+    pub targets: Vec<Vec3>,
+}
+
+/// What the rig on `entity` frames for a picture of `aspect`: while
+/// playing, where it looks now; while editing, where it would look with
+/// its targets where they stand. None with no rig, or nothing to frame.
+pub fn framing(world: &World, entity: Entity, aspect: f32) -> Option<Framing> {
+    let rig = world.get::<CameraRig>(entity)?;
+    let motion = world.get::<RigMotion>(entity);
+    let own_turn = || world_matrix(world, entity).to_scale_rotation_translation().1;
+    let turn =
+        if rig.side_view { Quat::IDENTITY } else { motion.and_then(|motion| motion.turn).unwrap_or_else(own_turn) };
+    let aspect = picture_aspect(world.get::<Camera>(entity), aspect);
+    let places: Vec<Vec3> = live_targets(world, entity, rig).into_iter().map(|(_, at)| at).collect();
+    let targets_box = target_box(places.iter().copied(), turn, rig);
+    let (aim, size) = match motion.and_then(|motion| Some((motion.aim?, motion.size))) {
+        Some(now) => now,
+        None => {
+            let (middle, half) = targets_box?;
+            (middle, wanted_size(rig, half, aspect))
+        }
+    };
+    let world_of = |at: Vec3| turn * at;
+    Some(Framing {
+        turn,
+        view: (world_of(aim), Vec2::new(size * aspect, size)),
+        targets_box: targets_box.map(|(middle, half)| (world_of(middle), half)),
+        dead_zone: Vec2::new(rig.dead_zone[0].max(0.0), rig.dead_zone[1].max(0.0)),
+        targets: places,
+    })
 }
 
 /// How fast a target was going between the last frame and this one.
@@ -775,6 +834,26 @@ mod tests {
         }
         update(&mut world, step);
         assert_eq!(shaking(&world, entity), 0.0);
+    }
+
+    #[test]
+    fn its_framing_is_what_it_would_frame_while_editing_and_what_it_frames_while_playing() {
+        let rig = CameraRig { margin: [1.0, 1.0], ..side() };
+        let (mut world, entity, targets) = world_with_rig(rig, &[Vec3::new(-6.0, 0.0, 2.0), Vec3::new(6.0, 2.0, 4.0)]);
+        let framed = framing(&world, entity, 1.0).unwrap();
+        assert_eq!(framed.targets_box, Some((Vec3::new(0.0, 1.0, 2.0), Vec2::new(7.0, 2.0))));
+        assert_eq!(framed.view, (Vec3::new(0.0, 1.0, 2.0), Vec2::new(7.0, 7.0)), "as wide as it is high");
+        assert_eq!(framed.targets.len(), 2);
+        update(&mut world, 1.0 / 60.0);
+        world.get_mut::<Transform>(targets[1]).unwrap().position.x = 20.0;
+        update(&mut world, 1.0 / 60.0);
+        let framed = framing(&world, entity, 1.0).unwrap();
+        // Easing over its damping, it lags behind the targets.
+        assert!(framed.view.0.x > 0.0 && framed.view.0.x < 7.0, "{framed:?}");
+        assert_eq!(framed.targets_box.unwrap().0.x, 7.0);
+        world.get_mut::<CameraRig>(entity).unwrap().targets.clear();
+        world.remove::<RigMotion>(entity);
+        assert_eq!(framing(&world, entity, 1.0), None, "nothing to frame");
     }
 
     #[test]

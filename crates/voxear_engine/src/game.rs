@@ -476,6 +476,7 @@ impl Game {
         // For scripts that start networked play.
         let defaults = crate::net::NetSettings::for_project(self.project.name(), crate::engine_version(), &self.project.file.network);
         self.engine.world.insert_resource(crate::net::NetDefaults(defaults));
+        self.engine.world.insert_resource(self.project.file.platform.clone());
         // The project's shaders first, so its materials are uploaded with them.
         if let Some(renderer) = renderer.as_deref_mut() {
             self.apply_custom_shaders(renderer);
@@ -1482,6 +1483,8 @@ impl Game {
         if let Some(physics) = self.engine.world.resource_mut::<crate::physics::PhysicsScene>() {
             physics.world_mut().ask_in(current.0);
         }
+        // What happened in the lobby, and a member joining the game its owner started, before what came for it.
+        crate::lobby::update(&mut self.engine.world, delta);
         self.net_begin(delta, renderer.as_deref_mut());
         // What players asked of the volumes, checked by the rules, and held for the scripts' check this frame.
         crate::voxel_asks::receive(&mut self.engine.world);

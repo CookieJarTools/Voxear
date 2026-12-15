@@ -28,6 +28,7 @@ voxear_physics2d = { path = "crates/voxear_physics2d" }
 voxear_localization = { path = "crates/voxear_localization" }
 voxear_packages = { path = "crates/voxear_packages" }
 voxear_net = { path = "crates/voxear_net" }
+voxear_platform = { path = "crates/voxear_platform" }
 voxear_terrain = { path = "crates/voxear_terrain" }
 voxear_nav = { path = "crates/voxear_nav" }
 voxear_voxshade = { path = "crates/voxear_voxshade" }

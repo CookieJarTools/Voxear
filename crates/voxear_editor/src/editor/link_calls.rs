@@ -330,6 +330,7 @@ impl Editor {
             "voxels.apply" => self.voxels_apply(args),
             "voxels.reset" => self.voxels_reset(args),
             "net.voxels" => self.net_voxels(),
+            lobby if lobby.starts_with("lobby.") => self.lobby_call(lobby, args),
             "voxel_prints.make" => self.voxel_prints_make(args),
             "voxel_prints.info" => self.voxel_prints_info(args),
             "voxel_prints.materials" => self.voxel_prints_materials(args),
@@ -2870,6 +2871,18 @@ impl Editor {
         }
         let cut = voxear_engine::voxel_ropes::cut(&mut self.game.engine.world, obj);
         done(json!({ "cut": cut }))
+    }
+
+    /// `lobby.*`: the game's lobbies, as `voxear_engine::lobby` answers them.
+    fn lobby_call(&mut self, name: &str, args: &Json) -> Called {
+        use voxear_engine::lobby::{self, LobbyCall};
+        let call = name.strip_prefix("lobby.").and_then(LobbyCall::named).filter(|call| *call != LobbyCall::TakeEvents);
+        let call = call.ok_or_else(|| link::bad(format!("no such call: {name}")))?;
+        if !self.is_playing() {
+            return Err(link::bad("lobbies are the running game's: press Play first"));
+        }
+        let answer = lobby::call(&mut self.game.engine.world, call, args).map_err(|error| link::bad(format!("{error:#}")))?;
+        done(answer)
     }
 
     fn net_voxels(&mut self) -> Called {

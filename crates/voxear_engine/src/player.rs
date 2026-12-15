@@ -69,6 +69,9 @@ pub struct PlayerSettings {
     /// The project's `[network]` settings.
     #[serde(default)]
     pub network: crate::net::NetworkSettings,
+    /// The project's `[platform]` settings.
+    #[serde(default)]
+    pub platform: crate::lobby::PlatformSettings,
     /// The project's `[floating_origin]` settings.
     #[serde(default)]
     pub floating_origin: crate::origin::OriginSettings,
@@ -312,6 +315,8 @@ pub struct PlayerArgs {
     pub net: Option<NetStart>,
     /// The port a server or host listens on; 0 for the project's.
     pub port: u16,
+    /// A lobby to make or join as the game starts.
+    pub lobby: Option<crate::lobby::LobbyStart>,
 }
 
 /// The `Data` folder beside the running program.
@@ -381,6 +386,7 @@ pub fn run_player(data: &Path, args: &PlayerArgs) -> Result<()> {
                 voices: settings.voices,
             },
             network: settings.network.clone(),
+            platform: settings.platform.clone(),
             floating_origin: settings.floating_origin.clone(),
             quality: crate::project::QualitySettings {
                 particles: settings.particles,
@@ -424,7 +430,10 @@ pub fn run_player(data: &Path, args: &PlayerArgs) -> Result<()> {
         if let Some(start) = net {
             game.start_session(start, voxear_net::Conditions::PERFECT)?;
         }
-        match (serving, net.is_some()) {
+        if let Some(lobby) = args.lobby {
+            crate::lobby::begin(&mut game.engine.world, lobby)?;
+        }
+        match (serving, net.is_some() || args.lobby.is_some()) {
             (true, _) => run_server(&mut game, args.frames),
             (false, true) => run_on_time(&mut game, args.frames),
             (false, false) => {
@@ -447,10 +456,14 @@ pub fn run_player(data: &Path, args: &PlayerArgs) -> Result<()> {
         console: settings.development.then(|| data.to_path_buf()),
     };
     let renderer = RendererSettings::default();
+    let lobby = args.lobby;
     let setup = Box::new(move |game: &mut Game, renderer: &mut Renderer| {
         game.start(Some(renderer))?;
         if let Some(start) = net {
             game.start_session(start, voxear_net::Conditions::PERFECT)?;
+        }
+        if let Some(lobby) = lobby {
+            crate::lobby::begin(&mut game.engine.world, lobby)?;
         }
         Ok(())
     });

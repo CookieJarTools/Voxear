@@ -242,6 +242,7 @@ pub fn build(
         development: profile.development.enabled,
         server: profile.target == build_profile::Target::Server,
         network: project.file.network.clone(),
+        platform: project.file.platform.clone(),
         floating_origin: project.file.floating_origin.clone(),
         particles: project.file.quality.particles,
         block_lighting: project.file.quality.block_lighting,

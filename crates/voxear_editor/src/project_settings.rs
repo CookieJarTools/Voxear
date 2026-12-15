@@ -544,6 +544,20 @@ const FIXED: &[Setting] = &[
         Kind::Choice(AUTHORITY),
         "Server decides everything, and players send what they press: hard to cheat, for games against others. Shared lets each player's machine run its own Objs: nothing waits on the server, for games played together.",
     ),
+    Setting::new(
+        ("Network", "Lobbies"),
+        "platform.lan_port",
+        "Lobby port",
+        whole(1.0, 65535.0, ""),
+        "The UDP port lobbies on the local network are asked for on. To be found from other machines, a firewall must let it through, as well as the game's port.",
+    ),
+    Setting::new(
+        ("Network", "Lobbies"),
+        "platform.steam_app_id",
+        "Steam App ID",
+        whole(1.0, 4_294_967_295.0, ""),
+        "The game's App ID on Steam, for its lobbies there. 480 is Steam's shared test game, for development until the game has its own.",
+    ),
     // Physics
     Setting::new(
         ("Physics", "General"),

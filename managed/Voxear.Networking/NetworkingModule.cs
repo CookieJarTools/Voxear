@@ -13,8 +13,10 @@ internal static class NetworkingModule
 	{
 		ModuleHooks.Dispatch += Net.Dispatch;
 		ModuleHooks.Dispatch += VoxelRequests.Dispatch;
+		ModuleHooks.Dispatch += Lobby.Dispatch;
 		ModuleHooks.TakeNetFields += Replication.TakeIn;
 		ModuleHooks.Forget += Net.Forget;
+		ModuleHooks.Forget += Lobby.Forget;
 	}
 #pragma warning restore CA2255
 }

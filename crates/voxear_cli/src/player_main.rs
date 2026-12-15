@@ -5,7 +5,9 @@
 //! that many frames, for checking a build. `--server` serves the game
 //! without a window, `--host` hosts it with a player of its own, and
 //! `--connect <address>` joins a server; `--port <n>` picks the port a
-//! server or host listens on.
+//! server or host listens on. `--lobby create` makes a lobby on the local
+//! network and hosts its game, and `--lobby <code>` joins that lobby and
+//! its game.
 
 use anyhow::{Context, Result};
 use voxear_engine::{
@@ -43,6 +45,10 @@ fn main() -> Result<()> {
                 let address = given.next().context("--connect needs an address, such as 127.0.0.1:7777")?;
                 let address = address.parse().with_context(|| format!("--connect {address} is not an address"))?;
                 args.net = Some(NetStart::Connect(address));
+            }
+            "--lobby" => {
+                let lobby = given.next().context("--lobby needs `create` or a lobby's code")?;
+                args.lobby = Some(voxear_engine::lobby::LobbyStart::parse(&lobby)?);
             }
             // A store or launcher may pass arguments of its own.
             _ => {}

@@ -4175,6 +4175,7 @@ dependencies = [
  "voxear_packages",
  "voxear_physics",
  "voxear_physics2d",
+ "voxear_platform",
  "voxear_render",
  "voxear_rhi",
  "voxear_scene",
@@ -4276,6 +4277,16 @@ dependencies = [
  "tracing",
  "voxear_ecs",
  "voxear_scene",
+]
+
+[[package]]
+name = "voxear_platform"
+version = "0.1.1"
+dependencies = [
+ "serde",
+ "socket2",
+ "tracing",
+ "voxear_net",
 ]
 
 [[package]]

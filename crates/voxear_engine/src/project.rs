@@ -25,6 +25,10 @@ pub struct ProjectFile {
     pub audio: AudioSettings,
     #[serde(default)]
     pub network: crate::net::NetworkSettings,
+    /// Lobbies and the platform the game is played through (see
+    /// [`crate::lobby::PlatformSettings`]).
+    #[serde(default)]
+    pub platform: crate::lobby::PlatformSettings,
     #[serde(default)]
     pub floating_origin: crate::origin::OriginSettings,
     #[serde(default)]
@@ -86,6 +90,7 @@ impl ProjectFile {
             localization: LocalizationSettings::default(),
             audio: AudioSettings::default(),
             network: crate::net::NetworkSettings::default(),
+            platform: crate::lobby::PlatformSettings::default(),
             floating_origin: crate::origin::OriginSettings::default(),
             quality: QualitySettings::default(),
             world: voxear_terrain::WorldBudget::default(),

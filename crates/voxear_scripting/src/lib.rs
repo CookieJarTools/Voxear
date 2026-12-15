@@ -23,6 +23,7 @@ mod physics;
 mod columns;
 mod crowds;
 mod plants;
+mod lobby;
 mod post;
 mod playing;
 mod runtime;
@@ -51,6 +52,7 @@ pub use interop::{
     ShaderPackRequest, WeatherRequest, WeatherState,
 };
 pub use heat::{HeatEventData, HeatHooks, set_heat_hooks};
+pub use lobby::{LobbyCall, set_lobby_call};
 pub use post::{
     LEVEL_COMPONENT, POST_IN_EFFECT, POST_OVERRIDES, POST_RESET, POST_SET, PROJECT_CHANGE, PROJECT_SECTION, PostCall,
     SHADOWS_IN_EFFECT, SHADOWS_RESET, SHADOWS_SET, SKY_IN_EFFECT, SKY_RESET, SKY_SET, SUN_LOOK, SUN_LOOK_RESET,

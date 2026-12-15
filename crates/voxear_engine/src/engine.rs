@@ -123,6 +123,7 @@ impl Engine {
         crate::obj_hierarchy::register();
         crate::guns::register();
         crate::net::register();
+        crate::lobby::register();
         crate::animation::register();
         crate::animation::register_bone_attachments();
         crate::animation::register_mob_motion();

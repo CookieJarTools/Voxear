@@ -300,6 +300,10 @@ enum Commands {
         /// Join the server at this address, such as 127.0.0.1:7777.
         #[arg(long, value_name = "ADDRESS")]
         connect: Option<std::net::SocketAddr>,
+        /// Make a lobby on the local network and host its game (`create`), or join the lobby a code names and
+        /// its game.
+        #[arg(long, value_name = "create|CODE", conflicts_with_all = ["server", "host", "connect"])]
+        lobby: Option<String>,
         /// The port a server or host listens on; the project's `[network]` port when not given.
         #[arg(long, default_value_t = 0)]
         port: u16,
@@ -578,6 +582,7 @@ fn main() -> Result<()> {
             server,
             host,
             connect,
+            lobby,
             port,
             network,
             title,
@@ -590,7 +595,8 @@ fn main() -> Result<()> {
                 _ => None,
             };
             let net = net.map(|start| (start, network.conditions()));
-            run(&project, headless, frames, prepare, (renderdoc, stats), net, title)
+            let lobby = lobby.map(|lobby| voxear_engine::lobby::LobbyStart::parse(&lobby)).transpose()?;
+            run(&project, headless, frames, prepare, (renderdoc, stats), (net, lobby), title)
         }
         Commands::Render {
             project,
@@ -724,7 +730,7 @@ fn run(
     frames: Option<u64>,
     prepare: Prepare,
     (renderdoc, stats): (bool, bool),
-    net: Option<(NetStart, Conditions)>,
+    (net, lobby): (Option<(NetStart, Conditions)>, Option<voxear_engine::lobby::LobbyStart>),
     title: Option<String>,
 ) -> Result<()> {
     let project = Project::open(path)?;
@@ -746,6 +752,9 @@ fn run(
             if let Some((start, conditions)) = net {
                 game.start_session(start, conditions)?;
             }
+            if let Some(lobby) = lobby {
+                voxear_engine::lobby::begin(&mut game.engine.world, lobby)?;
+            }
             Ok(())
         });
         let console = Some(project_console(&game.project.root));
@@ -758,11 +767,14 @@ fn run(
     if let Some((start, conditions)) = net {
         game.start_session(start, conditions)?;
     }
+    if let Some(lobby) = lobby {
+        voxear_engine::lobby::begin(&mut game.engine.world, lobby)?;
+    }
     if serving {
         voxear_engine::player::run_server(&mut game, frames);
         return Ok(());
     }
-    if net.is_some() {
+    if net.is_some() || lobby.is_some() {
         voxear_engine::player::run_on_time(&mut game, frames);
         print_objs(&game.engine);
         return Ok(());

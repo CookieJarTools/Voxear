@@ -3069,6 +3069,7 @@ impl Editor {
 
     fn voxels_ghost(&mut self, args: &Json) -> Called {
         use voxear_engine::voxel_ghosts;
+        use voxear_render::PrintGhostLook;
         let (guid, _, kind) = link::resolve_project_asset(&self.game, need(args, "print")?)?;
         if kind != AssetKind::VoxelPrint {
             return Err(refuse(ErrorKind::WrongValue, "`print` is not a .voxprint"));
@@ -3080,22 +3081,33 @@ impl Editor {
             Some(obj) if !obj.is_null() => Some(link::resolve_obj(&self.game, obj)?),
             _ => None,
         };
-        let tint = match args.get("tint") {
-            Some(Json::Array(parts)) if parts.len() == 4 && parts.iter().all(Json::is_number) => {
-                Some(std::array::from_fn(|i| parts[i].as_f64().unwrap_or_default() as f32))
-            }
-            None | Some(Json::Null) => None,
-            Some(_) => return Err(bad("`tint` is [r, g, b, a], each from 0 to 1")),
-        };
         let seconds = args.get("seconds").and_then(Json::as_f64).unwrap_or(3.0).max(0.0) as f32;
         let Some((_, print)) = self.game.content.voxel_print(&guid.to_string()) else {
             return Err(refuse(ErrorKind::WrongValue, "the Voxel Print could not be read"));
         };
-        let shape = voxel_ghosts::shape_of(&print);
-        let fits = voxel_ghosts::fits(&self.game.engine.world, &shape, at, rotation, only);
-        let color = tint.unwrap_or(if fits { voxel_ghosts::FITS } else { voxel_ghosts::DOES_NOT_FIT });
-        voxel_ghosts::draw(&shape, at, rotation, color, seconds);
-        done(json!({ "fits": fits, "triangles": shape.triangles.len() }))
+        // Its look: green or red as it fits, or as `can_place` says, unless a tint is given.
+        let world = &self.game.engine.world;
+        let fits = voxel_ghosts::fits(world, &print, at, rotation, only);
+        let can_place = args.get("can_place").and_then(Json::as_bool);
+        let mut look = PrintGhostLook::placing(can_place.unwrap_or(fits));
+        let number = |name: &str| args.get(name).and_then(Json::as_f64).map(|n| n as f32);
+        if let Some(tint) = colour_of(args, "tint")? {
+            look = look.in_colour([tint[0], tint[1], tint[2]]);
+            if args["tint"].as_array().is_some_and(|parts| parts.len() == 4) {
+                look.opacity = tint[3];
+            }
+        }
+        look.tint_amount = number("tint_amount").unwrap_or(look.tint_amount);
+        look.opacity = number("opacity").unwrap_or(look.opacity);
+        look.behind = number("behind").unwrap_or(look.behind);
+        look.outline_width = number("outline_width").unwrap_or(look.outline_width);
+        if let Some(outline) = colour_of(args, "outline")? {
+            look.outline = outline;
+        }
+        let world = &mut self.game.engine.world;
+        let overlap = voxel_ghosts::show(world, print, (at, rotation), only, Some(look), seconds);
+        self.shown_again();
+        done(json!({ "fits": fits, "overlap": overlap }))
     }
 
     fn voxels_print(&mut self, args: &Json) -> Called {
@@ -3915,6 +3927,18 @@ fn listed_settings(
 }
 
 /// The ground or paving argument `name` names, none where it is not given.
+/// A colour given as `name`, [r, g, b] or [r, g, b, a] from 0 to 1, alpha 1
+/// where it gives none.
+fn colour_of(args: &Json, name: &str) -> Result<Option<[f32; 4]>, LinkError> {
+    let parts = match args.get(name) {
+        None | Some(Json::Null) => return Ok(None),
+        Some(Json::Array(parts)) if (3..=4).contains(&parts.len()) && parts.iter().all(Json::is_number) => parts,
+        Some(_) => return Err(bad(format!("`{name}` is [r, g, b] or [r, g, b, a], each from 0 to 1"))),
+    };
+    let part = |i: usize| parts.get(i).and_then(Json::as_f64).map_or(1.0, |n| n as f32);
+    Ok(Some([part(0), part(1), part(2), part(3)]))
+}
+
 fn material_of(args: &Json, name: &str) -> Result<Option<voxear_render::VoxelMaterial>, LinkError> {
     let Some(given) = args.get(name).filter(|given| !given.is_null()) else { return Ok(None) };
     let text = given.as_str().unwrap_or_default();

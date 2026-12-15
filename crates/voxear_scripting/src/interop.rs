@@ -727,14 +727,14 @@ pub(crate) struct NativeApi {
     /// every one (0): the bytes captured into `out` where they fit, and their length; else how many volumes, or -1.
     pub voxel_edits_state:
         unsafe extern "C" fn(act: i32, obj: u64, data: *const u8, len: i32, out: *mut u8, capacity: i32) -> i32,
-    /// `Voxels.Ghost`: a print's ghost, by its GUID or path, at `at` turned `rotation`, in `tint` (null for green
-    /// or red as it fits).
+    /// `Voxels.Ghost`: a print's ghost, by its GUID or path, at `at` turned `rotation`, in `look`
+    /// (`GHOST_LOOK_NUMBERS` numbers; null for green or red as it fits).
     pub voxel_print_ghost: unsafe extern "C" fn(
         print: *const u8,
         len: i32,
         at: *const [f32; 3],
         rotation: *const [f32; 3],
-        tint: *const [f32; 4],
+        look: *const [f32; crate::voxels::GHOST_LOOK_NUMBERS],
     ) -> i32,
     /// `Voxels.PrintFits`: 1 where it fits, 0 where not, -1 for a print not read yet.
     pub voxel_print_fits:

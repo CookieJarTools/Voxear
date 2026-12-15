@@ -492,16 +492,24 @@ thread_local! {
     static GHOSTS: RefCell<Vec<VoxelGhostRequest>> = const { RefCell::new(Vec::new()) };
 }
 
+/// How many numbers a ghost's look is given as (`Voxels.Ghost`): its tint
+/// (red, green, blue, then 1 where it is given, else green or red as it
+/// fits), how much of the tint it takes, how see-through it is, how much
+/// shows behind what is in front of it, its outline's width in pixels, and
+/// its outline's colour (red, green, blue, alpha, then 1 where it is given,
+/// else its tint's).
+pub const GHOST_LOOK_NUMBERS: usize = 13;
+
 /// A print's ghost a script asked to see this frame (`Voxels.Ghost`): the
 /// print, where and how it is placed as [`VoxelPrintRequest`] says, its
-/// tint, or none for green or red as it fits, and the volume it is to fit
-/// in alone, as the script aimed it.
+/// look ([`GHOST_LOOK_NUMBERS`]), or none for green or red as it fits, and
+/// the volume it is to fit in alone, as the script aimed it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct VoxelGhostRequest {
     pub print: String,
     pub at: [f32; 3],
     pub rotation: [f32; 3],
-    pub tint: Option<[f32; 4]>,
+    pub look: Option<[f32; GHOST_LOOK_NUMBERS]>,
     pub volume: Option<Entity>,
 }
 
@@ -511,23 +519,23 @@ pub fn take_voxel_ghosts() -> Vec<VoxelGhostRequest> {
 }
 
 /// `Voxels.Ghost`: `print`'s ghost, placed at `at` and turned `rotation`,
-/// in `tint` (null for green or red as it fits). 1 asked for, 0 for no
-/// print named.
+/// in `look` ([`GHOST_LOOK_NUMBERS`] of them; null for green or red as it
+/// fits). 1 asked for, 0 for no print named.
 pub(crate) unsafe extern "C" fn voxel_print_ghost(
     print: *const u8,
     length: i32,
     at: *const [f32; 3],
     rotation: *const [f32; 3],
-    tint: *const [f32; 4],
+    look: *const [f32; GHOST_LOOK_NUMBERS],
 ) -> i32 {
     if print.is_null() || length <= 0 || at.is_null() || rotation.is_null() {
         return 0;
     }
     let print = unsafe { crate::interop::utf8(print, length) }.into_owned();
     let (at, rotation) = unsafe { (*at, *rotation) };
-    let tint = (!tint.is_null()).then(|| unsafe { *tint });
+    let look = (!look.is_null()).then(|| unsafe { *look });
     let (volume, _) = voxel_aim();
-    GHOSTS.with_borrow_mut(|ghosts| ghosts.push(VoxelGhostRequest { print, at, rotation, tint, volume }));
+    GHOSTS.with_borrow_mut(|ghosts| ghosts.push(VoxelGhostRequest { print, at, rotation, look, volume }));
     1
 }
 

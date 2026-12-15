@@ -207,11 +207,10 @@ fn a_prints_ghost_fits_in_the_air_and_not_where_something_was_built_or_in_anothe
         settings,
         |_| 1,
     );
-    let shape = voxel_ghosts::shape_of(&std::sync::Arc::new(crate_print));
-    assert_eq!(shape.triangles.len(), 12, "a box's six faces, merged");
     let world = &game.engine.world;
-    let fits =
-        |at: Vec3, turn: f32, only| voxel_ghosts::fits(world, &shape, at, voxel_ghosts::turn([0.0, turn, 0.0]), only);
+    let fits = |at: Vec3, turn: f32, only| {
+        voxel_ghosts::fits(world, &crate_print, at, voxel_ghosts::turn([0.0, turn, 0.0]), only)
+    };
     assert!(fits(Vec3::new(4.0, 2.0, 4.0), 0.0, None), "in the air beside the box");
     assert!(!fits(Vec3::new(8.5, 3.0, 8.5), 30.0, None), "in the box");
     assert!(fits(Vec3::new(8.0, 4.0, 8.0), 45.0, None), "standing on its top");

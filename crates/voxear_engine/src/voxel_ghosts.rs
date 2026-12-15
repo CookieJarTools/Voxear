@@ -3,133 +3,34 @@
 //! something solid. `Voxels.Ghost` and `Voxels.PrintFits` in scripts,
 //! `voxels.ghost` in the editor.
 //!
-//! A ghost is drawn at a quarter of a metre, its faces merged into as few
-//! as cover it, with the game's own see-through shapes (`Draw.InGame`), so
-//! it shows through what is in front of it, dimmed. Whether a print fits
-//! is asked of each endless volume it reaches, at the middle of each of its
-//! ghost's cells.
+//! The renderer draws the world's [`PrintGhosts`] (`voxear_render`'s
+//! `print_ghost`): each print's skin in its own colours, tinted, with what
+//! is in front of it showing it faintly and an outline round it. Each frame
+//! they are the ghosts scripts asked for that frame and those the editor
+//! showed for some seconds. Nothing of a ghost is saved or sent over the
+//! network.
+//!
+//! Whether a print fits is asked of every Voxel Volume it reaches, endless
+//! and fixed-size, or of one alone: each of the volume's voxels within the
+//! print's box whose middle falls in one of the print's solid voxels
+//! ([`overlap`]). What was found is kept while the print, its place and the
+//! volumes stay as they were.
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
-use voxear_core::debug_draw::{self, LineStyle};
-use voxear_core::math::{EulerRot, IVec3, Quat, Vec3};
+use voxear_core::math::{EulerRot, IVec3, Mat4, Quat, Vec3};
 use voxear_ecs::{Entity, World};
-use voxear_render::{VoxelPrint, VoxelSolids, VoxelVolume};
+use voxear_render::{PrintGhost, PrintGhostLook, PrintGhosts, VoxelPrint, VoxelVolume};
 
 use crate::content::Content;
 
-/// How many of a ghost's cells make a metre, at most: as many as its
-/// print's voxels where they are larger.
-const PER_METRE: u32 = 4;
+pub use voxear_render::{GHOST_GREEN, GHOST_RED};
 
-/// The most cells of a ghost asked whether they land in something solid;
-/// past that, every so many of them.
-const MOST_CELLS: usize = 8192;
-
-/// The most voxels a print's box is read from a volume as one box, rather
-/// than one voxel a cell.
-const MOST_BOX: i64 = 1 << 21;
-
-/// A ghost that fits, and one that does not: sRGB, a third seen.
-pub const FITS: [f32; 4] = [0.25, 0.9, 0.35, 0.35];
-pub const DOES_NOT_FIT: [f32; 4] = [0.95, 0.2, 0.15, 0.35];
-
-/// What a print's ghost is drawn and checked with, in metres from the
-/// print's origin before it is turned.
-pub struct GhostShape {
-    /// Its faces, three corners each, wound to face out.
-    pub triangles: Vec<[Vec3; 3]>,
-    /// The middles of its solid cells.
-    pub cells: Vec<Vec3>,
-}
-
-/// The ghost shapes made so far, by their prints' ids.
-fn shapes() -> &'static Mutex<HashMap<u64, Arc<GhostShape>>> {
-    static SHAPES: OnceLock<Mutex<HashMap<u64, Arc<GhostShape>>>> = OnceLock::new();
-    SHAPES.get_or_init(Default::default)
-}
-
-/// `print`'s ghost shape, made the first time it is asked for.
-pub fn shape_of(print: &Arc<VoxelPrint>) -> Arc<GhostShape> {
-    if let Some(shape) = shapes().lock().unwrap().get(&print.id) {
-        return shape.clone();
-    }
-    let shape = Arc::new(make_shape(print));
-    shapes().lock().unwrap().insert(print.id, shape.clone());
-    shape
-}
-
-fn make_shape(print: &Arc<VoxelPrint>) -> GhostShape {
-    let mut halvings = 0;
-    let mut per = print.voxels_per_metre;
-    while per % 2 == 0 && per / 2 >= PER_METRE {
-        per /= 2;
-        halvings += 1;
-    }
-    let coarse = print.coarser(halvings);
-    let size = coarse.size.map(|a| a as i32);
-    let per = coarse.voxels_per_metre as f32;
-    let solid = |c: IVec3| coarse.get(c.to_array()) != 0;
-    let local = |p: Vec3| (p - coarse.origin) / per;
-    let mut triangles = Vec::new();
-    for axis in 0..3 {
-        let (u, v) = ((axis + 1) % 3, (axis + 2) % 3);
-        let (across, up) = (size[u] as usize, size[v] as usize);
-        for out in [1, -1] {
-            let mut step = IVec3::ZERO;
-            step[axis] = out;
-            for slice in 0..size[axis] {
-                // The faces of this slice that look out at nothing.
-                let mut faces = vec![false; across * up];
-                for (i, face) in faces.iter_mut().enumerate() {
-                    let mut c = IVec3::ZERO;
-                    (c[axis], c[u], c[v]) = (slice, (i % across) as i32, (i / across) as i32);
-                    *face = solid(c) && !solid(c + step);
-                }
-                // Each run of them grown as far as it goes across, then up.
-                for i in 0..faces.len() {
-                    if !faces[i] {
-                        continue;
-                    }
-                    let (x, y) = (i % across, i / across);
-                    let wide = (x..across).take_while(|&x| faces[y * across + x]).count();
-                    let tall = (y..up).take_while(|&y| (x..x + wide).all(|x| faces[y * across + x])).count();
-                    for y in y..y + tall {
-                        faces[y * across + x..y * across + x + wide].fill(false);
-                    }
-                    let mut corner = Vec3::ZERO;
-                    corner[axis] = (slice + i32::from(out > 0)) as f32;
-                    (corner[u], corner[v]) = (x as f32, y as f32);
-                    let (mut du, mut dv) = (Vec3::ZERO, Vec3::ZERO);
-                    (du[u], dv[v]) = (wide as f32, tall as f32);
-                    let [a, b, c, d] = [corner, corner + du, corner + du + dv, corner + dv].map(local);
-                    // Round anticlockwise as seen from the side it looks out of.
-                    match out > 0 {
-                        true => triangles.extend([[a, b, c], [a, c, d]]),
-                        false => triangles.extend([[a, c, b], [a, d, c]]),
-                    }
-                }
-            }
-        }
-    }
-    let mut cells = Vec::new();
-    for z in 0..size[2] {
-        for y in 0..size[1] {
-            for x in 0..size[0] {
-                let c = IVec3::new(x, y, z);
-                if solid(c) {
-                    cells.push(local(c.as_vec3() + 0.5));
-                }
-            }
-        }
-    }
-    if cells.len() > MOST_CELLS {
-        let every = cells.len().div_ceil(MOST_CELLS);
-        cells = cells.into_iter().step_by(every).collect();
-    }
-    GhostShape { triangles, cells }
-}
+/// The most voxels of one volume an overlap looks at: a print larger than
+/// this in a volume's voxels is looked at in layers a few voxels apart.
+const MOST_LOOKED_AT: usize = 4 << 20;
 
 /// How a print placed at `at` and turned `rotation` degrees about X, Y and
 /// Z is turned.
@@ -138,56 +39,276 @@ pub fn turn(rotation: [f32; 3]) -> Quat {
     Quat::from_euler(EulerRot::YXZ, y, x, z)
 }
 
-/// Whether `shape` placed at `at` in the world, turned `rotation`, lands in
-/// nothing solid in the endless volumes it reaches, or in `only`'s alone.
-pub fn fits(world: &World, shape: &GhostShape, at: Vec3, rotation: Quat, only: Option<Entity>) -> bool {
-    let placed: Vec<Vec3> = shape.cells.iter().map(|cell| at + rotation * *cell).collect();
-    let Some((low, high)) = placed.iter().fold(None, |bounds: Option<(Vec3, Vec3)>, p| {
-        Some(bounds.map_or((*p, *p), |(low, high)| (low.min(*p), high.max(*p))))
-    }) else {
-        return true;
+/// The look `Voxels.Ghost` gives as numbers (see
+/// `voxear_scripting::GHOST_LOOK_NUMBERS`), for a ghost that `fits` or not:
+/// its tint, or green or red as it fits where it gives none, how much of
+/// the tint it takes, how see-through it is, how much shows behind what is
+/// in front of it, and its outline, in its own colour or its tint's.
+pub fn look_from_numbers(n: &[f32; voxear_scripting::GHOST_LOOK_NUMBERS], fits: bool) -> PrintGhostLook {
+    let tint = match n[3] > 0.0 {
+        true => [n[0], n[1], n[2]],
+        false => PrintGhostLook::placing(fits).tint,
     };
-    let volumes: Vec<(VoxelVolume, Vec3)> = world
-        .query_ref::<(Entity, &VoxelVolume, &voxear_scene::Transform, Option<&voxear_scene::WorldTransform>)>()
-        .without::<voxear_scene::Destroying>()
-        .into_iter()
-        .filter(|(entity, volume, ..)| volume.endless && only.is_none_or(|only| only == *entity))
-        .map(|(_, volume, local, placed)| (volume.clone(), placed.map_or(local.position, |p| p.0.w_axis.truncate())))
-        .filter(|(volume, corner)| high.y >= corner.y && low.y <= corner.y + volume.size.y)
-        .collect();
-    for (volume, corner) in volumes {
-        let Some(solids) = VoxelSolids::of(&volume) else { continue };
-        let voxel = solids.voxel();
-        let at = |p: Vec3| ((p - corner) / voxel).floor().as_ivec3();
-        let (least, most) = (at(low), at(high) + 1);
-        let size = most - least;
-        if i64::from(size.x) * i64::from(size.y) * i64::from(size.z) <= MOST_BOX {
-            let mut solid = vec![false; (size.x * size.y * size.z) as usize];
-            solids.fill(least.to_array(), size.to_array(), &mut solid);
-            let index = |c: IVec3| (c.x + size.x * (c.y + size.y * c.z)) as usize;
-            if placed.iter().any(|p| solid[index(at(*p) - least)]) {
-                return false;
-            }
-        } else {
-            let mut one = [false];
-            for p in &placed {
-                solids.fill(at(*p).to_array(), [1; 3], &mut one);
-                if one[0] {
-                    return false;
+    let outline = match n[12] > 0.0 {
+        true => [n[8], n[9], n[10], n[11]],
+        false => [tint[0], tint[1], tint[2], 1.0],
+    };
+    PrintGhostLook { tint, tint_amount: n[4], opacity: n[5], behind: n[6], outline_width: n[7], outline }
+}
+
+/// Whether `print` placed at `at` in the world, turned `rotation`, lands in
+/// nothing solid in the Voxel Volumes it reaches, or in `only`'s alone.
+pub fn fits(world: &World, print: &VoxelPrint, at: Vec3, rotation: Quat, only: Option<Entity>) -> bool {
+    overlap(world, print, at, rotation, only) == 0
+}
+
+/// How many solid voxels of the Voxel Volumes, or of `only` alone, `print`
+/// would overlap, its model's origin at `at` and turned by `rotation`: each
+/// voxel of each volume within its box whose middle falls in a solid voxel
+/// of the print. An endless volume's ground, edits and trees' logs, as
+/// collision finds them; a fixed-size volume's as its collider says, or else
+/// its ground, solid down to its floor, and its stamps, without their grass.
+pub fn overlap(world: &World, print: &VoxelPrint, at: Vec3, rotation: Quat, only: Option<Entity>) -> usize {
+    let (low, high) = print.placed_bounds(at, rotation);
+    let to_print = (Mat4::from_rotation_translation(rotation, at)
+        * Mat4::from_scale(Vec3::splat(1.0 / print.voxels_per_metre.max(1) as f32))
+        * Mat4::from_translation(-print.origin))
+    .inverse();
+    let mut overlapped = 0;
+    let volumes = world
+        .query_ref::<(
+            Entity,
+            &VoxelVolume,
+            &voxear_scene::Transform,
+            Option<&voxear_scene::WorldTransform>,
+            Option<&crate::physics::VoxelCollider>,
+        )>()
+        .without::<voxear_scene::Destroying>();
+    for (entity, volume, local, placed, collider) in volumes.into_iter() {
+        if only.is_some_and(|only| only != entity) {
+            continue;
+        }
+        let corner = placed.map_or(local.position, |placed| placed.0.w_axis.truncate());
+        let solids = Solids::of(volume, collider);
+        let Some(voxel) = solids.voxel() else { continue };
+        let from = ((low - corner) / voxel).floor().as_ivec3();
+        let to = ((high - corner) / voxel).ceil().as_ivec3();
+        let (from, to) = solids.within(from, to);
+        let size = (to - from).max(IVec3::ZERO);
+        let count = size.x as usize * size.y as usize * size.z as usize;
+        if count == 0 {
+            continue;
+        }
+        // A print far larger than the volume's voxels is looked at in layers a few voxels apart.
+        let step = count.div_ceil(MOST_LOOKED_AT).max(1) as i32;
+        let looked = IVec3::new(size.x, size.y, (size.z + step - 1) / step);
+        let mut solid = vec![false; looked.x as usize * looked.y as usize * looked.z as usize];
+        solids.fill(from, looked, step, &mut solid);
+        let mut at = 0;
+        for z in 0..looked.z {
+            for y in 0..looked.y {
+                for x in 0..looked.x {
+                    let cell = from + IVec3::new(x, y, z * step);
+                    let is_solid = solid[at];
+                    at += 1;
+                    if !is_solid {
+                        continue;
+                    }
+                    let middle = corner + (cell.as_vec3() + 0.5) * voxel;
+                    let inside = to_print.transform_point3(middle).floor().as_ivec3();
+                    if print.get(inside.to_array()) != 0 {
+                        overlapped += step as usize;
+                    }
                 }
             }
         }
     }
-    true
+    overlapped
 }
 
-/// Draws `shape` placed at `at`, turned `rotation`, in `color` (sRGB, its
-/// alpha how much is seen) for `seconds`, or this frame alone at 0.
-pub fn draw(shape: &GhostShape, at: Vec3, rotation: Quat, color: [f32; 4], seconds: f32) {
-    let style = LineStyle { in_game: true, ..LineStyle::default() };
-    let placed = shape.triangles.iter().map(|corners| corners.map(|corner| at + rotation * corner));
-    debug_draw::solid(placed, color, seconds, style);
+/// Where a volume's solid voxels are found.
+enum Solids<'a> {
+    Collider(&'a dyn crate::physics::VoxelSolids),
+    Endless(voxear_render::VoxelSolids),
+    Fixed(&'a VoxelVolume),
+    None,
 }
+
+impl<'a> Solids<'a> {
+    fn of(volume: &'a VoxelVolume, collider: Option<&'a crate::physics::VoxelCollider>) -> Self {
+        if let Some(collider) = collider {
+            return Self::Collider(collider.0.as_ref());
+        }
+        match volume.endless {
+            true => voxear_render::VoxelSolids::of(volume).map_or(Self::None, Self::Endless),
+            false => Self::Fixed(volume),
+        }
+    }
+
+    /// How large a voxel is, in metres.
+    fn voxel(&self) -> Option<f32> {
+        match self {
+            Self::Collider(solids) => Some(solids.voxel()),
+            Self::Endless(solids) => Some(solids.voxel()),
+            Self::Fixed(volume) => Some(fixed_voxel(volume)),
+            Self::None => None,
+        }
+    }
+
+    /// The voxels from `from` to before `to` that may be solid: a fixed-size
+    /// volume's within its box, any other's above its floor.
+    fn within(&self, from: IVec3, to: IVec3) -> (IVec3, IVec3) {
+        match self {
+            Self::Fixed(volume) => {
+                let size = IVec3::from(volume.voxel_size().map(|s| s as i32));
+                (from.max(IVec3::ZERO), to.min(size))
+            }
+            _ => (from, to),
+        }
+    }
+
+    /// Whether each voxel of the layers from `from`, `looked` voxels a side
+    /// and `step` apart along Z, is solid: X first, then Y, then Z.
+    fn fill(&self, from: IVec3, looked: IVec3, step: i32, solid: &mut [bool]) {
+        let layer = looked.x as usize * looked.y as usize;
+        let mut ask = |fill: &dyn Fn([i32; 3], [i32; 3], &mut [bool])| {
+            if step == 1 {
+                return fill(from.to_array(), looked.to_array(), solid);
+            }
+            for z in 0..looked.z {
+                let low = [from.x, from.y, from.z + z * step];
+                fill(low, [looked.x, looked.y, 1], &mut solid[z as usize * layer..(z as usize + 1) * layer]);
+            }
+        };
+        match self {
+            Self::Collider(solids) => ask(&|low, size, out| solids.fill(low, size, out)),
+            Self::Endless(solids) => ask(&|low, size, out| solids.fill(low, size, out)),
+            Self::Fixed(volume) => {
+                let (packed, _) = volume.build();
+                let voxel = fixed_voxel(volume);
+                let ground_under = |cell: IVec3| {
+                    volume.ground.as_ref().is_some_and(|ground| {
+                        let (x, z) = ((cell.x as f32 + 0.5) * voxel, (cell.z as f32 + 0.5) * voxel);
+                        cell.y <= (ground.height_at(x, z) / voxel).floor() as i32
+                    })
+                };
+                let mut at = 0;
+                for z in 0..looked.z {
+                    for y in 0..looked.y {
+                        for x in 0..looked.x {
+                            let cell = from + IVec3::new(x, y, z * step);
+                            // Its palette place and one: the ground's top 1, dirt 2, then its blades, tips, flowers and
+                            // stems 3 to 13, grass a piece stands in.
+                            let kind = packed.get(cell.to_array());
+                            let built = kind != 0 && !(3..=13).contains(&kind);
+                            // Its own ground is kept as a skin a voxel or two thick, solid all the way down.
+                            solid[at] = built || ground_under(cell);
+                            at += 1;
+                        }
+                    }
+                }
+            }
+            Self::None => solid.fill(false),
+        }
+    }
+}
+
+/// How large a fixed-size volume's voxels are, in metres.
+fn fixed_voxel(volume: &VoxelVolume) -> f32 {
+    1.0 / volume.voxels_per_metre.clamp(1, voxear_render::MOST_VOXELS_A_METRE) as f32
+}
+
+/// What tells whether the volumes' voxels changed: each one's Obj, where it
+/// is, and its edits' mark and where its changes, stamps and collider's
+/// voxels are kept.
+fn volume_keys(world: &World) -> Vec<(Entity, u64)> {
+    world
+        .query_ref::<(
+            Entity,
+            &VoxelVolume,
+            &voxear_scene::Transform,
+            Option<&voxear_scene::WorldTransform>,
+            Option<&crate::physics::VoxelCollider>,
+        )>()
+        .into_iter()
+        .map(|(entity, volume, local, placed, collider)| {
+            let corner = placed.map_or(local.position, |placed| placed.0.w_axis.truncate());
+            let collider = collider.map_or(0, |collider| Arc::as_ptr(&collider.0) as *const () as usize as u64);
+            let changes = Arc::as_ptr(&volume.changes) as usize as u64;
+            let stamps = volume.stamps.as_ptr() as usize as u64 ^ volume.stamps.len() as u64;
+            let corner = corner.to_array().iter().fold(0u64, |key, c| key.rotate_left(21) ^ u64::from(c.to_bits()));
+            let key = volume.edits.mark()
+                ^ changes.rotate_left(17)
+                ^ stamps.rotate_left(29)
+                ^ collider.rotate_left(41)
+                ^ corner.rotate_left(53);
+            (entity, key)
+        })
+        .collect()
+}
+
+/// A print's place, as overlaps found are kept by.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct Placing {
+    print: u64,
+    at: [u32; 3],
+    rotation: [u32; 4],
+    only: Option<Entity>,
+}
+
+impl Placing {
+    fn of(print: &VoxelPrint, at: Vec3, rotation: Quat, only: Option<Entity>) -> Self {
+        Self {
+            print: print.id,
+            at: at.to_array().map(f32::to_bits),
+            rotation: rotation.to_array().map(f32::to_bits),
+            only,
+        }
+    }
+}
+
+/// The overlaps found this frame and the last, by where the print was and
+/// how the volumes were: those not asked again are let go.
+#[derive(Default)]
+struct Overlaps {
+    volumes: Vec<(Entity, u64)>,
+    now: HashMap<Placing, usize>,
+    before: HashMap<Placing, usize>,
+}
+
+impl Overlaps {
+    /// `overlap`, found again only where it was not asked this frame or the
+    /// last with the volumes as they are.
+    fn of(world: &mut World, print: &VoxelPrint, at: Vec3, rotation: Quat, only: Option<Entity>) -> usize {
+        let mut overlaps = world.remove_resource::<Overlaps>().unwrap_or_default();
+        let volumes = volume_keys(world);
+        if volumes != overlaps.volumes {
+            overlaps.now.clear();
+            overlaps.before.clear();
+            overlaps.volumes = volumes;
+        }
+        let placing = Placing::of(print, at, rotation, only);
+        let found = match overlaps.now.get(&placing).or_else(|| overlaps.before.get(&placing)) {
+            Some(found) => *found,
+            None => overlap(world, print, at, rotation, only),
+        };
+        overlaps.now.insert(placing, found);
+        world.insert_resource(overlaps);
+        found
+    }
+
+    /// Lets go of what was not asked this frame.
+    fn next_frame(world: &mut World) {
+        if let Some(overlaps) = world.resource_mut::<Overlaps>() {
+            overlaps.before = std::mem::take(&mut overlaps.now);
+        }
+    }
+}
+
+/// The ghosts shown for some seconds (`voxels.ghost`), with when each goes
+/// and whether it has been drawn yet: each is drawn once at least.
+#[derive(Default)]
+struct TimedGhosts(Vec<(PrintGhost, Instant, bool)>);
 
 /// The prints scripts' ghosts and questions name, read once each: none for
 /// a name that is not a Voxel Print. Kept for the game's run.
@@ -219,6 +340,31 @@ impl GhostPrints {
     }
 }
 
+/// Shows `print`'s ghost at `at`, turned `rotation`, for `seconds` from the
+/// next frame drawn, green or red as it fits in the volumes or `only`'s,
+/// or in `look`: how many solid voxels it overlaps.
+pub fn show(
+    world: &mut World,
+    print: Arc<VoxelPrint>,
+    (at, rotation): (Vec3, Quat),
+    only: Option<Entity>,
+    look: Option<PrintGhostLook>,
+    seconds: f32,
+) -> usize {
+    let overlapped = Overlaps::of(world, &print, at, rotation, only);
+    let look = look.unwrap_or_else(|| PrintGhostLook::placing(overlapped == 0));
+    let until = Instant::now() + Duration::from_secs_f32(seconds.clamp(0.0, 3600.0));
+    let ghost = PrintGhost { print, at, rotation, look };
+    let mut timed = world.remove_resource::<TimedGhosts>().unwrap_or_default();
+    timed.0.push((ghost.clone(), until, false));
+    world.insert_resource(timed);
+    // Seen in the next frame drawn, before the frame's own ghosts are gathered again.
+    let mut ghosts = world.remove_resource::<PrintGhosts>().unwrap_or_default();
+    ghosts.0.push(ghost);
+    world.insert_resource(ghosts);
+    overlapped
+}
+
 /// `Voxels.PrintFits`: 1 where `print` placed at `at`, turned `rotation`,
 /// lands in nothing solid, 0 where it would, -1 where it is not read yet
 /// (it is, by the frame's end) or is not a print.
@@ -228,79 +374,143 @@ pub(crate) fn fits_for_script(world: &mut World, print: &str, at: [f32; 3], rota
     world.insert_resource(prints);
     let Some(Some(print)) = found else { return -1 };
     let (only, _) = voxear_scripting::voxel_aim();
-    i32::from(fits(world, &shape_of(&print), Vec3::from(at), turn(rotation), only))
+    i32::from(Overlaps::of(world, &print, Vec3::from(at), turn(rotation), only) == 0)
 }
 
-/// Draws the ghosts scripts asked for this frame (`Voxels.Ghost`), and
+/// Gives the renderer the ghosts scripts asked for this frame
+/// (`Voxels.Ghost`) and those shown for some seconds still showing, and
 /// reads the prints they and their questions named.
 pub(crate) fn ghosts_from_scripts(content: &mut Content, world: &mut World) {
-    let ghosts = voxear_scripting::take_voxel_ghosts();
+    let asked = voxear_scripting::take_voxel_ghosts();
     let mut prints = world.remove_resource::<GhostPrints>().unwrap_or_default();
-    for ghost in &ghosts {
+    for ghost in &asked {
         prints.get(&ghost.print);
     }
     prints.read(content);
-    for ghost in ghosts {
+    let mut shown = Vec::new();
+    for ghost in asked {
         let Some(Some(print)) = prints.get(&ghost.print) else {
             tracing::error!(target: "script", "Voxels.Ghost: {} is not a Voxel Print in the project", ghost.print);
             continue;
         };
-        let shape = shape_of(&print);
         let (at, rotation) = (Vec3::from(ghost.at), turn(ghost.rotation));
-        let color = ghost.tint.unwrap_or_else(|| match fits(world, &shape, at, rotation, ghost.volume) {
-            true => FITS,
-            false => DOES_NOT_FIT,
-        });
-        draw(&shape, at, rotation, color, 0.0);
+        let fits = Overlaps::of(world, &print, at, rotation, ghost.volume) == 0;
+        let look =
+            ghost.look.map_or_else(|| PrintGhostLook::placing(fits), |numbers| look_from_numbers(&numbers, fits));
+        shown.push(PrintGhost { print, at, rotation, look });
     }
     world.insert_resource(prints);
+    give(world, shown);
+}
+
+/// Gives the renderer `shown` and the ghosts shown for some seconds still
+/// showing, and lets go of the overlaps not asked for this frame.
+fn give(world: &mut World, mut shown: Vec<PrintGhost>) {
+    if let Some(timed) = world.resource_mut::<TimedGhosts>() {
+        let now = Instant::now();
+        timed.0.retain(|(_, until, drawn)| !*drawn || *until > now);
+        for (ghost, _, drawn) in &mut timed.0 {
+            *drawn = true;
+            shown.push(ghost.clone());
+        }
+    }
+    Overlaps::next_frame(world);
+    match world.resource_mut::<PrintGhosts>() {
+        Some(ghosts) => ghosts.0 = shown,
+        None if !shown.is_empty() => world.insert_resource(PrintGhosts(shown)),
+        None => {}
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use voxear_render::VoxelPrintSettings;
+    use voxear_render::{VoxelGround, VoxelPrintSettings};
 
-    /// A print of an L of solid voxels, 16 a metre: a block 2 m wide, 1 m
-    /// tall and 1 m deep with a post 0.5 m square on its left 1 m higher,
-    /// its origin at the middle of its foot.
-    fn ell_solid(c: [u32; 3]) -> bool {
-        c[1] < 16 || (c[0] < 8 && c[2] < 8)
+    fn cube(voxels: u32) -> Arc<VoxelPrint> {
+        let palette = vec![[180, 120, 60, 255]];
+        Arc::new(VoxelPrint::from_voxels([voxels; 3], 16, Vec3::ZERO, palette, VoxelPrintSettings::default(), |_| 1))
     }
 
-    fn ell() -> Arc<VoxelPrint> {
-        let size = [32, 32, 16];
-        let solid = ell_solid;
-        let origin = Vec3::new(16.0, 0.0, 8.0);
-        let settings = VoxelPrintSettings::default();
-        Arc::new(VoxelPrint::from_voxels(size, 16, origin, vec![[200, 200, 200, 255]], settings, |c| {
-            u8::from(solid(c))
-        }))
+    fn world_with(volume: VoxelVolume) -> World {
+        let mut world = World::new();
+        voxear_scene::register_obj_components(&mut world);
+        let obj = world.spawn((voxear_scene::Transform::default(),));
+        world.insert(obj, volume);
+        world
+    }
+
+    fn world_volume(world: &World) -> &VoxelVolume {
+        world.query_ref::<&VoxelVolume>().into_iter().next().expect("a volume")
     }
 
     #[test]
-    fn a_ghost_is_drawn_at_a_quarter_metre_with_its_faces_merged_and_faces_out() {
-        let shape = shape_of(&ell());
-        // The L's outline merged: the block's six faces and the post's five, some of them split where the post
-        // stands on the block's top and against its back.
-        assert!((12..=40).contains(&shape.triangles.len()), "{} triangles", shape.triangles.len());
-        // Every face looks out: the L is solid just behind it, and open just in front.
-        let solid_at = |p: Vec3| {
-            let c = ((p + Vec3::new(1.0, 0.0, 0.5)) * 16.0).floor();
-            (c.cmpge(Vec3::ZERO).all() && c.cmplt(Vec3::new(32.0, 32.0, 16.0)).all())
-                && ell_solid(c.as_uvec3().to_array())
+    fn a_print_in_an_endless_volume_s_ground_overlaps_it_and_one_on_it_does_not() {
+        // An endless volume of its own flat ground, its top at 8 m.
+        let ground = VoxelGround { height: 8.0, hills: 0.0, ..VoxelGround::default() };
+        let volume = VoxelVolume {
+            endless: true,
+            size: Vec3::new(16.0, 16.0, 16.0),
+            ground: Some(ground),
+            ..VoxelVolume::default()
         };
-        for [a, b, c] in &shape.triangles {
-            let normal = (*b - *a).cross(*c - *a).normalize();
-            let centre = (*a + *b + *c) / 3.0;
-            assert!(
-                solid_at(centre - normal * 0.01) && !solid_at(centre + normal * 0.01),
-                "a face looking in at {centre}"
-            );
-        }
-        // A cell every quarter metre: the block's 8 by 4 by 4 and the post's 2 by 4 by 2.
-        assert_eq!(shape.cells.len(), 8 * 4 * 4 + 2 * 4 * 2);
-        let (low, high) = shape.cells.iter().fold((Vec3::MAX, Vec3::MIN), |(l, h), c| (l.min(*c), h.max(*c)));
-        assert_eq!((low, high), (Vec3::new(-0.875, 0.125, -0.375), Vec3::new(0.875, 1.875, 0.375)));
+        let world = world_with(volume);
+        let top =
+            voxear_render::voxel_raycast(world_volume(&world), Vec3::ZERO, Vec3::new(4.0, 15.0, 4.0), -Vec3::Y, 20.0)
+                .expect("the ground")
+                .point
+                .y;
+        let print = cube(16);
+        let overlap = |at: Vec3, rotation| overlap(&world, &print, at, rotation, None);
+        assert_eq!(overlap(Vec3::new(4.0, top, 4.0), Quat::IDENTITY), 0, "standing on the ground");
+        assert_eq!(overlap(Vec3::new(4.0, top - 0.5, 4.0), Quat::IDENTITY), 16 * 16 * 8, "half of it in the ground");
+        assert_eq!(overlap(Vec3::new(4.0, top, 4.0), Quat::from_rotation_y(0.7)), 0, "turned, still on it");
+    }
+
+    #[test]
+    fn a_fixed_volume_s_voxels_are_found_too() {
+        // A fixed-size box of ground 4 m a side, its ground 2 m deep.
+        let ground = VoxelGround { height: 2.0, hills: 0.0, ..VoxelGround::default() };
+        let volume = VoxelVolume { size: Vec3::splat(4.0), ground: Some(ground), ..VoxelVolume::default() };
+        let world = world_with(volume);
+        let print = cube(8);
+        assert!(overlap(&world, &print, Vec3::new(1.0, 1.0, 1.0), Quat::IDENTITY, None) > 0, "inside its ground");
+        assert!(fits(&world, &print, Vec3::new(1.0, 3.0, 1.0), Quat::IDENTITY, None), "in the air over it");
+        assert!(fits(&world, &print, Vec3::new(10.0, 1.0, 1.0), Quat::IDENTITY, None), "beside it");
+    }
+
+    #[test]
+    fn a_ghost_shown_is_green_where_it_fits_red_where_not_and_goes_after_its_seconds() {
+        let ground = VoxelGround { height: 2.0, hills: 0.0, ..VoxelGround::default() };
+        let volume = VoxelVolume { size: Vec3::splat(4.0), ground: Some(ground), ..VoxelVolume::default() };
+        let mut world = world_with(volume);
+        let place = |y: f32| (Vec3::new(1.0, y, 1.0), Quat::IDENTITY);
+        assert_eq!(show(&mut world, cube(8), place(3.0), None, None, 0.0), 0);
+        assert!(show(&mut world, cube(8), place(1.0), None, None, 0.0) > 0);
+        let tints =
+            |world: &World| world.resource::<PrintGhosts>().unwrap().0.iter().map(|g| g.look.tint).collect::<Vec<_>>();
+        assert_eq!(tints(&world), [GHOST_GREEN, GHOST_RED]);
+        // The game's own look goes over the fit.
+        let blue = PrintGhostLook::placing(true).in_colour([0.2, 0.4, 1.0]);
+        show(&mut world, cube(8), place(1.0), None, Some(blue), 0.0);
+        assert_eq!(tints(&world)[2], [0.2, 0.4, 1.0]);
+        // Each is drawn once at least, then goes once its seconds are up.
+        give(&mut world, Vec::new());
+        assert_eq!(tints(&world).len(), 3);
+        give(&mut world, Vec::new());
+        assert!(tints(&world).is_empty());
+    }
+
+    #[test]
+    fn numbers_from_a_script_give_a_look_and_leave_its_colour_to_the_fit_where_it_gives_none() {
+        let mut numbers = [0.0; voxear_scripting::GHOST_LOOK_NUMBERS];
+        numbers[4..8].copy_from_slice(&[0.5, 0.7, 0.2, 3.0]);
+        let look = look_from_numbers(&numbers, false);
+        assert_eq!((look.tint, look.outline), (GHOST_RED, [GHOST_RED[0], GHOST_RED[1], GHOST_RED[2], 1.0]));
+        assert_eq!((look.tint_amount, look.opacity, look.behind, look.outline_width), (0.5, 0.7, 0.2, 3.0));
+        numbers[..4].copy_from_slice(&[0.1, 0.2, 0.3, 1.0]);
+        numbers[8..].copy_from_slice(&[1.0, 1.0, 1.0, 0.5, 1.0]);
+        let look = look_from_numbers(&numbers, true);
+        assert_eq!((look.tint, look.outline), ([0.1, 0.2, 0.3], [1.0, 1.0, 1.0, 0.5]));
     }
 }

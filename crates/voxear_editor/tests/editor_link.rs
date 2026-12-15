@@ -1273,7 +1273,7 @@ fn a_tool_makes_a_voxel_print_of_a_model_and_prints_it_into_an_endless_volume_on
     let ghost = |at: [f32; 3]| json!({ "print": "Models/Pyramid.voxprint", "at": at, "turn": 45.0, "seconds": 0.0 });
     let there = done(&mut editor, &mut renderer, "voxels.ghost", ghost([4.0, 2.0, 4.0]));
     assert_eq!(there["fits"], false, "{there}");
-    assert!(there["triangles"].as_u64().unwrap() >= 8, "{there}");
+    assert!(there["overlap"].as_u64().unwrap() > 0, "{there}");
     assert_eq!(done(&mut editor, &mut renderer, "voxels.ghost", ghost([4.0, 6.5, 4.0]))["fits"], true);
     // Its first colour made glass: kept in its file, and the volume prints it so.
     let colour = info["settings"].clone();

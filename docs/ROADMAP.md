@@ -5491,7 +5491,7 @@ horizon, editable a voxel at a time. Research, measurements and the plan:
   - A print's ghost before it is placed: `Voxels.Ghost` draws the print in its own colours, see-through, tinted
     green where it fits and red where not, outlined, and faint where the ground is in front of it, in a pass of its
     own; `VoxelGhostLook` sets its tint, opacity and outline, or green and red by the game's own rule.
-    `Voxels.PrintFits` checks each voxel of endless and fixed-size volumes, kept while nothing moves;
+    `Voxels.PrintFits` checks each voxel of endless volumes and those of a set size, kept while nothing moves;
     `vox editor call voxels.ghost`.
 - **Ways over voxel ground (2026-11-26).** Nav Agents and Block Mobs on an endless Voxel Volume find their way round
   walls, trunks and pits, up banks and through shallow water, with nothing baked. The voxels are gathered into

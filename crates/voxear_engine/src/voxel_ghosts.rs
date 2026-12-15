@@ -20,7 +20,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use voxear_core::math::{EulerRot, IVec3, Mat4, Quat, Vec3};
+use voxear_core::math::{BVec3, EulerRot, IVec3, Mat4, Quat, Vec3};
 use voxear_ecs::{Entity, World};
 use voxear_render::{PrintGhost, PrintGhostLook, PrintGhosts, VoxelPrint, VoxelVolume};
 
@@ -66,8 +66,9 @@ pub fn fits(world: &World, print: &VoxelPrint, at: Vec3, rotation: Quat, only: O
 /// would overlap, its model's origin at `at` and turned by `rotation`: each
 /// voxel of each volume within its box whose middle falls in a solid voxel
 /// of the print. An endless volume's ground, edits and trees' logs, as
-/// collision finds them; a fixed-size volume's as its collider says, or else
-/// its ground, solid down to its floor, and its stamps, without their grass.
+/// collision finds them; a fixed-size volume's ground, stamps and edits,
+/// without their grass, its ground solid down to its floor where it was not
+/// dug.
 pub fn overlap(world: &World, print: &VoxelPrint, at: Vec3, rotation: Quat, only: Option<Entity>) -> usize {
     let (low, high) = print.placed_bounds(at, rotation);
     let to_print = (Mat4::from_rotation_translation(rotation, at)
@@ -88,11 +89,18 @@ pub fn overlap(world: &World, print: &VoxelPrint, at: Vec3, rotation: Quat, only
         if only.is_some_and(|only| only != entity) {
             continue;
         }
-        let corner = placed.map_or(local.position, |placed| placed.0.w_axis.truncate());
+        // Where the volume's corner is and how it is turned, in the world.
+        let placing = volume_placing(local, placed);
         let solids = Solids::of(volume, collider);
         let Some(voxel) = solids.voxel() else { continue };
-        let from = ((low - corner) / voxel).floor().as_ivec3();
-        let to = ((high - corner) / voxel).ceil().as_ivec3();
+        let (mut from, mut to) = (IVec3::MAX, IVec3::MIN);
+        let to_volume = placing.inverse();
+        for corner in 0..8 {
+            let at = Vec3::select(BVec3::new(corner & 1 != 0, corner & 2 != 0, corner & 4 != 0), high, low);
+            let at = to_volume.transform_point3(at) / voxel;
+            (from, to) = (from.min(at.floor().as_ivec3()), to.max(at.ceil().as_ivec3()));
+        }
+        let into_print = to_print * placing * Mat4::from_scale(Vec3::splat(voxel));
         let (from, to) = solids.within(from, to);
         let size = (to - from).max(IVec3::ZERO);
         let count = size.x as usize * size.y as usize * size.z as usize;
@@ -114,8 +122,7 @@ pub fn overlap(world: &World, print: &VoxelPrint, at: Vec3, rotation: Quat, only
                     if !is_solid {
                         continue;
                     }
-                    let middle = corner + (cell.as_vec3() + 0.5) * voxel;
-                    let inside = to_print.transform_point3(middle).floor().as_ivec3();
+                    let inside = into_print.transform_point3(cell.as_vec3() + 0.5).floor().as_ivec3();
                     if print.get(inside.to_array()) != 0 {
                         overlapped += step as usize;
                     }
@@ -126,44 +133,69 @@ pub fn overlap(world: &World, print: &VoxelPrint, at: Vec3, rotation: Quat, only
     overlapped
 }
 
-/// Where a volume's solid voxels are found.
+/// Where a volume's solid voxels are found: its collider's, or as one would
+/// be made; a fixed-size volume's with the volume, as its own ground is kept
+/// as a skin a voxel or two thick.
 enum Solids<'a> {
-    Collider(&'a dyn crate::physics::VoxelSolids),
+    Collider(&'a dyn crate::physics::VoxelSolids, Option<&'a VoxelVolume>),
     Endless(voxear_render::VoxelSolids),
-    Fixed(&'a VoxelVolume),
+    Fixed(&'a VoxelVolume, voxear_render::VoxelFixedSolids),
     None,
 }
 
 impl<'a> Solids<'a> {
     fn of(volume: &'a VoxelVolume, collider: Option<&'a crate::physics::VoxelCollider>) -> Self {
+        let fixed = (!volume.endless).then_some(volume);
         if let Some(collider) = collider {
-            return Self::Collider(collider.0.as_ref());
+            return Self::Collider(collider.0.as_ref(), fixed);
         }
         match volume.endless {
             true => voxear_render::VoxelSolids::of(volume).map_or(Self::None, Self::Endless),
-            false => Self::Fixed(volume),
+            false => {
+                voxear_render::VoxelFixedSolids::of(volume).map_or(Self::None, |solids| Self::Fixed(volume, solids))
+            }
         }
     }
 
     /// How large a voxel is, in metres.
     fn voxel(&self) -> Option<f32> {
         match self {
-            Self::Collider(solids) => Some(solids.voxel()),
+            Self::Collider(solids, _) => Some(solids.voxel()),
             Self::Endless(solids) => Some(solids.voxel()),
-            Self::Fixed(volume) => Some(fixed_voxel(volume)),
+            Self::Fixed(volume, _) => Some(fixed_voxel(volume)),
             Self::None => None,
+        }
+    }
+
+    /// The fixed-size volume they are of, if they are.
+    fn fixed(&self) -> Option<&VoxelVolume> {
+        match self {
+            Self::Collider(_, fixed) => *fixed,
+            Self::Fixed(volume, _) => Some(volume),
+            _ => None,
         }
     }
 
     /// The voxels from `from` to before `to` that may be solid: a fixed-size
     /// volume's within its box, any other's above its floor.
     fn within(&self, from: IVec3, to: IVec3) -> (IVec3, IVec3) {
-        match self {
-            Self::Fixed(volume) => {
+        match self.fixed() {
+            Some(volume) => {
                 let size = IVec3::from(volume.voxel_size().map(|s| s as i32));
                 (from.max(IVec3::ZERO), to.min(size))
             }
-            _ => (from, to),
+            None => (from, to),
+        }
+    }
+
+    /// Whether the box from `low`, `size` voxels a side, is solid: X first,
+    /// then Y, then Z.
+    fn fill_box(&self, low: [i32; 3], size: [i32; 3], out: &mut [bool]) {
+        match self {
+            Self::Collider(solids, _) => solids.fill(low, size, out),
+            Self::Endless(solids) => solids.fill(low, size, out),
+            Self::Fixed(_, solids) => solids.fill(low, size, out),
+            Self::None => out.fill(false),
         }
     }
 
@@ -171,46 +203,47 @@ impl<'a> Solids<'a> {
     /// and `step` apart along Z, is solid: X first, then Y, then Z.
     fn fill(&self, from: IVec3, looked: IVec3, step: i32, solid: &mut [bool]) {
         let layer = looked.x as usize * looked.y as usize;
-        let mut ask = |fill: &dyn Fn([i32; 3], [i32; 3], &mut [bool])| {
-            if step == 1 {
-                return fill(from.to_array(), looked.to_array(), solid);
-            }
+        if step == 1 {
+            self.fill_box(from.to_array(), looked.to_array(), solid);
+        } else {
             for z in 0..looked.z {
                 let low = [from.x, from.y, from.z + z * step];
-                fill(low, [looked.x, looked.y, 1], &mut solid[z as usize * layer..(z as usize + 1) * layer]);
+                let out = &mut solid[z as usize * layer..(z as usize + 1) * layer];
+                self.fill_box(low, [looked.x, looked.y, 1], out);
             }
-        };
-        match self {
-            Self::Collider(solids) => ask(&|low, size, out| solids.fill(low, size, out)),
-            Self::Endless(solids) => ask(&|low, size, out| solids.fill(low, size, out)),
-            Self::Fixed(volume) => {
-                let (packed, _) = volume.build();
-                let voxel = fixed_voxel(volume);
-                let ground_under = |cell: IVec3| {
-                    volume.ground.as_ref().is_some_and(|ground| {
-                        let (x, z) = ((cell.x as f32 + 0.5) * voxel, (cell.z as f32 + 0.5) * voxel);
-                        cell.y <= (ground.height_at(x, z) / voxel).floor() as i32
-                    })
-                };
-                let mut at = 0;
-                for z in 0..looked.z {
-                    for y in 0..looked.y {
-                        for x in 0..looked.x {
-                            let cell = from + IVec3::new(x, y, z * step);
-                            // Its palette place and one: the ground's top 1, dirt 2, then its blades, tips, flowers and
-                            // stems 3 to 13, grass a piece stands in.
-                            let kind = packed.get(cell.to_array());
-                            let built = kind != 0 && !(3..=13).contains(&kind);
-                            // Its own ground is kept as a skin a voxel or two thick, solid all the way down.
-                            solid[at] = built || ground_under(cell);
-                            at += 1;
-                        }
-                    }
+        }
+        // A fixed-size volume's own ground is a skin over nothing: under it is solid where its top is still there,
+        // and open where it was dug.
+        let Some(ground) = self.fixed().and_then(|volume| volume.ground.as_ref()) else { return };
+        let voxel = self.voxel().unwrap_or(1.0);
+        let tallest = self.fixed().map_or(0, |volume| volume.voxel_size()[1] as i32 - 1);
+        for z in 0..looked.z {
+            let cz = from.z + z * step;
+            for x in 0..looked.x {
+                let cx = from.x + x;
+                let (mx, mz) = ((cx as f32 + 0.5) * voxel, (cz as f32 + 0.5) * voxel);
+                let top = ((ground.height_at(mx, mz) / voxel).floor() as i32).min(tallest);
+                if top <= from.y {
+                    continue;
+                }
+                let mut kept = [false];
+                self.fill_box([cx, top, cz], [1; 3], &mut kept);
+                if !kept[0] {
+                    continue;
+                }
+                for y in 0..looked.y.min(top - from.y) {
+                    solid[z as usize * layer + y as usize * looked.x as usize + x as usize] = true;
                 }
             }
-            Self::None => solid.fill(false),
         }
     }
+}
+
+/// Where a volume's corner is in the world and how it is turned.
+fn volume_placing(local: &voxear_scene::Transform, placed: Option<&voxear_scene::WorldTransform>) -> Mat4 {
+    let (_, rotation, at) =
+        placed.map_or((Vec3::ONE, local.rotation, local.position), |placed| placed.0.to_scale_rotation_translation());
+    Mat4::from_rotation_translation(rotation, at)
 }
 
 /// How large a fixed-size volume's voxels are, in metres.
@@ -232,11 +265,11 @@ fn volume_keys(world: &World) -> Vec<(Entity, u64)> {
         )>()
         .into_iter()
         .map(|(entity, volume, local, placed, collider)| {
-            let corner = placed.map_or(local.position, |placed| placed.0.w_axis.truncate());
+            let placing = volume_placing(local, placed).to_cols_array();
             let collider = collider.map_or(0, |collider| Arc::as_ptr(&collider.0) as *const () as usize as u64);
             let changes = Arc::as_ptr(&volume.changes) as usize as u64;
             let stamps = volume.stamps.as_ptr() as usize as u64 ^ volume.stamps.len() as u64;
-            let corner = corner.to_array().iter().fold(0u64, |key, c| key.rotate_left(21) ^ u64::from(c.to_bits()));
+            let corner = placing.iter().fold(0u64, |key, c| key.rotate_left(21) ^ u64::from(c.to_bits()));
             let key = volume.edits.mark()
                 ^ changes.rotate_left(17)
                 ^ stamps.rotate_left(29)
@@ -477,6 +510,50 @@ mod tests {
         assert!(overlap(&world, &print, Vec3::new(1.0, 1.0, 1.0), Quat::IDENTITY, None) > 0, "inside its ground");
         assert!(fits(&world, &print, Vec3::new(1.0, 3.0, 1.0), Quat::IDENTITY, None), "in the air over it");
         assert!(fits(&world, &print, Vec3::new(10.0, 1.0, 1.0), Quat::IDENTITY, None), "beside it");
+    }
+
+    #[test]
+    fn a_pit_dug_in_a_fixed_volume_s_ground_is_open_down_to_its_floor() {
+        let ground = VoxelGround { height: 2.0, hills: 0.0, ..VoxelGround::default() };
+        let volume = VoxelVolume { size: Vec3::splat(4.0), ground: Some(ground), ..VoxelVolume::default() };
+        let mut world = world_with(volume);
+        // As a scene makes it, so it takes changes.
+        let obj = world.query_ref::<(Entity, &VoxelVolume)>().into_iter().next().unwrap().0;
+        let source = crate::voxel_volumes::VoxelVolumeSource(Default::default());
+        world.insert(obj, source);
+        let (print, at) = (cube(8), Vec3::new(1.75, 1.0, 1.75));
+        assert!(!fits(&world, &print, at, Quat::IDENTITY, None), "in its ground");
+        let pit = crate::voxel_volumes::VoxelEditData {
+            shape: crate::voxel_volumes::VoxelEditShape::Box,
+            at: [2.0, 1.0, 2.0],
+            size: [2.0, 1.5, 2.0],
+            ..Default::default()
+        };
+        assert_eq!(crate::voxel_volumes::shape_edit(&mut world, &pit, None), 1);
+        assert!(fits(&world, &print, at, Quat::IDENTITY, None), "in the pit dug");
+        // As collision finds it: a volume's own ground is a skin, open under where it was dug through.
+        assert!(fits(&world, &print, Vec3::new(1.75, 0.4, 1.75), Quat::IDENTITY, None), "under the pit");
+        assert!(!fits(&world, &print, Vec3::new(0.25, 0.4, 0.25), Quat::IDENTITY, None), "under ground not dug");
+    }
+
+    #[test]
+    fn a_turned_volume_s_voxels_are_found_where_it_is_turned_to() {
+        let ground = VoxelGround { height: 2.0, hills: 0.0, ..VoxelGround::default() };
+        let volume = VoxelVolume { size: Vec3::splat(4.0), ground: Some(ground), ..VoxelVolume::default() };
+        let mut world = World::new();
+        voxear_scene::register_obj_components(&mut world);
+        // Turned a quarter about the up axis: its X along the world's -Z.
+        let turned = Quat::from_rotation_y(std::f32::consts::FRAC_PI_2);
+        let mut placed = voxear_scene::Transform::default();
+        placed.rotation = turned;
+        let obj = world.spawn((placed,));
+        world.insert(obj, volume);
+        let print = cube(8);
+        assert!(!fits(&world, &print, Vec3::new(1.0, 1.0, -2.0), Quat::IDENTITY, None), "in its ground");
+        assert!(
+            fits(&world, &print, Vec3::new(1.0, 1.0, 2.0), Quat::IDENTITY, None),
+            "where it was before it was turned"
+        );
     }
 
     #[test]

@@ -115,7 +115,7 @@ tint = [204, 158, 76]
 
 ### Its ghost before it is placed
 
-Before a player places a print, a game shows where it would go: its ghost, see-through, tinted green where it fits and red where it would land in something solid, and outlined. The ghost is the print itself in its own colours, tinted, so a player sees the piece they are about to build. Where the ground or a wall is in front of it, it still shows, fainter, so a piece half sunk in a slope shows how far it goes in. It fits where none of its voxels would land in a solid voxel of any Voxel Volume it reaches, endless or fixed-size, each of the volume's voxels looked at:
+Before a player places a print, a game shows where it would go: its ghost, see-through, tinted green where it fits and red where it would land in something solid, and outlined. The ghost is the print itself in its own colours, tinted, so a player sees the piece they are about to build. Where the ground or a wall is in front of it, it still shows, fainter, so a piece half sunk in a slope shows how far it goes in. It fits where none of its voxels would land in a solid voxel of any Voxel Volume it reaches, endless or of a set size, turned or not, each of the volume's voxels looked at:
 
 ```csharp
 public VoxelPrint Wall;
@@ -169,4 +169,4 @@ Greywater Basin prints 1,496 kinds of print, 1.87 GB of voxels at 16 a metre, wh
 
 ## What it doesn't do yet
 
-- In a volume of a set size nothing a print hangs over comes loose, and a ghost's fit is checked against endless volumes alone.
+- In a volume of a set size nothing a print hangs over comes loose.

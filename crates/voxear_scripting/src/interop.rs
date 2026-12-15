@@ -815,10 +815,12 @@ pub enum ComponentKind {
     /// whole, which one in the call's number: a Bone Attachment, a Particle
     /// System, a Nav Area, a Nav Link, a Foliage and a LOD Group.
     Whole = 47,
+    /// A camera that keeps a group of Objs in view, and shakes.
+    CameraRig = 48,
 }
 
 /// The most kinds `kind_value` answers.
-const KINDS: usize = 48;
+const KINDS: usize = 49;
 static KIND_VALUES: [std::sync::OnceLock<ComponentValues>; KINDS] = [const { std::sync::OnceLock::new() }; KINDS];
 
 /// Sets what answers a kind of component in scripts; the first set is kept.

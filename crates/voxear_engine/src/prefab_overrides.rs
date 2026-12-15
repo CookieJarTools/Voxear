@@ -239,6 +239,7 @@ pub fn put(
     set::<voxear_render::Portal>(world, entity, obj.portal.map(|portal| portal.bind(&lookup)));
     let follows = obj.camera_follows.and_then(|obj| obj.path().ok()).and_then(|path| lookup(&path));
     set::<voxear_render::CameraFollows>(world, entity, follows.map(voxear_render::CameraFollows));
+    set::<crate::camera_rigs::CameraRig>(world, entity, obj.camera_rig.map(|rig| rig.bind(&lookup)));
     set(world, entity, (!behaviours.is_empty()).then_some(EditBehaviours(behaviours)));
     Ok(())
 }

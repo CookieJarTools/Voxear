@@ -129,6 +129,7 @@ impl Engine {
         crate::block_mob::register();
         crate::nav_agent::register();
         crate::nav_obstacle::register();
+        crate::camera_rigs::register();
         crate::crowds::register();
         voxear_scripting::set_kind_texts(voxear_scripting::ComponentKind::Vehicle, voxear_scripting::vehicle_curve_texts);
         let mut world = World::new();
@@ -768,6 +769,10 @@ impl Engine {
         {
             profile_scope!("LateUpdate");
             self.run_phase(Phase::LateUpdate);
+            // Camera Rigs frame their targets where LateUpdate left them, shaking on top.
+            if !self.edit_mode {
+                crate::camera_rigs::update(&mut self.world, self.time.delta);
+            }
             self.run_stage("PostUpdate");
             self.flush();
             // Cameras are where their scripts put them: those with a Portal between them and what they film

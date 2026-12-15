@@ -613,6 +613,10 @@ pub struct ObjData {
     /// `voxear_render::CameraScreen`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub camera_screen: Option<CameraScreenData>,
+    /// Keeps a group of Objs in view, by their places in the same file
+    /// (see [`crate::camera_rigs`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub camera_rig: Option<crate::camera_rigs::CameraRigData>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub collider2d: Option<Collider2D>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -726,6 +730,7 @@ impl ObjData {
             camera_follows: None,
             camera_over: None,
             camera_screen: None,
+            camera_rig: None,
             collider2d: None,
             rigidbody2d: None,
             vehicle: None,
@@ -2752,6 +2757,9 @@ fn capture_instance(
     if root.camera_over.is_some() && root.camera_over != prefab_root.camera_over {
         instance.camera_over = root.camera_over.clone();
     }
+    if root.camera_rig.is_some() && root.camera_rig != prefab_root.camera_rig {
+        instance.camera_rig = root.camera_rig.clone();
+    }
     if root.camera_screen.is_some() && root.camera_screen != prefab_root.camera_screen {
         instance.camera_screen = root.camera_screen.clone();
     }
@@ -3070,6 +3078,9 @@ pub(crate) fn differences(content: &Content, expected: &ObjData, actual: &ObjDat
     }
     if let Some(over) = actual.camera_over.as_ref().filter(|f| Some(*f) != expected.camera_over.as_ref()) {
         put("camera_over", toml::Value::try_from(over)?);
+    }
+    if let Some(rig) = actual.camera_rig.as_ref().filter(|r| Some(*r) != expected.camera_rig.as_ref()) {
+        put("camera_rig", rig.whole()?);
     }
     if let Some(screen) = actual.camera_screen.as_ref().filter(|s| Some(*s) != expected.camera_screen.as_ref()) {
         put("camera_screen", toml::Value::try_from(screen)?);
@@ -3425,6 +3436,8 @@ pub(crate) fn capture_obj(world: &World, content: &Content, entity: Entity, ids:
     obj.camera_follows = follows.map(|path| crate::lod_groups::FileRef::new(&path));
     let over = world.get::<voxear_render::CameraOver>(entity).and_then(|over| file_path(world, ids, over.0));
     obj.camera_over = over.map(|path| crate::lod_groups::FileRef::new(&path));
+    let rig = world.get::<crate::camera_rigs::CameraRig>(entity);
+    obj.camera_rig = rig.map(|rig| crate::camera_rigs::CameraRigData::of(rig, &|e| file_path(world, ids, e)));
     obj.camera_screen = world.get::<voxear_render::CameraScreen>(entity).and_then(|screen| {
         let camera = crate::lod_groups::FileRef::new(&file_path(world, ids, screen.camera)?);
         Some(CameraScreenData { camera, brightness: screen.brightness })

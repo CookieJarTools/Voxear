@@ -299,6 +299,9 @@ pub(crate) fn map_obj_refs(data: &mut ObjData, f: &dyn Fn(&ObjPath) -> ObjPath) 
     if let Some(screen) = &mut data.camera_screen {
         screen.camera = crate::lod_groups::FileRef::new(&f(&screen.camera.path()?));
     }
+    if let Some(rig) = &mut data.camera_rig {
+        rig.map_refs(f)?;
+    }
     match &mut data.lod_group {
         Some(lod) => lod.map_refs(f),
         None => Ok(()),
@@ -502,6 +505,9 @@ fn apply_instance(root: &mut ObjData, instance: &ObjData) {
     if instance.camera_over.is_some() {
         root.camera_over = instance.camera_over.clone();
     }
+    if instance.camera_rig.is_some() {
+        root.camera_rig = instance.camera_rig.clone();
+    }
     if instance.camera_screen.is_some() {
         root.camera_screen = instance.camera_screen.clone();
     }
@@ -630,6 +636,7 @@ pub struct TemplateObj {
     pub portal: Option<crate::portals::PortalData>,
     pub camera_follows: Option<crate::lod_groups::FileRef>,
     pub camera_over: Option<crate::lod_groups::FileRef>,
+    pub camera_rig: Option<crate::camera_rigs::CameraRigData>,
     pub camera_screen: Option<crate::scene_file::CameraScreenData>,
     pub collider2d: Option<Collider2D>,
     pub rigidbody2d: Option<Rigidbody2D>,
@@ -1033,6 +1040,9 @@ impl Template {
             if let Some(over) = over {
                 world.insert(entity, voxear_render::CameraOver(over));
             }
+            if let Some(rig) = &obj.camera_rig {
+                world.insert(entity, rig.bind(&lookup));
+            }
             if let Some(screen) = &obj.camera_screen {
                 let camera = screen.camera.path().ok().and_then(|path| lookup(&path));
                 if let Some(camera) = camera {
@@ -1076,6 +1086,11 @@ fn check_refs(obj: &FlatObj, index: &HashMap<&ObjPath, usize>) -> Result<()> {
         && !index.contains_key(&over.path()?)
     {
         bail!("its camera is drawn over Obj {}'s, which is not in the same file", over.path()?);
+    }
+    let targets =
+        obj.data.camera_rig.as_ref().map(crate::camera_rigs::CameraRigData::refs).transpose()?.unwrap_or_default();
+    if let Some(missing) = targets.iter().find(|r| !index.contains_key(r)) {
+        bail!("its Camera Rig keeps Obj {missing} in view, which is not in the same file");
     }
     if let Some(screen) = &obj.data.camera_screen
         && !index.contains_key(&screen.camera.path()?)
@@ -1597,6 +1612,7 @@ pub(crate) fn resolve_obj(
         portal: data.portal.clone(),
         camera_follows: data.camera_follows.clone(),
         camera_over: data.camera_over.clone(),
+        camera_rig: data.camera_rig.clone(),
         camera_screen: data.camera_screen.clone(),
         collider2d: data.collider2d,
         rigidbody2d: data.rigidbody2d,

@@ -1167,6 +1167,7 @@ fn render(path: &Path, shot: Shot, prepare: Prepare, renderdoc: bool) -> Result<
             transform.position += velocity * delta;
         }
         let ticking = std::time::Instant::now();
+        voxear_engine::camera_rigs::set_view_aspect(&mut game.engine.world, width as f32, height as f32);
         game.tick(delta, Some(&mut renderer));
         let tick_ms = ticking.elapsed().as_secs_f32() * 1000.0;
         // UI Panels in the world, with nothing pointing at them.

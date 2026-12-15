@@ -324,6 +324,7 @@ impl Editor {
             "voxels.rope" => self.voxels_rope(args, renderer),
             "voxels.cut_rope" => self.voxels_cut_rope(args),
             "voxels.settled" => self.voxels_settled(),
+            "voxels.debris" => self.voxels_debris(args),
             "net.voxels" => self.net_voxels(),
             "voxel_prints.make" => self.voxel_prints_make(args),
             "voxel_prints.info" => self.voxel_prints_info(args),
@@ -2936,7 +2937,19 @@ impl Editor {
             .into_iter()
             .filter(|body| body.built && body.fall != voxear_engine::voxel_felling::PieceFall::Resting)
             .count();
-        done(json!({ "settled": voxear_engine::voxel_collapse::all_settled(world), "falling": falling }))
+        let (settled, debris) = (voxear_engine::voxel_collapse::all_settled(world), voxear_engine::voxel_debris::live(world));
+        done(json!({ "settled": settled, "falling": falling, "debris": debris }))
+    }
+
+    fn voxels_debris(&mut self, args: &Json) -> Called {
+        let at = Vec3::from_array(opt_vector(args, "at")?.ok_or_else(|| bad("`at` is missing"))?);
+        let velocity = Vec3::from_array(opt_vector(args, "velocity")?.unwrap_or([0.0, 2.0, 0.0]));
+        let count = args.get("count").and_then(Json::as_f64).map_or(8.0, |n| n.round().max(0.0)) as usize;
+        let colour = tint_of(args)?.map(|[r, g, b]| [r, g, b, 255]);
+        let world = &mut self.game.engine.world;
+        let thrown = voxear_engine::voxel_debris::throw(world, at, velocity, count, colour);
+        let (flying, waiting) = (voxear_engine::voxel_debris::live(world), voxear_engine::voxel_debris::waiting(world));
+        done(json!({ "thrown": thrown, "flying": flying, "waiting": waiting }))
     }
 
     fn voxels_water_at(&mut self, args: &Json) -> Called {

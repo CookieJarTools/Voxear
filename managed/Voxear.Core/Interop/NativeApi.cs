@@ -241,4 +241,6 @@ internal unsafe struct NativeApi
 	public delegate* unmanaged[Cdecl]<int, float*, ulong, ulong> VoxelRope;
 	public delegate* unmanaged[Cdecl]<int, int, float*, int> VoxelFinish;
 	public delegate* unmanaged[Cdecl]<VoxelImpactData*, int, int> VoxelImpacts;
+	public delegate* unmanaged[Cdecl]<int, float*, int> VoxelDebris;
+	public delegate* unmanaged[Cdecl]<Vector3*, Vector3*, int, uint, int> VoxelThrowDebris;
 }

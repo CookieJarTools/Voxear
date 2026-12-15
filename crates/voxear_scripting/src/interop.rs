@@ -43,7 +43,7 @@ use crate::ui::{
     ui_style, ui_text, ui_value, ui_visible,
 };
 
-pub(crate) const API_VERSION: u32 = 107;
+pub(crate) const API_VERSION: u32 = 108;
 
 /// Engine functions scripts call.
 #[repr(C)]
@@ -713,6 +713,13 @@ pub(crate) struct NativeApi {
     /// `Voxels.Impacted`: as many of the hits of bodies on what was built since it was last asked as `room` holds,
     /// written to `out`; how many there were, or -1.
     pub voxel_impacts: unsafe extern "C" fn(out: *mut crate::voxels::VoxelImpactData, room: i32) -> i32,
+    /// `Voxels.Debris`: with `set` 1 sets every endless Voxel Volume's debris to `numbers` (on, amount, most,
+    /// lasts); 1 with the first one's in `numbers` and how many chunks fly now, 0 for none.
+    pub voxel_debris: unsafe extern "C" fn(set: i32, numbers: *mut [f32; 5]) -> i32,
+    /// `Voxels.ThrowDebris`: `count` chunks thrown from `at` going `velocity`, in `colour` (RGBA bytes, red lowest;
+    /// 0 for what is built there); how many it threw, or -1.
+    pub voxel_throw_debris:
+        unsafe extern "C" fn(at: *const [f32; 3], velocity: *const [f32; 3], count: i32, colour: u32) -> i32,
 }
 
 /// What scripts asked of shader packs, for the engine to do after the frame.
@@ -2481,6 +2488,8 @@ pub(crate) fn native_api(time: *const Time) -> NativeApi {
         voxel_rope: crate::voxels::voxel_rope,
         voxel_finish: crate::voxels::voxel_finish,
         voxel_impacts: crate::voxels::voxel_impacts,
+        voxel_debris: crate::voxels::voxel_debris,
+        voxel_throw_debris: crate::voxels::voxel_throw_debris,
     }
 }
 

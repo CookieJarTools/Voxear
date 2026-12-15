@@ -668,10 +668,22 @@ pub const CALLS: &[CallInfo] = &[
     },
     CallInfo {
         name: "voxels.settled",
-        about: "Whether every endless Voxel Volume has settled after its last blast, dig or carve: nothing still being worked out and no round still to give way; and how many pieces of what was built are falling.",
+        about: "Whether every endless Voxel Volume has settled after its last blast, dig or carve: nothing still being worked out and no round still to give way; how many pieces of what was built are falling; and how many chunks of debris fly or lie.",
         args: &[],
         changes: false,
-        returns: "{ settled, falling }",
+        returns: "{ settled, falling, debris }",
+    },
+    CallInfo {
+        name: "voxels.debris",
+        about: "Throws chunks of debris from `at`, as a script's Voxels.ThrowDebris does: small bodies in `tint` or the colour of what is built there, each going about `velocity`, that bounce, settle and shrink away after the volume's `debris_lasts`. They come from the pool of the endless Voxel Volume `at` is in, as large as its voxels make them, and are thrown even where its `debris` is off; once the pool (`most_debris`) is full the oldest are thrown again. Blasts, collapses and bodies crushing what was built throw them by themselves. While the game plays; nothing is saved.",
+        args: &[
+            arg("at", ArgKind::Vector, "Where they start, in metres, in the world."),
+            maybe("velocity", ArgKind::Vector, "How fast and which way they go, in metres a second: [0, 2, 0] unless given."),
+            maybe("count", ArgKind::Number, "How many: 8 unless given."),
+            maybe("tint", ArgKind::Value, "Their colour, [r, g, b] from 0 to 255: what is built there unless given."),
+        ],
+        changes: false,
+        returns: "{ thrown, flying, waiting }",
     },
     CallInfo {
         name: "net.voxels",

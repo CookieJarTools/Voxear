@@ -34,6 +34,10 @@ internal static class VoxelsTests
 		Voxels.Felling = new VoxelFelling(Push: 0.2f, Clippings: false);
 		Check.True(Voxels.Felled == VoxelFelled.Body && Voxels.Regrow == 0f && Voxels.Felling == new VoxelFelling(), "no volume to set");
 		Check.True(new VoxelFelling().Push == 0.6f && new VoxelFelling().Clippings && !new VoxelFelling().InPlane, "as a volume comes");
+		Voxels.Debris = new VoxelDebris(Amount: 3f);
+		Check.True(Voxels.Debris == new VoxelDebris() && Voxels.DebrisFlying == 0, "no debris to set");
+		Check.True(new VoxelDebris().On && new VoxelDebris().Most == 96 && new VoxelDebris().Lasts == 6f, "debris as a volume comes");
+		Check.True(Voxels.ThrowDebris(Vector3.Zero, Vector3.UnitY, 4, Color.Red) == 0, "no debris thrown without the engine");
 		Voxels.Sea = true;
 		Check.True(!Voxels.Sea && float.IsNaN(Voxels.SeaLevel), "no sea");
 		Voxels.WaterLook = VoxelWaterLook.Smooth;

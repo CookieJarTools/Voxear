@@ -651,3 +651,65 @@ pub(crate) unsafe extern "C" fn voxel_felling(set: i32, numbers: *mut [f32; 7]) 
     unsafe { *numbers = found };
     1
 }
+
+/// What answers `Voxels.Debris` and `Voxels.ThrowDebris`: given settings
+/// (on as 1, amount, most, how long each lasts), sets every endless Voxel
+/// Volume's debris to them, and either way gives the first one's with how
+/// many chunks fly now; or throws `count` chunks from a place at a speed,
+/// in a colour (0 for the colour of what is built there), giving how many.
+pub type VoxelDebrisCall = fn(&mut World, VoxelDebrisAsk) -> Option<[f32; 5]>;
+
+/// What a script asks of debris: its settings, or a throw.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum VoxelDebrisAsk {
+    Settings(Option<[f32; 4]>),
+    Throw { at: [f32; 3], velocity: [f32; 3], count: u32, colour: u32 },
+}
+
+static DEBRIS: OnceLock<VoxelDebrisCall> = OnceLock::new();
+
+/// Sets what answers `Voxels.Debris` and `Voxels.ThrowDebris`; the first
+/// set is kept.
+pub fn set_voxel_debris(debris: VoxelDebrisCall) {
+    let _ = DEBRIS.set(debris);
+}
+
+/// `Voxels.Debris`: `set` 1 sets every endless volume's to the first four
+/// of `numbers`, 0 only asks; 1 with the first one's in `numbers` and how
+/// many chunks fly now last, 0 where there is none, -1 while scripts are
+/// not running.
+pub(crate) unsafe extern "C" fn voxel_debris(set: i32, numbers: *mut [f32; 5]) -> i32 {
+    let Some(debris) = DEBRIS.get() else { return -1 };
+    if numbers.is_null() {
+        return -1;
+    }
+    let given = (set == 1).then(|| {
+        let [on, amount, most, lasts, _] = unsafe { *numbers };
+        [on, amount, most, lasts]
+    });
+    let Some(found) = with_world(|world| debris(world, VoxelDebrisAsk::Settings(given))) else { return 0 };
+    unsafe { *numbers = found };
+    1
+}
+
+/// `Voxels.ThrowDebris`: throws `count` chunks from `at` going `velocity`
+/// in `colour` (red, green, blue and alpha in its bytes, red the lowest; 0
+/// for the colour of what is built there): how many it threw, or -1.
+pub(crate) unsafe extern "C" fn voxel_throw_debris(
+    at: *const [f32; 3],
+    velocity: *const [f32; 3],
+    count: i32,
+    colour: u32,
+) -> i32 {
+    let Some(debris) = DEBRIS.get() else { return -1 };
+    if at.is_null() || velocity.is_null() {
+        return -1;
+    }
+    let ask = VoxelDebrisAsk::Throw {
+        at: unsafe { *at },
+        velocity: unsafe { *velocity },
+        count: count.max(0) as u32,
+        colour,
+    };
+    with_world(|world| debris(world, ask)).map_or(-1, |done| done[0] as i32)
+}

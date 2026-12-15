@@ -397,6 +397,11 @@ pub struct Pipelines {
     /// A plant drawn into each picture of its impostor's atlas: its colour
     /// and its normals (see `impostors`).
     pub impostor_bake: vk::Pipeline,
+    /// Print ghosts' faces into their own depth, then over the finished
+    /// frame, then their outlines (see `print_ghost`).
+    pub ghost_depth: vk::Pipeline,
+    pub ghost_faces: vk::Pipeline,
+    pub ghost_outlines: vk::Pipeline,
     /// Where the GPU has mesh shaders.
     pub mesh: Option<MeshPipelines>,
     /// Ray-traced GI's rays and update passes, where the GPU has ray tracing.
@@ -491,7 +496,7 @@ impl Pipelines {
     fn modules(
         gpu: &Gpu,
         shaders: &ShaderSet,
-    ) -> Result<([ShaderModule; 32], Option<[ShaderModule; 3]>, Option<ShaderModule>, HashMap<vk::ShaderModule, usize>)>
+    ) -> Result<([ShaderModule; 33], Option<[ShaderModule; 3]>, Option<ShaderModule>, HashMap<vk::ShaderModule, usize>)>
     {
         let mut sizes = HashMap::new();
         let mut module = |name: &str| {
@@ -533,6 +538,7 @@ impl Pipelines {
             module("probe_filter")?,
             module("voxels")?,
             module("voxel_world")?,
+            module("print_ghost")?,
         ];
         // Only a GPU with mesh shaders can load their modules.
         let meshlets = match gpu.mesh_shader {
@@ -676,6 +682,7 @@ impl Pipelines {
             probe_filter,
             voxels,
             voxel_world,
+            print_ghost,
         ] = modules;
 
         let graphics = |desc: &GraphicsPipelineDesc| maker.graphics(desc);
@@ -1499,6 +1506,29 @@ impl Pipelines {
                 cull: vk::CullModeFlags::NONE,
                 ..GraphicsPipelineDesc::new("Impostor bake", preview, c"previewVertex", c"impostorBakeFragment")
             })?,
+            ghost_depth: graphics(&GraphicsPipelineDesc {
+                color_formats: &[crate::print_ghost::GHOST_ID_FORMAT],
+                depth_format: Some(DEPTH_FORMAT),
+                depth_write: true,
+                depth_compare: vk::CompareOp::GREATER_OR_EQUAL,
+                cull: vk::CullModeFlags::NONE,
+                ..GraphicsPipelineDesc::new("Print ghost depth", print_ghost, c"ghostVertex", c"ghostDepth")
+            })?,
+            ghost_faces: graphics(&GraphicsPipelineDesc {
+                color_formats: output,
+                depth_format: Some(DEPTH_FORMAT),
+                depth_write: false,
+                depth_compare: vk::CompareOp::EQUAL,
+                cull: vk::CullModeFlags::NONE,
+                blend: Blend::Premultiplied,
+                ..GraphicsPipelineDesc::new("Print ghosts", print_ghost, c"ghostVertex", c"ghostFragment")
+            })?,
+            ghost_outlines: graphics(&GraphicsPipelineDesc {
+                color_formats: output,
+                cull: vk::CullModeFlags::NONE,
+                blend: Blend::Premultiplied,
+                ..GraphicsPipelineDesc::new("Print ghost outlines", print_ghost, c"ghostOutlineVertex", c"ghostOutline")
+            })?,
             preview_resolve: graphics(&GraphicsPipelineDesc {
                 color_formats: &[crate::previews::PREVIEW_FORMAT],
                 cull: vk::CullModeFlags::NONE,
@@ -1772,6 +1802,9 @@ impl Pipelines {
             self.portal_depth_nearer,
             self.portal_light,
             self.impostor_bake,
+            self.ghost_depth,
+            self.ghost_faces,
+            self.ghost_outlines,
         ];
         let mesh = self.mesh.iter().flat_map(|m| {
             [m.shadow, m.sun_pages, m.local_shadow, m.shadow_two_sided, m.local_shadow_two_sided, m.forward]
@@ -1898,7 +1931,7 @@ fn mesh_pipelines(
 
 /// The shader modules [`Pipelines::make`] makes pipelines of: every GPU's,
 /// the mesh shaders' where it has them, and ray queries' where it can trace.
-type Modules<'a> = (&'a [ShaderModule; 32], &'a Option<[ShaderModule; 3]>, &'a Option<ShaderModule>);
+type Modules<'a> = (&'a [ShaderModule; 33], &'a Option<[ShaderModule; 3]>, &'a Option<ShaderModule>);
 
 /// What [`Pipelines::make`] asks for each pipeline: first noting each down,
 /// to make them all at once, then handing back what was made, in the order

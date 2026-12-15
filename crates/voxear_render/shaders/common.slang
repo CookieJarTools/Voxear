@@ -2295,6 +2295,32 @@ struct VoxelWater
     uint along;
 };
 
+// A print ghost (src/print_ghost.rs): from its print's voxels to the world, its tint (rgb, how much), its outline's
+// colour, how see-through it is in front of the scene and behind it, its outline's width in pixels, and its faces.
+struct PrintGhost
+{
+    Mat4 toWorld;
+    float4 tint;
+    float4 outline;
+    float opacity;
+    float behind;
+    float outlineWidth;
+    uint firstFace;
+    uint faceCount;
+    uint pad0;
+    uint pad1;
+    uint pad2;
+};
+
+// A face of a print ghost's skin (GpuGhostFace in src/gpu.rs).
+struct GhostFace
+{
+    uint cornerXY;
+    uint cornerZWay;
+    uint size;
+    uint colour;
+};
+
 struct Buffers
 {
     Instance* instances;
@@ -2422,6 +2448,9 @@ struct Buffers
     VoxelVolumes* voxelVolumes;
     // The water over endless Voxel Volumes' rivers and lakes, a square at a time (voxelWaterVertex in water.slang).
     VoxelWater* voxelWater;
+    // This frame's print ghosts and their faces (print_ghost.slang).
+    PrintGhost* printGhosts;
+    GhostFace* ghostFaces;
 };
 
 static const uint INSTANCE_BONES_WEIGHED = 1;

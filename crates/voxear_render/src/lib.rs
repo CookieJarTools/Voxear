@@ -87,6 +87,7 @@ mod post_passes;
 mod post_volume;
 mod reflection_probes;
 mod previews;
+mod print_ghost;
 mod scene;
 pub mod sea;
 mod seasons;
@@ -215,6 +216,7 @@ pub use particles::{
     ParticleHalfSize, ParticleTrails,
 };
 pub use mist::{MAX_MIST_POINTS, MIST_RISE, Mist, MistTrail};
+pub use print_ghost::{GHOST_GREEN, GHOST_RED, MAX_PRINT_GHOSTS, PrintGhost, PrintGhostLook, PrintGhosts};
 pub use smoke::{SMOKE_GRID, Smoke, SmokeBlast, SmokeCue, SmokeFill, SmokeHoles, SmokeShot, smoke_origin};
 pub use grass::{GrassLook, GroundCoverLook};
 pub use blocks::{
@@ -540,6 +542,9 @@ struct FrameBuffers {
     /// This view's Voxel Volumes and its coarse rays through them, made the
     /// first time a view draws a volume (see `voxel_volume`).
     voxels: Option<[Buffer; 2]>,
+    /// This view's print ghosts and their faces, made the first time a view
+    /// draws one (see `print_ghost`).
+    ghosts: Option<Buffer>,
     /// What the voxels' depth pass met in each pixel, made for the size the
     /// view draws at.
     voxels_seen: Option<Buffer>,
@@ -676,6 +681,19 @@ impl FrameBuffers {
             self.pack_frame = Some(gpu.create_buffer(&name, size, usage, MemoryLocation::CpuToGpu)?);
         }
         Ok(self.pack_frame.as_ref().expect("made above"))
+    }
+
+    /// Makes sure the print ghosts have room for as many as can be drawn,
+    /// with as many faces as they can have together.
+    fn fit_ghosts(&mut self, gpu: &Gpu, slot: usize) -> Result<&Buffer> {
+        if self.ghosts.is_none() {
+            let name = format!("{}print ghosts {slot}", self.prefix);
+            let size = print_ghost::FACES_OFFSET
+                + (print_ghost::MAX_GHOST_FACES * size_of::<gpu::GpuGhostFace>()) as u64;
+            let usage = vk::BufferUsageFlags::STORAGE_BUFFER;
+            self.ghosts = Some(gpu.create_buffer(&name, size, usage, MemoryLocation::CpuToGpu)?);
+        }
+        Ok(self.ghosts.as_ref().expect("made above"))
     }
 
     /// Makes sure the blocks' indirect draws have room for `needed`, making
@@ -3167,6 +3185,8 @@ impl LastModels {
 struct View {
     /// Which view it is, the first 0, which picks its scenes' slots.
     number: usize,
+    /// The faces of the prints the world's ghosts show (see `print_ghost`).
+    ghost_meshes: print_ghost::GhostMeshes,
     /// The scene as ray queries see it, one top level a frame in flight,
     /// made the first time a frame needs it, where ray tracing is on.
     top_levels: Vec<Option<TopLevel>>,
@@ -3497,6 +3517,7 @@ impl View {
             exposure,
             prev_models: LastModels::default(),
             kept: scene::KeptInstances::default(),
+            ghost_meshes: print_ghost::GhostMeshes::default(),
             foliage: foliage::FoliageCache::default(),
             baked: Default::default(),
             warned_instances: false,
@@ -3590,9 +3611,11 @@ impl View {
                 pack_frame,
                 voxels,
                 voxels_seen,
+                ghosts,
                 ..
             } = buffers;
-            for buffer in block_draws.into_iter().chain(pack_frame).chain(voxels.into_iter().flatten()).chain(voxels_seen) {
+            let made = block_draws.into_iter().chain(pack_frame).chain(voxels.into_iter().flatten()).chain(voxels_seen);
+            for buffer in made.chain(ghosts) {
                 frames.retire(Retired::Buffer(buffer));
             }
             for buffer in vsm.into_iter().chain(lamp_vsm).flat_map(|vsm| [vsm.table, vsm.gpu_table, vsm.requests, vsm.readback]) {
@@ -4305,6 +4328,22 @@ impl View {
         if setup.pack.is_some() {
             self.buffers[slot].fit_pack_frame(gpu, slot)?;
         }
+        // The world's print ghosts, drawn in a view of its own camera, not through a Portal.
+        // With none asked for, the faces of those shown before are let go.
+        let ghosts = match portal {
+            None => {
+                let asked = world.resource::<PrintGhosts>().map_or(&[][..], |asked| &asked.0[..]);
+                let camera = voxear_core::math::Vec3::from(extracted.frame.camera_position);
+                self.ghost_meshes.gather(asked, camera)
+            }
+            Some(_) => None,
+        };
+        if let Some(ghosts) = &ghosts {
+            let buffer = self.buffers[slot].fit_ghosts(gpu, slot)?;
+            buffer.write(0, &ghosts.ghosts);
+            buffer.write(print_ghost::FACES_OFFSET, &ghosts.faces);
+        }
+        let ghosts = ghosts.map(|written| written.ghosts);
         let gathers = profile_marker!("Gathers").scope();
         let buffers = &self.buffers[slot];
         // The terrains' patches this view draws, for its camera and the sun's cascades, and the tracks in them.
@@ -4963,6 +5002,8 @@ impl View {
                     .filter(|_| view_voxels.is_some())
                     .map_or(0, |[list, _]| list.address),
                 voxel_water: setup.voxel_water.0,
+                print_ghosts: buffers.ghosts.as_ref().map_or(0, |ghosts| ghosts.address),
+                ghost_faces: buffers.ghosts.as_ref().map_or(0, |ghosts| ghosts.address + print_ghost::FACES_OFFSET),
                 ui_panels: buffers.ui_panels.address,
                 terrain_lists: terrain::addresses(&buffers.terrain)[0],
                 terrains: terrain::addresses(&buffers.terrain)[1],
@@ -5477,6 +5518,18 @@ impl View {
         };
         let panel_pipelines = (pipelines.ui_panels, pipelines.ui_panel_text, push);
         let panel_sizes = ui_panels::draw(fg, panel_pipelines, &buffers.ui_panels, world, &panel_view, (output, depth));
+        // The print ghosts, over the finished picture and the panels, under debug draw.
+        if let Some(ghosts) = &ghosts {
+            let output_desc = fg.image_desc(output);
+            let whole = vk::Extent2D { width: output_desc.width, height: output_desc.height };
+            let images = print_ghost::GhostImages::new(fg, gpu, bindless, whole)?;
+            let ghost_pipelines = print_ghost::GhostPipelines {
+                depth: pipelines.ghost_depth,
+                faces: pipelines.ghost_faces,
+                outlines: pipelines.ghost_outlines,
+            };
+            print_ghost::record(fg, (ghost_pipelines, push), (images, ghosts), (output, view), depth);
+        }
         let gizmos = self.options.gizmos;
         let debug = (pipelines.debug, pipelines.debug_solid, push);
         debug_pass::record(fg, debug, (&buffers.debug_lines, &buffers.debug_triangles), (output, view), depth, gizmos);
@@ -5987,6 +6040,7 @@ fn create_frame_buffers(gpu: &Gpu, prefix: &str, slot: usize) -> Result<FrameBuf
         voxels: None,
         voxels_seen: None,
         block_draws: None,
+        ghosts: None,
         prefix: prefix.to_string(),
     })
 }

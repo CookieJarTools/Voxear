@@ -1395,6 +1395,41 @@ pub struct GpuBuffers {
     pub voxel_volumes: u64,
     /// The water over endless Voxel Volumes' rivers and lakes.
     pub voxel_water: u64,
+    /// This frame's print ghosts, and their faces (see `print_ghost`).
+    pub print_ghosts: u64,
+    pub ghost_faces: u64,
+}
+
+/// A print ghost as `shaders/print_ghost.slang` draws it: from its print's
+/// voxels to the world, its tint and how much of it it takes, its outline's
+/// colour, how see-through it is in front of the scene and behind it, how
+/// wide its outline is, and where its faces start and how many.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct GpuPrintGhost {
+    pub to_world: [[f32; 4]; 4],
+    pub tint: [f32; 4],
+    pub outline: [f32; 4],
+    pub opacity: f32,
+    pub behind: f32,
+    pub outline_width: f32,
+    pub first_face: u32,
+    pub face_count: u32,
+    pub _pad: [u32; 3],
+}
+
+/// A face of a print ghost's skin: its least corner in the print's voxels,
+/// X and Y in the first word, Z and which way it looks in the second (its
+/// axis twice, and one looking up the axis), how many voxels it covers
+/// along the plane's two sides (the axis after its own, then the one after
+/// that), and its colour as sRGB bytes.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct GpuGhostFace {
+    pub corner_xy: u32,
+    pub corner_z_way: u32,
+    pub size: u32,
+    pub colour: u32,
 }
 
 /// A UI panel as `uiPanelVertex` in `shaders/ui.slang` draws it: its top
@@ -1839,7 +1874,7 @@ mod tests {
         assert_eq!(size_of::<GpuDdgi>(), 32 * DDGI_CASCADES + 32 + 48);
         assert_eq!(size_of::<GpuLighting>(), lighting);
         assert_eq!(size_of::<GpuPost>(), post);
-        assert_eq!(size_of::<GpuBuffers>(), 82 * 8);
+        assert_eq!(size_of::<GpuBuffers>(), 84 * 8);
         assert_eq!(size_of::<GpuBakedInstance>(), 32 + 16 * 7);
         assert_eq!(size_of::<GpuBakeJob>(), 6 * 8 + 32);
         assert_eq!(size_of::<GpuReflectionProbe>(), 96);
@@ -1859,6 +1894,8 @@ mod tests {
         assert_eq!(size_of::<GpuParticleSim>(), 16 + 32 + 16 + 48 * crate::forces::MAX_FORCES);
         assert_eq!(size_of::<GpuDebugLine>(), 48);
         assert_eq!(size_of::<GpuDebugTriangle>(), 64);
+        assert_eq!(size_of::<GpuPrintGhost>(), 128);
+        assert_eq!(size_of::<GpuGhostFace>(), 16);
         assert!(size_of::<Push>() as u32 <= voxear_rhi::PUSH_CONSTANT_SIZE);
     }
 

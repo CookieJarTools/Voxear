@@ -35,7 +35,7 @@ pub struct ShaderSet {
 impl ShaderSet {
     /// The shaders compiled into the binary at build time.
     pub fn embedded() -> Self {
-        let embedded: [(&str, &'static [u8]); 36] = [
+        let embedded: [(&str, &'static [u8]); 37] = [
             ("cull", include_bytes!(concat!(env!("OUT_DIR"), "/cull.spv"))),
             ("pyramid", include_bytes!(concat!(env!("OUT_DIR"), "/pyramid.spv"))),
             ("shadow", include_bytes!(concat!(env!("OUT_DIR"), "/shadow.spv"))),
@@ -72,6 +72,7 @@ impl ShaderSet {
             ("map", include_bytes!(concat!(env!("OUT_DIR"), "/map.spv"))),
             ("portal", include_bytes!(concat!(env!("OUT_DIR"), "/portal.spv"))),
             ("probe_filter", include_bytes!(concat!(env!("OUT_DIR"), "/probe_filter.spv"))),
+            ("print_ghost", include_bytes!(concat!(env!("OUT_DIR"), "/print_ghost.spv"))),
         ];
         let spirv = embedded.into_iter().map(|(name, bytes)| (name.to_string(), Cow::Borrowed(bytes))).collect();
         Self { spirv, surface_ids: false }

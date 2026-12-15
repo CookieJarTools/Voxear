@@ -1,5 +1,5 @@
 ---
-order: 9
+order: 10
 ---
 
 **Preferences** holds the editor's own settings: how it looks, how the Scene view's camera and handles behave, how Play starts, which code editor scripts open in. They are yours, not the game's: they are kept in the project's `.voxear/Editor.toml`, which stays out of version control, so everyone working on a project sets their own. The game's settings are in [[Project Settings]].

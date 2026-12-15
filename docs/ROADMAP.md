@@ -604,6 +604,14 @@ Next in M3:
   for SIMD, and an easy `Jobs.For(count, i => ...)` beside the advanced form. Heavy engine work stays in Rust.
 - For the launcher: the first-person, third-person, top-down and 2D templates (after an input API and 2D
   rendering).
+- ~~**A Side Scroller template:**~~ done (2026-12-15): `vox new --template side-scroller`, and the launcher's
+  template picker, start a 2.5D project: a course of voxels (a grassy start, a pit, rock steps, ledges over a drop,
+  a plank bridge and a cobbled finish) built as edits in an endless Voxel Volume with no ground of its own, a
+  player of blocks on a Character Controller with its Z frozen to the play plane, run and jumped by a short
+  `PlayerController` script with Move and Jump actions of its own, and a side-view Camera Rig that follows them.
+  The template is a folder of the engine's (`templates/side-scroller`), copied as Infinite World's is. Manual:
+  Starting a Side Scroller. Tests: a project made from it has its course, its held player, its rig and its
+  scripts in its namespace; a `vox render` of one shows the player on the course.
 - **More of the Voxear Manual**: each part as it is built (input, audio, physics, animation and the rest),
   written the same way: clear and short, plain words, each term explained where it first appears, an example
   before the details, and nothing that sounds generated.

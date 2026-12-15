@@ -1,5 +1,5 @@
 ---
-order: 8
+order: 9
 ---
 
 **Project Settings** holds the settings of the game itself: how it sounds, how fast time steps, how far it draws, which layers collide, which languages it is in. They are saved in the project's `voxear.toml`, so they go into version control and every build. Your own editor's settings are in [[Preferences]].

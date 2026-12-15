@@ -1,0 +1,21 @@
+format = 1
+
+[[map]]
+name = "Player"
+
+# Left and right along the course, from -1 to 1.
+[[map.action]]
+name = "Move"
+id = "move"
+type = "value"
+bindings = [
+    { negative = "Keyboard/A", positive = "Keyboard/D" },
+    { negative = "Keyboard/ArrowLeft", positive = "Keyboard/ArrowRight" },
+    { negative = "Gamepad/LeftStickLeft", positive = "Gamepad/LeftStickRight" },
+    { negative = "Gamepad/DpadLeft", positive = "Gamepad/DpadRight" },
+]
+
+[[map.action]]
+name = "Jump"
+id = "jump"
+bindings = ["Keyboard/Space", "Keyboard/W", "Keyboard/ArrowUp", "Gamepad/South"]

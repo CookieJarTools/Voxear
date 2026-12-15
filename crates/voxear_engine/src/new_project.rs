@@ -7,10 +7,11 @@
 //! A project gets `voxear.toml` pinned to this engine's version, a level
 //! and its scene, a scripts project with a solution beside it, and the
 //! `.meta` files that give its assets their GUIDs. Empty and 3D are written
-//! here; Infinite World is a folder of the engine's (`templates/` in an
-//! install or the checkout), copied with the project's namespace put into
-//! its scripts and scenes. The first-person, third-person, top-down and 2D
-//! templates wait for an input API and 2D rendering.
+//! here; Infinite World and Side Scroller are folders of the engine's
+//! (`templates/` in an install or the checkout), copied with the project's
+//! namespace put into their scripts and scenes. The first-person,
+//! third-person, top-down and 2D templates wait for an input API and 2D
+//! rendering.
 
 use std::{
     path::{Path, PathBuf},
@@ -58,7 +59,7 @@ const NAMESPACE_MARK: &str = "{{Namespace}}";
 /// The picture of a template's files, shown in the launcher's picker and not copied.
 const THUMBNAIL: &str = "thumbnail.png";
 
-const TEMPLATES: [Template; 3] = [
+const TEMPLATES: [Template; 4] = [
     Template { id: "empty", name: "Empty", description: "Nothing but a camera", setup: &["camera"], files: None },
     Template {
         id: "3d",
@@ -77,6 +78,13 @@ const TEMPLATES: [Template; 3] = [
             start_level: "Levels/Infinite World.level",
             modules: &["terrain", "vegetation", "water"],
         }),
+    },
+    Template {
+        id: "side-scroller",
+        name: "Side Scroller",
+        description: "A 2.5D course of voxels seen from the side, with a player who runs and jumps along it",
+        setup: &[],
+        files: Some(Files { folder: "side-scroller", start_level: "Levels/Side Scroller.level", modules: &[] }),
     },
 ];
 
@@ -497,10 +505,43 @@ mod tests {
     }
 
     #[test]
+    fn a_side_scroller_project_starts_on_its_course_with_its_player_held_to_the_plane() {
+        let parent = tempfile::tempdir().unwrap();
+        let folder = parent.path().join("Ledge Run");
+        let request = NewProject {
+            folder: folder.clone(),
+            name: "Ledge Run".into(),
+            template: "side-scroller".into(),
+            setup: None,
+            ide: None,
+            git: false,
+            modding: false,
+            steam_app_id: None,
+        };
+        create(&request, &mut |_| {}).unwrap();
+        let project = crate::Project::open(&folder).unwrap();
+        assert_eq!(project.file.project.start_level.as_deref(), Some("Levels/Side Scroller.level"));
+        let scene = crate::scene_file::read(&folder.join("Scenes/Side Scroller.scene")).unwrap();
+        let find = |name: &str| scene.objs.iter().find(|o| o.name == name).unwrap();
+        // The course is built of edits in a volume with no ground of its own.
+        let course = find("Course").voxel_volume.as_ref().unwrap();
+        assert!(course.endless && !course.ground_on && course.generator.is_none() && course.edits.len() > 10);
+        // The player is held to the plane and walked by the project's own script; the camera's rig follows them.
+        let player = find("Player");
+        assert!(player.character.unwrap().freeze_position.z, "{:?}", player.character);
+        assert_eq!(player.behaviours, ["LedgeRun.PlayerController"]);
+        let rig = find("Main Camera").camera_rig.as_ref().unwrap();
+        assert!(rig.side_view && rig.targets.len() == 1);
+        let script = std::fs::read_to_string(folder.join("Scripts/PlayerController.cs")).unwrap();
+        assert!(script.contains("namespace LedgeRun;") && !script.contains(NAMESPACE_MARK));
+        assert!(!folder.join(THUMBNAIL).exists());
+    }
+
+    #[test]
     fn the_description_lists_what_create_accepts() {
         let offer = describe();
         assert_eq!(offer["format"], FORMAT);
         let ids: Vec<&str> = offer["templates"].as_array().unwrap().iter().map(|t| t["id"].as_str().unwrap()).collect();
-        assert_eq!(ids, ["empty", "3d", "infinite-world"]);
+        assert_eq!(ids, ["empty", "3d", "infinite-world", "side-scroller"]);
     }
 }

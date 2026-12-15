@@ -41,6 +41,7 @@ pub(super) fn edit_into(
         Some(ground) => (ground.height_at((x as f32 + 0.5) * voxel, (z as f32 + 0.5) * voxel) / voxel).floor() as i32,
         None => -1,
     };
+    fill_ground_under(volume, into, most, per_metre, &ground_top);
     let base = fill_base();
     let mut shades: HashMap<(VoxelMaterial, Option<[u8; 3]>), Vec<[u8; 4]>> = HashMap::new();
     let mut fill = |palette: &mut Vec<[u8; 4]>, places: &mut HashMap<[u8; 4], u8>, material, tint, c: IVec3| {
@@ -109,6 +110,53 @@ pub(super) fn edit_into(
                 Some(_) => 0,
             };
             into.set(c.to_array(), place);
+        }
+    }
+}
+
+/// Fills a volume's own ground solid, down to its bottom, in the columns its
+/// edits and the voxels dug and placed in it reach, and one column round
+/// them: it is made as a skin a few voxels deep elsewhere, so a pit dug
+/// through that skin, and its walls, would open on nothing.
+fn fill_ground_under(
+    volume: &VoxelVolume,
+    into: &mut Builder,
+    most: IVec3,
+    per_metre: f32,
+    ground_top: &dyn Fn(i32, i32) -> i32,
+) {
+    if volume.ground.is_none() {
+        return;
+    }
+    let (wide, deep) = (most.x + 1, most.z + 1);
+    let mut reached = vec![false; (wide * deep) as usize];
+    let mut reach = |low: IVec3, high: IVec3| {
+        let (low, high) = ((low - 1).max(IVec3::ZERO), (high + 1).min(most));
+        for z in low.z..=high.z {
+            for x in low.x..=high.x {
+                reached[(x + wide * z) as usize] = true;
+            }
+        }
+    };
+    for edit in volume.edits.iter() {
+        let (low, high) = edit.reach();
+        reach((low * per_metre).floor().as_ivec3(), (high * per_metre).ceil().as_ivec3());
+    }
+    for (brick, _) in volume.changes.bricks() {
+        let corner = IVec3::from(*brick) * CHANGED_BRICK;
+        reach(corner, corner + CHANGED_BRICK - 1);
+    }
+    for z in 0..deep {
+        for x in 0..wide {
+            if !reached[(x + wide * z) as usize] {
+                continue;
+            }
+            for y in 0..ground_top(x, z).min(most.y + 1) {
+                if into.get([x, y, z]) == 0 {
+                    // The ground's dirt, as under its top.
+                    into.set([x, y, z], 2);
+                }
+            }
         }
     }
 }
@@ -343,8 +391,24 @@ mod tests {
         let walled = VoxelFixedSolids::of(&volume).unwrap();
         let hit = walled.raycast(corner, Vec3::new(20.0, 2.0, 2.0), Vec3::NEG_X, 20.0).unwrap();
         assert!((hit.point.x - 13.25).abs() < 1e-4 && hit.normal == Vec3::X, "{hit:?}");
-        assert_eq!(walled.changed_from(&solids).unwrap(), vec![([22, 9, 0], [25, 23, 31])]);
+        assert_eq!(walled.changed_from(&solids).unwrap(), vec![([21, 0, 0], [27, 23, 31])]);
         assert_eq!(walled.changed_from(&walled).unwrap(), Vec::new());
+    }
+
+    #[test]
+    fn a_pit_dug_through_its_own_grounds_skin_has_ground_under_it_and_round_it() {
+        let ground = VoxelGround { height: 3.0, hills: 0.0, grass: 0.0, flowers: 0.0, ..VoxelGround::default() };
+        let mut volume = VoxelVolume { ground: Some(ground), ..plain() };
+        // The ground's top voxel is 24 up; it is made a skin of two voxels where nothing changed it.
+        let skin = VoxelFixedSolids::of(&volume).unwrap();
+        assert!(skin.solid(IVec3::new(16, 24, 16)) && !skin.solid(IVec3::new(16, 10, 16)), "a skin away from changes");
+        // A pit a metre square and a metre deep dug out of its middle.
+        volume.edits.push(VoxelEdit::boxed(Vec3::new(2.0, 2.0, 2.0), Vec3::new(1.0, 1.0, 1.0), Quat::IDENTITY, None));
+        let dug = VoxelFixedSolids::of(&volume).unwrap();
+        assert!(!dug.solid(IVec3::new(16, 20, 16)), "the pit");
+        assert!(dug.solid(IVec3::new(16, 15, 16)) && dug.solid(IVec3::new(16, 0, 16)), "ground under its floor");
+        assert!(dug.solid(IVec3::new(11, 18, 16)), "ground behind its wall");
+        assert!(!dug.solid(IVec3::new(2, 10, 2)), "a skin still where nothing changed");
     }
 
     #[test]

@@ -948,6 +948,7 @@ It differs from an endless one in this:
 
 - **Nothing comes loose.** What was built stays where it is, whatever is dug out under it; a blast, a felled tree's fall and a body's hit don't change it. Carve it to break it.
 - **No water.** Water filled or placed in it is left out.
+- **Its own ground is a skin.** Its ground is made a few voxels deep, and solid down to the bottom only where it was changed, and a column round that: a pit dug in it has ground under its floor and behind its walls.
 - **Turned, it is left as it is.** One turned or scaled with its Obj is drawn turned, but takes no changes and doesn't collide.
 - **Made whole.** Each change makes the whole volume again on the CPU, for drawing and for collision, each on a thread of its own: a box 16 m by 8 m by 16 m at 16 voxels a metre, with its own ground and a wall built in it, takes about 50 ms for each. A larger one, or one with more voxels a metre, takes longer to show a change.
 

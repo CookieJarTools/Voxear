@@ -431,6 +431,11 @@ Done so far:
     - one at a time with nothing kept, as before: 248 s;
     - all at once: 51 s. The water pipelines, at 38 s each, are what it waits for;
     - from what the first start kept: 2.8 s. The editor opened 8 s after starting.
+  - **Kept small:** each pipeline is kept on its own, made from its own data, and the pieces pipelines share are
+    kept once, so a file holds what is used, about 0.5 GB, and is never read whole. Before, the whole driver cache
+    was saved and only grew, to 1.5 GB, and the renderer's 24 shadow tests climbed from 8 GB to 15.6 GB reading it;
+    they now stay near 4 GB, and run in 168 s where they took 447 s. All 193 of its GPU tests run in one program
+    at under 7 GB.
 - **A first start that answers:** the renderer is made on a thread of its own while the window goes on answering
   the desktop, which no longer calls it not responding; the splash follows the window as it is resized, and closing
   it ends the start at once. The endless Voxel Volumes' pipelines, which took the driver six of a first start's

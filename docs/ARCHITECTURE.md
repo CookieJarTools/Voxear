@@ -1173,22 +1173,32 @@ decompression, background loading, unloading)*.
 - **Ending while they are made.** The driver's own clean-up, which the C library runs as the program ends, crashes
   under a thread still compiling, after a minute's wait. When pipelines are still being made as the window closes,
   the program ends without it (`exit_while_making`), once what it wrote is flushed.
-- **Kept on disk.** Every pipeline goes through the device's pipeline cache (`Gpu::pipeline_cache`).
-  - The renderer fills it at start from a file named by its shaders' fingerprint, the GPU and its driver
-    (`pipeline_cache`). It writes the file again when it holds more: once the pipelines are made, once those made
-    after are, and when the renderer drops.
+- **Kept on disk.** Every pipeline is made through the renderer's pipeline file (`pipeline_cache`), one for each GPU
+  and driver, which keeps each pipeline's compiled data on its own (`voxear_rhi::PipelineStore`).
+  - A pipeline's key is a hash of its shaders' SPIR-V, entry points and state. Each is made through a driver
+    cache of its own, holding only the data kept for that key, which is let go once the pipeline is made: neither
+    the renderer nor the driver holds the whole file, only its index. The driver says whether it found the
+    pipeline there (`VkPipelineCreationFeedback`); when it compiled it, what it compiled is kept.
+  - The driver's data for one pipeline repeats much of another's, the stages they share and a 2 MB table in each.
+    The file cuts the data into pieces where its content says (a rolling hash, about 32 KB each) and keeps each
+    piece once: 238 pipelines kept one by one came to 1.1 GB, and the same in pieces to about 0.5 GB, as the
+    driver's whole cache did.
+  - The file is written again when pipelines were compiled, and once a day to mark those used. Pipelines unused
+    for a fortnight are let go, and past 1 GB those used longest ago, so the file holds what is used. Before, the
+    whole driver cache was saved and only ever grew, with every shader pack and custom shader any test made: one
+    file reached 1.5 GB, and a test program reading it held it two and three times over.
+  - A changed shader compiles only the pipelines it is in, as the others' keys are the same.
   - An installed engine keeps the files in the user's cache folder (`~/.cache/voxear/pipelines`,
     `%LOCALAPPDATA%\Voxear\Pipelines`). A build from source keeps them in `target/pipelines`, shared by every
     build folder under the checkout's `target`, so engine builds made while working never push out an installed
-    one's, and a new build folder finds the pipelines another made with the same shaders.
-  - While no file holds a set of shaders yet, the first renderer to need it holds a lock beside the file while it
-    makes the pipelines; others, in the same program or another, wait and then read its file. Tests starting
+    one's.
+  - While the file holds no pipelines from a set of shaders yet, the first renderer to need them holds a lock
+    while it makes them; others, in the same program or another, wait and then read the file. Tests starting
     together compile them once, not once each.
-  - A folder keeps the four files used last (twelve in `target/pipelines`), and none unused for a month.
-    `VOXEAR_PIPELINE_CACHE` turns it off (`0`) or names the folder.
+  - A folder keeps the four files used last, and none unused for a month; files laid out as older builds wrote
+    them go once unused for a day. `VOXEAR_PIPELINE_CACHE` turns it off (`0`) or names the folder.
   - Each version's shaders differ, so an installed nightly's first start makes its pipelines afresh, and every
-    start after reads them: the launcher's log shows 378 s for the first start of one, then 1.7 s and 0.4 s. The
-    file holds about 430 MB with every pipeline; reading it and handing it to the driver takes about 2 s.
+    start after reads them: the launcher's log shows 378 s for the first start of one, then 1.7 s and 0.4 s.
   - The driver's own cache is kept for each program, so it is shared with no other build or version, and it is
     full at 10 GB, pushing out what it held. With this file read it is not asked; it matters only for a first
     start. When it was all there was, every start of an engine whose pipelines had been pushed out compiled them

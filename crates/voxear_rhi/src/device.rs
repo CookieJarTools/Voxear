@@ -89,10 +89,12 @@ pub struct Gpu {
     /// Uploads and builds gathered while a batch is open, done together when
     /// it closes (see [`Gpu::begin_batch`]).
     pub(crate) batch: Mutex<crate::resources::Batch>,
-    /// What every pipeline is made through: the compiled pipelines, kept for
-    /// a renderer to save and give back on its next start (see
-    /// [`Gpu::load_pipeline_cache`]), so it finds them made.
+    /// What every pipeline is made through where there is no
+    /// [`pipeline_store`](Self::pipeline_store).
     pub pipeline_cache: vk::PipelineCache,
+    /// Where each pipeline's compiled data is kept between runs (see
+    /// [`Gpu::keep_pipelines_in`]), so the next start finds them made.
+    pub(crate) pipeline_store: Option<std::sync::Arc<dyn crate::pipeline::PipelineStore>>,
     /// Whether buffers may take their memory a piece at a time as they fill
     /// ([`Gpu::create_sparse_buffer`]): where the GPU binds sparse buffers on
     /// the frames' queue and `VOXEAR_SPARSE` is not `0`.
@@ -257,6 +259,7 @@ impl Gpu {
             messenger,
             batch: Mutex::default(),
             pipeline_cache,
+            pipeline_store: None,
             sparse,
             sparse_bound,
             sparse_binds: std::sync::atomic::AtomicU64::new(0),

@@ -2033,7 +2033,7 @@ impl PipelinesBuild {
             let made = Pipelines::new_leaving(&gpu, layout, formats, &shaders, (false, &mut go_on));
             unsafe { gpu.device.destroy_pipeline_layout(layout, None) };
             if let (Ok(_), Some(cache)) = (&made, &cache) {
-                cache.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).save(&gpu);
+                cache.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).save();
             }
             let mut state = theirs.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
             match *state {

@@ -12,6 +12,8 @@ use crate::device::Gpu;
 /// SPIR-V module, so pipelines pick stages by entry point name.
 pub struct ShaderModule {
     pub handle: vk::ShaderModule,
+    /// What its SPIR-V hashes to, for the keys pipelines are kept under.
+    key: u64,
 }
 
 impl ShaderModule {
@@ -20,7 +22,7 @@ impl ShaderModule {
         let info = vk::ShaderModuleCreateInfo::default().code(&words);
         let handle = unsafe { gpu.device.create_shader_module(&info, None)? };
         gpu.set_name(handle, name);
-        Ok(Self { handle })
+        Ok(Self { handle, key: Key::default().words(&words).0 })
     }
 
     pub fn destroy(self, gpu: &Gpu) {
@@ -143,20 +145,115 @@ pub fn create_compute_pipeline(
     gpu.pipeline_maker().compute(layout, name, module, entry)
 }
 
-/// What makes pipelines into a [`Gpu`]'s pipeline cache, and keeps nothing
-/// borrowed: for a thread that makes them while the renderer goes on.
-/// The `Gpu` must outlive it, and its pipeline cache stay the one it was.
+/// Where pipelines made on earlier runs are kept, each on its own: the
+/// driver's data for one pipeline, found by a key made from its shaders and
+/// state. A pipeline is made from its own data alone, so the driver never
+/// holds more than the pipeline it is making, and what is kept can be
+/// trimmed to the pipelines still used.
+pub trait PipelineStore: Send + Sync {
+    /// The data kept for the pipeline with `key`, if any.
+    fn find(&self, key: u64) -> Option<Vec<u8>>;
+    /// Keeps `data`, the driver's for the pipeline with `key`, compiled now.
+    fn keep(&self, key: u64, data: Vec<u8>);
+    /// The pipeline with `key` was made from what [`find`](Self::find) gave.
+    fn used(&self, key: u64);
+}
+
+/// What makes pipelines through a [`Gpu`]'s pipeline store or cache, and
+/// keeps nothing borrowed: for a thread that makes them while the renderer
+/// goes on. The `Gpu` must outlive it, and its pipeline cache stay the one
+/// it was.
 #[derive(Clone)]
 pub struct PipelineMaker {
     device: ash::Device,
     cache: vk::PipelineCache,
+    store: Option<std::sync::Arc<dyn PipelineStore>>,
     names: Option<ash::ext::debug_utils::Device>,
 }
 
 impl Gpu {
     pub fn pipeline_maker(&self) -> PipelineMaker {
-        PipelineMaker { device: self.device.clone(), cache: self.pipeline_cache, names: self.debug_utils.clone() }
+        let (device, names) = (self.device.clone(), self.debug_utils.clone());
+        PipelineMaker { device, cache: self.pipeline_cache, store: self.pipeline_store.clone(), names }
     }
+
+    /// Makes every pipeline from here on through `store`, in place of the
+    /// device's pipeline cache: each from the data kept for it, and those
+    /// compiled kept there. Call it before any pipeline is made.
+    pub fn keep_pipelines_in(&mut self, store: std::sync::Arc<dyn PipelineStore>) {
+        self.pipeline_store = Some(store);
+    }
+}
+
+/// A 64-bit hash taken a word at a time, as FNV-1a takes a byte, and turned
+/// after each: quick, and the same on every run and machine.
+#[derive(Clone, Copy)]
+struct Key(u64);
+
+impl Default for Key {
+    fn default() -> Self {
+        Self(0xcbf2_9ce4_8422_2325)
+    }
+}
+
+impl Key {
+    fn word(self, word: u64) -> Self {
+        Self((self.0 ^ word).wrapping_mul(0x0100_0000_01b3).rotate_left(29))
+    }
+
+    fn words(self, words: &[u32]) -> Self {
+        let pairs = words.chunks(2).map(|pair| u64::from(pair[0]) | u64::from(*pair.get(1).unwrap_or(&0)) << 32);
+        pairs.fold(self.word(words.len() as u64), Self::word)
+    }
+
+    fn text(self, text: &CStr) -> Self {
+        let bytes = text.to_bytes();
+        bytes.chunks(8).fold(self.word(bytes.len() as u64), |key, chunk| {
+            let mut word = [0; 8];
+            word[..chunk.len()].copy_from_slice(chunk);
+            key.word(u64::from_le_bytes(word))
+        })
+    }
+}
+
+/// The key a graphics pipeline is kept under: its shaders and the state it
+/// is made with. Its layout is left out, as only a handle is known of it:
+/// where two pipelines differ only by that, the driver finds the data kept
+/// is not for the one asked for, and compiles it.
+fn graphics_key(desc: &GraphicsPipelineDesc, flags: vk::PipelineCreateFlags) -> u64 {
+    let mut key = Key::default().word(1).word(desc.module.key);
+    key = match (desc.task, desc.mesh_entry) {
+        (task, Some(mesh)) => {
+            let task = task.map_or(key.word(0), |(module, entry)| key.word(module.key).text(entry));
+            task.text(mesh)
+        }
+        (_, None) => key.word(2).text(desc.vertex_entry),
+    };
+    key = desc.fragment_entry.map_or(key.word(0), |fragment| key.word(3).text(fragment));
+    key = desc
+        .color_formats
+        .iter()
+        .fold(key.word(desc.color_formats.len() as u64), |key, format| key.word(format.as_raw() as u64));
+    let depth = desc.depth_format.map_or(u64::MAX, |format| format.as_raw() as u64);
+    let (bias_constant, bias_slope) = desc.depth_bias.map_or((u32::MAX, u32::MAX), |(c, s)| (c.to_bits(), s.to_bits()));
+    let words = [
+        depth,
+        u64::from(desc.depth_write),
+        desc.depth_compare.as_raw() as u64,
+        u64::from(desc.cull.as_raw()),
+        desc.front_face.as_raw() as u64,
+        desc.polygon_mode.as_raw() as u64,
+        desc.blend as u64,
+        u64::from(bias_constant) | u64::from(bias_slope) << 32,
+        u64::from(desc.depth_clamp),
+        u64::from(kept_flags(flags)),
+    ];
+    words.into_iter().fold(key, Key::word).0
+}
+
+/// The flags that change what is compiled: asking not to compile does not.
+fn kept_flags(flags: vk::PipelineCreateFlags) -> u32 {
+    (flags & !vk::PipelineCreateFlags::FAIL_ON_PIPELINE_COMPILE_REQUIRED).as_raw()
 }
 
 impl PipelineMaker {
@@ -247,7 +344,8 @@ impl PipelineMaker {
             .color_attachment_formats(desc.color_formats)
             .depth_attachment_format(desc.depth_format.unwrap_or(vk::Format::UNDEFINED));
 
-        let mut info = vk::GraphicsPipelineCreateInfo::default()
+        let key = graphics_key(desc, flags);
+        let info = vk::GraphicsPipelineCreateInfo::default()
             .flags(flags)
             .stages(&stages)
             .viewport_state(&viewport)
@@ -259,10 +357,13 @@ impl PipelineMaker {
             .layout(layout)
             .push_next(&mut rendering);
         // Mesh shaders make their own geometry, with no vertex input to describe.
-        if desc.mesh_entry.is_none() {
-            info = info.vertex_input_state(&vertex_input).input_assembly_state(&assembly);
-        }
-        let made = unsafe { self.device.create_graphics_pipelines(self.cache, &[info], None) };
+        let info = match desc.mesh_entry {
+            None => info.vertex_input_state(&vertex_input).input_assembly_state(&assembly),
+            Some(_) => info,
+        };
+        let made = self.through_store(key, |cache, feedback| unsafe {
+            self.device.create_graphics_pipelines(cache, &[info.push_next(feedback)], None)
+        });
         self.named(made, desc.name).with_context(|| format!("creating pipeline {}", desc.name))
     }
 
@@ -277,8 +378,55 @@ impl PipelineMaker {
             .module(module.handle)
             .name(entry);
         let info = vk::ComputePipelineCreateInfo::default().flags(flags).stage(stage).layout(layout);
-        let made = unsafe { self.device.create_compute_pipelines(self.cache, &[info], None) };
+        let key = Key::default().word(4).word(module.key).text(entry).word(u64::from(kept_flags(flags))).0;
+        let made = self.through_store(key, |cache, feedback| unsafe {
+            self.device.create_compute_pipelines(cache, &[info.push_next(feedback)], None)
+        });
         self.named(made, name).with_context(|| format!("creating compute pipeline {name}"))
+    }
+
+    /// Makes a pipeline with `make`, given the cache to make it through and
+    /// where the driver says whether it was found there. With a store, that
+    /// is a cache of its own holding only the data kept for `key`, and what
+    /// the driver compiled is kept for the next run.
+    fn through_store(
+        &self,
+        key: u64,
+        make: impl FnOnce(
+            vk::PipelineCache,
+            &mut vk::PipelineCreationFeedbackCreateInfo,
+        ) -> std::result::Result<Vec<vk::Pipeline>, (Vec<vk::Pipeline>, vk::Result)>,
+    ) -> std::result::Result<Vec<vk::Pipeline>, (Vec<vk::Pipeline>, vk::Result)> {
+        let mut feedback = vk::PipelineCreationFeedback::default();
+        let mut told = vk::PipelineCreationFeedbackCreateInfo::default().pipeline_creation_feedback(&mut feedback);
+        let Some(store) = &self.store else { return make(self.cache, &mut told) };
+        let kept = store.find(key);
+        let info = match &kept {
+            Some(data) => vk::PipelineCacheCreateInfo::default().initial_data(data),
+            None => vk::PipelineCacheCreateInfo::default(),
+        };
+        let cache = unsafe { self.device.create_pipeline_cache(&info, None) };
+        // The driver has its own copy now.
+        let seeded = kept.is_some();
+        drop(kept);
+        let Ok(cache) = cache else { return make(self.cache, &mut told) };
+        let made = make(cache, &mut told);
+        if made.is_ok() {
+            let flags = feedback.flags;
+            let found = match flags.contains(vk::PipelineCreationFeedbackFlags::VALID) {
+                true => flags.contains(vk::PipelineCreationFeedbackFlags::APPLICATION_PIPELINE_CACHE_HIT),
+                false => seeded,
+            };
+            match found {
+                true => store.used(key),
+                false => match unsafe { self.device.get_pipeline_cache_data(cache) } {
+                    Ok(data) if data.len() > CACHE_HEADER => store.keep(key, data),
+                    _ => {}
+                },
+            }
+        }
+        unsafe { self.device.destroy_pipeline_cache(cache, None) };
+        made
     }
 
     /// The pipeline the driver made, named; `None` where it needed
@@ -358,26 +506,6 @@ fn blend_state(blend: Blend) -> vk::PipelineColorBlendAttachmentState {
 const CACHE_HEADER: usize = 32;
 
 impl Gpu {
-    /// Fills the pipeline cache with what [`pipeline_cache_data`](Self::pipeline_cache_data)
-    /// gave on an earlier run, so the pipelines in it are not compiled
-    /// again. Call it before any pipeline is made. Data another GPU or
-    /// driver wrote is left out. Returns whether the data was taken.
-    pub fn load_pipeline_cache(&mut self, data: &[u8]) -> bool {
-        if data.len() <= CACHE_HEADER || data[..CACHE_HEADER] != self.pipeline_cache_header()[..] {
-            return false;
-        }
-        let info = vk::PipelineCacheCreateInfo::default().initial_data(data);
-        let Ok(cache) = (unsafe { self.device.create_pipeline_cache(&info, None) }) else { return false };
-        unsafe { self.device.destroy_pipeline_cache(self.pipeline_cache, None) };
-        self.pipeline_cache = cache;
-        true
-    }
-
-    /// What the pipeline cache holds, to save for the next run.
-    pub fn pipeline_cache_data(&self) -> Result<Vec<u8>> {
-        Ok(unsafe { self.device.get_pipeline_cache_data(self.pipeline_cache)? })
-    }
-
     /// The header this GPU's driver writes at the start of its pipeline
     /// cache's data: data with any other is for another GPU or driver.
     pub fn pipeline_cache_header(&self) -> [u8; CACHE_HEADER] {
@@ -423,7 +551,7 @@ pub struct KeptGraphicsDesc {
 
 impl PipelineJob {
     pub fn graphics(layout: vk::PipelineLayout, desc: &GraphicsPipelineDesc) -> Self {
-        let module = |module: &ShaderModule| ShaderModule { handle: module.handle };
+        let module = |module: &ShaderModule| ShaderModule { handle: module.handle, key: module.key };
         let desc = KeptGraphicsDesc {
             name: desc.name.to_string(),
             module: module(desc.module),
@@ -446,7 +574,7 @@ impl PipelineJob {
     }
 
     pub fn compute(layout: vk::PipelineLayout, name: &str, module: &ShaderModule, entry: &CStr) -> Self {
-        let module = ShaderModule { handle: module.handle };
+        let module = ShaderModule { handle: module.handle, key: module.key };
         Self::Compute { layout, name: name.to_string(), module, entry: entry.to_owned() }
     }
 

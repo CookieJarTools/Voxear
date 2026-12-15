@@ -1109,7 +1109,7 @@ impl Renderer {
             Err(error) => return Err(let_go_started(&gpu, (bindless, Some(graph), Some(assets), None), error)),
         };
         if let Some(cache) = &mut pipeline_cache {
-            cache.save(&gpu);
+            cache.save();
         }
         let pipeline_cache = pipeline_cache.map(|cache| Arc::new(std::sync::Mutex::new(cache)));
         let mut building = None;
@@ -3265,7 +3265,7 @@ impl Drop for Renderer {
         self.building = None;
         self.let_go.clear();
         if let Some(cache) = &self.pipeline_cache {
-            cache.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).save(&self.gpu);
+            cache.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).save();
         }
         if let Some(splash) = self.splash.take() {
             splash.retire(&mut self.frames);

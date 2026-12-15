@@ -163,6 +163,8 @@ pub struct Draws {
     pub dice_counts_handle: vk::Buffer,
     pub dice_draws_handle: vk::Buffer,
     pub draws_handle: vk::Buffer,
+    /// How many draws each instance list has room for, which lays them out.
+    pub draw_capacity: u32,
     pub count_handle: vk::Buffer,
     pub stats_handle: vk::Buffer,
     pub stats_readback_handle: vk::Buffer,
@@ -377,6 +379,7 @@ pub fn record(
     );
     let indirect = Indirect {
         draws: draws.draws_handle,
+        capacity: draws.draw_capacity,
         count: draws.count_handle,
         index_buffer: draws.index_buffer,
         meshlets: draws.meshlet_capacity.map(|capacity| (draws.meshlet_draws_handle, capacity)),
@@ -1148,6 +1151,8 @@ struct SceneTargets {
 #[derive(Clone, Copy)]
 struct Indirect {
     draws: vk::Buffer,
+    /// How many draws each instance list has room for.
+    capacity: u32,
     count: vk::Buffer,
     index_buffer: vk::Buffer,
     /// The meshlet lists, and the capacity they are laid out by, when the
@@ -1190,7 +1195,7 @@ impl Indirect {
             unsafe { mesh.cmd_draw_mesh_tasks_indirect(ctx.cmd, self.count, draw_count_offset(list), 1, stride) };
             return;
         }
-        let max = crate::MAX_INSTANCES as u32;
+        let max = self.capacity;
         let (draws, first, count_offset, max) = match self.meshlets {
             Some((draws, capacity)) => {
                 let (base, held) = meshlet_list(list, capacity);

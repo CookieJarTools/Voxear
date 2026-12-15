@@ -541,11 +541,15 @@ impl Skinning {
     }
 
     /// Makes the posed vertices' pool as large as the project gives it,
-    /// made again, with every part skinned afresh, when that changes.
+    /// made again, with every part skinned afresh, when that changes; not
+    /// made until a model with bones is in the world.
     fn make_pool(&mut self, gpu: &Gpu, world: &World, frame: u64) -> Result<()> {
         let wanted = world.resource::<PosedVertexRoom>().map_or(DEFAULT_POSED_VERTICES, |room| room.0);
         let wanted = u64::from(wanted.clamp(MIN_POSED_VERTICES, MAX_POSED_VERTICES));
         if self.pool.is_none() && wanted == 0 {
+            return Ok(());
+        }
+        if self.pool.is_none() && !world.query_ref::<&ModelRenderer>().iter().any(|model| model.animation.is_some()) {
             return Ok(());
         }
         if let Some(pool) = &mut self.pool {

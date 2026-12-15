@@ -764,6 +764,10 @@ impl Editor {
                     "held": budget.held,
                     "capped": budget.capped,
                     "voxel_world": memory.voxel_world,
+                    "meshes": memory.meshes,
+                    "system": budget.system,
+                    "spilled": budget.spilled,
+                    "others": budget.others,
                     "cuts": memory.cuts,
                 }))
             }

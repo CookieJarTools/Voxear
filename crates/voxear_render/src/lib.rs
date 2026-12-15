@@ -260,6 +260,10 @@ const MAX_LIGHTS: u64 = 1024;
 /// The meshlet lists start with room for this many meshlets of each
 /// instance list's draws, and grow with the scene (see `gpu::meshlet_list`).
 const FIRST_MESHLET_CAPACITY: u32 = 4096;
+/// A view's instances and draw lists start with room for this many
+/// instances, and grow with the scene to `MAX_INSTANCES`, so a small scene
+/// holds little.
+const FIRST_DRAW_CAPACITY: u32 = 4096;
 /// How large a view's buffer of the blocks' indirect draws is made at
 /// first, in bytes: room for three thousand runs.
 const BLOCK_DRAWS_FIRST: u64 = 64 * 1024;
@@ -451,6 +455,53 @@ enum Target {
     Offscreen { image: ManuallyDrop<Image>, last: ImageAccess, encoding: display::Encoding },
 }
 
+/// What a renderer starting has made before its GPU is shared, each taken
+/// into the renderer once it is made: its frames, window or image, and
+/// splash.
+type Opening<'a> = (&'a mut Option<Frames>, &'a mut Option<Target>, &'a mut Option<splash::Splash>);
+
+/// Lets go of what a renderer starting made before `error` stopped it, so
+/// none of it is left over as its GPU ends; gives `error` back.
+fn let_go_started(
+    gpu: &Gpu,
+    (mut bindless, graph, assets, pipelines): (Bindless, Option<RenderGraph>, Option<Assets>, Option<Pipelines>),
+    error: anyhow::Error,
+) -> anyhow::Error {
+    gpu.wait_idle();
+    if let Some(pipelines) = pipelines {
+        pipelines.destroy(gpu);
+    }
+    if let Some(assets) = assets {
+        assets.destroy(gpu, &mut bindless);
+    }
+    if let Some(mut graph) = graph {
+        graph.destroy(gpu, &mut bindless);
+    }
+    bindless.destroy(gpu);
+    error
+}
+
+/// Shows `status` on a starting window's splash, and `count`'s progress,
+/// at the window's size as it changes; nothing without a splash.
+fn show_splash(
+    (gpu, frames, target, splash): (&Gpu, &mut Option<Frames>, &mut Option<Target>, &mut Option<splash::Splash>),
+    start: Option<&starting::Asked>,
+    status: &str,
+    count: Option<(usize, usize)>,
+) {
+    let (Some(splash), Some(frames), Some(Target::Window(swapchain))) = (splash, frames, target) else { return };
+    // The window resized while the renderer starts on a thread of its own.
+    if let Some((width, height)) = start.and_then(starting::Asked::new_size) {
+        match swapchain.recreate(gpu, width, height) {
+            Ok(()) => splash.resume(),
+            Err(error) => tracing::warn!("could not fit the splash to the window: {error:#}"),
+        }
+    }
+    if let Err(error) = splash.show((gpu, frames, swapchain), status, count) {
+        tracing::warn!("could not show the splash: {error:#}");
+    }
+}
+
 /// A window or image drawn into each frame, with the UI drawn over it.
 struct Output {
     id: OutputId,
@@ -572,6 +623,9 @@ struct FrameBuffers {
     /// The meshlets the cull queues for the meshlet pass, laid out as the lists.
     meshlet_work: Buffer,
     meshlet_capacity: MeshletCapacity,
+    /// How many instances `instances` holds and each list of `draws` and
+    /// `draw_instances` has room for, which lays the lists out.
+    draw_capacity: u32,
     /// The sun's virtual shadow pages' table and what the frame asks for,
     /// made when first needed (see `vsm`).
     vsm: Option<VsmBuffers>,
@@ -714,6 +768,40 @@ impl FrameBuffers {
         Ok(self.block_draws.as_ref().expect("made above"))
     }
 
+    /// Makes the grass's blades whole, the first frame this view scatters
+    /// grass: a view with none holds none. The caller has waited for this
+    /// slot's last frame, so the old one can go at once.
+    fn fit_grass_blades(&mut self, gpu: &Gpu, slot: usize) -> Result<()> {
+        let size = grass::MAX_GRASS_BLADES * 16;
+        if self.grass_blades.size >= size {
+            return Ok(());
+        }
+        let name = format!("{}grass blades {slot}", self.prefix);
+        let blades = gpu.create_buffer(&name, size, vk::BufferUsageFlags::STORAGE_BUFFER, MemoryLocation::GpuOnly)?;
+        gpu.destroy_buffer(std::mem::replace(&mut self.grass_blades, blades));
+        Ok(())
+    }
+
+    /// Makes sure the instances and draw lists have room for `needed`
+    /// instances, making them again half as large again when they do not,
+    /// to `MAX_INSTANCES` at the most. The caller has waited for this slot's
+    /// last frame, so the old ones can go at once.
+    fn fit_draws(&mut self, gpu: &Gpu, slot: usize, needed: u32) -> Result<()> {
+        let have = self.draw_capacity;
+        if needed <= have {
+            return Ok(());
+        }
+        let capacity = needed.max(have + have / 2).min(MAX_INSTANCES as u32);
+        let make = |list| create_draw_lists(gpu, &self.prefix, slot, capacity, list);
+        let (instances, draws, draw_instances) =
+            (make(DrawList::Instances)?, make(DrawList::Draws)?, make(DrawList::DrawInstances)?);
+        gpu.destroy_buffer(std::mem::replace(&mut self.instances, instances));
+        gpu.destroy_buffer(std::mem::replace(&mut self.draws, draws));
+        gpu.destroy_buffer(std::mem::replace(&mut self.draw_instances, draw_instances));
+        self.draw_capacity = capacity;
+        Ok(())
+    }
+
     /// Makes sure the meshlet lists have room for `needed`, making them
     /// again half as large again when they do not, so a growing scene does
     /// not make them every frame. The caller has waited for this slot's last
@@ -846,6 +934,9 @@ pub struct Renderer {
     windowed: bool,
     /// What the window shows until the first frame.
     splash: Option<splash::Splash>,
+    /// Says to other Voxear programs that this one has a window on the GPU,
+    /// so each leaves the other room (see `MemoryBudget::others`).
+    _window_claim: Option<voxear_rhi::WindowClaim>,
 }
 
 /// What a set of pipelines being made on a thread of its own is for.
@@ -921,57 +1012,101 @@ impl Renderer {
 
     fn build(
         mut gpu: Gpu,
-        mut target: Target,
+        target: Target,
         renderdoc: Option<RenderDoc>,
         settings: &RendererSettings,
         start: Option<&starting::Asked>,
     ) -> Result<Self> {
-        let hot_reload = settings.hot_reload;
         let shaders = ShaderSet::embedded();
-        let mut frames = Frames::new(&gpu)?;
+        let mut frames = Some(Frames::new(&gpu)?);
+        let mut target = Some(target);
         let mut splash = match &target {
-            Target::Window(_) if settings.splash => Some(splash::Splash::new()),
+            Some(Target::Window(_)) if settings.splash => Some(splash::Splash::new()),
             _ => None,
         };
-        let mut show = |gpu: &Gpu, frames: &mut Frames, target: &mut Target, status: &str, count| {
-            let (Some(splash), Target::Window(swapchain)) = (&mut splash, target) else { return };
-            // The window resized while the renderer starts on a thread of its own.
-            if let Some((width, height)) = start.and_then(starting::Asked::new_size) {
-                match swapchain.recreate(gpu, width, height) {
-                    Ok(()) => splash.resume(),
-                    Err(error) => tracing::warn!("could not fit the splash to the window: {error:#}"),
+        show_splash((&gpu, &mut frames, &mut target, &mut splash), start, "Starting", None);
+        // The pipelines an earlier start made with these shaders, so they need not be compiled again.
+        let pipeline_cache = pipeline_cache::PipelineCacheFile::open(&mut gpu, &shaders);
+        let gpu = Arc::new(gpu);
+        // Nothing can be cut but in a frame: outside one, as while the renderer starts or a game loads its assets, what
+        // does not fit in the GPU's own memory goes in the computer's, drawn from more slowly rather than not at all.
+        gpu.set_memory_spill(true);
+        let opening = (&mut frames, &mut target, &mut splash);
+        let made = Self::build_on(gpu.clone(), opening, (renderdoc, settings, start), shaders, pipeline_cache);
+        if made.is_err() {
+            // What the start made is let go before the GPU it was made on, so nothing is left over as it ends.
+            gpu.wait_idle();
+            if let Some(mut frames) = frames.take() {
+                if let Some(splash) = splash.take() {
+                    splash.retire(&mut frames);
+                }
+                frames.destroy(&gpu);
+            }
+            match target.take() {
+                Some(Target::Window(mut swapchain)) => swapchain.destroy(&gpu),
+                Some(Target::Offscreen { image, .. }) => gpu.destroy_image(ManuallyDrop::into_inner(image)),
+                None => {}
+            }
+            gpu.free_dropped();
+        }
+        made
+    }
+
+    /// The rest of [`build`](Self::build), once the GPU is shared: what it
+    /// made before is taken from `opening` into the renderer, and left
+    /// there if this fails, for `build` to let go.
+    fn build_on(
+        gpu: Arc<Gpu>,
+        (frames, target, splash): Opening<'_>,
+        (renderdoc, settings, start): (Option<RenderDoc>, &RendererSettings, Option<&starting::Asked>),
+        shaders: ShaderSet,
+        mut pipeline_cache: Option<pipeline_cache::PipelineCacheFile>,
+    ) -> Result<Self> {
+        let hot_reload = settings.hot_reload;
+        let budget = gpu.memory_budget();
+        tracing::info!(
+            "GPU memory at the start: {} MB free of {} MB{}",
+            budget.left() >> 20,
+            budget.total >> 20,
+            match budget.others {
+                0 => String::new(),
+                others => {
+                    format!(", {others} other Voxear window(s) open on the GPU, half of what is free left to them")
                 }
             }
-            if let Err(error) = splash.show((gpu, frames, swapchain), status, count) {
-                tracing::warn!("could not show the splash: {error:#}");
-            }
-        };
-        show(&gpu, &mut frames, &mut target, "Starting", None);
-        // The pipelines an earlier start made with these shaders, so they need not be compiled again.
-        let mut pipeline_cache = pipeline_cache::PipelineCacheFile::open(&mut gpu, &shaders);
-        let gpu = Arc::new(gpu);
+        );
         let mut bindless = Bindless::new(&gpu)?;
-        let graph = RenderGraph::new(&gpu, FRAMES_IN_FLIGHT)?;
+        let graph = match RenderGraph::new(&gpu, FRAMES_IN_FLIGHT) {
+            Ok(graph) => graph,
+            Err(error) => return Err(let_go_started(&gpu, (bindless, None, None, None), error)),
+        };
         // Without ray tracing, the GI's rays walk hierarchies of the meshes' triangles in a compute shader.
         let software_rays = settings.software_rays || gpu.acceleration_structure.is_none();
-        let assets = Assets::new(&gpu, &mut bindless, software_rays)?;
+        let assets = match Assets::new(&gpu, &mut bindless, software_rays) {
+            Ok(assets) => assets,
+            Err(error) => return Err(let_go_started(&gpu, (bindless, Some(graph), None, None), error)),
+        };
         // Windows after the first, and images added, are SDR, in the first's SDR format.
-        let (window_format, encoding) = match &target {
+        let (window_format, encoding) = match target.as_ref().expect("taken at the end") {
             Target::Window(swapchain) => (swapchain.format.format, swapchain.encoding),
             Target::Offscreen { encoding, .. } if encoding.is_hdr() => (OFFSCREEN_FORMAT, *encoding),
             Target::Offscreen { image, encoding, .. } => (image.desc.format, *encoding),
         };
         let output_format = if encoding.is_hdr() { display::DISPLAY_FORMAT } else { window_format };
         let formats = (output_format, window_format);
-        let windowed = matches!(target, Target::Window(_));
+        let windowed = matches!(target, Some(Target::Window(_)));
         let mut progress = |done, total| {
-            show(&gpu, &mut frames, &mut target, "Preparing shaders", Some((done, total)));
+            show_splash((&gpu, frames, target, splash), start, "Preparing shaders", Some((done, total)));
             !start.is_some_and(starting::Asked::stopped)
         };
         // A window's renderer leaves out what takes the driver minutes and few scenes use, and makes it after.
         let pipelines = match windowed {
-            true => Pipelines::new_leaving_voxel_world(&gpu, &bindless, formats, &shaders, &mut progress)?,
-            false => Pipelines::new_showing(&gpu, &bindless, formats, &shaders, &mut progress)?,
+            true => Pipelines::new_leaving_voxel_world(&gpu, &bindless, formats, &shaders, &mut progress),
+            false => Pipelines::new_showing(&gpu, &bindless, formats, &shaders, &mut progress),
+        };
+        let pipelines = match pipelines {
+            Ok(pipelines) => pipelines,
+            Err(error) => return Err(let_go_started(&gpu, (bindless, Some(graph), Some(assets), None), error)),
         };
         if let Some(cache) = &mut pipeline_cache {
             cache.save(&gpu);
@@ -983,13 +1118,14 @@ impl Renderer {
             let build = pipelines::PipelinesBuild::start(&gpu, &bindless, formats, rest, pipeline_cache.clone());
             building = Some((build?, Rebuilt::Rest));
         }
-        show(&gpu, &mut frames, &mut target, "Opening", None);
+        show_splash((&gpu, frames, target, splash), start, "Opening", None);
         let first = View::new(&gpu, 0)?;
         let ui_buffers = (0..FRAMES_IN_FLIGHT).map(|slot| create_ui_buffers(&gpu, slot)).collect::<Result<_>>()?;
+        let window_claim = windowed.then(|| gpu.claim_window());
         let main =
             Output {
             id: OutputId::MAIN,
-            target,
+            target: target.take().expect("taken once"),
             pending_size: None,
             ui: ui_pass::UiGpu::default(),
             ready: Vec::new(),
@@ -1002,11 +1138,12 @@ impl Renderer {
             memory_fit: memory_fit::MemoryFit::default(),
             memory_cuts: Vec::new(),
             gpu,
+            _window_claim: window_claim,
             outputs: vec![main],
             next_output: 1,
             pictures: HashMap::new(),
             displays: Vec::new(),
-            frames,
+            frames: frames.take().expect("taken once"),
             bindless,
             graph,
             assets: Some(assets),
@@ -1053,7 +1190,7 @@ impl Renderer {
             building,
             let_go: Vec::new(),
             windowed,
-            splash,
+            splash: splash.take(),
         })
     }
 
@@ -2428,7 +2565,10 @@ impl Renderer {
     /// Draws the world's cameras, lights and mesh renderers, into each output.
     pub fn render(&mut self, world: &World, time: f32) -> Result<()> {
         let mut acquired = Vec::new();
+        // In a frame, what does not fit is cut for (see `fit_memory`) until nothing is left to cut.
+        self.gpu.set_memory_spill(self.memory_fit.spill);
         let drawn = self.render_frame(world, time, &mut acquired);
+        self.gpu.set_memory_spill(true);
         // Failed once the windows' images were taken, as when the GPU's memory ran out, those are given back black.
         if drawn.is_err() && acquired.iter().any(Option::is_some) {
             let mut presents = Vec::new();
@@ -2466,7 +2606,8 @@ impl Renderer {
     /// Frees some of the GPU's memory after drawing failed for want of it,
     /// cutting the next thing in a fixed order (see `memory_fit`): endless
     /// Voxel Volumes' rings, then shadows and probes, then the render
-    /// scale. Gives what it cut, which the next frame draws without, or an
+    /// scale, and last letting what does not fit go in the computer's
+    /// memory. Gives what it cut, which the next frame draws without, or an
     /// error saying what was cut where nothing is left to cut.
     pub fn fit_memory(&mut self) -> Result<String> {
         self.gpu.wait_idle();
@@ -2479,7 +2620,7 @@ impl Renderer {
                 None => {
                     let budget = self.gpu.memory_budget();
                     bail!(
-                        "the GPU's memory ran out with all that can be cut cut ({}): {} of {} MB used. Close other programs using the GPU, or draw less: a shorter voxel world, fewer lights",
+                        "the GPU's memory and the computer's ran out with all that can be cut cut ({}): {} of {} MB used. Close other programs using the GPU, or draw less: a shorter voxel world, fewer lights",
                         self.memory_cuts.join("; "),
                         budget.used >> 20,
                         budget.budget >> 20
@@ -2516,6 +2657,7 @@ impl Renderer {
         memory_fit::MemoryUse {
             budget: self.gpu.memory_budget(),
             voxel_world: self.gpu.memory_of("voxel world"),
+            meshes: self.assets.as_ref().map_or(0, Assets::mesh_memory),
             cuts: self.memory_cuts.clone(),
         }
     }
@@ -3751,12 +3893,6 @@ impl View {
         if index >= voxear_rhi::MAX_SCENES {
             return Ok(None);
         }
-        if top_level.is_none() {
-            let level = TopLevel::new(gpu, &format!("view {number} scene {slot}"), MAX_INSTANCES as u32)?;
-            bindless.set_scene(gpu, index, level.structure.handle);
-            *top_level = Some(level);
-        }
-        let level = top_level.as_mut().expect("made above");
         let placed: Vec<voxear_rhi::Instance> = ids
             .iter()
             .map(|&id| (id as usize, &instances[id as usize]))
@@ -3775,6 +3911,19 @@ impl View {
                 Some(voxear_rhi::Instance { mesh, transform, id: id as u32, opaque })
             })
             .collect();
+        // Made for as many instances as are placed, and again half as large again when more are: this slot's last
+        // frame is done, so the old one can go at once.
+        if top_level.as_ref().is_none_or(|level| (level.capacity() as usize) < placed.len()) {
+            let have = top_level.as_ref().map_or(0, TopLevel::capacity);
+            let capacity = (placed.len() as u32).max(have + have / 2).clamp(FIRST_DRAW_CAPACITY, MAX_INSTANCES as u32);
+            let level = TopLevel::new(gpu, &format!("view {number} scene {slot}"), capacity)?;
+            bindless.set_scene(gpu, index, level.structure.handle);
+            if let Some(old) = top_level.replace(level) {
+                old.destroy(gpu);
+            }
+            *built = (u64::MAX, Vec::new());
+        }
+        let level = top_level.as_mut().expect("made above");
         // The same instances, of the same meshes' bottom levels, as this slot's top level was last built from:
         // it stands as it is. Its pass is listed all the same, doing nothing, so the frame's passes stay the same
         // from frame to frame: the frame debugger keeps the pass looked at by its place in the list, and with
@@ -4313,6 +4462,7 @@ impl View {
         let ao_reset = self.ao_history != Some(extent);
         self.ao_history = occluded.then_some(extent);
         let light_count = extracted.lights.len().min(MAX_LIGHTS as usize);
+        self.buffers[slot].fit_draws(gpu, slot, instance_count as u32)?;
         drop(shadow_setup);
         drop(extracting);
 
@@ -4410,6 +4560,9 @@ impl View {
         // The grass this view scatters round its camera on the terrains.
         let gathered =
             grass::gather(terrains, (&seen_blocks[..], offset), &extracted.frame, extracted.origin, &buffers.grass);
+        if gathered.is_some() {
+            self.buffers[slot].fit_grass_blades(gpu, slot)?;
+        }
         // The Voxel Volumes this view draws, and the coarse rays its voxel passes start from.
         // Only those of the dimension the view sees.
         let seen_voxels: Vec<_> = setup
@@ -5122,7 +5275,7 @@ impl View {
         let push = Push {
             frame: buffers.frame.address,
             buffers: buffers.pointers.address,
-            max_draws: MAX_INSTANCES as u32,
+            max_draws: buffers.draw_capacity,
             ..Default::default()
         };
         // The Portals in view: their openings, and for those whose far sides are drawn, the views through them.
@@ -5355,6 +5508,7 @@ impl View {
             dice_counts_handle: buffers.dice_counts.handle,
             dice_draws_handle: buffers.dice_draws.handle,
             draws_handle: buffers.draws.handle,
+            draw_capacity: buffers.draw_capacity,
             count_handle: buffers.draw_count.handle,
             stats_handle: buffers.stats.handle,
             stats_readback_handle: buffers.stats_readback.handle,
@@ -5873,46 +6027,54 @@ fn create_ui_buffers(gpu: &Gpu, slot: usize) -> Result<UiBuffers> {
     Ok(UiBuffers { quads, values, pointers })
 }
 
+/// Which of a view's buffers sized by its draw capacity is made.
+#[derive(Clone, Copy)]
+enum DrawList {
+    Instances,
+    Draws,
+    DrawInstances,
+}
+
+/// A view's instances, or its draw lists, with room for `capacity`
+/// instances (a list each), for frame in flight `slot`.
+fn create_draw_lists(gpu: &Gpu, prefix: &str, slot: usize, capacity: u32, list: DrawList) -> Result<Buffer> {
+    let (capacity, lists) = (u64::from(capacity), u64::from(LIST_COUNT));
+    let storage = vk::BufferUsageFlags::STORAGE_BUFFER;
+    let indirect = storage | vk::BufferUsageFlags::INDIRECT_BUFFER | vk::BufferUsageFlags::TRANSFER_DST;
+    let (name, size, usage, location) = match list {
+        DrawList::Instances => {
+            ("instances", capacity * size_of::<GpuInstance>() as u64, storage, MemoryLocation::CpuToGpu)
+        }
+        DrawList::Draws => ("draws", lists * capacity * DRAW_COMMAND_SIZE, indirect, MemoryLocation::GpuOnly),
+        DrawList::DrawInstances => ("draw instances", lists * capacity * 4, storage, MemoryLocation::GpuOnly),
+    };
+    gpu.create_buffer(&format!("{prefix}{name} {slot}"), size, usage, location)
+}
+
 /// A view's buffers for one frame in flight, their names after `prefix`.
 fn create_frame_buffers(gpu: &Gpu, prefix: &str, slot: usize) -> Result<FrameBuffers> {
     let host = MemoryLocation::CpuToGpu;
     let storage = vk::BufferUsageFlags::STORAGE_BUFFER;
     let indirect = storage | vk::BufferUsageFlags::INDIRECT_BUFFER | vk::BufferUsageFlags::TRANSFER_DST;
-    let lists = u64::from(LIST_COUNT);
     let [meshlet_draws, meshlet_draw_instances, meshlet_work] =
         create_meshlet_lists(gpu, prefix, slot, MeshletCapacity { all: FIRST_MESHLET_CAPACITY, two_sided: 0 })?;
     Ok(FrameBuffers {
         frame: gpu.create_buffer(&format!("{prefix}frame {slot}"), size_of::<GpuFrame>() as u64, storage, host)?,
-        instances: gpu.create_buffer(
-            &format!("{prefix}instances {slot}"),
-            MAX_INSTANCES * size_of::<GpuInstance>() as u64,
-            storage,
-            host,
-        )?,
+        instances: create_draw_lists(gpu, prefix, slot, FIRST_DRAW_CAPACITY, DrawList::Instances)?,
         lights: gpu.create_buffer(
             &format!("{prefix}lights {slot}"),
             MAX_LIGHTS * size_of::<GpuLight>() as u64,
             storage,
             host,
         )?,
-        draws: gpu.create_buffer(
-            &format!("{prefix}draws {slot}"),
-            lists * MAX_INSTANCES * DRAW_COMMAND_SIZE,
-            indirect,
-            MemoryLocation::GpuOnly,
-        )?,
+        draws: create_draw_lists(gpu, prefix, slot, FIRST_DRAW_CAPACITY, DrawList::Draws)?,
         draw_count: gpu.create_buffer(
             &format!("{prefix}draw counts {slot}"),
             DRAW_COUNT_SIZE,
             indirect,
             MemoryLocation::GpuOnly,
         )?,
-        draw_instances: gpu.create_buffer(
-            &format!("{prefix}draw instances {slot}"),
-            lists * MAX_INSTANCES * 4,
-            storage,
-            MemoryLocation::GpuOnly,
-        )?,
+        draw_instances: create_draw_lists(gpu, prefix, slot, FIRST_DRAW_CAPACITY, DrawList::DrawInstances)?,
         stats: gpu.create_buffer(
             &format!("{prefix}stats {slot}"),
             stat::COUNT as u64 * 4,
@@ -6012,9 +6174,10 @@ fn create_frame_buffers(gpu: &Gpu, prefix: &str, slot: usize) -> Result<FrameBuf
             indirect,
             MemoryLocation::GpuOnly,
         )?,
+        // Made whole the first frame the view scatters grass (`fit_grass_blades`).
         grass_blades: gpu.create_buffer(
             &format!("{prefix}grass blades {slot}"),
-            grass::MAX_GRASS_BLADES * 16,
+            16,
             storage,
             MemoryLocation::GpuOnly,
         )?,
@@ -6053,6 +6216,7 @@ fn create_frame_buffers(gpu: &Gpu, prefix: &str, slot: usize) -> Result<FrameBuf
         meshlet_draw_instances,
         meshlet_work,
         meshlet_capacity: MeshletCapacity { all: FIRST_MESHLET_CAPACITY, two_sided: 0 },
+        draw_capacity: FIRST_DRAW_CAPACITY,
         vsm: None,
         lamp_vsm: None,
         pack_frame: None,

@@ -1843,10 +1843,10 @@ pub const CALLS: &[CallInfo] = &[
     },
     CallInfo {
         name: "gpu_memory.get",
-        about: "The GPU's memory against its budget: bytes this program uses and may use (the driver's budget with other programs counted, or the cap VOXEAR_GPU_MEMORY sets), the GPU's own memory in all, what Voxear's allocations hold, the voxel world's share, and what was cut when the memory ran out, in order (the voxel world's rings, then shadows and probes, then the render scale).",
+        about: "The GPU's memory against its budget: bytes this program uses and may use (the driver's budget with other programs counted, half of what is free left to other Voxear windows on the same GPU, or the cap VOXEAR_GPU_MEMORY sets), the GPU's own memory in all, what Voxear's allocations hold, the voxel world's and the meshes' shares, what Voxear holds in the computer's memory and how much of that went there as the GPU's was full, how many other Voxear windows share the GPU, and what was cut when the memory ran out, in order (the voxel world's rings, then shadows and probes, then the render scale, then the computer's memory).",
         args: &[],
         changes: false,
-        returns: "{ used, budget, left, total, held, capped, voxel_world, cuts: [text] }",
+        returns: "{ used, budget, left, total, held, capped, voxel_world, meshes, system, spilled, others, cuts: [text] }",
     },
     CallInfo {
         name: "crowds.get",

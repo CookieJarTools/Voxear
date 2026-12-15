@@ -105,8 +105,12 @@ const LENS_FILM_COLUMNS: u32 = 256;
 pub(crate) struct OceanBuffers {
     /// Each frame in flight's spectrum, and the sea's waves each was last
     /// written with, so a new spectrum goes to each as its frame comes round
-    /// rather than waiting for the frames in flight.
+    /// rather than waiting for the frames in flight. With the FFT's rows,
+    /// made whole the first frame the view draws water ([`make_waves`]
+    /// (Self::make_waves)), and till then a few bytes each.
     pub spectra: Vec<Buffer>,
+    /// The spectra's names, then the FFT's rows'.
+    names: Vec<String>,
     written: Vec<Option<SeaState>>,
     /// The spectrum of the sea's waves now, as the buffers hold it.
     waves: Vec<[f32; 4]>,
@@ -153,11 +157,13 @@ impl OceanBuffers {
 
     pub fn new(gpu: &Gpu, named: &dyn Fn(&str) -> String, slots: usize) -> Result<Self> {
         let usage = vk::BufferUsageFlags::STORAGE_BUFFER;
-        let waves = (CASCADES * N * N) as u64;
-        let spectra = (0..slots)
-            .map(|slot| gpu.create_buffer(&named(&format!("ocean spectrum {slot}")), waves * 16, usage, MemoryLocation::CpuToGpu))
+        let mut names: Vec<String> = (0..slots).map(|slot| named(&format!("ocean spectrum {slot}"))).collect();
+        let spectra = names
+            .iter()
+            .map(|name| gpu.create_buffer(name, 16, usage, MemoryLocation::CpuToGpu))
             .collect::<Result<_>>()?;
-        let fft = gpu.create_buffer(&named("ocean fft"), waves * 4 * 8, usage, MemoryLocation::GpuOnly)?;
+        names.push(named("ocean fft"));
+        let fft = gpu.create_buffer(names.last().expect("pushed above"), 16, usage, MemoryLocation::GpuOnly)?;
         let size = (MAX_WATER_BODIES * size_of::<GpuWaterBody>()) as u64;
         let bodies = (0..slots)
             .map(|slot| gpu.create_buffer(&named(&format!("water bodies {slot}")), size, usage, MemoryLocation::CpuToGpu))
@@ -166,7 +172,27 @@ impl OceanBuffers {
         let stream_points = (0..slots)
             .map(|slot| gpu.create_buffer(&named(&format!("stream points {slot}")), size, usage, MemoryLocation::CpuToGpu))
             .collect::<Result<_>>()?;
-        Ok(Self { spectra, written: vec![None; slots], waves: Vec::new(), fft, bodies, stream_points, sea: None, wave_height: 0.0, parity: false, foam_origin: None, lens_kept: false, floor_origins: [None; FLOOR_SLICES], floor_level: None, floor_frames: 0, under_until: f32::NEG_INFINITY })
+        Ok(Self { spectra, names, written: vec![None; slots], waves: Vec::new(), fft, bodies, stream_points, sea: None, wave_height: 0.0, parity: false, foam_origin: None, lens_kept: false, floor_origins: [None; FLOOR_SLICES], floor_level: None, floor_frames: 0, under_until: f32::NEG_INFINITY })
+    }
+
+    /// Makes the spectra and the FFT's rows whole, the first frame the view
+    /// draws water, keeping their names. Before then no pass has read them,
+    /// so the small ones they stood in for go at once.
+    fn make_waves(&mut self, gpu: &Gpu) -> Result<()> {
+        let waves = (CASCADES * N * N) as u64;
+        if self.fft.size >= waves * 4 * 8 {
+            return Ok(());
+        }
+        let usage = vk::BufferUsageFlags::STORAGE_BUFFER;
+        for (spectrum, name) in self.spectra.iter_mut().zip(&self.names) {
+            let made = gpu.create_buffer(name, waves * 16, usage, MemoryLocation::CpuToGpu)?;
+            gpu.destroy_buffer(std::mem::replace(spectrum, made));
+        }
+        let fft_name = self.names.last().expect("named when made");
+        let made = gpu.create_buffer(fft_name, waves * 4 * 8, usage, MemoryLocation::GpuOnly)?;
+        gpu.destroy_buffer(std::mem::replace(&mut self.fft, made));
+        self.written.iter_mut().for_each(|written| *written = None);
+        Ok(())
     }
 
     pub fn into_buffers(self) -> Vec<Buffer> {
@@ -392,6 +418,7 @@ impl Water {
         (ground, dry_meshes): (&[Ground], Vec<DryMesh>),
         shared: Option<SharedWaves>,
     ) -> Result<Self> {
+        buffers.make_waves(gpu)?;
         let (ocean, level, sea) = found.unwrap_or_else(|| (Ocean::default(), 0.0, Ocean::default().sea_state(Quat::IDENTITY)));
         let ocean = &ocean;
         buffers.bodies[slot].write(0, &bodies.bodies);

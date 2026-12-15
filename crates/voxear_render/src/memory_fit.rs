@@ -5,9 +5,12 @@
 //! 1. endless Voxel Volumes' rings, smaller then fewer, down to one each;
 //! 2. shadows and probes: the sun's shadows as cascades, lamps' in the
 //!    atlas, and no probe GI;
-//! 3. the render scale, a quarter at a time down to a half.
+//! 3. the render scale, a quarter at a time down to a half;
+//! 4. what does not fit then goes in the computer's memory, which the GPU
+//!    reads more slowly, in place of the GPU's own.
 //!
-//! Past those it fails with a message saying what it cut.
+//! Past those, with the computer's memory full too, it fails with a message
+//! saying what it cut.
 
 use crate::{LampShadows, SunShadows, ViewOptions, scene::ExtractedFrame};
 
@@ -24,11 +27,13 @@ pub struct MemoryFit {
     pub shadows: bool,
     /// The most each view is drawn at, as a share of its size.
     pub scale: f32,
+    /// What does not fit in the GPU's own memory goes in the computer's.
+    pub spill: bool,
 }
 
 impl Default for MemoryFit {
     fn default() -> Self {
-        Self { shadows: false, scale: 1.0 }
+        Self { shadows: false, scale: 1.0, spill: false }
     }
 }
 
@@ -39,6 +44,8 @@ pub struct MemoryUse {
     pub budget: voxear_rhi::MemoryBudget,
     /// Bytes the voxel world's buffers hold.
     pub voxel_world: u64,
+    /// Bytes the meshes' shared space holds, which grows as meshes arrive.
+    pub meshes: u64,
     /// What has been cut to fit, in the order cut.
     pub cuts: Vec<String>,
 }
@@ -51,10 +58,20 @@ impl MemoryUse {
         format!("{:.1} / {:.1} GB", gb(self.budget.used), gb(self.budget.budget))
     }
 
-    /// The same, with `capped` after it under a cap.
+    /// The same, with `capped` after it under a cap, what spilled into the
+    /// computer's memory, and how many other Voxear windows share the GPU.
     pub fn describe_gpu(&self) -> String {
         let capped = if self.budget.capped { " capped" } else { "" };
-        format!("{}{capped}", self.describe_gpu_short())
+        let spilled = match self.budget.spilled {
+            0 => String::new(),
+            bytes => format!(", {} MB in the computer's memory", bytes >> 20),
+        };
+        let others = match self.budget.others {
+            0 => String::new(),
+            1 => ", shared with another Voxear window".to_string(),
+            count => format!(", shared with {count} other Voxear windows"),
+        };
+        format!("{}{capped}{spilled}{others}", self.describe_gpu_short())
     }
 
     /// The voxel world's share, as `2.5 GB`.
@@ -68,6 +85,7 @@ impl MemoryUse {
 pub enum Cut {
     Shadows,
     Scale(f32),
+    Spill,
 }
 
 impl MemoryFit {
@@ -76,6 +94,7 @@ impl MemoryFit {
         match (self.shadows, self.scale) {
             (false, _) => Some(Cut::Shadows),
             (true, scale) if scale > LEAST_SCALE => Some(Cut::Scale((scale - SCALE_STEP).max(LEAST_SCALE))),
+            _ if !self.spill => Some(Cut::Spill),
             _ => None,
         }
     }
@@ -90,6 +109,10 @@ impl MemoryFit {
             Cut::Scale(scale) => {
                 self.scale = scale;
                 format!("render scale at most {scale}")
+            }
+            Cut::Spill => {
+                self.spill = true;
+                "what does not fit in the computer's memory, slower to draw from".to_string()
             }
         }
     }
@@ -130,7 +153,7 @@ mod tests {
             cuts.push(cut);
             fit.cut(cut);
         }
-        assert_eq!(cuts, vec![Cut::Shadows, Cut::Scale(0.75), Cut::Scale(0.5)]);
+        assert_eq!(cuts, vec![Cut::Shadows, Cut::Scale(0.75), Cut::Scale(0.5), Cut::Spill]);
         assert!(fit.any());
     }
 }

@@ -406,6 +406,9 @@ enum Commands {
         /// Show the stats overlay (F1 in a window).
         #[arg(long)]
         stats: bool,
+        /// List the GPU's memory pool by pool after the frames, the largest first.
+        #[arg(long)]
+        gpu_memory: bool,
         /// Draw the game's own UI over the picture, as a player sees it: Screen UIs, and the menus and screens
         /// scripts open, such as a title menu or a character's creation.
         #[arg(long)]
@@ -611,6 +614,7 @@ fn main() -> Result<()> {
             bundles,
             overlays,
             stats,
+            gpu_memory,
             ui,
             ui_scale,
             no_meshlet_culling,
@@ -686,6 +690,7 @@ fn main() -> Result<()> {
                 delta,
                 options,
                 stats,
+                gpu_memory,
                 ui: ui.then_some(ui_scale.clamp(0.25, 8.0)),
                 mesh_shaders,
                 software_rays,
@@ -826,6 +831,8 @@ struct Shot {
     options: ViewOptions,
     /// Draw the stats overlay over the image.
     stats: bool,
+    /// List the GPU's memory pool by pool after the frames.
+    gpu_memory: bool,
     /// Draw the game's own UI over the image, at this scale.
     ui: Option<f32>,
     /// Cull meshlets with task and mesh shaders, where the GPU has them.
@@ -1079,6 +1086,7 @@ fn render(path: &Path, shot: Shot, prepare: Prepare, renderdoc: bool) -> Result<
         delta,
         options,
         stats,
+        gpu_memory,
         ui,
         mesh_shaders,
         software_rays,
@@ -1338,6 +1346,17 @@ fn render(path: &Path, shot: Shot, prepare: Prepare, renderdoc: bool) -> Result<
         if memory.cuts.is_empty() { "nothing".to_string() } else { memory.cuts.join("; ") }
     );
     println!("mesh space: {}", renderer.mesh_pool().describe());
+    if gpu_memory {
+        let memory = renderer.gpu_memory();
+        println!(
+            "GPU memory by pool, {:.0} MB in blocks of {:.0} MB:",
+            megabytes(held(&|_| true)),
+            megabytes(memory.capacity)
+        );
+        for (pool, bytes) in memory.pools() {
+            println!("  {:>8.1} MB  {pool}", megabytes(bytes));
+        }
+    }
     for (voxel, [all, job, slot, band], [x, z]) in renderer.voxel_sectors_dropped() {
         println!(
             "voxel world: the ring of {voxel} m voxels left out {all} sectors ({job} for a job's room, {slot} for a \

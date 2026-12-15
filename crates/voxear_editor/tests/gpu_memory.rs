@@ -115,6 +115,9 @@ fn the_editor_opens_a_voxel_world_too_large_for_a_capped_gpu_with_its_rings_cut(
     let whole = done(&mut editor, &mut renderer, "gpu_memory.get", json!({}));
     eprintln!("uncapped: {whole}");
     assert_eq!(whole["capped"], json!(false));
+    // Nothing went to the computer's memory, and the meshes' space holds what the scene's meshes take, not its most.
+    assert_eq!(whole["spilled"], json!(0), "{whole}");
+    assert!(whole["meshes"].as_u64().unwrap() < 256 * MB, "{whole}");
     if !whole["cuts"].as_array().is_some_and(Vec::is_empty) {
         return eprintln!("skipping: other programs hold the GPU's memory, cut uncapped: {whole}");
     }

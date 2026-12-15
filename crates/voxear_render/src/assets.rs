@@ -77,10 +77,10 @@ pub const DEFAULT_LIGHTING_SHARE: u32 = 75;
 pub const MIN_LIGHTING_SHARE: u32 = 10;
 pub const MAX_LIGHTING_SHARE: u32 = 95;
 /// How many skinned vertices' bones the meshes' pool holds at first (see
-/// `skeleton::SkinVertex`): every box model's count, a fleet of ships'
-/// over half a million. It doubles as more are needed, up to the most it
-/// holds, 16 bytes a vertex: 32 MB at first, 1 GB at the most.
-const FIRST_SKIN_VERTICES: u64 = 2 * 1024 * 1024;
+/// `skeleton::SkinVertex`): a few characters' worth; a fleet of ships
+/// takes over half a million. It doubles as more are needed, up to the most
+/// it holds, 16 bytes a vertex: 4 MB at first, 1 GB at the most.
+const FIRST_SKIN_VERTICES: u64 = 256 * 1024;
 const MOST_SKIN_VERTICES: u64 = 64 * 1024 * 1024;
 const MAX_INDICES: u64 = 16 * 1024 * 1024;
 const MAX_MESHES: u64 = 16 * 1024;
@@ -91,6 +91,10 @@ const MAX_MESHLETS: u64 = MAX_INDICES / (3 * 64);
 const MAX_MESHLET_VERTICES: u64 = MAX_INDICES / 2;
 const MAX_MESHLET_TRIANGLES: u64 = MAX_INDICES / 3;
 const MAX_MATERIALS: u64 = 4096;
+/// The shared space's memory grows by at least this share of its most at
+/// a time, and by at least half of what it holds, so it is bound a few
+/// times as a world loads rather than once a mesh.
+const SPACE_STEP: u64 = 64;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct MeshHandle(pub u32);
@@ -493,6 +497,24 @@ pub struct Assets {
     given_back_count: [u64; 2],
     /// The frame `collect` was last called for.
     frame: u64,
+    /// Whether the shared space's buffers are sparse, their memory bound
+    /// as meshes fill them ([`fit_space`](Self::fit_space)).
+    sparse: bool,
+}
+
+/// What share of its most the shared space is made at where it cannot grow:
+/// whole where the GPU has four times its bytes free, and else halved until
+/// it does, to an eighth at the least.
+fn space_share(free: u64) -> u64 {
+    let whole = MAX_VERTICES * (size_of::<Vertex>() as u64 + 8)
+        + MAX_INDICES * 4
+        + MAX_MESHLETS * size_of::<GpuMeshlet>() as u64
+        + (MAX_MESHLET_VERTICES + MAX_MESHLET_TRIANGLES) * 4;
+    let mut share = 1;
+    while share < 8 && whole / share * 4 > free {
+        share *= 2;
+    }
+    share
 }
 
 impl Assets {
@@ -505,29 +527,31 @@ impl Assets {
         let traced = if gpu.acceleration_structure.is_some() { BUILD_INPUT } else { vk::BufferUsageFlags::empty() };
         // Read back for the editor's picking (`mesh_triangles`).
         let read = vk::BufferUsageFlags::TRANSFER_SRC;
-        let vertices = gpu.create_buffer(
-            "vertices",
-            MAX_VERTICES * size_of::<Vertex>() as u64,
-            storage | traced | read,
-            device_local,
-        )?;
-        let indices = gpu.create_buffer(
-            "indices",
-            MAX_INDICES * 4,
-            vk::BufferUsageFlags::INDEX_BUFFER | vk::BufferUsageFlags::TRANSFER_DST | traced | read,
-            device_local,
-        )?;
+        // The space every mesh shares takes memory as meshes fill it, where the GPU binds memory to a buffer a
+        // piece at a time; elsewhere it is made whole at the start, smaller where the GPU has little free.
+        let sparse = gpu.sparse;
+        let share = match sparse {
+            true => 1,
+            false => space_share(gpu.memory_budget().left()),
+        };
+        let shared = |name: &str, bytes: u64, usage: vk::BufferUsageFlags| match sparse {
+            true => gpu.create_sparse_buffer(name, bytes, usage),
+            false => gpu.create_buffer(name, bytes / share, usage, device_local),
+        };
+        let vertices = shared("vertices", MAX_VERTICES * size_of::<Vertex>() as u64, storage | traced | read)?;
+        let index_usage = vk::BufferUsageFlags::INDEX_BUFFER | vk::BufferUsageFlags::TRANSFER_DST | traced | read;
+        let indices = shared("indices", MAX_INDICES * 4, index_usage)?;
         let meshes = gpu.create_buffer("meshes", MAX_MESHES * size_of::<GpuMesh>() as u64, storage, device_local)?;
         let skins =
             gpu.create_buffer("skins", FIRST_SKIN_VERTICES * size_of::<SkinVertex>() as u64, storage, device_local)?;
         // Read back for a lightmap bake.
-        let lightmap_uvs = gpu.create_buffer("lightmap uvs", MAX_VERTICES * 8, storage | read, device_local)?;
-        let meshlets =
-            gpu.create_buffer("meshlets", MAX_MESHLETS * size_of::<GpuMeshlet>() as u64, storage, device_local)?;
-        let meshlet_vertices =
-            gpu.create_buffer("meshlet vertices", MAX_MESHLET_VERTICES * 4, storage, device_local)?;
-        let meshlet_triangles =
-            gpu.create_buffer("meshlet triangles", MAX_MESHLET_TRIANGLES * 4, storage, device_local)?;
+        let lightmap_uvs = shared("lightmap uvs", MAX_VERTICES * 8, storage | read)?;
+        let meshlets = shared("meshlets", MAX_MESHLETS * size_of::<GpuMeshlet>() as u64, storage)?;
+        let meshlet_vertices = shared("meshlet vertices", MAX_MESHLET_VERTICES * 4, storage)?;
+        let meshlet_triangles = shared("meshlet triangles", MAX_MESHLET_TRIANGLES * 4, storage)?;
+        if share > 1 {
+            tracing::info!("the meshes' shared space is made a {share}th of its most, to fit the GPU's free memory");
+        }
         let materials =
             gpu.create_buffer("materials", MAX_MATERIALS * size_of::<GpuMaterial>() as u64, storage, device_local)?;
         let property_bytes = MAX_MATERIALS * (MATERIAL_PROPERTIES * 16) as u64;
@@ -550,7 +574,8 @@ impl Assets {
             lightmap_uvs,
             lightmapped: Default::default(),
             space: [MAX_VERTICES, MAX_INDICES, MAX_MESHLETS, MAX_MESHLET_VERTICES, MAX_MESHLET_TRIANGLES]
-                .map(RangeAllocator::new),
+                .map(|most| RangeAllocator::new(most / share)),
+            sparse,
             mesh_slots: SlotAllocator::new(MAX_MESHES as u32),
             mesh_bounds: HashMap::new(),
             bounds_changes: 0,
@@ -661,7 +686,7 @@ impl Assets {
                 self.pool_use().describe()
             );
         }
-        let space = self.reserve_space(None, sizes)?;
+        let space = self.reserve_space(gpu, false, sizes)?;
         let Some(slot) = self.mesh_slots.alloc() else {
             self.free_space(space);
             anyhow::bail!("too many meshes");
@@ -840,7 +865,7 @@ impl Assets {
     ) -> Result<()> {
         let old = *self.mesh_ranges.get(&mesh).context("the mesh to replace is not loaded")?;
         let meshlets = MeshMeshlets::gather(lods.iter().map(|lod| &lod.meshlets));
-        let ranges = MeshRanges::new(self.reserve_space(Some(gpu), sizes(data, lods, &meshlets))?);
+        let ranges = MeshRanges::new(self.reserve_space(gpu, true, sizes(data, lods, &meshlets))?);
         self.mesh_ranges.insert(mesh, ranges);
         self.mesh_bounds.remove(&mesh);
         self.bounds_changes += 1;
@@ -1050,7 +1075,7 @@ impl Assets {
     /// nothing. `sizes` counts vertices, indices, meshlets, meshlet vertices
     /// and meshlet triangles.
     fn reserve_mesh(&mut self, gpu: &Gpu, sizes: [u64; 5]) -> Result<(MeshHandle, MeshRanges)> {
-        let space = self.reserve_space(Some(gpu), sizes)?;
+        let space = self.reserve_space(gpu, true, sizes)?;
         let Some(slot) = self.mesh_slots.alloc() else {
             self.free_space(space);
             anyhow::bail!("too many meshes");
@@ -1060,15 +1085,22 @@ impl Assets {
         Ok((MeshHandle(slot), ranges))
     }
 
-    /// Room in each shared buffer for as many as `sizes` says, all or nothing.
-    /// For a model (`gpu` given), worlds of blocks' lighting gives back its
-    /// farthest chunks, at once, where there is not room enough otherwise.
-    fn reserve_space(&mut self, gpu: Option<&Gpu>, sizes: [u64; 5]) -> Result<Space> {
+    /// Room in each shared buffer for as many as `sizes` says, all or nothing,
+    /// with memory to hold it. For a model (`give_back`), worlds of blocks'
+    /// lighting gives back its farthest chunks, at once, where there is not
+    /// room enough otherwise.
+    fn reserve_space(&mut self, gpu: &Gpu, give_back: bool, sizes: [u64; 5]) -> Result<Space> {
         loop {
             match self.try_reserve_space(sizes) {
-                Ok(space) => return Ok(space),
+                Ok(space) => {
+                    if let Err(error) = self.fit_space(gpu, &space) {
+                        self.free_space(space);
+                        return Err(error);
+                    }
+                    return Ok(space);
+                }
                 // Lighting holds only vertices and indices.
-                Err(index @ 0..2) if gpu.is_some_and(|gpu| self.give_back_now(gpu, sizes, index)) => {}
+                Err(index @ 0..2) if give_back && self.give_back_now(gpu, sizes, index) => {}
                 Err(index) => {
                     const WHAT: [&str; 5] = ["vertex", "index", "meshlet", "meshlet vertex", "meshlet triangle"];
                     let largest = self.space[index].largest();
@@ -1098,6 +1130,48 @@ impl Assets {
         }
         let [vertices, indices, meshlets, meshlet_vertices, meshlet_triangles] = ranges;
         Ok(Space { vertices, indices, meshlets, meshlet_vertices, meshlet_triangles })
+    }
+
+    /// Binds memory to the shared space's buffers as far as `space` reaches,
+    /// where they are sparse: in steps of a [`SPACE_STEP`]th of each one's
+    /// most, or half what it holds where that is more.
+    fn fit_space(&mut self, gpu: &Gpu, space: &Space) -> Result<()> {
+        if !self.sparse {
+            return Ok(());
+        }
+        let vertex = size_of::<Vertex>() as u64;
+        let ends = |(offset, count): (u64, u64)| offset + count;
+        let reach = [
+            (&mut self.vertices, "vertices", ends(space.vertices) * vertex),
+            (&mut self.lightmap_uvs, "lightmap uvs", ends(space.vertices) * 8),
+            (&mut self.indices, "indices", ends(space.indices) * 4),
+            (&mut self.meshlets, "meshlets", ends(space.meshlets) * size_of::<GpuMeshlet>() as u64),
+            (&mut self.meshlet_vertices, "meshlet vertices", ends(space.meshlet_vertices) * 4),
+            (&mut self.meshlet_triangles, "meshlet triangles", ends(space.meshlet_triangles) * 4),
+        ];
+        for (buffer, name, end) in reach {
+            if end <= buffer.bound() {
+                continue;
+            }
+            let step = (buffer.size / SPACE_STEP).max(buffer.bound() / 2);
+            gpu.bind_sparse(buffer, name, end.max(buffer.bound() + step))?;
+        }
+        Ok(())
+    }
+
+    /// The bytes of memory the shared space's buffers hold.
+    pub fn mesh_memory(&self) -> u64 {
+        [
+            &self.vertices,
+            &self.lightmap_uvs,
+            &self.indices,
+            &self.meshlets,
+            &self.meshlet_vertices,
+            &self.meshlet_triangles,
+        ]
+        .iter()
+        .map(|buffer| buffer.held())
+        .sum()
     }
 
     fn free_space(&mut self, space: Space) {

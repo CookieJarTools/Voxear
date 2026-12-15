@@ -1,15 +1,17 @@
 //! Drawing on a GPU with less memory than is asked of it: a cap on what the
 //! renderer may take makes allocations past it fail as if the GPU had run
-//! out, and the renderer cuts what it draws to fit, in a fixed order,
-//! rather than failing. Each test skips itself without a usable GPU.
+//! out, and the renderer cuts what it draws to fit, in a fixed order, and
+//! last puts what does not fit in the computer's memory, rather than
+//! failing. A small scene holds little: what grows with the scene is made
+//! as it grows. Each test skips itself without a usable GPU.
 
 use std::sync::Arc;
 
 use voxear_core::math::{Quat, Vec3};
 use voxear_ecs::World;
 use voxear_render::{
-    AntiAliasing, AntiAliasingMode, Camera, Light, PostProcess, Renderer, RendererSettings, Sky, VoxelGenerator,
-    VoxelGround, VoxelVolume,
+    AntiAliasing, AntiAliasingMode, Camera, Light, MaterialDesc, MeshRenderer, PostProcess, Primitive, Renderer,
+    RendererSettings, Sky, VoxelGenerator, VoxelGround, VoxelVolume,
 };
 use voxear_rhi::{Gpu, MemoryLocation, vk};
 use voxear_scene::Transform;
@@ -98,6 +100,20 @@ fn allocations_past_the_cap_fail_as_out_of_memory_and_give_their_memory_back() {
     gpu.wait_idle();
     gpu.free_dropped();
     assert_eq!(gpu.memory_budget().held, start);
+    // Let spill, what does not fit goes in the computer's memory, counted apart, and comes back when let go.
+    gpu.set_memory_spill(true);
+    let system = gpu.memory_budget().system;
+    let spilled = gpu.create_buffer("spilled", 80 * MB, usage, MemoryLocation::GpuOnly).expect("spilled past the cap");
+    let budget = gpu.memory_budget();
+    assert_eq!((budget.held, budget.spilled), (start, 80 * MB), "{budget:?}");
+    assert_eq!(budget.system, system + 80 * MB);
+    let written = gpu.create_buffer("written", 80 * MB, usage, MemoryLocation::CpuToGpu).expect("spilled");
+    written.write(0, &[1u8; 16]);
+    gpu.destroy_buffer(written);
+    gpu.destroy_buffer(spilled);
+    let budget = gpu.memory_budget();
+    assert_eq!((budget.held, budget.spilled, budget.system), (start, 0, system), "{budget:?}");
+    gpu.set_memory_spill(false);
     gpu.set_memory_cap(None);
     assert!(!gpu.memory_budget().capped);
 }
@@ -165,9 +181,10 @@ fn with_no_voxel_world_to_cut_shadows_then_the_render_scale_are_cut_and_past_tho
         cuts.push(renderer.memory_cuts().last().cloned().unwrap());
         assert!(cuts.len() < 10, "the cuts end: {cuts:?}");
     }
-    assert_eq!(cuts.len(), 3, "{cuts:?}");
+    assert_eq!(cuts.len(), 4, "{cuts:?}");
     assert!(cuts[0].contains("shadows"), "{cuts:?}");
     assert!(cuts[1].contains("render scale at most 0.75") && cuts[2].contains("0.5"), "{cuts:?}");
+    assert!(cuts[3].contains("computer's memory"), "{cuts:?}");
     let error = renderer.fit_after(&out).err().expect("nothing left to cut");
     let said = format!("{error:#}");
     assert!(said.contains("Close other programs using the GPU") && said.contains("render scale"), "{said}");
@@ -176,4 +193,76 @@ fn with_no_voxel_world_to_cut_shadows_then_the_render_scale_are_cut_and_past_tho
     assert!(!renderer.fit_after(&other).unwrap());
     // Cut, it still draws.
     draw(&mut renderer, &empty, 4).expect("frames render cut");
+}
+
+/// The bytes the renderer holds in allocations named `name`.
+fn pool(renderer: &Renderer, name: &str) -> u64 {
+    renderer.gpu_memory().pools().into_iter().find(|(pool, _)| pool == name).map_or(0, |(_, bytes)| bytes)
+}
+
+/// A camera looking down on `count` cubes in a square, a sun over them.
+fn cubes(renderer: &mut Renderer, count: usize) -> World {
+    let mut world = World::new();
+    let cube = renderer.primitive(Primitive::Cube).unwrap();
+    let material = renderer.add_material(&MaterialDesc::default()).unwrap();
+    let side = (count as f32).sqrt().ceil() as usize;
+    for at in 0..count {
+        let place = Vec3::new((at % side) as f32 * 2.0, 0.0, (at / side) as f32 * 2.0)
+            - Vec3::new(side as f32, 0.0, side as f32);
+        world.spawn((MeshRenderer::new(cube, material), Transform::from_position(place)));
+    }
+    let down = Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2);
+    world.spawn((Camera::default(), Transform::new(Vec3::new(0.0, side as f32 * 1.5, 0.0), down, Vec3::ONE)));
+    let sun = Quat::from_rotation_arc(Vec3::Z, Vec3::new(0.3, -0.9, 0.2).normalize());
+    world.spawn((Light::directional(Vec3::ONE, 3.0), Transform::new(Vec3::ZERO, sun, Vec3::ONE)));
+    world.insert_resource(Sky { ambient: 0.3, ..Sky::default() });
+    world
+}
+
+#[test]
+fn a_small_scene_holds_little_and_what_grows_with_the_scene_grows_as_it_does() {
+    let Some(mut renderer) = renderer() else { return };
+    let world = cubes(&mut renderer, 10);
+    draw(&mut renderer, &world, 4).expect("frames render");
+    let small = renderer.memory_use();
+    let pools = renderer.gpu_memory().pools();
+    eprintln!("ten cubes: {} MB held; {:?}", small.budget.held / MB, &pools[..pools.len().min(12)]);
+    // The meshes' space, each view's draw lists and its sea's and grass's buffers are not made whole up front.
+    assert!(small.meshes < 32 * MB, "the meshes' space holds {} MB", small.meshes / MB);
+    assert!(pool(&renderer, "draws 0") < 4 * MB, "{} bytes of draws", pool(&renderer, "draws 0"));
+    assert!(pool(&renderer, "grass blades 0") <= 16, "no grass, no grass blades");
+    assert!(pool(&renderer, "ocean fft") <= 16, "no water, no waves");
+    assert!(pool(&renderer, "posed vertices") == 0, "no bones, no posed vertices");
+    // Past the room the lists start with, they grow, and every cube is drawn.
+    let many = cubes(&mut renderer, 6000);
+    let first_draws = pool(&renderer, "draws 0");
+    draw(&mut renderer, &many, 4).expect("frames render");
+    let stats = renderer.stats();
+    assert_eq!(stats.instances, 6000, "{stats:?}");
+    assert_eq!(stats.frustum_culled + stats.occlusion_culled + stats.drawn_early + stats.drawn_late, 6000, "{stats:?}");
+    assert!(pool(&renderer, "draws 0") > first_draws, "the draw lists grew");
+}
+
+#[test]
+fn a_scene_far_past_a_capped_gpu_draws_with_what_does_not_fit_in_the_computers_memory() {
+    let Some(mut renderer) = renderer() else { return };
+    let world = cubes(&mut renderer, 100);
+    // Capped at little more than what it holds already: every cut is made, and the rest goes in the computer's memory.
+    let held = renderer.memory_use().budget.held;
+    renderer.set_memory_cap(Some(held + 4 * MB));
+    draw(&mut renderer, &world, 8).expect("frames render past the cap");
+    let capped = renderer.memory_use();
+    eprintln!(
+        "capped at {} MB: {} MB held, {} MB spilled; cut {:?}",
+        (held + 4 * MB) / MB,
+        capped.budget.held / MB,
+        capped.budget.spilled / MB,
+        capped.cuts
+    );
+    assert!(capped.budget.held <= held + 4 * MB, "{:?}", capped.budget);
+    assert!(capped.budget.spilled > 0, "{:?}", capped.budget);
+    assert!(capped.cuts.last().is_some_and(|cut| cut.contains("computer's memory")), "{:?}", capped.cuts);
+    assert!(capped.describe_gpu().contains("in the computer's memory"), "{}", capped.describe_gpu());
+    let (_, _, pixels) = renderer.read_pixels().expect("the picture reads back");
+    assert!(pixels.chunks(4).any(|pixel| pixel[0] > 20), "the cubes are drawn");
 }

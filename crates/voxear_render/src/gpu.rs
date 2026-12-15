@@ -1684,7 +1684,8 @@ pub const DEBUG_IN_METRES: u32 = 2;
 /// `VkDrawIndexedIndirectCommand`.
 pub const DRAW_COMMAND_SIZE: u64 = 20;
 
-/// Draw lists the culling pass fills, each `MAX_INSTANCES` long.
+/// Draw lists the culling pass fills, each as long as the view's draw
+/// capacity (`Push::max_draws`), `MAX_INSTANCES` at the most.
 pub const LIST_EARLY: u32 = 0;
 pub const LIST_LATE: u32 = 1;
 pub const LIST_SHADOW: u32 = 2;

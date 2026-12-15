@@ -363,6 +363,16 @@ public readonly partial struct Obj : IEquatable<Obj>
 		return new Camera(this);
 	}
 
+	/// <summary>The Obj's Camera Rig, which keeps a group of Objs in view. Not valid when it has none.</summary>
+	public CameraRig CameraRig => new CameraRig(this);
+
+	/// <summary>Gives the Obj a Camera Rig with no targets yet, unless it has one, and returns it.</summary>
+	public CameraRig AddCameraRig()
+	{
+		NativeComponent.Set(NativeComponent.CameraRig, this, NativeComponent.Add, Vector4.Zero);
+		return new CameraRig(this);
+	}
+
 	/// <summary>
 	/// Shows <paramref name="camera"/>'s picture on this Obj's mesh, glowing as a screen does, <paramref name="brightness"/>
 	/// times as bright; Camera.None takes it off. The camera draws into a picture of its own (Camera.PictureSize).

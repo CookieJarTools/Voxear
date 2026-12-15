@@ -174,6 +174,10 @@ pub struct VoxelEdit {
     /// ground and anything in it, in metres: the air over a street or a
     /// levelled plot.
     pub clear: f32,
+    /// Whether what it fills or prints holds up what is built, as the ground
+    /// does, whatever the volume's anchor: a course's frame pinned in the air,
+    /// left standing by blasts and hits while what hangs from it gives way.
+    pub anchored: bool,
 }
 
 /// What an edit makes of a voxel ([`VoxelEdit::held`]).
@@ -211,7 +215,7 @@ const ALL_THE_WAY: f32 = 1.0e5;
 
 impl VoxelEdit {
     fn of(shape: VoxelShape, fill: Option<VoxelMaterial>) -> Self {
-        Self { shape, fill, tint: None, clear: 0.0 }
+        Self { shape, fill, tint: None, clear: 0.0, anchored: false }
     }
 
     /// A ball `radius` metres round `at`, carved out, or filled with `fill`.
@@ -267,6 +271,12 @@ impl VoxelEdit {
     /// Its fill or its print in `tint`'s colour.
     pub fn tinted(mut self, tint: Option<[u8; 3]>) -> Self {
         self.tint = tint;
+        self
+    }
+
+    /// Holding up what is built where `anchored` ([`Self::anchored`]).
+    pub fn anchoring(mut self, anchored: bool) -> Self {
+        self.anchored = anchored;
         self
     }
 

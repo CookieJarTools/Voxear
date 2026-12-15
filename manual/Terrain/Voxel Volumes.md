@@ -333,7 +333,7 @@ Voxels.Slab(bridge, 8f, 1f, VoxelMaterial.Planks);
 ```
 
 - **Nothing under it.** A volume with ground has a solid floor, its bottom voxel, under everything; an empty one has none. A body that falls off what was built falls on out of the volume, so a game catches it with its own height to fall to.
-- **What holds.** With **Anchor** as it comes, earth filled or placed untinted (rock, dirt, sand and the rest) holds where it is, floating or not. Planks, pavings, prints and anything tinted are built, and with no ground to stand on, a part of them comes loose whole as soon as a voxel of it is dug. Build what must stay up of untinted earth, or hang the rest from it, or set **Anchor** to Everything so nothing ever comes loose.
+- **What holds.** With **Anchor** as it comes, earth filled or placed untinted (rock, dirt, sand and the rest) holds where it is, floating or not. Planks, pavings, prints and anything tinted are built, and with no ground to stand on, a part of them comes loose whole as soon as a voxel of it is dug. Build what must stay up **anchored**, which holds as the ground does whatever it is made of (see [What was built comes loose and gives way](#what-was-built-comes-loose-and-gives-way)), or of untinted earth, and hang the rest from it; or set **Anchor** to Everything so nothing ever comes loose.
 - **Collision and rays.** Bodies, characters and `Voxels.Raycast` meet what was built and nothing else.
 - **Seen far off.** Its rings past the **Reach** show what was built out to its **Distance**. It has no **Horizon**: there is no ground to show past the last ring.
 
@@ -501,6 +501,19 @@ Voxels.Box(wallFoot, new Vector3(6f, 2f, 0.5f), VoxelMaterial.Bricks, tint: new 
 
 An outline's points are along X and Z: a `Vector2`'s Y is the world's Z.
 
+Give a change a `VoxelVolume` first and it changes that volume alone, where volumes lie over each other: a course built over a level's ground, or two arenas side by side. A script takes one as a field, which the Inspector picks from the Objs that have one, or gets an Obj's with `obj.VoxelVolume`:
+
+```csharp
+public VoxelVolume Course;
+
+Voxels.Box(Course, foot, new Vector3(6f, 0.5f, 2f), VoxelMaterial.Ashlar, anchored: true);
+Voxels.Carve(Course, landed, 1.5f);
+Voxels.Print(Course, Bridge, span, new Vector3(0f, 90f, 0f), anchored: true);
+Voxels.Blast(Course, landed, 3f);
+```
+
+`Carve`, `Fill`, `Box`, `CarveBox`, `Slab`, `Ramp`, `Area`, `CarveArea`, `Cover`, `Print`, `Dig`, `Place`, `Restore` and `Blast` each take one. On a player's machine in a game played over the network, a change asked of the server reaches every volume it touches there.
+
 `vox editor call` changes them as scripts do, or one Obj's volume alone, each one step to undo. With no `material`, a shape is carved out:
 
 ```
@@ -510,6 +523,7 @@ vox editor call voxels.box '{ "at": [10, 23.5, 4], "size": [4, 0.5, 2], "turn": 
 vox editor call voxels.ramp '{ "at": [12, 22, 9], "size": [2, 1.5, 4], "material": "dirt" }'
 vox editor call voxels.area '{ "points": [[0, 0], [40, 0], [40, 6], [0, 6]], "low": 23.75, "high": 24, "material": "flagstones", "clear": 3 }'
 vox editor call voxels.cover '{ "points": [[0, 0], [8, 0], [8, 8]], "depth": 0.25, "material": "bricks", "tint": [220, 200, 150] }'
+vox editor call voxels.box '{ "obj": "Course", "at": [4, 8, 4], "size": [6, 0.5, 2], "material": "ashlar", "anchored": true }'
 ```
 
 The volume keeps its changes in order, and its scene saves them, in metres from the volume's corner:
@@ -534,7 +548,7 @@ size = [4.0, 2.5, 5.0]
 rotation = [0.0, 15.0, 0.0]
 ```
 
-A `shape` is `box`, `ramp`, `area` or `cover`, a ball where none is written; `tint` is `[r, g, b]` from 0 to 255.
+A `shape` is `box`, `ramp`, `area` or `cover`, a ball where none is written; `tint` is `[r, g, b]` from 0 to 255; `anchored = true` is written for a change built anchored.
 
 A column takes up to 4,096 changes that reach it, and a half-metre brick 256; past those the latest are left out.
 
@@ -686,6 +700,16 @@ Everything built in an endless volume holds up only as long as something holds i
 - **Earth**: the ground, and earth filled or placed. As it comes.
 - **Ground**: the ground alone. A bank raised on it is built and can come loose too.
 - **Everything**: whatever is solid. Nothing ever comes loose, as before.
+
+Whatever the Anchor, a change built **anchored** holds as the ground does: a frame or a floor pinned in the air holds up what is built on it and what hangs from it, and stands through blasts and hits. Shapes, prints and voxels placed each take it:
+
+```csharp
+Voxels.Box(frameFoot, new Vector3(6f, 0.5f, 2f), VoxelMaterial.Ashlar, anchored: true);
+Voxels.Place(spot, VoxelMaterial.Bricks, anchored: true);
+Voxels.Print(Gantry, over, Vector3.Zero, anchored: true);
+```
+
+In `vox editor call`, `voxels.fill`, `box`, `ramp`, `area`, `cover`, `print` and `place` take `"anchored": true`.
 
 A blast blows out what was built in a ball, and leaves the ground:
 
@@ -859,6 +883,34 @@ changes = "Levels/Harbour.level.voxels/12"
 regions = [[0, 0], [-1, 0]]
 ```
 
+### Kept and put back
+
+A game keeps what was built in a volume as bytes and puts it back later: a round started again from the course as it was built, a course a player built saved and loaded, a level reset. `Voxels.CaptureEdits` gives what changed since the scene made each endless volume: the edits added, each in a few numbers and a print by its GUID, then the voxels dug and placed, the grass cut and the trees felled, as a delta against the scene's own. `Voxels.ApplyEdits` puts each volume back as its scene made it and makes those changes again; `Voxels.ResetEdits` only puts it back. Both take away its pieces still falling.
+
+```csharp
+public VoxelVolume Course;
+byte[] built = [];
+
+// The course as the players built it, kept as the round starts.
+built = Voxels.CaptureEdits(Course);
+// The round is over and the course blown apart: build it again.
+Voxels.ApplyEdits(Course, built);
+// Or clear it back to the scene's own.
+Voxels.ResetEdits(Course);
+```
+
+Without a volume, they reach every endless volume; the bytes say which volume each part is for. Given a volume, `ApplyEdits` puts the first volume's changes into it, whichever it was captured from. 21 edits and 65 voxels set capture in 720 bytes. An edit that prints is made at the frame's end, once the print is read.
+
+`vox editor call` does the same, each one step to undo, with the bytes as text:
+
+```
+vox editor call voxels.capture '{ "obj": "Course" }'
+vox editor call voxels.apply '{ "obj": "Course", "edits": "<the edits voxels.capture gave>" }'
+vox editor call voxels.reset '{ "obj": "Course" }'
+```
+
+`voxels.capture` answers `{ "volumes": [{ "obj", "edits", "bytes" }] }`. In the editor, a volume's scene is what was last opened, so a volume added since has nothing of its own to go back to. In a game played over the network, apply and reset on the server alone, at a round's start, and before players join: what they change is not sent to players already in it.
+
 ### Colours
 
 A volume holds 4,224 colours: 128 every brick shares (the ground's, the generator's, the pavings' and the trees'), and 32 banks of 128 more. A print's colours, in each tint it is printed in, and a tinted fill's go together in one bank, so a brick of one building has all of its colours; each brick keeps the bank most of its voxels are in. Where two buildings of different banks meet in one brick, half a metre across, the voxels of the other take the shared colour nearest theirs. Sixty kinds of building of thirty colours each, each in a tint of its own, keep every colour.
@@ -1024,4 +1076,4 @@ The Profiler's **Voxel coarse rays**, **Depth (voxels)**, **Voxel shadows**, **O
 - Ways over a volume's ground aren't found more than about 100 m over a column's lowest ground, as on a tall building's roof. Its way may run up to a quarter of a metre past the rim of a drop.
 - What gives way under its own weight is found by parts of half-metre bricks: a load is shared as stiffly as each join's thinnest voxels hold, but within a part of a brick it is one body. A piece stamped back where it came to rest is part of the volume again, not of the house it fell from: it holds as what it lies on does. What was built in a volume of a set size, or in a piece, doesn't come loose.
 - A body's hit is shaped as its collider is: a box, ball or capsule, and the box round a mesh or several boxes.
-- Over the network, only volumes placed in the level's scenes are shared, not those in other dimensions. A player's own print, blast or felled tree is shown only once the server has made it. Pieces chipping each other and digging out what they hit are the server's, and reach players as what it dug.
+- Over the network, only volumes placed in the level's scenes are shared, not those in other dimensions. A player's own print, blast or felled tree is shown only once the server has made it. Pieces chipping each other and digging out what they hit are the server's, and reach players as what it dug. A change a player's script aims at one volume is asked of the server for every volume it touches. Edits applied or reset while players are in the game aren't sent to them.

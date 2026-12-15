@@ -62,6 +62,7 @@ pub use voxels::{
     VoxelCutPiece, VoxelCutRequest, VoxelCuts, VoxelCutting, VoxelFellingCall, VoxelEdits, VoxelPieces, VoxelPrintRequest, VoxelRaycast, VoxelRaycastMeeting, VoxelSea, VoxelSets,
     VoxelShapeRequest, VoxelShapes, VoxelWaterAt, VoxelWaterLookCall, VoxelFinishCall, VoxelBlasts, VoxelImpactData, VoxelImpacts, VoxelRopes, set_voxel_blasts, set_voxel_impacts, set_voxel_ropes, set_voxel_cuts, set_voxel_cutting, set_voxel_edits, set_voxel_felling, set_voxel_debris, VoxelDebrisAsk, VoxelDebrisCall, set_voxel_pieces, set_voxel_raycast,
     set_voxel_raycast_meeting, set_voxel_sets, set_voxel_shapes, set_voxel_water, set_voxel_water_look, set_voxel_finish, take_voxel_prints,
+    VoxelEditsState, VoxelVolumesOf, set_voxel_edits_state, voxel_aim,
 };
 pub use crowds::{CrowdRecordsState, FarFigureData, FarFiguresSet, set_crowd_records, set_far_figures};
 pub use storms::{STORM_NUMBERS, StormCall, StormState, set_storm_call, set_storm_state};

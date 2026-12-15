@@ -877,6 +877,7 @@ fn component_check(name: &str) -> Option<fn(&World, Entity) -> bool> {
         "Wheel" => |world, entity| world.has::<Wheel>(entity),
         "WaterWake" => |world, entity| world.has::<voxear_render::WaterWake>(entity),
         "DryArea" => |world, entity| world.has::<voxear_render::DryArea>(entity),
+        "VoxelVolume" => |world, entity| world.has::<voxear_render::VoxelVolume>(entity),
         "PostVolume" => |world, entity| world.has::<voxear_render::PostVolume>(entity),
         "WindZone" => |world, entity| world.has::<voxear_render::WindZone>(entity),
         "Ocean" => |world, entity| world.has::<voxear_render::Ocean>(entity),

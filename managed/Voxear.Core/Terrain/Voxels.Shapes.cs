@@ -16,7 +16,9 @@ public static unsafe partial class Voxels
 	/// Fills a box <paramref name="size"/> metres (along its own X, Y and Z) with <paramref name="material"/>, the middle
 	/// of its foot at <paramref name="foot"/>, turned <paramref name="turn"/> degrees about the up axis, clearing
 	/// <paramref name="clear"/> metres of air over its top: a paved square, a quay's edge, a levelled plot. Gives how many
-	/// volumes it reached, 0 without the engine.
+	/// volumes it reached, 0 without the engine. <paramref name="anchored"/>, it holds up what is built on it and hangs
+	/// from it as the ground does, and stands through blasts and hits: a course's frame pinned in the air. Each filling
+	/// call takes <c>anchored</c> the same way.
 	/// </summary>
 	public static int Box(
 		Vector3 foot,
@@ -24,29 +26,56 @@ public static unsafe partial class Voxels
 		VoxelMaterial material,
 		float turn = 0f,
 		float clear = 0f,
-		Color? tint = null)
+		Color? tint = null,
+		bool anchored = false)
 	{
-		return Shape(BoxShape, foot, size, turn, 0f, 0f, 0f, clear, [], (int)material, tint);
+		return Shape(BoxShape, foot, size, turn, 0f, 0f, 0f, clear, [], (int)material, tint, 0, anchored);
 	}
 
-	/// <summary>Carves a box out, as <see cref="Box"/> places one: a cellar, a prison cell, a cutting.</summary>
+	/// <summary>Fills a box in <paramref name="volume"/> alone, as <see cref="Box(Vector3, Vector3, VoxelMaterial, float, float, Color?, bool)"/> fills one.</summary>
+	public static int Box(
+		VoxelVolume volume,
+		Vector3 foot,
+		Vector3 size,
+		VoxelMaterial material,
+		float turn = 0f,
+		float clear = 0f,
+		Color? tint = null,
+		bool anchored = false)
+	{
+		return Shape(BoxShape, foot, size, turn, 0f, 0f, 0f, clear, [], (int)material, tint, volume.Obj.Id, anchored);
+	}
+
+	/// <summary>Carves a box out, as <see cref="Box(Vector3, Vector3, VoxelMaterial, float, float, Color?, bool)"/> places one: a cellar, a prison cell, a cutting.</summary>
 	public static int CarveBox(Vector3 foot, Vector3 size, float turn = 0f)
 	{
-		return Shape(BoxShape, foot, size, turn, 0f, 0f, 0f, 0f, [], -1, null);
+		return Shape(BoxShape, foot, size, turn, 0f, 0f, 0f, 0f, [], -1, null, 0, false);
+	}
+
+	/// <summary>Carves a box out of <paramref name="volume"/> alone.</summary>
+	public static int CarveBox(VoxelVolume volume, Vector3 foot, Vector3 size, float turn = 0f)
+	{
+		return Shape(BoxShape, foot, size, turn, 0f, 0f, 0f, 0f, [], -1, null, volume.Obj.Id, false);
 	}
 
 	/// <summary>
 	/// A slab half a metre tall, <paramref name="width"/> by <paramref name="depth"/> metres along X and Z, the middle of
 	/// its foot at <paramref name="foot"/>: a step, or half a block of ground.
 	/// </summary>
-	public static int Slab(Vector3 foot, float width, float depth, VoxelMaterial material, Color? tint = null)
+	public static int Slab(Vector3 foot, float width, float depth, VoxelMaterial material, Color? tint = null, bool anchored = false)
 	{
-		return Box(foot, new Vector3(width, 0.5f, depth), material, 0f, 0f, tint);
+		return Box(foot, new Vector3(width, 0.5f, depth), material, 0f, 0f, tint, anchored);
+	}
+
+	/// <summary>A slab in <paramref name="volume"/> alone.</summary>
+	public static int Slab(VoxelVolume volume, Vector3 foot, float width, float depth, VoxelMaterial material, Color? tint = null, bool anchored = false)
+	{
+		return Box(volume, foot, new Vector3(width, 0.5f, depth), material, 0f, 0f, tint, anchored);
 	}
 
 	/// <summary>
 	/// Fills a bank, a box whose top slopes from its foot at its back (its own -Z) up to its height at its front, placed
-	/// and turned as <see cref="Box"/> places one: a graded bank, a ramp down to the quay.
+	/// and turned as <see cref="Box(Vector3, Vector3, VoxelMaterial, float, float, Color?, bool)"/> places one: a graded bank, a ramp down to the quay.
 	/// </summary>
 	public static int Ramp(
 		Vector3 foot,
@@ -54,9 +83,24 @@ public static unsafe partial class Voxels
 		VoxelMaterial material,
 		float turn = 0f,
 		float clear = 0f,
-		Color? tint = null)
+		Color? tint = null,
+		bool anchored = false)
 	{
-		return Shape(RampShape, foot, size, turn, 0f, 0f, 0f, clear, [], (int)material, tint);
+		return Shape(RampShape, foot, size, turn, 0f, 0f, 0f, clear, [], (int)material, tint, 0, anchored);
+	}
+
+	/// <summary>Fills a bank in <paramref name="volume"/> alone.</summary>
+	public static int Ramp(
+		VoxelVolume volume,
+		Vector3 foot,
+		Vector3 size,
+		VoxelMaterial material,
+		float turn = 0f,
+		float clear = 0f,
+		Color? tint = null,
+		bool anchored = false)
+	{
+		return Shape(RampShape, foot, size, turn, 0f, 0f, 0f, clear, [], (int)material, tint, volume.Obj.Id, anchored);
 	}
 
 	/// <summary>
@@ -70,15 +114,36 @@ public static unsafe partial class Voxels
 		float high,
 		VoxelMaterial material,
 		float clear = 0f,
-		Color? tint = null)
+		Color? tint = null,
+		bool anchored = false)
 	{
-		return Shape(AreaShape, Vector3.Zero, Vector3.One, 0f, low, high, 0f, clear, outline, (int)material, tint);
+		return Shape(AreaShape, Vector3.Zero, Vector3.One, 0f, low, high, 0f, clear, outline, (int)material, tint, 0, anchored);
+	}
+
+	/// <summary>Fills an outline in <paramref name="volume"/> alone.</summary>
+	public static int Area(
+		VoxelVolume volume,
+		ReadOnlySpan<Vector2> outline,
+		float low,
+		float high,
+		VoxelMaterial material,
+		float clear = 0f,
+		Color? tint = null,
+		bool anchored = false)
+	{
+		return Shape(AreaShape, Vector3.Zero, Vector3.One, 0f, low, high, 0f, clear, outline, (int)material, tint, volume.Obj.Id, anchored);
 	}
 
 	/// <summary>Carves the outline out from <paramref name="low"/> up to <paramref name="high"/> metres.</summary>
 	public static int CarveArea(ReadOnlySpan<Vector2> outline, float low, float high)
 	{
-		return Shape(AreaShape, Vector3.Zero, Vector3.One, 0f, low, high, 0f, 0f, outline, -1, null);
+		return Shape(AreaShape, Vector3.Zero, Vector3.One, 0f, low, high, 0f, 0f, outline, -1, null, 0, false);
+	}
+
+	/// <summary>Carves an outline out of <paramref name="volume"/> alone.</summary>
+	public static int CarveArea(VoxelVolume volume, ReadOnlySpan<Vector2> outline, float low, float high)
+	{
+		return Shape(AreaShape, Vector3.Zero, Vector3.One, 0f, low, high, 0f, 0f, outline, -1, null, volume.Obj.Id, false);
 	}
 
 	/// <summary>
@@ -91,9 +156,23 @@ public static unsafe partial class Voxels
 		float depth,
 		VoxelMaterial material,
 		float clear = 0f,
-		Color? tint = null)
+		Color? tint = null,
+		bool anchored = false)
 	{
-		return Shape(CoverShape, Vector3.Zero, Vector3.One, 0f, 0f, 0f, depth, clear, outline, (int)material, tint);
+		return Shape(CoverShape, Vector3.Zero, Vector3.One, 0f, 0f, 0f, depth, clear, outline, (int)material, tint, 0, anchored);
+	}
+
+	/// <summary>Lays the top of the ground within an outline in <paramref name="volume"/> alone.</summary>
+	public static int Cover(
+		VoxelVolume volume,
+		ReadOnlySpan<Vector2> outline,
+		float depth,
+		VoxelMaterial material,
+		float clear = 0f,
+		Color? tint = null,
+		bool anchored = false)
+	{
+		return Shape(CoverShape, Vector3.Zero, Vector3.One, 0f, 0f, 0f, depth, clear, outline, (int)material, tint, volume.Obj.Id, anchored);
 	}
 
 	private static int Shape(
@@ -107,7 +186,9 @@ public static unsafe partial class Voxels
 		float clear,
 		ReadOnlySpan<Vector2> outline,
 		int fill,
-		Color? tint)
+		Color? tint,
+		ulong volume,
+		bool anchored)
 	{
 		if (!Native.IsConnected)
 		{
@@ -133,9 +214,39 @@ public static unsafe partial class Voxels
 			numbers[ShapeNumbers + i * 2] = outline[i].X;
 			numbers[ShapeNumbers + i * 2 + 1] = outline[i].Y;
 		}
-		fixed (float* sent = numbers)
+		var aimed = Aim(volume, anchored);
+		try
 		{
-			return Math.Max(Native.Api->VoxelShape(shape, sent, count, fill, Tint(tint)), 0);
+			fixed (float* sent = numbers)
+			{
+				return Math.Max(Native.Api->VoxelShape(shape, sent, count, fill, Tint(tint)), 0);
+			}
+		}
+		finally
+		{
+			Unaim(aimed);
+		}
+	}
+
+	/// <summary>
+	/// Aims the next change at <paramref name="volume"/>'s Obj alone (0 for every volume it reaches), what it builds
+	/// anchored: whether it aimed, to let go after with <see cref="Unaim"/>.
+	/// </summary>
+	private static bool Aim(ulong volume, bool anchored)
+	{
+		if (volume == 0 && !anchored)
+		{
+			return false;
+		}
+		Native.Api->VoxelAim(volume, anchored ? 1 : 0);
+		return true;
+	}
+
+	private static void Unaim(bool aimed)
+	{
+		if (aimed)
+		{
+			Native.Api->VoxelAim(0, 0);
 		}
 	}
 

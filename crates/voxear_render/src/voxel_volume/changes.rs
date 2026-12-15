@@ -48,7 +48,13 @@ const VERSION: u32 = 3;
 pub struct VoxelKind {
     pub material: VoxelMaterial,
     pub tint: Option<[u8; 3]>,
+    /// Whether it holds up what is built, as the ground does, whatever the
+    /// volume's anchor.
+    pub anchored: bool,
 }
+
+/// The bit over a kind's material number that marks it anchored.
+pub const ANCHORED: u8 = 0x80;
 
 /// How many shades water takes by how deep it lies, from shallow to deep
 /// (`WATER_SHADES` in `shaders/voxel_world.slang`).
@@ -58,7 +64,19 @@ impl VoxelKind {
     /// Water `shade` deep, from 0 (shallow, the bed showing through) to
     /// [`WATER_SHADES`] less one.
     pub fn water(shade: u8) -> Self {
-        Self { material: VoxelMaterial::Water, tint: Some([shade.min(WATER_SHADES - 1), 0, 0]) }
+        Self { material: VoxelMaterial::Water, tint: Some([shade.min(WATER_SHADES - 1), 0, 0]), anchored: false }
+    }
+
+    /// Its material's number, with [`ANCHORED`] over it where it is anchored:
+    /// how region files, deltas and the network write it.
+    pub fn byte(&self) -> u8 {
+        self.material as u8 | if self.anchored { ANCHORED } else { 0 }
+    }
+
+    /// Its material and whether it is anchored, from [`Self::byte`].
+    pub fn of_byte(byte: u8) -> Option<(VoxelMaterial, bool)> {
+        let material = *VoxelMaterial::ALL.get(usize::from(byte & !ANCHORED))?;
+        Some((material, byte & ANCHORED != 0))
     }
 
     /// How deep its water lies, as a shade: none for a ground or paving.
@@ -515,7 +533,7 @@ impl VoxelChanges {
         out.extend_from_slice(&region[1].to_le_bytes());
         out.push(self.kinds.len() as u8);
         for kind in &self.kinds {
-            out.push(kind.material as u8);
+            out.push(kind.byte());
             out.push(u8::from(kind.tint.is_some()));
             out.extend_from_slice(&kind.tint.unwrap_or_default());
         }
@@ -579,9 +597,9 @@ impl VoxelChanges {
         let mut codes = vec![0u8; kinds + 1];
         for code in codes.iter_mut().skip(1) {
             let kind = bytes.get(at..at + 5).context("the region ends early")?;
-            let material = *VoxelMaterial::ALL.get(usize::from(kind[0])).context("a voxel of no ground")?;
+            let (material, anchored) = VoxelKind::of_byte(kind[0]).context("a voxel of no ground")?;
             let tint = (kind[1] != 0).then(|| [kind[2], kind[3], kind[4]]);
-            *code = self.code_of(VoxelKind { material, tint }).context("too many kinds of voxel")?;
+            *code = self.code_of(VoxelKind { material, tint, anchored }).context("too many kinds of voxel")?;
             at += 5;
         }
         let count = u32::from_le_bytes(bytes.get(at..at + 4).context("the region ends early")?.try_into()?) as usize;
@@ -915,7 +933,7 @@ impl VoxelDelta {
         let mut out = Vec::new();
         put_varint(&mut out, kinds.len() as u64);
         for kind in &kinds {
-            out.push(kind.material as u8);
+            out.push(kind.byte());
             out.push(u8::from(kind.tint.is_some()));
             if let Some(tint) = kind.tint {
                 out.extend_from_slice(&tint);
@@ -1018,12 +1036,12 @@ impl VoxelDelta {
         };
         let mut kinds = Vec::new();
         for _ in 0..get_varint(body, &mut at)? {
-            let material = *VoxelMaterial::ALL.get(usize::from(byte(&mut at)?)).context("a voxel of no ground")?;
+            let (material, anchored) = VoxelKind::of_byte(byte(&mut at)?).context("a voxel of no ground")?;
             let tint = match byte(&mut at)? {
                 0 => None,
                 _ => Some([byte(&mut at)?, byte(&mut at)?, byte(&mut at)?]),
             };
-            kinds.push(VoxelKind { material, tint });
+            kinds.push(VoxelKind { material, tint, anchored });
         }
         let mut delta = VoxelDelta::default();
         for _ in 0..get_varint(body, &mut at)? {
@@ -1156,7 +1174,7 @@ mod tests {
     #[test]
     fn voxels_dug_and_placed_are_kept_and_read_back_from_their_regions() {
         let mut changes = VoxelChanges::default();
-        let brick = VoxelKind { material: VoxelMaterial::Bricks, tint: Some([200, 60, 60]) };
+        let brick = VoxelKind { material: VoxelMaterial::Bricks, tint: Some([200, 60, 60]), anchored: false };
         // A tunnel dug a voxel at a time, across two regions, and a wall built in it.
         for x in -40..40 {
             for y in 30..34 {
@@ -1188,10 +1206,29 @@ mod tests {
     }
 
     #[test]
+    fn a_voxel_placed_anchored_keeps_its_anchor_through_region_files_and_deltas() {
+        let plain = VoxelKind { material: VoxelMaterial::Ashlar, tint: None, anchored: false };
+        let anchored = VoxelKind { anchored: true, ..plain };
+        let mut changes = VoxelChanges::default();
+        changes.set(IVec3::new(1, 2, 3), Some(plain));
+        changes.set(IVec3::new(2, 2, 3), Some(anchored));
+        assert_eq!(changes.kinds().len(), 2, "two kinds: the same stone, anchored and not");
+        let regions = changes.regions();
+        let back = VoxelChanges::from_regions(regions.iter().map(|(_, bytes)| bytes.as_slice())).unwrap();
+        assert_eq!(back, changes);
+        let delta = VoxelDelta::from_bytes(&changes.delta_from(&VoxelChanges::default()).to_bytes()).unwrap();
+        let mut taken = VoxelChanges::default();
+        assert!(taken.apply_delta(&delta));
+        let code = taken.code(IVec3::new(2, 2, 3));
+        assert_eq!(taken.kinds()[usize::from(code) - 1], anchored);
+        assert_eq!(VoxelKind::of_byte(anchored.byte()), Some((VoxelMaterial::Ashlar, true)));
+    }
+
+    #[test]
     fn a_delta_takes_one_volumes_changes_to_anothers_and_reads_back_from_its_bytes() {
         let mut was = VoxelChanges::default();
-        let brick = VoxelKind { material: VoxelMaterial::Bricks, tint: Some([200, 60, 60]) };
-        let planks = VoxelKind { material: VoxelMaterial::Planks, tint: None };
+        let brick = VoxelKind { material: VoxelMaterial::Bricks, tint: Some([200, 60, 60]), anchored: false };
+        let planks = VoxelKind { material: VoxelMaterial::Planks, tint: None, anchored: false };
         for x in 0..40 {
             was.set(IVec3::new(x, 30, 5), Some(planks));
         }

@@ -40,17 +40,29 @@ public static unsafe partial class Voxels
 	/// </summary>
 	public static int Carve(Vector3 middle, float radius)
 	{
-		return Edit(middle, radius, -1);
+		return Edit(middle, radius, -1, 0, false);
+	}
+
+	/// <summary>Carves a ball out of <paramref name="volume"/> alone, as <see cref="Carve(Vector3, float)"/> carves one.</summary>
+	public static int Carve(VoxelVolume volume, Vector3 middle, float radius)
+	{
+		return Edit(middle, radius, -1, volume.Obj.Id, false);
 	}
 
 	/// <summary>
 	/// Fills a ball of <paramref name="radius"/> metres round <paramref name="middle"/> with
 	/// <paramref name="material"/> in every endless Voxel Volume it falls in. Gives how many volumes it reached, 0
-	/// without the engine.
+	/// without the engine. <paramref name="anchored"/>, it holds up what is built as the ground does.
 	/// </summary>
-	public static int Fill(Vector3 middle, float radius, VoxelMaterial material)
+	public static int Fill(Vector3 middle, float radius, VoxelMaterial material, bool anchored = false)
 	{
-		return Edit(middle, radius, (int)material);
+		return Edit(middle, radius, (int)material, 0, anchored);
+	}
+
+	/// <summary>Fills a ball in <paramref name="volume"/> alone, as <see cref="Fill(Vector3, float, VoxelMaterial, bool)"/> fills one.</summary>
+	public static int Fill(VoxelVolume volume, Vector3 middle, float radius, VoxelMaterial material, bool anchored = false)
+	{
+		return Edit(middle, radius, (int)material, volume.Obj.Id, anchored);
 	}
 
 	/// <summary>
@@ -78,7 +90,39 @@ public static unsafe partial class Voxels
 		Vector3 rotation,
 		bool fit = false,
 		VoxelMaterial? footing = null,
-		Color? tint = null)
+		Color? tint = null,
+		bool anchored = false)
+	{
+		return PrintInto(0, print, at, rotation, fit, footing, tint, anchored);
+	}
+
+	/// <summary>
+	/// Prints <paramref name="print"/> into <paramref name="volume"/> alone, as
+	/// <see cref="Print(VoxelPrint, Vector3, Vector3, bool, VoxelMaterial?, Color?, bool)"/> prints it. Anchored, it holds up
+	/// what is built on it and hangs from it as the ground does.
+	/// </summary>
+	public static bool Print(
+		VoxelVolume volume,
+		VoxelPrint print,
+		Vector3 at,
+		Vector3 rotation,
+		bool fit = false,
+		VoxelMaterial? footing = null,
+		Color? tint = null,
+		bool anchored = false)
+	{
+		return PrintInto(volume.Obj.Id, print, at, rotation, fit, footing, tint, anchored);
+	}
+
+	private static bool PrintInto(
+		ulong volume,
+		VoxelPrint print,
+		Vector3 at,
+		Vector3 rotation,
+		bool fit,
+		VoxelMaterial? footing,
+		Color? tint,
+		bool anchored)
 	{
 		if (!Native.IsConnected || !print.IsSet)
 		{
@@ -86,9 +130,17 @@ public static unsafe partial class Voxels
 		}
 		var bytes = System.Text.Encoding.UTF8.GetBytes(print.Reference);
 		var ground = footing is { } material ? (int)material : -1;
-		fixed (byte* text = bytes)
+		var aimed = Aim(volume, anchored);
+		try
 		{
-			return Native.Api->VoxelPrint(text, bytes.Length, &at, &rotation, fit ? 1 : 0, ground, Tint(tint)) == 1;
+			fixed (byte* text = bytes)
+			{
+				return Native.Api->VoxelPrint(text, bytes.Length, &at, &rotation, fit ? 1 : 0, ground, Tint(tint)) == 1;
+			}
+		}
+		finally
+		{
+			Unaim(aimed);
 		}
 	}
 
@@ -206,12 +258,20 @@ public static unsafe partial class Voxels
 		return has;
 	}
 
-	private static int Edit(Vector3 middle, float radius, int fill)
+	private static int Edit(Vector3 middle, float radius, int fill, ulong volume, bool anchored)
 	{
 		if (!Native.IsConnected)
 		{
 			return 0;
 		}
-		return Math.Max(Native.Api->VoxelEdit(&middle, radius, fill), 0);
+		var aimed = Aim(volume, anchored);
+		try
+		{
+			return Math.Max(Native.Api->VoxelEdit(&middle, radius, fill), 0);
+		}
+		finally
+		{
+			Unaim(aimed);
+		}
 	}
 }

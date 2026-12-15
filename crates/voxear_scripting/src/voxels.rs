@@ -10,12 +10,201 @@
 //! only it keeps the volumes (see `voxear_engine::voxel_volumes`); a print
 //! is printed after the frame, when the engine has its project's files.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::sync::OnceLock;
 
 use voxear_ecs::{Entity, World};
 
 use crate::interop::with_world;
+
+thread_local! {
+    /// The volume the next change goes to (0 for every one it reaches) and whether what it builds is anchored, as
+    /// `Voxels.*` with a `VoxelVolume` or `anchored:` set it round each call.
+    static AIM: Cell<(u64, bool)> = const { Cell::new((0, false)) };
+}
+
+/// The volume a script's change is aimed at, none for every volume it
+/// reaches, and whether what it fills, prints or places is anchored: holds
+/// up what is built, as the ground does.
+pub fn voxel_aim() -> (Option<Entity>, bool) {
+    let (obj, anchored) = AIM.get();
+    ((obj != 0).then(|| Entity::from_bits(obj)), anchored)
+}
+
+/// Aims the changes scripts make from now on at `obj`'s volume alone (0 for
+/// every one they reach), what they build anchored where `anchored` is 1:
+/// `Voxels.*` aims round each call and lets go after it.
+pub(crate) unsafe extern "C" fn voxel_aim_at(obj: u64, anchored: i32) -> i32 {
+    AIM.set((obj, anchored == 1));
+    1
+}
+
+/// What answers `Voxels.CaptureEdits`, `Voxels.ApplyEdits` and
+/// `Voxels.ResetEdits` for one volume: with `act` 0 its changes since its
+/// scene made it, as bytes (none for an Obj that is no endless Voxel
+/// Volume); 1 those of `bytes` made over it as its scene made it; 2 it put
+/// back as its scene made it.
+pub type VoxelEditsState = fn(&mut World, i32, Entity, &[u8]) -> anyhow::Result<Option<Vec<u8>>>;
+
+/// The endless Voxel Volumes there are: `only`, where it is one, or every one.
+pub type VoxelVolumesOf = fn(&World, Option<Entity>) -> Vec<Entity>;
+
+static EDITS_STATE: OnceLock<(VoxelEditsState, VoxelVolumesOf)> = OnceLock::new();
+
+/// Sets what answers `Voxels.CaptureEdits` and the rest, and what finds the
+/// volumes; the first set is kept.
+pub fn set_voxel_edits_state(state: VoxelEditsState, volumes: VoxelVolumesOf) {
+    let _ = EDITS_STATE.set((state, volumes));
+}
+
+/// What `Voxels.CaptureEdits` starts with, and its version.
+const EDITS_MAGIC: &[u8; 4] = b"VXED";
+const EDITS_VERSION: u8 = 1;
+
+/// `Voxels.CaptureEdits` (`act` 0), `Voxels.ApplyEdits` (1) and
+/// `Voxels.ResetEdits` (2), of `obj`'s volume alone or of every endless
+/// volume a save can name (`obj` 0). Capturing writes into `out` where the
+/// bytes fit and gives their length; applying and resetting give how many
+/// volumes they reached, or -1 with an error logged.
+pub(crate) unsafe extern "C" fn voxel_edits_state(
+    act: i32,
+    obj: u64,
+    data: *const u8,
+    len: i32,
+    out: *mut u8,
+    capacity: i32,
+) -> i32 {
+    let Some(&(state, volumes)) = EDITS_STATE.get() else { return -1 };
+    let bytes = match data.is_null() || len <= 0 {
+        true => &[][..],
+        false => unsafe { std::slice::from_raw_parts(data, len as usize) },
+    };
+    let only = (obj != 0).then(|| Entity::from_bits(obj));
+    let done = with_world(|world| Some(edits_state(world, (state, volumes), act, only, bytes)));
+    match done {
+        Some(Ok(answer)) if act == 0 => {
+            if !out.is_null() && answer.len() <= capacity.max(0) as usize {
+                unsafe { std::ptr::copy_nonoverlapping(answer.as_ptr(), out, answer.len()) };
+            }
+            answer.len() as i32
+        }
+        Some(Ok(answer)) => answer.first().copied().map_or(0, i32::from),
+        Some(Err(error)) => {
+            tracing::error!(target: "script", "Voxels edits: {error:#}");
+            -1
+        }
+        None => -1,
+    }
+}
+
+/// The endless volumes a script's edits reach: `only`, or every one with a
+/// volume; each by what a save calls its Obj.
+fn keyed_volumes(world: &World, volumes: VoxelVolumesOf, only: Option<Entity>) -> Vec<(String, Entity)> {
+    let mut volumes: Vec<(String, Entity)> = volumes(world, only)
+        .into_iter()
+        .filter_map(|entity| {
+            let key = crate::services::with_services(|services| services.obj_key(world, entity)).flatten();
+            // An Obj a save cannot name is still captured and put back by itself, aimed at.
+            key.or_else(|| only.map(|_| String::new())).map(|key| (key, entity))
+        })
+        .collect();
+    volumes.sort_by(|a, b| a.0.cmp(&b.0));
+    volumes
+}
+
+/// Captures, applies or resets as [`voxel_edits_state`] says: the bytes
+/// captured, or the count of volumes reached as one byte.
+fn edits_state(
+    world: &mut World,
+    (state, volumes): (VoxelEditsState, VoxelVolumesOf),
+    act: i32,
+    only: Option<Entity>,
+    bytes: &[u8],
+) -> anyhow::Result<Vec<u8>> {
+    use anyhow::Context;
+    match act {
+        0 => {
+            let mut out = EDITS_MAGIC.to_vec();
+            out.push(EDITS_VERSION);
+            let mut kept = Vec::new();
+            for (key, entity) in keyed_volumes(world, volumes, only) {
+                if let Some(edits) = state(world, 0, entity, &[])? {
+                    kept.push((key, edits));
+                }
+            }
+            put_count(&mut out, kept.len());
+            for (key, edits) in kept {
+                put_count(&mut out, key.len());
+                out.extend_from_slice(key.as_bytes());
+                put_count(&mut out, edits.len());
+                out.extend_from_slice(&edits);
+            }
+            Ok(out)
+        }
+        1 => {
+            anyhow::ensure!(bytes.len() >= 5 && &bytes[..4] == EDITS_MAGIC, "not the edits of Voxel Volumes");
+            anyhow::ensure!(bytes[4] <= EDITS_VERSION, "edits of Voxel Volumes of version {}, which this Voxear cannot read", bytes[4]);
+            let mut at = 5;
+            let mut reached = 0u8;
+            for _ in 0..take_count(bytes, &mut at)? {
+                let length = take_count(bytes, &mut at)?;
+                let key = std::str::from_utf8(bytes.get(at..at + length).context("the edits end early")?)?.to_string();
+                at += length;
+                let length = take_count(bytes, &mut at)?;
+                let edits = bytes.get(at..at + length).context("the edits end early")?;
+                at += length;
+                // Aimed at one volume, the first volume's edits go to it, whatever it was called.
+                let entity = match only {
+                    Some(only) => Some(only),
+                    None => crate::services::with_services(|services| services.obj_by_key(world, &key)).flatten(),
+                };
+                if let Some(entity) = entity
+                    && state(world, 1, entity, edits)?.is_some()
+                {
+                    reached = reached.saturating_add(1);
+                }
+                if only.is_some() {
+                    break;
+                }
+            }
+            Ok(vec![reached])
+        }
+        _ => {
+            let mut reached = 0u8;
+            for (_, entity) in keyed_volumes(world, volumes, only) {
+                if state(world, 2, entity, &[])?.is_some() {
+                    reached = reached.saturating_add(1);
+                }
+            }
+            Ok(vec![reached])
+        }
+    }
+}
+
+fn put_count(out: &mut Vec<u8>, mut count: usize) {
+    loop {
+        let byte = (count & 0x7F) as u8;
+        count >>= 7;
+        if count == 0 {
+            out.push(byte);
+            return;
+        }
+        out.push(byte | 0x80);
+    }
+}
+
+fn take_count(bytes: &[u8], at: &mut usize) -> anyhow::Result<usize> {
+    let mut count = 0usize;
+    for shift in (0..64).step_by(7) {
+        let byte = *bytes.get(*at).ok_or_else(|| anyhow::anyhow!("the edits end early"))?;
+        *at += 1;
+        count |= usize::from(byte & 0x7F) << shift;
+        if byte & 0x80 == 0 {
+            return Ok(count);
+        }
+    }
+    anyhow::bail!("a count too large")
+}
 
 /// What answers `Voxels.Carve` and `Voxels.Fill`: a ball round a place of
 /// the world, its radius in metres, carved out for `fill` -1 or else filled
@@ -292,6 +481,10 @@ pub struct VoxelPrintRequest {
     pub fit: bool,
     pub footing: i32,
     pub tint: Option<[u8; 3]>,
+    /// The volume it is printed into alone (none for every one it reaches),
+    /// and whether it is anchored, as the script aimed it.
+    pub volume: Option<Entity>,
+    pub anchored: bool,
 }
 
 thread_local! {
@@ -320,7 +513,8 @@ pub(crate) unsafe extern "C" fn voxel_print(
     }
     let print = unsafe { crate::interop::utf8(print, length) }.into_owned();
     let (at, rotation) = unsafe { (*at, *rotation) };
-    let request = VoxelPrintRequest { print, at, rotation, fit: fit == 1, footing, tint: tint_of(tint) };
+    let (volume, anchored) = voxel_aim();
+    let request = VoxelPrintRequest { print, at, rotation, fit: fit == 1, footing, tint: tint_of(tint), volume, anchored };
     PRINTS.with_borrow_mut(|prints| prints.push(request));
     1
 }

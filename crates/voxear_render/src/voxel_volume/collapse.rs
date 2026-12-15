@@ -254,7 +254,8 @@ impl<'a> Grid<'a> {
             Made::Ground | Made::Log => (HOLDS, 0),
             Made::Edit(e, VoxelHeld::Fill(material)) => {
                 let edit = &volume.edits[e as usize];
-                if self.anchor == VoxelAnchor::Earth && is_earth(material) && edit.tint.is_none() {
+                let earth = self.anchor == VoxelAnchor::Earth && is_earth(material) && edit.tint.is_none();
+                if earth || edit.anchored {
                     return (HOLDS, 0);
                 }
                 let colour = self.fill_colour(material, edit.tint, c);
@@ -262,6 +263,9 @@ impl<'a> Grid<'a> {
             }
             Made::Edit(e, VoxelHeld::Colour(place)) => {
                 let edit = &volume.edits[e as usize];
+                if edit.anchored {
+                    return (HOLDS, 0);
+                }
                 let Some(printed) = edit.print() else { return (BUILT, 0) };
                 let mut colour = printed.print.volume_colour(usize::from(place) - 1);
                 if let Some(tint) = edit.tint {
@@ -278,7 +282,8 @@ impl<'a> Grid<'a> {
                 let Some(kind) = volume.changes.kinds().get(usize::from(code).wrapping_sub(1)).copied() else {
                     return (HOLDS, 0);
                 };
-                if self.anchor == VoxelAnchor::Earth && is_earth(kind.material) && kind.tint.is_none() {
+                let earth = self.anchor == VoxelAnchor::Earth && is_earth(kind.material) && kind.tint.is_none();
+                if earth || kind.anchored {
                     return (HOLDS, 0);
                 }
                 let colour = match kind.tint {
@@ -847,6 +852,54 @@ pub(super) mod tests {
         assert_eq!(grid.class(IVec3::new(160, 30, 160)), HOLDS);
         let only = VoxelVolume { anchor: VoxelAnchor::Ground, ..volume.clone() };
         assert_eq!(Grid::new(&only, None).class(IVec3::new(160, 30, 160)), BUILT);
+    }
+
+    #[test]
+    fn a_frame_built_anchored_in_empty_air_holds_what_hangs_from_it_and_stands_through_a_blast() {
+        // An empty volume, no ground at all: a frame of ashlar pinned 4 m up, and a post of planks hanging under it.
+        let mut volume =
+            VoxelVolume { endless: true, size: Vec3::new(16.0, 8.0, 16.0), ground: None, ..VoxelVolume::default() };
+        let frame = VoxelEdit::boxed(Vec3::new(8.0, 4.0, 8.0), Vec3::new(4.0, 0.5, 1.0), Quat::IDENTITY, Some(VoxelMaterial::Ashlar));
+        let post = VoxelEdit::boxed(Vec3::new(8.0, 2.0, 8.0), Vec3::new(0.5, 2.0, 0.5), Quat::IDENTITY, Some(VoxelMaterial::Planks));
+        volume.edits.push(frame.clone().anchoring(true));
+        volume.edits.push(post);
+        let mut grid = Grid::new(&volume, None);
+        assert_eq!(grid.class(IVec3::new(128, 66, 128)), HOLDS, "the frame holds as the ground would");
+        assert_eq!(grid.class(IVec3::new(128, 40, 128)), BUILT, "the post is built");
+        // The post cut through at 3 m: what is under the cut comes loose, what is over it hangs on from the frame.
+        let cut = |volume: &VoxelVolume, ys: std::ops::Range<i32>| {
+            let mut changes = (*volume.changes).clone();
+            let mut dug = Vec::new();
+            for z in 124..132 {
+                for y in ys.clone() {
+                    for x in 124..132 {
+                        changes.set(IVec3::new(x, y, z), None);
+                        dug.push(IVec3::new(x, y, z));
+                    }
+                }
+            }
+            (VoxelVolume { changes: Arc::new(changes), ..volume.clone() }, dug)
+        };
+        let (cut_post, dug) = cut(&volume, 47..49);
+        let (_, done) = loosen(&cut_post, &dug);
+        assert_eq!(done.pieces.len(), 1, "{:?}", done.pieces.iter().map(|p| p.voxels.len()).collect::<Vec<_>>());
+        assert_eq!(done.pieces[0].voxels.len(), 8 * 15 * 8, "the post under the cut alone");
+        // A blast over the frame leaves it, and digs the post's top under it.
+        let (_, blasted, _) = blast_dig(&volume, VoxelBlast { at: Vec3::new(8.0, 4.0, 8.0), radius: 0.6 });
+        assert!(!blasted.is_empty() && blasted.iter().all(|c| c.y < 64), "only the post: {} dug", blasted.len());
+        // Not anchored, the frame holds nothing: a cut through the post's top lets the whole of it go.
+        let mut loose = volume.clone();
+        loose.edits = crate::VoxelEdits::from(vec![frame, loose.edits[1].clone()]);
+        let (cut_top, dug) = cut(&loose, 62..64);
+        let (_, done) = loosen(&cut_top, &dug);
+        let voxels: usize = done.pieces.iter().map(|p| p.voxels.len()).sum();
+        assert_eq!(voxels, 8 * 30 * 8 + 64 * 8 * 16, "the frame and the post under the cut both fall");
+        // A voxel placed anchored holds as an anchored fill does.
+        let mut placed = (*volume.changes).clone();
+        let kind = crate::VoxelKind { material: VoxelMaterial::Bricks, tint: None, anchored: true };
+        placed.set(IVec3::new(10, 10, 10), Some(kind));
+        let placed = VoxelVolume { changes: Arc::new(placed), ..volume };
+        assert_eq!(Grid::new(&placed, None).class(IVec3::new(10, 10, 10)), HOLDS);
     }
 
     #[test]

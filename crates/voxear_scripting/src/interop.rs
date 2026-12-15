@@ -43,7 +43,7 @@ use crate::ui::{
     ui_style, ui_text, ui_value, ui_visible,
 };
 
-pub(crate) const API_VERSION: u32 = 108;
+pub(crate) const API_VERSION: u32 = 109;
 
 /// Engine functions scripts call.
 #[repr(C)]
@@ -720,6 +720,13 @@ pub(crate) struct NativeApi {
     /// 0 for what is built there); how many it threw, or -1.
     pub voxel_throw_debris:
         unsafe extern "C" fn(at: *const [f32; 3], velocity: *const [f32; 3], count: i32, colour: u32) -> i32,
+    /// Aims the `Voxels.*` changes after it at `obj`'s volume alone (0 for every one they reach), what they build
+    /// anchored where `anchored` is 1.
+    pub voxel_aim: unsafe extern "C" fn(obj: u64, anchored: i32) -> i32,
+    /// `Voxels.CaptureEdits` (`act` 0), `Voxels.ApplyEdits` (1) and `Voxels.ResetEdits` (2), of `obj`'s volume or of
+    /// every one (0): the bytes captured into `out` where they fit, and their length; else how many volumes, or -1.
+    pub voxel_edits_state:
+        unsafe extern "C" fn(act: i32, obj: u64, data: *const u8, len: i32, out: *mut u8, capacity: i32) -> i32,
 }
 
 /// What scripts asked of shader packs, for the engine to do after the frame.
@@ -824,10 +831,13 @@ pub enum ComponentKind {
     Whole = 47,
     /// A camera that keeps a group of Objs in view, and shakes.
     CameraRig = 48,
+    /// A box of small voxels: whether an Obj has one, how large it is, and
+    /// whether it is endless.
+    VoxelVolume = 49,
 }
 
 /// The most kinds `kind_value` answers.
-const KINDS: usize = 49;
+const KINDS: usize = 50;
 static KIND_VALUES: [std::sync::OnceLock<ComponentValues>; KINDS] = [const { std::sync::OnceLock::new() }; KINDS];
 
 /// Sets what answers a kind of component in scripts; the first set is kept.
@@ -2490,6 +2500,8 @@ pub(crate) fn native_api(time: *const Time) -> NativeApi {
         voxel_impacts: crate::voxels::voxel_impacts,
         voxel_debris: crate::voxels::voxel_debris,
         voxel_throw_debris: crate::voxels::voxel_throw_debris,
+        voxel_aim: crate::voxels::voxel_aim_at,
+        voxel_edits_state: crate::voxels::voxel_edits_state,
     }
 }
 

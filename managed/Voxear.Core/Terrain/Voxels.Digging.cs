@@ -21,13 +21,19 @@ public static unsafe partial class Voxels
 	/// </summary>
 	public static int Dig(Vector3 point)
 	{
-		return SetVoxels([point], -1, null);
+		return SetVoxels([point], -1, null, 0, false);
 	}
 
 	/// <summary>Digs out the voxel at each of <paramref name="points"/>, as <see cref="Dig(Vector3)"/> does one.</summary>
 	public static int Dig(ReadOnlySpan<Vector3> points)
 	{
-		return SetVoxels(points, -1, null);
+		return SetVoxels(points, -1, null, 0, false);
+	}
+
+	/// <summary>Digs out the voxel at each of <paramref name="points"/> in <paramref name="volume"/> alone.</summary>
+	public static int Dig(VoxelVolume volume, ReadOnlySpan<Vector3> points)
+	{
+		return SetVoxels(points, -1, null, volume.Obj.Id, false);
 	}
 
 	/// <summary>
@@ -45,15 +51,24 @@ public static unsafe partial class Voxels
 	/// 	Voxels.Place(hit.Point + hit.Normal * 0.05f, VoxelMaterial.Water);
 	/// </code>
 	/// </example>
-	public static int Place(Vector3 point, VoxelMaterial material, Color? tint = null)
+	public static int Place(Vector3 point, VoxelMaterial material, Color? tint = null, bool anchored = false)
 	{
-		return SetVoxels([point], (int)material, tint);
+		return SetVoxels([point], (int)material, tint, 0, anchored);
 	}
 
-	/// <summary>Places a voxel at each of <paramref name="points"/>, as <see cref="Place(Vector3, VoxelMaterial, Color?)"/> does one.</summary>
-	public static int Place(ReadOnlySpan<Vector3> points, VoxelMaterial material, Color? tint = null)
+	/// <summary>
+	/// Places a voxel at each of <paramref name="points"/>, as <see cref="Place(Vector3, VoxelMaterial, Color?, bool)"/>
+	/// does one. <paramref name="anchored"/>, they hold up what is built as the ground does.
+	/// </summary>
+	public static int Place(ReadOnlySpan<Vector3> points, VoxelMaterial material, Color? tint = null, bool anchored = false)
 	{
-		return SetVoxels(points, (int)material, tint);
+		return SetVoxels(points, (int)material, tint, 0, anchored);
+	}
+
+	/// <summary>Places a voxel at each of <paramref name="points"/> in <paramref name="volume"/> alone.</summary>
+	public static int Place(VoxelVolume volume, ReadOnlySpan<Vector3> points, VoxelMaterial material, Color? tint = null, bool anchored = false)
+	{
+		return SetVoxels(points, (int)material, tint, volume.Obj.Id, anchored);
 	}
 
 	/// <summary>
@@ -62,18 +77,32 @@ public static unsafe partial class Voxels
 	/// </summary>
 	public static int Restore(ReadOnlySpan<Vector3> points)
 	{
-		return SetVoxels(points, -2, null);
+		return SetVoxels(points, -2, null, 0, false);
 	}
 
-	private static int SetVoxels(ReadOnlySpan<Vector3> points, int to, Color? tint)
+	/// <summary>Lets the voxel at each of <paramref name="points"/> in <paramref name="volume"/> alone go back.</summary>
+	public static int Restore(VoxelVolume volume, ReadOnlySpan<Vector3> points)
+	{
+		return SetVoxels(points, -2, null, volume.Obj.Id, false);
+	}
+
+	private static int SetVoxels(ReadOnlySpan<Vector3> points, int to, Color? tint, ulong volume, bool anchored)
 	{
 		if (!Native.IsConnected || points.IsEmpty)
 		{
 			return 0;
 		}
-		fixed (Vector3* sent = points)
+		var aimed = Aim(volume, anchored);
+		try
 		{
-			return Math.Max(Native.Api->VoxelSet(sent, points.Length, to, Tint(tint)), 0);
+			fixed (Vector3* sent = points)
+			{
+				return Math.Max(Native.Api->VoxelSet(sent, points.Length, to, Tint(tint)), 0);
+			}
+		}
+		finally
+		{
+			Unaim(aimed);
 		}
 	}
 }

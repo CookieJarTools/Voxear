@@ -290,7 +290,7 @@ fn a_dig_a_print_and_a_cut_agree_to_the_voxel_on_every_machine() {
 
     // One voxel placed, one dug.
     let before = game.sent();
-    let brick = VoxelKind { material: VoxelMaterial::Planks, tint: None };
+    let brick = VoxelKind { material: VoxelMaterial::Planks, tint: None, anchored: false };
     voxel_sync::ask(
         &mut game.clients[1].engine.world,
         &VoxelAsk::Set { points: vec![Vec3::new(6.03, 2.03, 6.03)], to: Some(brick) },
@@ -486,7 +486,7 @@ fn a_player_joining_late_gets_every_change_made_before() {
         None,
         None,
     );
-    let stone = VoxelKind { material: VoxelMaterial::Ashlar, tint: Some([200, 190, 170]) };
+    let stone = VoxelKind { material: VoxelMaterial::Ashlar, tint: Some([200, 190, 170]), anchored: false };
     voxear_engine::voxel_volumes::set_voxels(
         server,
         &points(Vec3::new(6.0, 2.0, 16.0), Vec3::new(7.0, 6.0, 17.0)),
@@ -556,7 +556,7 @@ fn a_players_own_dig_and_box_show_at_once_and_stay_as_the_server_answers_with_no
     };
     voxear_engine::voxel_asks::set_rules(&mut game.server.engine.world, rules);
     let placed = Vec3::new(7.03, 2.03, 7.03);
-    let planks = Some(VoxelKind { material: VoxelMaterial::Planks, tint: None });
+    let planks = Some(VoxelKind { material: VoxelMaterial::Planks, tint: None, anchored: false });
     voxel_sync::ask(&mut game.clients[1].engine.world, &VoxelAsk::Set { points: vec![placed], to: planks }).unwrap();
     assert!(set_at(&game.clients[1], placed).is_some(), "placed at once");
     game.frames(20);

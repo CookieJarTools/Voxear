@@ -3384,7 +3384,7 @@ fn voxels_dug_and_placed_one_at_a_time_are_the_cpus_and_go_over_the_edits() {
     // A box of ashlar, a trench dug a voxel wide through it and the ground, and a wall of red bricks built in it.
     let slab = VoxelEdit::boxed(ground, Vec3::new(3.0, 0.5, 3.0), Quat::IDENTITY, Some(VoxelMaterial::Ashlar));
     let mut changes = voxear_render::VoxelChanges::default();
-    let red = voxear_render::VoxelKind { material: VoxelMaterial::Bricks, tint: Some([200, 40, 40]) };
+    let red = voxear_render::VoxelKind { material: VoxelMaterial::Bricks, tint: Some([200, 40, 40]), anchored: false };
     for x in -24..24 {
         for y in -6..9 {
             changes.set(top + voxear_core::math::IVec3::new(x, y, 0), None);

@@ -11,7 +11,7 @@ namespace Voxear.Interop;
 /// </summary>
 internal static unsafe class Bootstrap
 {
-	public const uint ApiVersion = 108;
+	public const uint ApiVersion = 109;
 
 	/// <summary>The name Initialize is exported by from a game's native library; the engine looks it up by this name.</summary>
 	public const string NativeEntryPoint = "voxear_initialize";

@@ -510,6 +510,12 @@ public readonly partial struct Obj : IEquatable<Obj>
 	/// </summary>
 	public DryArea? DryArea => DryArea.Of(this);
 
+	/// <summary>
+	/// The Obj's Voxel Volume, a box of small voxels; null when it has none. Give it to the <see cref="Voxels"/> calls
+	/// that take one to change it alone.
+	/// </summary>
+	public VoxelVolume? VoxelVolume => VoxelVolume.Of(this);
+
 	/// <summary>Gives the Obj a Dry Area, a box 2 by 2 by 4 metres with no Bilge, unless it has one, and returns it.</summary>
 	public DryArea AddDryArea()
 	{

@@ -434,7 +434,7 @@ fn read_points(r: &mut BitReader) -> Option<Vec<Vec3>> {
 }
 
 fn write_kind(w: &mut BitWriter, kind: &VoxelKind) {
-    w.write_bits(kind.material as u32, 8);
+    w.write_bits(u32::from(kind.byte()), 8);
     w.write_bool(kind.tint.is_some());
     if let Some(tint) = kind.tint {
         w.write_bytes(&tint);
@@ -442,7 +442,7 @@ fn write_kind(w: &mut BitWriter, kind: &VoxelKind) {
 }
 
 fn read_kind(r: &mut BitReader) -> Option<VoxelKind> {
-    let material = *VoxelMaterial::ALL.get(r.read_bits(8)? as usize)?;
+    let (material, anchored) = VoxelKind::of_byte(r.read_bits(8)? as u8)?;
     let tint = if r.read_bool()? {
         let mut tint = [0u8; 3];
         r.read_bytes(&mut tint)?;
@@ -450,7 +450,7 @@ fn read_kind(r: &mut BitReader) -> Option<VoxelKind> {
     } else {
         None
     };
-    Some(VoxelKind { material, tint })
+    Some(VoxelKind { material, tint, anchored })
 }
 
 fn write_text(w: &mut BitWriter, text: &str) {
@@ -509,6 +509,7 @@ pub fn write_edit(w: &mut BitWriter, data: &VoxelEditData) {
         data.tint.is_some(),
         data.clear != 0.0,
         data.fit,
+        data.anchored,
     ];
     has.iter().for_each(|&h| w.write_bool(h));
     if let Some(print) = &data.print {
@@ -557,11 +558,11 @@ pub fn read_edit(r: &mut BitReader) -> Option<VoxelEditData> {
         4 => VoxelEditShape::Cover,
         _ => return None,
     };
-    let mut has = [false; 12];
+    let mut has = [false; 13];
     for h in &mut has {
         *h = r.read_bool()?;
     }
-    let mut data = VoxelEditData { shape, fit: has[11], ..VoxelEditData::default() };
+    let mut data = VoxelEditData { shape, fit: has[11], anchored: has[12], ..VoxelEditData::default() };
     if has[0] {
         data.print = Some(read_text(r)?);
     }
@@ -2105,7 +2106,7 @@ mod tests {
             }),
             VoxelAsk::Set {
                 points: vec![Vec3::ONE, Vec3::X],
-                to: Some(VoxelKind { material: VoxelMaterial::Bricks, tint: None }),
+                to: Some(VoxelKind { material: VoxelMaterial::Bricks, tint: None, anchored: false }),
             },
             VoxelAsk::Restore { points: vec![Vec3::Z] },
             VoxelAsk::Cut {

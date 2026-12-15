@@ -1967,7 +1967,7 @@ mod tests {
         volume.changes = std::sync::Arc::new(changes);
         // A stone laid on its end, which it bears no more.
         let mut loaded = (*volume.changes).clone();
-        let stone = VoxelKind { material: VoxelMaterial::Ashlar, tint: None };
+        let stone = VoxelKind { material: VoxelMaterial::Ashlar, tint: None, anchored: false };
         let mut placed = Vec::new();
         for x in 92..100 {
             for y in 56..104 {
@@ -2019,7 +2019,7 @@ mod tests {
         }
         volume.changes = std::sync::Arc::new(changes);
         let mut loaded = (*volume.changes).clone();
-        let stone = VoxelKind { material: VoxelMaterial::Ashlar, tint: None };
+        let stone = VoxelKind { material: VoxelMaterial::Ashlar, tint: None, anchored: false };
         let mut placed = Vec::new();
         for x in 100 - wide..100 {
             for y in 56..56 + tall {

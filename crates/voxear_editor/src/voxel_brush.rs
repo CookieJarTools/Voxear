@@ -554,7 +554,7 @@ impl VoxelTools {
         // Half a voxel into the one met, or out onto the face beside it.
         let inward = if stroke.fill { 1.0 } else { -1.0 } * 0.5 / 16.0;
         let at = hit.point + hit.normal * inward;
-        let kind = stroke.fill.then_some(voxear_render::VoxelKind { material: ui.ground, tint: ui.tint() });
+        let kind = stroke.fill.then_some(voxear_render::VoxelKind { material: ui.ground, tint: ui.tint(), anchored: false });
         voxear_engine::voxel_volumes::set_voxels(world, &[at], kind, Some(stroke.entity));
     }
 

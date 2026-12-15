@@ -942,7 +942,7 @@ pub fn stamp(volume: &VoxelVolume, changes: &mut VoxelChanges, piece: &VoxelPiec
             continue;
         }
         let [r, g, b, _] = piece.palette[usize::from(place) - 1];
-        let kind = VoxelKind { material: VoxelMaterial::Dirt, tint: Some([r, g, b]) };
+        let kind = VoxelKind { material: VoxelMaterial::Dirt, tint: Some([r, g, b]), anchored: false };
         placed += usize::from(changes.set(c, Some(kind)));
     }
     placed

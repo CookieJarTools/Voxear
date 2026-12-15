@@ -326,6 +326,10 @@ pub struct VoxelEditData {
     /// Whether a print is fitted to the ground, on a footing of its fill.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub fit: bool,
+    /// Whether what it fills or prints holds up what is built, as the ground
+    /// does.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub anchored: bool,
 }
 
 /// The shape of an edit as a scene names it; a print is an edit with a
@@ -386,6 +390,7 @@ impl Default for VoxelEditData {
             tint: None,
             clear: 0.0,
             fit: false,
+            anchored: false,
         }
     }
 }
@@ -458,7 +463,7 @@ impl VoxelEditData {
             }
             None => self.shaped(),
         };
-        Some(edit.tinted(self.tint))
+        Some(edit.tinted(self.tint).anchoring(self.anchored))
     }
 
     /// The edit a shape makes, which needs nothing read: not a print's.
@@ -471,7 +476,7 @@ impl VoxelEditData {
             VoxelEditShape::Area => VoxelEdit::area(self.points.clone(), self.low, self.high, self.fill),
             VoxelEditShape::Cover => VoxelEdit::cover(self.points.clone(), self.depth, self.fill),
         };
-        edit.clearing(self.clear).tinted(self.tint)
+        edit.clearing(self.clear).tinted(self.tint).anchoring(self.anchored)
     }
 }
 
@@ -895,18 +900,21 @@ fn generator_of(
 /// Sets what answers `Voxels.Carve`, `Voxels.Fill`, `Voxels.Box` and the other shapes, `Voxels.Dig` and
 /// `Voxels.Place`, `Voxels.Print`, `Voxels.Raycast`, `Voxels.WaterAt` and `Voxels.Sea` in scripts.
 pub(crate) fn register() {
+    voxear_scripting::set_voxel_edits_state(crate::voxel_rounds::script_state, crate::voxel_rounds::volumes);
+    voxear_scripting::set_kind_values(voxear_scripting::ComponentKind::VoxelVolume, crate::voxel_rounds::values);
     voxear_scripting::set_voxel_edits(|world, at, radius, fill| {
         let reach = Vec3::splat(radius.max(0.0));
         let at = Vec3::from(at);
         let carve = fill == -1;
+        let (only, anchored) = voxear_scripting::voxel_aim();
+        let Some(fill) = material_from_script(fill) else { return -1 };
+        let data = VoxelEditData { anchored, ..VoxelEditData::ball(at.to_array(), radius.max(0.0), fill) };
         // On a player's machine, the server is asked.
         if crate::voxel_sync::asks(world) {
-            let Some(fill) = material_from_script(fill) else { return -1 };
-            let data = VoxelEditData::ball(at.to_array(), radius.max(0.0), fill);
             crate::voxel_sync::ask(world, &crate::voxel_sync::VoxelAsk::Shape(data));
-            return reached_by(world, at - reach, at + reach, None).len() as i32;
+            return reached_by(world, at - reach, at + reach, only).len() as i32;
         }
-        settling(world, carve, at - reach, at + reach, |world| from_script(world, at.to_array(), radius, fill))
+        settling(world, carve, at - reach, at + reach, |world| shape_edit(world, &data, only) as i32)
     });
     voxear_scripting::set_voxel_ropes(|world, act, n, obj| match act {
         0 => {
@@ -938,13 +946,14 @@ pub(crate) fn register() {
         use crate::voxel_collapse::{BlastOptions, blast};
         use crate::voxel_felling::CutPieces;
         let pieces = if pieces == 1 { CutPieces::Gone } else { CutPieces::Fall };
+        let (only, _) = voxear_scripting::voxel_aim();
         if crate::voxel_sync::asks(world) {
             let at = Vec3::from(at);
             let reach = Vec3::splat(radius.max(0.0));
             crate::voxel_sync::ask(world, &crate::voxel_sync::VoxelAsk::Blast { at, radius, pieces, throw });
-            return [reached_by(world, at - reach, at + reach, None).len() as i32, 0];
+            return [reached_by(world, at - reach, at + reach, only).len() as i32, 0];
         }
-        let done = blast(world, Vec3::from(at), radius, BlastOptions { pieces, throw, ..BlastOptions::default() }, None);
+        let done = blast(world, Vec3::from(at), radius, BlastOptions { pieces, throw, ..BlastOptions::default() }, only);
         [done.reached, done.dug].map(|n| n.min(i32::MAX as usize) as i32)
     });
     voxear_scripting::set_voxel_water(
@@ -959,22 +968,25 @@ pub(crate) fn register() {
     voxear_scripting::set_voxel_shapes(|world, request| {
         let carve = request.fill == -1;
         let (low, high) = request_reach(request);
+        let (only, anchored) = voxear_scripting::voxel_aim();
+        let Some(data) = shape_of_script(request) else { return -1 };
+        let data = VoxelEditData { anchored, ..data };
         if crate::voxel_sync::asks(world) {
-            let Some(data) = shape_of_script(request) else { return -1 };
             crate::voxel_sync::ask(world, &crate::voxel_sync::VoxelAsk::Shape(data));
-            return reached_by(world, low, high, None).len() as i32;
+            return reached_by(world, low, high, only).len() as i32;
         }
-        settling(world, carve, low, high, |world| shape_from_script(world, request))
+        settling(world, carve, low, high, |world| shape_edit(world, &data, only) as i32)
     });
     voxear_scripting::set_voxel_sets(|world, points, to, tint| {
         let points: Vec<Vec3> = points.iter().map(|p| Vec3::from(*p)).collect();
+        let (only, anchored) = voxear_scripting::voxel_aim();
         if crate::voxel_sync::asks(world) {
             use crate::voxel_sync::VoxelAsk;
             let ask = match to {
                 -2 => VoxelAsk::Restore { points },
                 to => match material_from_script(to) {
                     Some(material) => {
-                        VoxelAsk::Set { points, to: material.map(|material| VoxelKind { material, tint }) }
+                        VoxelAsk::Set { points, to: material.map(|material| VoxelKind { material, tint, anchored }) }
                     }
                     None => return -1,
                 },
@@ -988,14 +1000,14 @@ pub(crate) fn register() {
         }
         match to {
             -2 => {
-                unset_voxels(world, &points, None);
+                unset_voxels(world, &points, only);
                 points.len() as i32
             }
             to => match material_from_script(to) {
                 Some(material) => {
-                    let kind = material.map(|material| VoxelKind { material, tint });
+                    let kind = material.map(|material| VoxelKind { material, tint, anchored });
                     let (low, high) = points.iter().fold((Vec3::MAX, Vec3::MIN), |(l, h), p| (l.min(*p), h.max(*p)));
-                    settling(world, kind.is_none(), low, high, |world| set_voxels(world, &points, kind, None) as i32)
+                    settling(world, kind.is_none(), low, high, |world| set_voxels(world, &points, kind, only) as i32)
                 }
                 None => -1,
             },
@@ -1444,31 +1456,12 @@ pub fn sea_level(world: &World) -> Option<f32> {
         })
 }
 
-/// A script's carve (`fill` -1) or fill with the ground numbered as
-/// `VoxelMaterial` in Voxear.Core numbers it: how many volumes it reached,
-/// or -1 for a ground there is none of.
-fn from_script(world: &mut World, at: [f32; 3], radius: f32, fill: i32) -> i32 {
-    match material_from_script(fill) {
-        Some(fill) => edit(world, Vec3::from(at), radius, fill, None) as i32,
-        None => -1,
-    }
-}
-
 /// The ground a script numbers as `VoxelMaterial` in Voxear.Core numbers
 /// it: `Some(None)` for -1, air; none for a number there is none of.
 fn material_from_script(number: i32) -> Option<Option<VoxelMaterial>> {
     match number {
         -1 => Some(None),
         number => VoxelMaterial::ALL.get(usize::try_from(number).ok()?).map(|&material| Some(material)),
-    }
-}
-
-/// A script's shaped edit (`Voxels.Box` and the rest): how many volumes it
-/// reached, or -1 for a shape or a ground there is none of.
-fn shape_from_script(world: &mut World, request: &voxear_scripting::VoxelShapeRequest) -> i32 {
-    match shape_of_script(request) {
-        Some(data) => shape_edit(world, &data, None) as i32,
-        None => -1,
     }
 }
 
@@ -1599,7 +1592,7 @@ pub fn print_as(
     let data = VoxelEditData { print: Some(guid.to_string()), ..data.clone() };
     let made = |data: &VoxelEditData| {
         let printed = VoxelEdit::printed(voxel_print.clone(), Vec3::from(data.at), data.turn());
-        if data.fit { printed.fitted(data.fill) } else { printed }.tinted(data.tint)
+        if data.fit { printed.fitted(data.fill) } else { printed }.tinted(data.tint).anchoring(data.anchored)
     };
     let (low, high) = made(&data).reach();
     let reached = reached_by(world, low, high, only);
@@ -1612,11 +1605,14 @@ pub fn print_as(
 
 /// Prints what scripts asked to print this frame (`Voxels.Print`), in order.
 pub(crate) fn print_from_scripts(content: &mut Content, world: &mut World) {
+    // Edits put back that print, which waited for the project's files.
+    crate::voxel_rounds::apply_waiting(content, world);
     for request in voxear_scripting::take_voxel_prints() {
         let data = VoxelEditData {
             fit: request.fit,
             fill: material_from_script(request.footing).flatten(),
             tint: request.tint,
+            anchored: request.anchored,
             ..VoxelEditData::printed(request.print.clone(), request.at, request.rotation)
         };
         // On a player's machine, the server is asked, by the print's GUID.
@@ -1632,7 +1628,7 @@ pub(crate) fn print_from_scripts(content: &mut Content, world: &mut World) {
             }
             continue;
         }
-        if print_as(content, world, &data, None).is_none() {
+        if print_as(content, world, &data, request.volume).is_none() {
             tracing::error!(target: "script", "Voxels.Print: {} is not a Voxel Print in the project", request.print);
         }
     }
@@ -1834,11 +1830,13 @@ mod tests {
             VoxelEditData { clear: 2.0, ..VoxelEditData::boxed([1.0, 2.0, 3.0], [4.0, 0.5, 2.0], [0.0, 20.0, 0.0], Some(VoxelMaterial::Cobbles)) },
             VoxelEditData::ramp([1.0, 2.0, 3.0], [2.0, 1.0, 4.0], [0.0; 3], Some(VoxelMaterial::Dirt)),
             VoxelEditData { tint: Some([200, 60, 60]), ..VoxelEditData::area(vec![[0.0, 0.0], [4.0, 0.0], [4.0, 3.0]], 1.0, 1.5, Some(VoxelMaterial::Planks)) },
-            VoxelEditData::cover(vec![[0.0, 0.0], [4.0, 0.0], [4.0, 3.0]], 0.25, Some(VoxelMaterial::Bricks)),
+            VoxelEditData { anchored: true, ..VoxelEditData::cover(vec![[0.0, 0.0], [4.0, 0.0], [4.0, 3.0]], 0.25, Some(VoxelMaterial::Bricks)) },
             VoxelEditData { fit: true, fill: Some(VoxelMaterial::Ashlar), ..VoxelEditData::printed("Prints/Hut.voxprint".into(), [3.0, 1.0, 2.0], [0.0; 3]) },
         ];
         let data = VoxelVolumeData { endless: true, edits, ..VoxelVolumeData::default() };
         let text = toml::to_string(&data).unwrap();
+        assert_eq!(text.matches("anchored = true").count(), 1, "written only where anchored: {text}");
+        assert!(data.edits[3].shaped().anchored && !data.edits[2].shaped().anchored);
         for written in ["shape = \"box\"", "shape = \"ramp\"", "shape = \"area\"", "shape = \"cover\"", "fill = \"cobbles\"", "fit = true", "tint = [200, 60, 60]"] {
             assert!(text.contains(written), "{written} in {text}");
         }

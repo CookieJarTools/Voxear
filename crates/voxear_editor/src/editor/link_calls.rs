@@ -325,6 +325,9 @@ impl Editor {
             "voxels.cut_rope" => self.voxels_cut_rope(args),
             "voxels.settled" => self.voxels_settled(),
             "voxels.debris" => self.voxels_debris(args),
+            "voxels.capture" => self.voxels_capture(args),
+            "voxels.apply" => self.voxels_apply(args),
+            "voxels.reset" => self.voxels_reset(args),
             "net.voxels" => self.net_voxels(),
             "voxel_prints.make" => self.voxel_prints_make(args),
             "voxel_prints.info" => self.voxel_prints_info(args),
@@ -2979,6 +2982,7 @@ impl Editor {
             }
             _ => None,
         };
+        let anchored = args.get("anchored").and_then(Json::as_bool).unwrap_or(false);
         let only = match args.get("obj") {
             Some(obj) => Some(link::resolve_obj(&self.game, obj)?),
             None => None,
@@ -2998,7 +3002,11 @@ impl Editor {
             let Some(before) = crate::history::VoxelStroke::start(&self.game.engine.world, entity) else { continue };
             let world = &mut self.game.engine.world;
             let was = world.get::<VoxelVolume>(entity).cloned();
-            if voxear_engine::voxel_volumes::edit(world, at, radius, fill, Some(entity)) > 0 {
+            let data = voxear_engine::voxel_volumes::VoxelEditData {
+                anchored,
+                ..voxear_engine::voxel_volumes::VoxelEditData::ball(at.to_array(), radius.max(0.0), fill)
+            };
+            if voxear_engine::voxel_volumes::shape_edit(world, &data, Some(entity)) > 0 {
                 reached += 1;
                 if let Some(was) = was.filter(|_| settles) {
                     let (low, high) = (at - radius, at + radius);
@@ -3010,6 +3018,57 @@ impl Editor {
                 self.shown_again();
             }
         }
+        done(json!({ "reached": reached }))
+    }
+
+    fn voxels_capture(&mut self, args: &Json) -> Called {
+        let only = match args.get("obj") {
+            Some(obj) if !obj.is_null() => Some(link::resolve_obj(&self.game, obj)?),
+            _ => None,
+        };
+        let world = &self.game.engine.world;
+        let volumes: Vec<Json> = voxear_engine::voxel_rounds::volumes(world, only)
+            .into_iter()
+            .filter_map(|entity| {
+                let bytes = voxear_engine::voxel_rounds::capture(world, entity)?;
+                let edits = voxear_engine::voxel_rounds::as_text(&bytes);
+                Some(json!({ "obj": obj_ref(&self.game, entity), "edits": edits, "bytes": bytes.len() }))
+            })
+            .collect();
+        done(json!({ "volumes": volumes }))
+    }
+
+    fn voxels_apply(&mut self, args: &Json) -> Called {
+        let entity = link::resolve_obj(&self.game, need(args, "obj")?)?;
+        let text = need(args, "edits")?.as_str().ok_or_else(|| bad("`edits` is the text `voxels.capture` gave"))?;
+        let bytes = voxear_engine::voxel_rounds::from_text(text).map_err(|error| bad(format!("`edits`: {error:#}")))?;
+        let Some(before) = ObjState::of(&self.game.engine.world, entity) else {
+            return Err(refuse(ErrorKind::WrongValue, "`obj` is no Voxel Volume"));
+        };
+        let applied = voxear_engine::voxel_rounds::apply(&mut self.game.engine.world, entity, &bytes)
+            .map_err(|error| refuse(ErrorKind::WrongValue, format!("`edits`: {error:#}")))?;
+        voxear_engine::voxel_rounds::apply_waiting(&mut self.game.content, &mut self.game.engine.world);
+        if applied {
+            self.record_change(entity, before);
+            self.shown_again();
+        }
+        done(json!({ "applied": applied }))
+    }
+
+    fn voxels_reset(&mut self, args: &Json) -> Called {
+        let only = match args.get("obj") {
+            Some(obj) if !obj.is_null() => Some(link::resolve_obj(&self.game, obj)?),
+            _ => None,
+        };
+        let mut reached = 0;
+        for entity in voxear_engine::voxel_rounds::volumes(&self.game.engine.world, only) {
+            let Some(before) = ObjState::of(&self.game.engine.world, entity) else { continue };
+            if voxear_engine::voxel_rounds::reset(&mut self.game.engine.world, entity) {
+                reached += 1;
+                self.record_change(entity, before);
+            }
+        }
+        self.shown_again();
         done(json!({ "reached": reached }))
     }
 
@@ -3039,6 +3098,7 @@ impl Editor {
             fit: args.get("fit").and_then(Json::as_bool).unwrap_or(false),
             fill: material_of(args, "footing")?,
             tint: tint_of(args)?,
+            anchored: args.get("anchored").and_then(Json::as_bool).unwrap_or(false),
             ..voxear_engine::voxel_volumes::VoxelEditData::printed(guid.to_string(), at.to_array(), rotation)
         };
         let mut reached = 0;
@@ -3100,6 +3160,7 @@ impl Editor {
         data.fill = fill;
         data.tint = tint_of(args)?;
         data.clear = number("clear").unwrap_or(0.0).max(0.0);
+        data.anchored = args.get("anchored").and_then(Json::as_bool).unwrap_or(false);
         let only = match args.get("obj") {
             Some(obj) if !obj.is_null() => Some(link::resolve_obj(&self.game, obj)?),
             _ => None,
@@ -3138,7 +3199,11 @@ impl Editor {
         let kind = match call {
             "voxels.place" => {
                 let _ = need(args, "material")?;
-                material_of(args, "material")?.map(|material| VoxelKind { material, tint: tint_of(args).ok().flatten() })
+                {
+                    let anchored = args.get("anchored").and_then(Json::as_bool).unwrap_or(false);
+                    let tint = tint_of(args).ok().flatten();
+                    material_of(args, "material")?.map(|material| VoxelKind { material, tint, anchored })
+                }
             }
             _ => None,
         };

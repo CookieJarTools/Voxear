@@ -981,6 +981,31 @@ fn a_tool_carves_and_fills_an_endless_voxel_volume_each_one_step_to_undo() {
         .flat_map(|volume| std::fs::read_dir(volume.path()).unwrap().flatten().map(|file| file.path()))
         .collect();
     assert_eq!(regions.len(), 1, "one region file: {regions:?}");
+    // A frame built anchored, aimed at this volume; its changes captured, reset and put back, each one step to undo.
+    // Saved, the scene was read again: the volume is another entity now. Out of play it has no scene of its own to
+    // go back to: reset, it is empty, and the edits are put back into an empty volume.
+    let entity = link::resolve_obj(&editor.game, &volume).unwrap();
+    let volume_of = |editor: &Editor| editor.game.engine.world.get::<voxear_render::VoxelVolume>(entity).unwrap().clone();
+    let edits = |editor: &Editor| volume_of(editor).edits.clone();
+    let set = |editor: &Editor| volume_of(editor).changes.count();
+    let frame = json!({ "at": [4.0, 8.0, 4.0], "size": [3.0, 0.5, 1.0], "material": "ashlar", "anchored": true, "obj": volume });
+    assert_eq!(done(&mut editor, &mut renderer, "voxels.box", frame)["reached"], 1);
+    assert!(edits(&editor).last().unwrap().anchored);
+    let captured = done(&mut editor, &mut renderer, "voxels.capture", json!({ "obj": volume }));
+    let text = captured["volumes"][0]["edits"].clone();
+    assert!(captured["volumes"][0]["bytes"].as_u64().unwrap() < 400, "{captured}");
+    let built = (edits(&editor), set(&editor));
+    assert_eq!(done(&mut editor, &mut renderer, "voxels.reset", json!({ "obj": volume }))["reached"], 1);
+    assert_eq!((edits(&editor).len(), set(&editor)), (0, 0), "emptied");
+    assert_eq!(done(&mut editor, &mut renderer, "voxels.apply", json!({ "obj": volume, "edits": text }))["applied"], true);
+    assert_eq!((edits(&editor), set(&editor)), built, "put back");
+    done(&mut editor, &mut renderer, "undo", json!({}));
+    assert_eq!((edits(&editor).len(), set(&editor)), (0, 0), "the putting back taken back");
+    done(&mut editor, &mut renderer, "undo", json!({}));
+    assert_eq!((edits(&editor), set(&editor)), built, "the reset taken back");
+    let refused = ask(&mut editor, &mut renderer, "voxels.apply", json!({ "obj": volume, "edits": "not edits" })).unwrap_err();
+    assert_eq!(refused.kind, ErrorKind::BadArguments, "{refused}");
+    assert_eq!((edits(&editor), set(&editor)), built, "left as it was");
     // Opened again, the voxels dug come back from their region.
     drop(editor);
     let Some((_, editor)) = open(dir.path()) else { return };

@@ -919,6 +919,38 @@ A volume holds 4,224 colours: 128 every brick shares (the ground's, the generato
 
 A model made into a [[Voxel Prints|Voxel Print]] is printed into the ground as another change, kept in order with the rest: a sandbag wall or a crate of voxels, solid all through, which a ball carved later bites into. Set the **Brush** to Print to place one with a click, or call `Voxels.Print` from a script. A print can be fitted to the ground, its inside cleared and a footing under it where the ground falls away, and tinted.
 
+### A volume of a set size
+
+A volume of a set size is changed as an endless one is: carved, filled, built with boxes and ramps, printed into, dug and placed a voxel at a time, from scripts, the brush's calls and `vox editor call`, with a `VoxelVolume` to change it alone. What a change makes is laid over its own ground and stamps, in order, and the volume is made again on a thread of its own, as when any of it changes. Its changes are kept in its scene, saved in region files beside it, and captured, reset and put back as an endless volume's are (see [Kept and put back](#kept-and-put-back)). A crate, a platform or a whole course 30 m long is one:
+
+```toml
+[obj.voxel_volume]
+size = [32.0, 12.0, 4.0]
+voxels_per_metre = 16
+ground_on = false
+
+[[obj.voxel_volume.edits]]
+shape = "box"
+at = [16.0, 0.0, 2.0]
+size = [32.0, 1.0, 4.0]
+fill = "rock"
+```
+
+```csharp
+public VoxelVolume Platform;
+
+// A hole carved in it where a bomb went off, and the brick wall beside it built back up.
+Voxels.Carve(Platform, bomb.Position, 1.5f);
+Voxels.Box(Platform, wallFoot, new Vector3(0.5f, 2f, 4f), VoxelMaterial.Bricks);
+```
+
+It differs from an endless one in this:
+
+- **Nothing comes loose.** What was built stays where it is, whatever is dug out under it; a blast, a felled tree's fall and a body's hit don't change it. Carve it to break it.
+- **No water.** Water filled or placed in it is left out.
+- **Turned, it is left as it is.** One turned or scaled with its Obj is drawn turned, but takes no changes and doesn't collide.
+- **Made whole.** Each change makes the whole volume again on the CPU, for drawing and for collision, each on a thread of its own: a box 16 m by 8 m by 16 m at 16 voxels a metre, with its own ground and a wall built in it, takes about 50 ms for each. A larger one, or one with more voxels a metre, takes longer to show a change.
+
 ### Where a ray meets the ground
 
 `Voxels.Raycast` finds where a ray first meets an endless volume's ground, as it was made and changed, and its trees' logs and leaves, within a reach; not its grass or flowers, unless it is asked to meet them with `VoxelRayMeets.Cover`. Then it meets them as the layer they grow in: as tall as their kind grows, less what a cut left of them. It is worked out on the CPU the way the GPU makes the ground and places the trees, so every machine finds the same, in well under a millisecond:
@@ -931,6 +963,8 @@ if (Voxels.Raycast(camera.Position, camera.Forward, out var hit, 6f) && Input.Pr
 }
 ```
 
+A volume of a set size is met too: its ground, its stamps and what was built in it, not its grass or flowers, at once after a change.
+
 `hit` has the point, on the face of the voxel met, which way that face looks, how far along the ray, and the volume's Obj. `vox editor call voxels.raycast '{ "from": [0, 40, 0], "direction": [0, -1, 0] }'` finds the same.
 
 ## Collision
@@ -942,6 +976,8 @@ The ground is never made whole for physics. Its solid voxels are made into shape
 A character walking at 6 m/s over a generator's hills, through a wood of 100 trees a hectare, costs about 0.2 ms a physics step; a step that has to make a chunk at once takes about 5 ms, every two metres or so going down steep slopes. Over the volume's own hills a step stays under 0.5 ms.
 
 Physics rays (`Physics.Raycast`) meet only the chunks made round what moves; `Voxels.Raycast` meets the whole ground.
+
+A volume of a set size collides too, in the same chunks: its ground, its stamps and what was built in it. Which of its voxels are solid is worked out as a level starts; after a change it is worked out again on a thread of its own, and what moves collides with it as it was until then, a few frames at most.
 
 ## Navigation
 
@@ -1072,7 +1108,7 @@ The Profiler's **Voxel coarse rays**, **Depth (voxels)**, **Voxel shadows**, **O
 - One of a set size is drawn whole, however far away it is. Smooth water is laid over the full detail's rivers alone: further out, their beds are dry unless the water is of voxels.
 - An endless one made by a generator has no Cave Network halls yet. Water placed, and the rivers' water in a pit dug beside them, lies still: it doesn't flow on while the game plays, nor drain when a bank holding it is dug away. Water placed far from the camera isn't drawn in the rings past its reach. Its sea is under the ground inland too, so a cave dug below the sea's level is under water; turn the volume's Sea off where there is no coast.
 - Every tree of a kind is one of four plants. A felled tree lying as a body isn't kept when the level is left: only one stamped back is. A felled piece waits about a second before it falls, while collision round it is made, and felling a tree takes a few tenths of a second on the CPU. Its crops can't be harvested. Grass blades short enough to stand wholly in the half-metre brick with their soil keep still in the wind.
-- A volume of a set size can't be changed yet, only an endless one. A volume of a set size doesn't collide yet; an endless one does.
+- A volume of a set size doesn't hold water, nothing built in it comes loose, and one turned or scaled with its Obj takes no changes and doesn't collide (see [A volume of a set size](#a-volume-of-a-set-size)). Its changes aren't sent over the network yet.
 - Ways over a volume's ground aren't found more than about 100 m over a column's lowest ground, as on a tall building's roof. Its way may run up to a quarter of a metre past the rim of a drop.
 - What gives way under its own weight is found by parts of half-metre bricks: a load is shared as stiffly as each join's thinnest voxels hold, but within a part of a brick it is one body. A piece stamped back where it came to rest is part of the volume again, not of the house it fell from: it holds as what it lies on does. What was built in a volume of a set size, or in a piece, doesn't come loose.
 - A body's hit is shaped as its collider is: a box, ball or capsule, and the box round a mesh or several boxes.

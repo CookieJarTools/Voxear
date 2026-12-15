@@ -149,4 +149,4 @@ Greywater Basin prints 1,496 kinds of print, 1.87 GB of voxels at 16 a metre, wh
 
 ## What it doesn't do yet
 
-- A volume of a set size can't take prints, only an endless one.
+- In a volume of a set size nothing a print hangs over comes loose, and a ghost's fit is checked against endless volumes alone.

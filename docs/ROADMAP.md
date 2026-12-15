@@ -5459,8 +5459,12 @@ horizon, editable a voxel at a time. Research, measurements and the plan:
     A hit breaks through by pushing the skin out as a plug, and breaks joins further round the more energy it has.
 - **For a side-on game of courses built and blown apart (2026-12-15).**
   - An endless volume with no ground and no generator is empty air, no floor either, on the GPU as on the CPU: a
-    course is built in it from nothing (manual: No ground: building from nothing). A volume of a set size still
-    can't be changed and doesn't collide.
+    course is built in it from nothing (manual: No ground: building from nothing).
+  - A volume of a set size is changed as an endless one is: carved, filled, printed into, dug and placed in, from
+    scripts and `vox editor call`, its changes laid over its ground and stamps, saved, captured and put back. It
+    collides and rays meet it, its solid voxels made again on a thread of their own after a change (about 50 ms for
+    16 × 8 × 16 m at 16 voxels a metre). Nothing in it comes loose, it holds no water, one turned with its Obj is
+    left as it is, and its changes aren't sent over the network yet.
   - Edits, prints and voxels placed **anchored** hold as the ground does, whatever the Anchor: a frame pinned in
     the air holds what hangs from it. Kept in scenes, region files and deltas (a bit of the material byte).
   - Every `Voxels` change, blast and print takes a `VoxelVolume` (a typed field, or `obj.VoxelVolume`) to change

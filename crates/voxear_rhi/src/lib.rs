@@ -26,7 +26,7 @@ pub use device::{
 };
 pub use frame::{Acquire, Acquired, FRAMES_IN_FLIGHT, Frame, Frames};
 pub use gpu_allocator::MemoryLocation;
-pub use memory::{MEMORY_CAP_VARIABLE, MemoryBudget, parse_size};
+pub use memory::{MEMORY_CAP_VARIABLE, MemoryBudget, WindowClaim, parse_size};
 pub use pipeline::{
     Blend, GraphicsPipelineDesc, KeptGraphicsDesc, PipelineJob, PipelineMaker, ShaderModule, create_compute_pipeline,
     create_graphics_pipeline, make_pipelines,

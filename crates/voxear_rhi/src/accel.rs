@@ -256,6 +256,11 @@ impl TopLevel {
     }
 
     /// Writes this frame's instances, as many as fit; the build records them.
+    /// How many instances it holds at the most.
+    pub fn capacity(&self) -> u32 {
+        self.capacity
+    }
+
     pub fn write(&mut self, instances: &[Instance]) {
         let written: Vec<vk::AccelerationStructureInstanceKHR> = instances
             .iter()

@@ -230,6 +230,22 @@ pub struct GpuMemory {
     pub capacity: u64,
 }
 
+impl GpuMemory {
+    /// The allocations added up by name, the largest first: one line a
+    /// pool, as `vox render --gpu-memory` lists them.
+    pub fn pools(&self) -> Vec<(String, u64)> {
+        let mut pools: Vec<(String, u64)> = Vec::new();
+        for (name, bytes) in &self.allocations {
+            match pools.iter_mut().find(|(pool, _)| pool == name) {
+                Some((_, held)) => *held += bytes,
+                None => pools.push((name.clone(), *bytes)),
+            }
+        }
+        pools.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        pools
+    }
+}
+
 impl Gpu {
     /// What the allocator holds now.
     pub fn memory(&self) -> GpuMemory {

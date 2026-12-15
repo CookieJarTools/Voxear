@@ -106,10 +106,10 @@ pub struct Gpu {
     /// This device's number among those the program made, which what it
     /// makes carries (see `memory::Dropped`).
     pub(crate) serial: u64,
-    /// The cap on the memory Voxear may take, 0 for none, and the bytes it
-    /// holds (see [`Gpu::memory_budget`]).
-    pub(crate) memory_cap: std::sync::atomic::AtomicU64,
-    pub(crate) memory_held: std::sync::atomic::AtomicU64,
+    /// What Voxear holds of the GPU's memory and the computer's, the cap,
+    /// and whether what does not fit may go to the computer's memory (see
+    /// [`Gpu::memory_budget`]).
+    pub(crate) memory: crate::memory::MemoryState,
 }
 
 /// A window to present to.
@@ -234,6 +234,7 @@ impl Gpu {
         let mut timeline = vk::SemaphoreTypeCreateInfo::default().semaphore_type(vk::SemaphoreType::TIMELINE);
         let sparse_bound =
             unsafe { device.create_semaphore(&vk::SemaphoreCreateInfo::default().push_next(&mut timeline), None)? };
+        let memory = crate::memory::MemoryState::new(&instance, physical);
         let gpu = Self {
             debug_utils: debug_utils.then(|| ext::debug_utils::Device::new(&instance, &device)),
             decompression: decompress.then(|| nv::memory_decompression::Device::new(&instance, &device)),
@@ -260,8 +261,7 @@ impl Gpu {
             sparse_bound,
             sparse_binds: std::sync::atomic::AtomicU64::new(0),
             serial: crate::memory::next_gpu(),
-            memory_cap: std::sync::atomic::AtomicU64::new(crate::memory::cap_from_environment()),
-            memory_held: std::sync::atomic::AtomicU64::new(0),
+            memory,
         };
         Ok((gpu, surface))
     }
@@ -271,7 +271,7 @@ impl Gpu {
     /// the cap where one is set: of its largest heap on the GPU. None where
     /// the GPU does not say and no cap is set.
     pub fn memory_left(&self) -> Option<u64> {
-        let capped = self.memory_cap.load(std::sync::atomic::Ordering::Relaxed) > 0;
+        let capped = self.memory.cap.load(std::sync::atomic::Ordering::Relaxed) > 0;
         (self.info.memory_budget || capped).then(|| self.memory_budget().left())
     }
 

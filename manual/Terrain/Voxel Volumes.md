@@ -311,6 +311,32 @@ With **Own Ground** on, the volume has rolling ground of its own voxels, grass o
 - **Flowers**: how many flowers grow, from 0 to 1: red with yellow middles, purple spikes, white tufts, and pink ones with yellow middles.
 - **Seed**: two volumes alike but for their Seed have different ground.
 
+### No ground: building from nothing
+
+An endless volume with **Own Ground** off and no **Generator** is empty air: no ground, grass or trees, and no floor at its bottom either, so nothing is drawn and nothing collides. Everything in it is what edits, prints and placed voxels put there, so a game can build a course, a sky island or an arena from nothing, from a script or with the brush.
+
+To set one up, make an endless volume, open its **Ground** section, turn **Own Ground** off and leave **Generator** at None. In the scene:
+
+```toml
+[objs.components.voxel_volume]
+endless = true
+ground_on = false
+size = [16.0, 64.0, 16.0]
+```
+
+Then build in it:
+
+```csharp
+// A floor of rock to start on, and a plank bridge out over the drop.
+Voxels.Slab(start, 6f, 4f, VoxelMaterial.Rock);
+Voxels.Slab(bridge, 8f, 1f, VoxelMaterial.Planks);
+```
+
+- **Nothing under it.** A volume with ground has a solid floor, its bottom voxel, under everything; an empty one has none. A body that falls off what was built falls on out of the volume, so a game catches it with its own height to fall to.
+- **What holds.** With **Anchor** as it comes, earth filled or placed untinted (rock, dirt, sand and the rest) holds where it is, floating or not. Planks, pavings, prints and anything tinted are built, and with no ground to stand on, a part of them comes loose whole as soon as a voxel of it is dug. Build what must stay up of untinted earth, or hang the rest from it, or set **Anchor** to Everything so nothing ever comes loose.
+- **Collision and rays.** Bodies, characters and `Voxels.Raycast` meet what was built and nothing else.
+- **Seen far off.** Its rings past the **Reach** show what was built out to its **Distance**. It has no **Horizon**: there is no ground to show past the last ring.
+
 ## Trees
 
 An endless volume grows trees where its ground grows grass. Each kind is one of the project's plants (a `.voxplant`, as a world of blocks grows its trees from), picked in a **Trees** row with how many grow **A Hectare**. **Add Tree** adds another kind; picking None for a kind takes it away.

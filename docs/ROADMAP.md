@@ -5374,6 +5374,41 @@ horizon, editable a voxel at a time. Research, measurements and the plan:
     (407 MB against 359).
   - **Left.** A ring's size is guessed from the ring before it, and the first ring is the largest, so a cap stops
     one or two rings sooner than it needs to. The render-scale cut works only where TAA upscales.
+  - **Full memory no longer ends the game (2026-12-15).** A game whose small scene took 3.5 GB ran out of memory at
+    the start, and stopped.
+    - **The computer's memory last.** After the render scale, what still does not fit goes in the computer's memory
+      in place of the card's, slower to draw from, with one Console warning. Outside a frame, as while the renderer
+      starts or a game loads its assets, nothing can be cut, so it goes there at once. Only with the computer's
+      memory full too does the game stop. Under `VOXEAR_GPU_MEMORY=300M`, Hello's window used to exit at the start
+      (`allocating 436207616 bytes for vertices`); it now runs, and at 100M too.
+    - **Two windows on one card.** A program with a window keeps a file locked while it runs, named by the card. With
+      another Voxear window open on the same card, each leaves the other half of what is free, so the editor going
+      into play, or a game beside it, has room. The stats say so.
+    - **Made as the scene needs it.** The space every mesh shares took 600 MB at the start whatever the scene. It is
+      now sparse, its memory bound as meshes fill it; where the card cannot do that, it is made smaller when little
+      is free. Each view's draw lists and ray-tracing scene start small and grow with the instances; the sea's waves
+      and the grass are made the first frame either is drawn, the posed vertices once a model with bones is in the
+      world, and the skins' pool starts at 4 MB, not 32.
+    - **Measured** on Hello, `vox render` at 1280 × 720: 1279 MB held before, 401 MB after; the driver counted
+      1706 MiB and 838 MiB. The picture is the same to the pixel. `vox render --gpu-memory` lists it pool by pool.
+
+      | Pool | Before | After |
+      |---|---|---|
+      | vertices, indices, lightmap UVs, meshlets | 601 MB | 9.5 MB |
+      | posed vertices | 52 MB | none |
+      | each view's draws, instances and draw instances, two frames | 120 MB | 7.4 MB |
+      | skins | 32 MB | 4 MB |
+      | grass blades, two frames | 32 MB | none |
+      | the sea's FFT and spectra | 24 MB | none |
+      | the view's ray-tracing scene and its scratch | 40 MB | 2.4 MB |
+      | virtual shadow pools, the lamps' atlas | 210 MB | 210 MB |
+
+      The rest is what the scene asks for: its shadows at the quality set, and pictures the size of the view. A
+      window at a larger size, and the editor with its several views, take more for their pictures; a voxel world
+      takes what its rings hold. The game's own 3.5 GB scene was not measured here.
+    - **Splash leaks.** A start that failed, as when the memory ran out or the window closed while pipelines were made,
+      let the GPU go before the splash's buffers, frames and window: the allocator warned of leaks and the driver of 28
+      objects left over. They are let go first now, and the bindless set, frame graph and assets with them.
 - **Stage 6 begun (2026-11-26): shadows, light indoors and glass.**
   - **Voxels shadow everything.** After the depth passes, **Voxel shadows** traces a ray towards the sun from each
     pixel, through the voxels, whatever is drawn there. Models, blocks, terrain and grass take it with the contact

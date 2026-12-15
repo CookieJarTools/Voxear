@@ -40,10 +40,15 @@ The memory a game may take is what the graphics card has less what other program
 1. **Voxel Volumes' rings**: half a ring size smaller at a time down to 1, then a ring fewer at a time down to the one. A ring that would leave less than 512 MB free is never made in the first place.
 2. **Shadows and probes**: the sun's shadows as cascades, lamps' in the atlas, and no probe GI.
 3. **The render scale**: a quarter smaller at a time, down to a half (with temporal anti-aliasing).
+4. **The computer's memory**: what still does not fit goes in the computer's memory in place of the card's. The card reads it more slowly, so the game may run slower, but it goes on.
 
-Each cut is a warning in the Console. Only when all three are cut and the memory still runs out does the game stop, with a message saying what it cut and how much memory it had.
+Each cut is a warning in the Console. While the game starts, and while it loads assets between frames, nothing can be cut, so what does not fit goes straight to the computer's memory. Only when the computer's memory runs out too does the game stop, with a message saying what it cut and how much memory it had.
 
-**What it uses.** The stats panel shows it, and so do **Project Settings ▸ Quality ▸ GPU Memory** in the editor and `vox editor call gpu_memory.get`, which also lists what was cut. `vox render` prints it after its picture.
+**Two windows on one card.** An editor and a game, or two games, open on the same card each leave the other half of what is free, so a game started beside the editor, or the editor going into play, has room to grow. The stats show `shared with another Voxear window` when it does.
+
+**What it uses.** The stats panel shows it, and so do **Project Settings ▸ Quality ▸ GPU Memory** in the editor and `vox editor call gpu_memory.get`, which also lists what was cut and what went to the computer's memory. `vox render` prints it after its picture, and `vox render --gpu-memory` lists it pool by pool, the largest first.
+
+**What a small scene takes.** A scene takes memory for what is in it: the space meshes share, each view's lists of what it draws, the sea's waves, the grass and the posed vertices of models with bones are made as the scene needs them, not all at the start. The samples' Hello scene takes about 0.4 GB at 1280 × 720.
 
 **Trying a smaller card.** `VOXEAR_GPU_MEMORY=3G` caps what the game or editor may take, as `3G`, `2500M` or a number of bytes: past it, the memory runs out as if the card were that small.
 

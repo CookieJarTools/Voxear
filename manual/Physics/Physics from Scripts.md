@@ -168,6 +168,15 @@ var away = Vector3.Normalize(player.WorldPosition - blast);
 player.CharacterController.AddPush(away * 8f + Vector3.UnitY * 3f);
 ```
 
+`Freeze` holds a body or a character on axes, as the Inspector's Freeze position and Freeze rotation do (see [[Colliders and Rigidbodies#Holding to a plane|Holding to a plane]]). It takes `Freeze` flags, which add up with `|`; `Freeze.Plane` keeps a body in the XY plane, turning only about Z:
+
+```csharp
+crate.Rigidbody.Freeze = Freeze.Plane;
+player.CharacterController.Freeze = Freeze.PositionZ;
+```
+
+The same from outside the game: `vox editor call field.set '{ "obj": 4, "component": "rigidbody", "field": "freeze_position", "value": { "z": true } }'`, or `[false, false, true]`.
+
 `Pushed` is how fast it is carried and shoved together now. `WaterPush` is how much flowing water carries it, 1 by default: 0 for a character that stands its ground in any current.
 
 `Up` is which way the character stands, against gravity: straight up, unless a game turns `Physics.Gravity` another way. To jump and fall whichever way gravity pulls, keep the falling speed along `Up` and take it from `Physics.GravityAt`:

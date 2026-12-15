@@ -906,6 +906,14 @@ Later:
     smoothing between ticks, dimensions, saves of the scene, the play-mode Hierarchy and networked parents follow;
     `vox editor call obj.parent`. A Character Controller inside a moving deck stands on it where it is that step.
     A kinematic Rigidbody moves at its Obj's speed each step and stops with it; a teleport gives it none
+  - [x] held axes for a 2.5D game (2026-12-15): Freeze position and Freeze rotation, X, Y and Z ticked each on its
+    own, on Rigidbody and Character Controller, in the Inspector, scene files, `field.set` and C# (`Freeze` flags,
+    `Freeze.Plane`). A body's held axes are Jolt's allowed degrees of freedom, so the solver itself keeps its speed and
+    steps along them at nothing and nothing jitters; a character's held position is kept through each move, and a
+    script's turn of its Obj about a held axis taken back. An endless Voxel Volume's Pieces In Plane
+    (`VoxelFelling.InPlane`) holds its felled trees and fallen pieces to the plane through where each came loose.
+    Tested with a crate hit slantwise and spun about every axis, a character shoved toward the camera along a
+    slanted wall, and a tree felled in the plane
 - **Built-in vehicle physics**, on Jolt's vehicle constraints:
   - [x] wheeled vehicles (cars, trucks, motorbikes) with suspension, engine and gearbox, and differentials: a
     `Vehicle` beside a Rigidbody, driven on the `Wheel`s of its child Objs, whose Objs physics turns and drops

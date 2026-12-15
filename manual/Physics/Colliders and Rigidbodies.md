@@ -48,6 +48,8 @@ Turn on **Convex** to wrap the mesh in its convex hull instead: the smallest sha
 | Angular drag | How quickly it stops spinning |
 | Continuous | Checks the whole path the body took in each step, so something fast, like a bullet, can't pass through a thin wall between one step and the next. It costs more, so only turn it on for fast, small things |
 | Breaks | How much it breaks what was built in a Voxel Volume when it hits it hard: 1 as its weight and speed give, 0 never, 2 twice as much (see [[Voxel Volumes]]) |
+| Freeze position | The axes, X, Y and Z, it never moves along, staying where it was put however it is hit or pushed (see [[#Holding to a plane]]) |
+| Freeze rotation | The axes it never turns about |
 
 A body that has come to rest goes to sleep and costs nothing until something hits it, or your code moves it. It still counts as touching what it rests on.
 
@@ -62,10 +64,20 @@ Physics moves bodies in fixed steps, 50 times a second, straight after each `Fix
 | Slope limit | The steepest slope it can walk up, in degrees. Anything steeper, it slides down |
 | Step offset | The highest step it climbs without jumping, in metres |
 | Water push | How much flowing water carries it along, from 0 for not at all to 1 for as fast as the water flows once it is in up to its middle |
+| Freeze position | The axes it never moves along, whatever it walks into, slides along or is shoved by |
+| Freeze rotation | The axes its Obj is never turned about: a script's turn about them is taken back after each move, back to how it was turned when the game began moving it |
 
 The character's capsule stands on the Obj's origin, so the Obj's position is where its feet are. Physics never pushes a character around on its own. It moves only when your code moves it, and gravity is up to your code too, so a jump is just a velocity upwards. Flowing water and shoves from scripts add to each move it makes (see [[Physics from Scripts#Pushing a character|Pushing a character]]).
 
 A character standing on something that moves is carried with it: on a kinematic lift or platform, a floating rock drifting and turning, or a crate sliding along, each move it makes adds the speed of what is under its feet where it stands. The speed it gives back is its own, without its ground's, so code that keeps a character's speed from move to move, as for falling, never gathers it. A character put inside a deck's Obj rides it as part of it instead.
+
+## Holding to a plane
+
+A 2.5D game plays on a flat plane through a 3D world: everything moves left, right, up and down, and nothing toward or away from the camera. Tick **Freeze position Z** on the Rigidbodies and Character Controllers that should stay in it, and **Freeze rotation X** and **Y** on the bodies, so a crate knocked over spins only in the plane, never tipping toward the camera.
+
+Physics holds the axes itself, in every step: a body's speed along a held axis, and its turning about one, are kept at nothing while it is pushed, hit and pulled, so nothing drifts and nothing has to be put back afterwards. A body stays on the plane through where it was put; set its Obj's position and the plane moves with it. A character holds its position the same way after each move, whatever it slides along. A body held on every axis can only be moved by your code, as a kinematic one, and a kinematic body is never held, as your code moves it where it likes.
+
+Felled trees and pieces that break off what was built in a Voxel Volume tumble freely unless the volume's **Pieces In Plane** is ticked: then each is held to the plane through where it came loose, as the crate is (see [[Voxel Volumes]]).
 
 ## Joints
 
@@ -124,7 +136,13 @@ collider = { size = [4.0, 3.0, 1.0], trigger = true }
 [[obj]]
 id = 4
 name = "Player"
-character = { height = 1.7, radius = 0.35 }
+character = { height = 1.7, radius = 0.35, freeze_position = { z = true } }
+
+[[obj]]
+id = 5
+name = "Barrel"
+collider = { shape = "capsule" }
+rigidbody = { freeze_position = { z = true }, freeze_rotation = { x = true, y = true } }
 
 [[obj]]
 id = 6

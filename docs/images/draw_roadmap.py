@@ -17,7 +17,7 @@ MILESTONES = [
     ("M2", "Content, scenes and levels", "Assets, prefabs, levels, post-processing, content builds, async loading", "done"),
     ("M3", "Editor and Voxear UI", "The editor and its UI toolkit, growing all along", "ongoing"),
     ("", "Packages", "Share code, tools and content from GitHub", "done"),
-    ("M4", "Input, localization, audio, physics", "Input actions, string tables, the mixer, 3D and 2D physics", "done"),
+    ("M4", "Input, localization, audio, physics", "Input actions, string tables, the mixer, 3D and 2D physics, 2.5D plane locks", "done"),
     ("M5", "Lighting", "GI, lightmaps, probes, ray-traced sound, soft shadows, clouds, weather, HDR", "done"),
     ("", "Vegetation", "Foliage in wind and seasons, voxel prints' leaves; plants of cubes, ground cover on blocks", "now"),
     ("", "Water", "The sea, pools, rivers and lava: shores, foam, trails, going under, buoyancy", "done"),

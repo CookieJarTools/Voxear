@@ -22,7 +22,7 @@ The rest is in folded sections, each showing only what applies:
 | **Trees** | each kind of tree, Add Tree, Felled |
 | **Crops and Cover** | each crop or ground cover, Add Cover |
 | **Floating Rocks** | Rocks, and how they hang once on |
-| **Building** | Anchor, Strain, Built Of, Most Pieces, Impacts, Crush From, Impact Strength |
+| **Building** | Anchor, Strain, Built Of, Most Pieces, Pieces In Plane, Impacts, Crush From, Impact Strength |
 | **Mobs** | each kind of mob, Add Mob |
 | **Stamps** | the box models stamped into a volume that ends |
 
@@ -638,7 +638,7 @@ var mowed = Voxels.Cut(swing, 1f);
 foreach (var at in mowed.MownAt) Particles.Play(ParticleEffect.Clippings, at);
 ```
 
-`VoxelFelling` holds the push a felled tree is given the way it was cut (radians a second; gravity does the rest), how long it must lie still to be at rest, how deep and to what share its leaves are pressed against the ground, its wood's density (how heavy it is), and whether clippings fly from cut grass.
+`VoxelFelling` holds the push a felled tree is given the way it was cut (radians a second; gravity does the rest), how long it must lie still to be at rest, how deep and to what share its leaves are pressed against the ground, its wood's density (how heavy it is), whether clippings fly from cut grass, and `InPlane`, the Inspector's **Pieces In Plane**: whether felled trees and fallen pieces are held to the XY plane through where each came loose, for a 2.5D game (see [[Colliders and Rigidbodies#Holding to a plane|Holding to a plane]]).
 
 The scene writes the volume's settings:
 

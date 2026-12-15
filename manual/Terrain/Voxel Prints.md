@@ -115,7 +115,7 @@ tint = [204, 158, 76]
 
 ### Its ghost before it is placed
 
-Before a player places a print, a game shows where it would go: its ghost, see-through, green where it fits and red where it would land in something solid. A ghost is drawn at a quarter of a metre, its faces merged, and shows through what is in front of it, dimmed. It fits where none of its voxels, looked at every quarter of a metre, would land in the ground or in what was built:
+Before a player places a print, a game shows where it would go: its ghost, see-through, tinted green where it fits and red where it would land in something solid, and outlined. The ghost is the print itself in its own colours, tinted, so a player sees the piece they are about to build. Where the ground or a wall is in front of it, it still shows, fainter, so a piece half sunk in a slope shows how far it goes in. It fits where none of its voxels would land in a solid voxel of any Voxel Volume it reaches, endless or fixed-size, each of the volume's voxels looked at:
 
 ```csharp
 public VoxelPrint Wall;
@@ -129,17 +129,37 @@ if (Voxels.Raycast(camera.Position, camera.Forward, out var hit, 12f))
     Voxels.Ghost(Wall, at, turn);
     if (Input.Pressed(build) && Voxels.PrintFits(Wall, at, turn)) Voxels.Print(Wall, at, turn);
 
-    // Or in a colour of its own, or fitted in one volume alone.
-    Voxels.Ghost(Wall, at, new Vector3(0f, turn, 0f), tint: new Color(0.3f, 0.6f, 1f, 0.3f));
+    // Fitted in one volume alone.
     Voxels.Ghost(Course, Wall, at, new Vector3(0f, turn, 0f));
 }
 ```
 
-A ghost lasts the frame it is drawn in, so a script draws it each frame. The first frame a print is asked of, it is read, and `PrintFits` says false until then. `vox editor call voxels.ghost` shows one for a few seconds and says whether it fits:
+A game with rules of its own for where a piece goes, such as only on its own land, says green or red itself, and a `VoxelGhostLook` sets the rest of how it looks:
+
+```csharp
+Voxels.Ghost(Wall, at, new Vector3(0f, turn, 0f), VoxelGhostLook.Placing(onOwnLand));
+
+// A faint blue ghost with a white outline three pixels wide.
+var look = new VoxelGhostLook { Tint = new Color(0.3f, 0.6f, 1f), Opacity = 0.3f, Outline = Color.White, OutlineWidth = 3f };
+Voxels.Ghost(Wall, at, new Vector3(0f, turn, 0f), look);
+```
+
+| Setting | What it does | Unless given |
+|---|---|---|
+| `Tint` | The colour it is tinted | Green where it fits, red where not |
+| `TintAmount` | How much of the tint it takes over its own colours, 0 to 1 | 0.6 |
+| `Opacity` | How much it hides what is behind it, 0 to 1 | 0.5 |
+| `Behind` | How much of it shows where the scene is in front of it, times its opacity | 0.35 |
+| `OutlineWidth` | Its outline's width in pixels, up to 4; 0 for none | 2 |
+| `Outline` | Its outline's colour | Its tint's |
+
+A ghost lasts the frame it is drawn in, so a script draws it each frame; up to 16 are drawn at once, the nearest first. The first frame a print is asked of, it is read, and `PrintFits` says false until then. Whether it fits is found again only when the print is moved or turned, or a volume changes. A ghost is this machine's alone: nothing of it is saved or sent to other players. `vox editor call voxels.ghost` shows one for a few seconds, takes the same look, and says whether it fits and how many solid voxels it would land in:
 
 ```
 vox editor call voxels.ghost '{ "print": "Models/Crate.voxprint", "at": [12, 24, 9], "turn": 30, "seconds": 5 }'
 ```
+
+A print larger than 256 voxels a side is drawn from a copy of it halved until it fits, and all the ghosts drawn at once have up to 262,144 faces between them, a print with more drawn halved too. Whether it fits is still asked of its own voxels.
 
 ### Far off, and the GPU's memory
 

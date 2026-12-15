@@ -5488,8 +5488,11 @@ horizon, editable a voxel at a time. Research, measurements and the plan:
   - `Voxels.CaptureEdits`, `ApplyEdits` and `ResetEdits`: a volume's changes since its scene as bytes (21 edits
     and 65 voxels in 720), put back or cleared with its falling pieces; `voxels.capture`, `apply`, `reset`. Not yet
     sent to players already in a game.
-  - A print's ghost before it is placed: `Voxels.Ghost` draws it see-through, green where it fits and red where
-    not (`Voxels.PrintFits`, every quarter metre), and `vox editor call voxels.ghost`.
+  - A print's ghost before it is placed: `Voxels.Ghost` draws the print in its own colours, see-through, tinted
+    green where it fits and red where not, outlined, and faint where the ground is in front of it, in a pass of its
+    own; `VoxelGhostLook` sets its tint, opacity and outline, or green and red by the game's own rule.
+    `Voxels.PrintFits` checks each voxel of endless and fixed-size volumes, kept while nothing moves;
+    `vox editor call voxels.ghost`.
 - **Ways over voxel ground (2026-11-26).** Nav Agents and Block Mobs on an endless Voxel Volume find their way round
   walls, trunks and pits, up banks and through shallow water, with nothing baked. The voxels are gathered into
   cells a quarter of a metre a side, solid where collision finds anything within a quarter of a metre, and walked

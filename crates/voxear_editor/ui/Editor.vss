@@ -5222,3 +5222,21 @@ DockSpace .resizable-columns > .split-divider:active > .split-handle {
     color: var(--vx-danger);
     background-color: rgba(229, 83, 75, 0.1);
 }
+
+/* Which of X, Y and Z: a tick box for each, its letter in the axis's colour. */
+.vector.axes {
+    align-items: center;
+    height: 22px;
+}
+
+.vector.axes > .checkbox.axis-x > .toggle-label {
+    color: var(--vx-x);
+}
+
+.vector.axes > .checkbox.axis-y > .toggle-label {
+    color: var(--vx-y);
+}
+
+.vector.axes > .checkbox.axis-z > .toggle-label {
+    color: var(--vx-z);
+}

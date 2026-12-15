@@ -768,7 +768,8 @@ fn every_component_and_its_fields_are_reached() {
         // Each value set back as it is: the field is found, its value read, and taken as written.
         for field in fields {
             let kind = field["type"].as_str().unwrap();
-            if !matches!(kind, "number" | "whole" | "toggle" | "text" | "vector" | "color" | "choice" | "curve" | "gradient") {
+            let kinds = ["number", "whole", "toggle", "text", "vector", "color", "choice", "curve", "gradient", "axes"];
+            if !kinds.contains(&kind) {
                 continue;
             }
             let set = json!({ "obj": obj, "component": id, "field": field["field"], "value": field["value"] });
@@ -781,6 +782,33 @@ fn every_component_and_its_fields_are_reached() {
         }
     }
     assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+#[test]
+fn a_tool_holds_a_body_and_a_character_to_a_plane() {
+    let dir = hello_copy();
+    let Some((mut renderer, mut editor)) = open(dir.path()) else { return };
+    let made = done(&mut editor, &mut renderer, "obj.create", json!({ "kind": "Empty", "name": "Crate" }));
+    let obj = made["obj"].clone();
+    for component in ["collider", "rigidbody", "character"] {
+        done(&mut editor, &mut renderer, "component.add", json!({ "obj": obj, "component": component }));
+    }
+    let set = |component: &str, field: &str, value: Value| json!({ "obj": obj, "component": component, "field": field, "value": value });
+    done(&mut editor, &mut renderer, "field.set", set("rigidbody", "freeze_position", json!({ "z": true })));
+    done(&mut editor, &mut renderer, "field.set", set("rigidbody", "freeze_rotation", json!([true, true, false])));
+    done(&mut editor, &mut renderer, "field.set", set("character", "freeze_position", json!({ "Z": true })));
+    let wrong = ask(&mut editor, &mut renderer, "field.set", set("rigidbody", "freeze_position", json!({ "w": true })));
+    assert_eq!(wrong.unwrap_err().kind, ErrorKind::WrongValue);
+    let shown = done(&mut editor, &mut renderer, "obj.get", json!({ "obj": obj }));
+    let held = field(&shown, "rigidbody", "freeze_position");
+    assert_eq!(
+        (&held["type"], &held["value"]),
+        (&json!("axes"), &json!({ "x": false, "y": false, "z": true })),
+        "{shown}"
+    );
+    assert_eq!(field(&shown, "rigidbody", "freeze_rotation")["value"], json!({ "x": true, "y": true, "z": false }));
+    assert_eq!(field(&shown, "character", "freeze_position")["value"], json!({ "x": false, "y": false, "z": true }));
+    assert_eq!(field(&shown, "rigidbody", "freeze_position")["label"], "Freeze position");
 }
 
 /// A behaviour whose fields point at an Obj and at an Obj's camera, as a

@@ -257,6 +257,8 @@ enum Control {
     /// A field typed in: a number, a whole number or text.
     Text(NodeId),
     Toggle(NodeId),
+    /// A tick box for each of X, Y and Z.
+    Checks(Vec<NodeId>),
     /// A field for each number, for a vector or a colour, with the
     /// colour's swatch.
     Axes(Vec<NodeId>, Option<NodeId>),
@@ -2788,6 +2790,22 @@ fn control(
             field.draw(ui, curve);
             Control::Curve(field)
         }
+        Value::Axes(axes) => {
+            let row_of = ui.panel(row, Style::default());
+            ui.add_class(row_of, "vector");
+            ui.add_class(row_of, "axes");
+            let checks = ["X", "Y", "Z"]
+                .iter()
+                .zip(axes)
+                .map(|(letter, on)| {
+                    let toggle = ui.toggle(row_of, letter, *on);
+                    ui.add_class(toggle, "checkbox");
+                    ui.add_class(toggle, &format!("axis-{}", letter.to_lowercase()));
+                    toggle
+                })
+                .collect();
+            Control::Checks(checks)
+        }
         Value::Gradient(gradient) => {
             let rgb = |ui: &mut Ui, numbers| axis_fields(ui, numbers, &["r", "g", "b"]);
             let field = crate::curve_fields::GradientField::new(ui, row, rgb);
@@ -2806,6 +2824,9 @@ fn read_control(ui: &Ui, control: &Control, current: &Value) -> Option<Value> {
         (Control::Text(field), Value::Whole(_)) => ui.text(*field).trim().parse().ok().map(Value::Whole),
         (Control::Text(field), Value::Text(_)) => Some(Value::Text(ui.text(*field))),
         (Control::Toggle(toggle), _) if ui.changed(*toggle) => Some(Value::Toggle(ui.is_checked(*toggle))),
+        (Control::Checks(checks), Value::Axes(_)) if checks.iter().any(|&check| ui.changed(check)) => {
+            Some(Value::Axes([0, 1, 2].map(|axis| checks.get(axis).is_some_and(|&check| ui.is_checked(check)))))
+        }
         (Control::Axes(fields, _), Value::Vector(values)) if fields.iter().any(|&f| ui.changed(f)) => {
             Some(Value::Vector(read_numbers(ui, fields, values)))
         }
@@ -3027,6 +3048,13 @@ fn refresh_control(ui: &mut Ui, control: &mut Control, value: &Value) {
                 ui.set_checked(*toggle, *on);
             }
         }
+        (Control::Checks(checks), Value::Axes(axes)) => {
+            for (&check, &on) in checks.iter().zip(axes) {
+                if ui.is_checked(check) != on {
+                    ui.set_checked(check, on);
+                }
+            }
+        }
         (Control::Axes(fields, swatch), Value::Vector(_) | Value::Color(_)) => {
             write_numbers(ui, fields, &numbers(value));
             if let (Some(swatch), Value::Color(rgb)) = (swatch, value) {
@@ -3117,6 +3145,11 @@ fn display(value: &Value) -> String {
         Value::Curve(curve) => format!("{} keys", curve.keys().len()),
         Value::Gradient(gradient) if gradient.is_empty() => "None".into(),
         Value::Gradient(gradient) => format!("{} colours", gradient.keys().len()),
+        Value::Axes(axes) => {
+            let held: Vec<&str> =
+                ["X", "Y", "Z"].into_iter().zip(axes).filter(|(_, on)| **on).map(|(a, _)| a).collect();
+            if held.is_empty() { "None".into() } else { held.join(" ") }
+        }
     }
 }
 

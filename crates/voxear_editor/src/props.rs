@@ -30,8 +30,8 @@ use voxear_engine::{
     animation::{BoneAttachment, CLIP_PART},
     audio::{AudioBus, AudioListener, AudioSource, SoundOcclusion, SoundSpace},
     physics::{
-        Acoustic, CharacterController, Collider, ColliderShape, Joint, JointType, Rigidbody, Vehicle, VehicleKind,
-        Wheel,
+        Acoustic, Axes, CharacterController, Collider, ColliderShape, Joint, JointType, Rigidbody, Vehicle,
+        VehicleKind, Wheel,
     },
     physics2d::{Collider2D, ColliderShape2D, Rigidbody2D},
     linear,
@@ -1117,6 +1117,10 @@ pub enum Prop {
     /// How much a body breaks what was built in a Voxel Volume when it hits
     /// it: 0 never, 1 as its moving energy gives, more to break more.
     Breaks,
+    /// The axes physics holds a Rigidbody's position along and its turning
+    /// about.
+    FreezePosition,
+    FreezeRotation,
     /// A Character Controller's size, steepest slope and highest step, and
     /// how much flowing water carries it along.
     CharacterHeight,
@@ -1124,6 +1128,10 @@ pub enum Prop {
     SlopeLimit,
     StepOffset,
     WaterPush,
+    /// The axes physics holds a Character Controller's position along and
+    /// its Obj's turning about.
+    CharacterFreezePosition,
+    CharacterFreezeRotation,
     /// A Joint's type, the Obj it holds to, its anchor and axis, and whether
     /// it has limits, with the least and the greatest.
     JointKind,
@@ -1608,12 +1616,22 @@ impl Prop {
             | Prop::Friction
             | Prop::Bounciness
             | Prop::AcousticMaterial => Part::Collider,
-            Prop::Mass | Prop::Kinematic | Prop::UseGravity | Prop::Drag | Prop::AngularDrag | Prop::Continuous | Prop::Breaks => {
-                Part::Rigidbody
-            }
-            Prop::CharacterHeight | Prop::CharacterRadius | Prop::SlopeLimit | Prop::StepOffset | Prop::WaterPush => {
-                Part::Character
-            }
+            Prop::Mass
+            | Prop::Kinematic
+            | Prop::UseGravity
+            | Prop::Drag
+            | Prop::AngularDrag
+            | Prop::Continuous
+            | Prop::Breaks
+            | Prop::FreezePosition
+            | Prop::FreezeRotation => Part::Rigidbody,
+            Prop::CharacterHeight
+            | Prop::CharacterRadius
+            | Prop::SlopeLimit
+            | Prop::StepOffset
+            | Prop::WaterPush
+            | Prop::CharacterFreezePosition
+            | Prop::CharacterFreezeRotation => Part::Character,
             Prop::JointKind
             | Prop::JointConnected
             | Prop::JointAnchor
@@ -2103,6 +2121,8 @@ impl Prop {
             Prop::AngularDrag => "angular_drag",
             Prop::Continuous => "continuous",
             Prop::Breaks => "breaks",
+            Prop::FreezePosition | Prop::CharacterFreezePosition => "freeze_position",
+            Prop::FreezeRotation | Prop::CharacterFreezeRotation => "freeze_rotation",
             Prop::SlopeLimit => "slope_limit",
             Prop::StepOffset => "step_offset",
             Prop::WaterPush => "water_push",
@@ -2197,6 +2217,9 @@ pub enum Value {
     Curve(voxear_core::curve::Curve),
     /// Colours along the way, linear, edited on a strip.
     Gradient(voxear_core::curve::Gradient),
+    /// Which of X, Y and Z, ticked each on its own: the axes a body is held
+    /// on.
+    Axes([bool; 3]),
 }
 
 /// The components an Obj has, in the order the Inspector shows them. While
@@ -2934,10 +2957,28 @@ pub fn props(world: &World, entity: Entity, part: &Part, types: &ScriptTypes) ->
             props
         }
         Part::Rigidbody => {
-            vec![Prop::Mass, Prop::Kinematic, Prop::UseGravity, Prop::Drag, Prop::AngularDrag, Prop::Continuous, Prop::Breaks]
+            vec![
+                Prop::Mass,
+                Prop::Kinematic,
+                Prop::UseGravity,
+                Prop::Drag,
+                Prop::AngularDrag,
+                Prop::Continuous,
+                Prop::Breaks,
+                Prop::FreezePosition,
+                Prop::FreezeRotation,
+            ]
         }
         Part::Character => {
-            vec![Prop::CharacterHeight, Prop::CharacterRadius, Prop::SlopeLimit, Prop::StepOffset, Prop::WaterPush]
+            vec![
+                Prop::CharacterHeight,
+                Prop::CharacterRadius,
+                Prop::SlopeLimit,
+                Prop::StepOffset,
+                Prop::WaterPush,
+                Prop::CharacterFreezePosition,
+                Prop::CharacterFreezeRotation,
+            ]
         }
         // A joint shows the axis a hinge turns about, and limits for what has them.
         Part::Joint => {
@@ -3493,6 +3534,8 @@ pub fn label(prop: &Prop) -> String {
         Prop::AngularDrag => "Angular drag",
         Prop::Continuous => "Continuous",
         Prop::Breaks => "Breaks",
+        Prop::FreezePosition | Prop::CharacterFreezePosition => "Freeze position",
+        Prop::FreezeRotation | Prop::CharacterFreezeRotation => "Freeze rotation",
         Prop::SlopeLimit => "Slope limit",
         Prop::StepOffset => "Step offset",
         Prop::WaterPush => "Water push",
@@ -4149,6 +4192,10 @@ pub fn get(game: &Game, types: &ScriptTypes, entity: Entity, prop: &Prop) -> Opt
         Prop::AngularDrag => Value::Number(body()?.angular_drag),
         Prop::Continuous => Value::Toggle(body()?.continuous),
         Prop::Breaks => Value::Number(body()?.breaks),
+        Prop::FreezePosition => Value::Axes(body()?.freeze_position.to_array()),
+        Prop::FreezeRotation => Value::Axes(body()?.freeze_rotation.to_array()),
+        Prop::CharacterFreezePosition => Value::Axes(character()?.freeze_position.to_array()),
+        Prop::CharacterFreezeRotation => Value::Axes(character()?.freeze_rotation.to_array()),
         Prop::CharacterHeight => Value::Number(character()?.height),
         Prop::CharacterRadius => Value::Number(character()?.radius),
         Prop::SlopeLimit => Value::Number(character()?.slope_limit),
@@ -6009,6 +6056,18 @@ fn set_component(world: &mut World, entity: Entity, prop: &Prop, value: Value) -
         (Prop::AngularDrag, Value::Number(n)) => with(world, entity, |b: &mut Rigidbody| b.angular_drag = n.max(0.0)),
         (Prop::Continuous, Value::Toggle(on)) => with(world, entity, |b: &mut Rigidbody| b.continuous = on),
         (Prop::Breaks, Value::Number(n)) => with(world, entity, |b: &mut Rigidbody| b.breaks = n.clamp(0.0, 100.0)),
+        (Prop::FreezePosition, Value::Axes(axes)) => {
+            with(world, entity, |b: &mut Rigidbody| b.freeze_position = Axes::from_array(axes))
+        }
+        (Prop::FreezeRotation, Value::Axes(axes)) => {
+            with(world, entity, |b: &mut Rigidbody| b.freeze_rotation = Axes::from_array(axes))
+        }
+        (Prop::CharacterFreezePosition, Value::Axes(axes)) => {
+            with(world, entity, |c: &mut CharacterController| c.freeze_position = Axes::from_array(axes))
+        }
+        (Prop::CharacterFreezeRotation, Value::Axes(axes)) => {
+            with(world, entity, |c: &mut CharacterController| c.freeze_rotation = Axes::from_array(axes))
+        }
         (Prop::CharacterHeight, Value::Number(n)) => {
             with(world, entity, |c: &mut CharacterController| c.height = n.max(c.radius * 2.0))
         }

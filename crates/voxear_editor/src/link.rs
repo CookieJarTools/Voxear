@@ -2256,6 +2256,7 @@ pub fn field_json(game: &Game, types: &ScriptTypes, entity: Entity, name: &str, 
         Some(Value::Fixed(text)) => ("fixed", json!(text), None),
         Some(Value::Curve(curve)) => ("curve", json!(curve.keys()), None),
         Some(Value::Gradient(gradient)) => ("gradient", json!(gradient.keys()), None),
+        Some(Value::Axes([x, y, z])) => ("axes", json!({ "x": x, "y": y, "z": z }), None),
         None => ("none", Json::Null, None),
     };
     let mut field = json!({ "field": name, "label": props::label(prop), "type": kind, "value": value });
@@ -2375,10 +2376,37 @@ pub fn read_value(game: &Game, now: &Value, json: &Json) -> Result<Setting, Link
                 &keys.ok_or_else(|| wrong("a gradient: [[where, r, g, b], …]"))?,
             ))
         }
+        Value::Axes(_) => {
+            Value::Axes(axes(json).ok_or_else(|| wrong("axes: {\"x\": …, \"y\": …, \"z\": …} or [x, y, z]"))?)
+        }
         Value::List(_) => return Err(refuse(ErrorKind::WrongValue, "a list changes by its items, with `list.add` and `list.remove`")),
         Value::Group => return Err(refuse(ErrorKind::WrongValue, "a group is set field by field")),
         Value::Fixed(_) => return Err(refuse(ErrorKind::WrongValue, "this field is shown, not edited")),
     }))
+}
+
+/// Which of X, Y and Z: `{"x": true, …}`, the ones left out not, or
+/// `[x, y, z]` of true and false.
+fn axes(json: &Json) -> Option<[bool; 3]> {
+    match json {
+        Json::Array(three) if three.len() == 3 => {
+            let mut axes = [false; 3];
+            for (axis, on) in axes.iter_mut().zip(three) {
+                *axis = on.as_bool()?;
+            }
+            Some(axes)
+        }
+        Json::Object(named) => {
+            if named.keys().any(|key| !["x", "y", "z"].contains(&key.to_ascii_lowercase().as_str())) {
+                return None;
+            }
+            let on =
+                |axis: &str| named.iter().find(|(key, _)| key.eq_ignore_ascii_case(axis)).map(|(_, on)| on.as_bool());
+            let pick = |axis| on(axis).unwrap_or(Some(false));
+            Some([pick("x")?, pick("y")?, pick("z")?])
+        }
+        _ => None,
+    }
 }
 
 /// A colour from `[r, g, b]` or `"#rrggbb"`.

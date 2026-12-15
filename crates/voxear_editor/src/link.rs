@@ -827,6 +827,13 @@ pub const CALLS: &[CallInfo] = &[
         returns: "lobby.state's answer",
     },
     CallInfo {
+        name: "lobby.invite",
+        about: "While the game plays, opens Steam's overlay to invite friends to the lobby, as a script's Lobby.Invite does. On the local network there is none: friends join by the lobby's code, and `invited` is false.",
+        args: &[],
+        changes: true,
+        returns: "lobby.state's answer, and { invited }",
+    },
+    CallInfo {
         name: "lobby.set_name",
         about: "While the game plays, names this player in lobbies on the local network, before making or joining one. A store names its players itself.",
         args: &[arg("name", ArgKind::Text, "Up to 64 bytes.")],

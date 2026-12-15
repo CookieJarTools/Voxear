@@ -193,8 +193,12 @@ pub fn create(request: &NewProject, step: &mut dyn FnMut(&str)) -> Result<PathBu
     if request.modding {
         step("Mods are not in this version of Voxear yet, so modding was left off");
     }
-    if request.steam_app_id.is_some() {
-        step("Steam is not in this version of Voxear yet, so the Steam App ID was left out");
+    if let Some(app_id) = request.steam_app_id {
+        let app_id = u32::try_from(app_id).with_context(|| format!("{app_id} is not a Steam App ID"))?;
+        step(&format!("Giving the game Steam App ID {app_id}, for its lobbies on Steam"));
+        let file = folder.join(PROJECT_FILE);
+        let text = std::fs::read_to_string(&file).with_context(|| format!("reading {}", file.display()))?;
+        write(folder, PROJECT_FILE, &format!("{text}\n[platform]\nsteam_app_id = {app_id}\n"))?;
     }
 
     step("Giving the assets their IDs");

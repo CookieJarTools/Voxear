@@ -94,3 +94,52 @@ fn a_member_joins_the_game_its_lobbys_owner_started() {
     assert!(state["lobby"].is_null(), "the lobby ended with its owner");
     assert!(member.resource::<NetSession>().is_some_and(NetSession::is_connected), "the game goes on");
 }
+
+#[test]
+fn without_steam_lobbies_are_the_local_networks() {
+    if voxear_platform::steam::library_path().is_some() {
+        // A Steamworks library is named here: Steam may run, and Auto would choose it.
+        return;
+    }
+    let lan_port = 47000 + (std::process::id() % 900) as u16;
+    let auto = lobby::PlatformSettings { lan_port, ..Default::default() };
+    assert_eq!(auto.provider, lobby::PlatformProvider::Auto);
+    let opened = lobby::open_provider(&auto, 7, "Ada").expect("the local network's");
+    assert_eq!(opened.provider(), voxear_platform::Provider::Local);
+
+    let steam_only = lobby::PlatformSettings { provider: lobby::PlatformProvider::Steam, ..auto.clone() };
+    let refused = lobby::open_provider(&steam_only, 7, "Ada").err().expect("no Steam here");
+    assert!(format!("{refused:#}").contains("no Steamworks library"), "{refused:#}");
+
+    let local = lobby::PlatformSettings { provider: lobby::PlatformProvider::Local, ..auto };
+    assert_eq!(lobby::open_provider(&local, 7, "Ada").unwrap().provider(), voxear_platform::Provider::Local);
+}
+
+#[test]
+fn on_the_local_network_friends_are_invited_by_the_code() {
+    let lan_port = 48000 + (std::process::id() % 900) as u16;
+    let mut owner = game("Ada", lan_port);
+    lobby::call(&mut owner, LobbyCall::Create, &json!({})).unwrap();
+    run(&mut [&mut owner], 0.1);
+    let invited = lobby::call(&mut owner, LobbyCall::Invite, &json!({})).unwrap();
+    assert_eq!(invited["invited"], false, "no overlay to invite with");
+    assert_eq!(invited["provider"], "local");
+    assert!(invited["lobby"]["code"].as_str().is_some_and(|code| !code.is_empty()));
+}
+
+#[test]
+fn steam_names_a_lobby_to_join_by_its_steam_id() {
+    let start = lobby::LobbyStart::steam_lobby("109775241012345678").unwrap();
+    assert_eq!(start, lobby::LobbyStart::Join(voxear_platform::LobbyId(109_775_241_012_345_678)));
+    assert!(lobby::LobbyStart::steam_lobby("K7P2QX9M").is_err(), "Steam gives the number, not a code");
+}
+
+#[test]
+fn platform_settings_read_their_provider() {
+    let read: lobby::PlatformSettings = toml::from_str("provider = \"local\"\nsteam_app_id = 1234").unwrap();
+    assert_eq!(read.provider, lobby::PlatformProvider::Local);
+    assert_eq!(read.steam_app_id, 1234);
+    assert!(!read.released, "never read from the project");
+    let default: lobby::PlatformSettings = toml::from_str("").unwrap();
+    assert_eq!((default.provider, default.steam_app_id), (lobby::PlatformProvider::Auto, 480));
+}

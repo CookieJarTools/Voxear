@@ -10,6 +10,12 @@
 //! the rest come as they do to any player joining. Leaving the lobby does
 //! not end the game, nor the game the lobby.
 //!
+//! On Steam the game is played over Steam's relay: the owner hosts it there,
+//! and members reach it by the owner's Steam ID (see
+//! `voxear_platform::steam`). An invitation accepted in Steam, while the
+//! game runs or by starting it (`+connect_lobby`), joins the lobby and so
+//! its game.
+//!
 //! C# (`Lobby`, `Lobbies`) and the editor's `lobby.*` calls both come
 //! through [`call`], given and answering JSON.
 
@@ -20,8 +26,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use voxear_ecs::World;
 use voxear_platform::{
-    Distance, Filter, JoinFailure, LeftReason, Lobbies, LobbyEvent, LobbyId, LobbyInfo, LobbyKind, LobbyOptions,
-    LobbyQuery, LobbyView, LocalLobbies, MemberId, Provider,
+    Distance, Filter, JoinFailure, LeftReason, Lobbies, LobbyError, LobbyEvent, LobbyId, LobbyInfo, LobbyKind,
+    LobbyOptions, LobbyQuery, LobbyView, LocalLobbies, MemberId, Provider, SteamLobbies,
 };
 
 use crate::net::{NetDefaults, NetRole, NetSession};
@@ -34,19 +40,82 @@ const MOST_EVENTS: usize = 256;
 const MOST_RECENT: usize = 64;
 
 /// `[platform]` in `voxear.toml`.
+///
+/// ```toml
+/// [platform]
+/// provider = "auto"     # auto, steam or local
+/// lan_port = 47777
+/// steam_app_id = 480    # Steam's shared test game, until the game has its own
+/// ```
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct PlatformSettings {
+    /// Whose lobbies the game uses.
+    pub provider: PlatformProvider,
     /// The port lobbies on the local network are asked for on.
     pub lan_port: u16,
     /// The game's Steam App ID: 480, Steam's shared test game, until the
-    /// game has its own.
+    /// game has its own. Development runs write it to `steam_appid.txt`,
+    /// as Steam reads it there for a game it did not start.
     pub steam_app_id: u32,
+    /// A released game's: Steam starts it, and no `steam_appid.txt` is
+    /// written. Set by the player of a build that is not a development one.
+    #[serde(skip)]
+    pub released: bool,
 }
 
 impl Default for PlatformSettings {
     fn default() -> Self {
-        Self { lan_port: voxear_platform::DISCOVERY_PORT, steam_app_id: 480 }
+        Self {
+            provider: PlatformProvider::Auto,
+            lan_port: voxear_platform::DISCOVERY_PORT,
+            steam_app_id: 480,
+            released: false,
+        }
+    }
+}
+
+/// Whose lobbies a game uses.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PlatformProvider {
+    /// Steam's, where the developer's Steamworks library is there and Steam
+    /// runs for the game; else the local network's.
+    #[default]
+    Auto,
+    /// Steam's alone: lobbies can't be opened without Steam.
+    Steam,
+    /// The local network's, even with Steam running.
+    Local,
+}
+
+/// Starts Steam for the game, once, where the developer's Steamworks
+/// library is there; for a development run with Steam's lobbies, first
+/// writes the App ID where Steam reads it.
+pub fn open_steam(settings: &PlatformSettings) {
+    let app_id = (settings.provider != PlatformProvider::Local && !settings.released).then_some(settings.steam_app_id);
+    voxear_platform::steam::open(app_id);
+}
+
+/// The lobbies `settings` choose, for the game `protocol_id` names: Steam's
+/// where chosen and running, else the local network's.
+pub fn open_provider(settings: &PlatformSettings, protocol_id: u64, name: &str) -> Result<Box<dyn Lobbies>> {
+    open_steam(settings);
+    let steam = || SteamLobbies::new(protocol_id).map(|lobbies| Box::new(lobbies) as Box<dyn Lobbies>);
+    let local = || -> Result<Box<dyn Lobbies>> {
+        let lobbies = LocalLobbies::on_network(protocol_id, name, settings.lan_port)
+            .context("opening lobbies on the local network")?;
+        Ok(Box::new(lobbies))
+    };
+    match settings.provider {
+        PlatformProvider::Local => local(),
+        PlatformProvider::Auto => steam().map_or_else(local, Ok),
+        PlatformProvider::Steam => steam().with_context(|| match voxear_platform::steam::library_path() {
+            None => "the project's lobbies are Steam's, but there is no Steamworks library beside the game \
+                     (or named by VOXEAR_STEAMWORKS)"
+                .to_string(),
+            Some(path) => format!("the project's lobbies are Steam's, but Steam is not running for the game ({})", path.display()),
+        }),
     }
 }
 
@@ -86,6 +155,13 @@ impl LobbyStart {
                 .with_context(|| format!("--lobby takes `create` or a lobby's code, not {code}")),
         }
     }
+
+    /// The lobby Steam names by its Steam ID, as it starts a game with
+    /// `+connect_lobby` for an invitation accepted.
+    pub fn steam_lobby(text: &str) -> Result<Self> {
+        let id = text.trim().parse().with_context(|| format!("+connect_lobby {text} is not a lobby's Steam ID"))?;
+        Ok(Self::Join(LobbyId(id)))
+    }
 }
 
 /// Makes or joins a lobby as the game starts.
@@ -118,11 +194,12 @@ pub enum LobbyCall {
     TakeEvents,
     SetName,
     Events,
+    Invite,
 }
 
 impl LobbyCall {
     /// By its number, as `NativeLobby` in Voxear.Networking numbers them.
-    pub const ALL: [LobbyCall; 14] = [
+    pub const ALL: [LobbyCall; 15] = [
         Self::State,
         Self::Create,
         Self::Find,
@@ -137,6 +214,7 @@ impl LobbyCall {
         Self::TakeEvents,
         Self::SetName,
         Self::Events,
+        Self::Invite,
     ];
 
     /// By its name in `lobby.*` calls, such as `set_data`.
@@ -160,6 +238,7 @@ impl LobbyCall {
             Self::TakeEvents => "take_events",
             Self::SetName => "set_name",
             Self::Events => "events",
+            Self::Invite => "invite",
         }
     }
 }
@@ -192,10 +271,9 @@ fn open(world: &mut World) -> Result<()> {
         bail!("lobbies need the game running");
     };
     let platform = world.resource::<PlatformSettings>().cloned().unwrap_or_default();
-    let lobbies = LocalLobbies::on_network(settings.protocol_id, &system_name(), platform.lan_port)
-        .context("opening lobbies on the local network")?;
+    let lobbies = open_provider(&platform, settings.protocol_id, &system_name())?;
     world.insert_resource(LobbyHub {
-        lobbies: Box::new(lobbies),
+        lobbies,
         now: 0.0,
         events: VecDeque::new(),
         recent: VecDeque::new(),
@@ -225,6 +303,7 @@ pub fn open_with(world: &mut World, lobbies: Box<dyn Lobbies>) {
 /// came: what happened in the lobby, and a member joining the game its
 /// owner started.
 pub fn update(world: &mut World, delta: f32) {
+    open_for_steam(world);
     let Some(mut hub) = world.remove_resource::<LobbyHub>() else { return };
     hub.now += f64::from(delta);
     let now = hub.now;
@@ -249,6 +328,21 @@ pub fn update(world: &mut World, delta: f32) {
     world.insert_resource(hub);
     if start && let Err(error) = start_game(world) {
         tracing::error!("starting the lobby's game: {error:#}");
+    }
+}
+
+/// With Steam running for the game, its lobbies are open from the start,
+/// so that an invitation accepted in Steam joins with no code of the game's.
+fn open_for_steam(world: &mut World) {
+    if world.resource::<LobbyHub>().is_some() || voxear_platform::steam::get().is_none() {
+        return;
+    }
+    let provider = world.resource::<PlatformSettings>().map_or(PlatformProvider::Auto, |platform| platform.provider);
+    let ready = world.resource::<NetDefaults>().is_some()
+        && crate::modules::has(world, crate::modules::Module::Networking)
+        && provider != PlatformProvider::Local;
+    if ready && let Err(error) = open(world) {
+        tracing::warn!("opening Steam's lobbies: {error:#}");
     }
 }
 
@@ -284,7 +378,11 @@ fn join_started_game(world: &mut World, hub: &mut LobbyHub) {
         tracing::warn!("the lobby's game can't be joined: its port reads {port}");
         return;
     };
-    match crate::net::connect(world, settings, address) {
+    let joined = match hub.lobbies.transport() {
+        Some(transport) => crate::net::connect_on(world, settings, address, transport),
+        None => crate::net::connect(world, settings, address),
+    };
+    match joined {
         Ok(()) => hub.tell(json!({ "kind": "game_started", "address": address.to_string() })),
         Err(error) => tracing::error!("joining the lobby's game: {error:#}"),
     }
@@ -351,6 +449,16 @@ pub fn call(world: &mut World, what: LobbyCall, args: &Value) -> Result<Value> {
                 bail!("the player's name can't be changed in a lobby, nor where the platform names them");
             }
         }
+        LobbyCall::Invite => {
+            let invited = match hub.lobbies.invite() {
+                Ok(()) => true,
+                Err(LobbyError::Unavailable) => false,
+                Err(error) => return Err(refused(error)),
+            };
+            let mut state = state_json(hub);
+            state["invited"] = json!(invited);
+            return Ok(state);
+        }
         LobbyCall::TakeEvents => return Ok(Value::Array(hub.events.drain(..).collect())),
         LobbyCall::Events => return Ok(Value::Array(hub.recent.iter().cloned().collect())),
         LobbyCall::StartGame => unreachable!("answered above"),
@@ -367,14 +475,22 @@ fn start_game(world: &mut World) -> Result<Value> {
     let Some(NetDefaults(settings)) = world.resource::<NetDefaults>().cloned() else {
         bail!("the game is not running")
     };
+    let relay = hub.lobbies.transport();
     let port = match world.resource::<NetSession>() {
-        Some(session) if session.role() == NetRole::Host => session.address().port(),
-        Some(_) => bail!("this game is already in a networked game it does not host; Net.Disconnect() first"),
-        None => {
-            let served = crate::net::serve(world, settings.clone(), settings.port, true)
-                .or_else(|_| crate::net::serve(world, settings, 0, true))?;
-            served.port()
+        Some(session) if session.role() == NetRole::Host => {
+            let on_relay = voxear_platform::steam::steam_id_of(session.address()).is_some();
+            if relay.is_some() && !on_relay {
+                bail!("this game hosts over UDP, which Steam's players can't reach; Net.Disconnect() first, and the lobby hosts it over Steam's relay");
+            }
+            session.address().port()
         }
+        Some(_) => bail!("this game is already in a networked game it does not host; Net.Disconnect() first"),
+        None => match relay {
+            Some(relay) => crate::net::serve_on(world, settings, relay, true)?.port(),
+            None => crate::net::serve(world, settings.clone(), settings.port, true)
+                .or_else(|_| crate::net::serve(world, settings, 0, true))?
+                .port(),
+        },
     };
     let hub = world.resource_mut::<LobbyHub>().expect("opened");
     hub.lobbies.set_data(GAME_PORT_KEY, &port.to_string()).map_err(|error| anyhow::anyhow!("{error}"))?;

@@ -386,7 +386,7 @@ pub fn run_player(data: &Path, args: &PlayerArgs) -> Result<()> {
                 voices: settings.voices,
             },
             network: settings.network.clone(),
-            platform: settings.platform.clone(),
+            platform: crate::lobby::PlatformSettings { released: !settings.development, ..settings.platform.clone() },
             floating_origin: settings.floating_origin.clone(),
             quality: crate::project::QualitySettings {
                 particles: settings.particles,

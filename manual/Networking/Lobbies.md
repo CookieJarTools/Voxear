@@ -4,7 +4,7 @@ order: 7
 
 A lobby is where players gather before they play: one player makes it, others find it or are given its code, and when the owner starts the game everyone in the lobby joins it. Players who join the lobby later drop straight into the game.
 
-Lobbies are found on the local network for now, with nothing to install. Lobbies on a store, Steam first, will answer the same calls.
+Lobbies are Steam's where the game has Steam, and else found on the local network, with nothing to install. Both answer the same calls.
 
 ## The easy way
 
@@ -33,8 +33,10 @@ From there it is networked play as ever (see [[Playing over the Network]]): `Net
 | `Joinable` | whether more may join; the owner can close it |
 | `Say(text)`, `MessageReceived` | chat |
 | `Kick(member)` | the owner puts someone out |
+| `Invite()` | Steam's overlay, to invite friends; false on the local network, where friends join by `Code` |
 | `Leave()` | leaving; a game this player is in goes on |
-| `PlayerName` | the name others see, the system's user name until set |
+| `PlayerName` | the name others see: on Steam, the player's Steam name; on the local network, the system's user name until set |
+| `Provider` | `Steam` or `Local` |
 
 Events: `Entered`, `JoinFailed`, `Changed`, `MemberJoined`, `MemberLeft`, `MessageReceived`, `GameStarting` and `Left`.
 
@@ -86,7 +88,7 @@ The game does not start until the owner calls `Lobby.StartGame()`, so a lobby sc
 | Kind | Found by |
 |---|---|
 | `Public` | anyone looking |
-| `FriendsOnly` | the owner's friends on a store; on the local network, anyone |
+| `FriendsOnly` | the owner's friends on Steam; on the local network, anyone |
 | `Private` | no one: joined by its code alone |
 
 ## On the local network
@@ -95,8 +97,29 @@ A game looking for lobbies asks on the local network, and every lobby's owner an
 
 On the local network the owner's game holds the lobby: when the owner leaves, the lobby ends.
 
+## On Steam
+
+Voxear ships no Steamworks: each developer has it from Valve under their own agreement. Put the SDK's library beside the game (`libsteam_api.so` on Linux, `steam_api64.dll` on Windows, `libsteam_api.dylib` on macOS, from its `redistributable_bin` folder), or name it with the `VOXEAR_STEAMWORKS` environment variable while developing. With Steam running, the game's lobbies are Steam's:
+
+- **Finding** asks Steam's matchmaking, which finds lobbies of this game and version only. `LobbyQuery.Within(LobbyDistance.Near)`, `Far` or `Worldwide` says how far away they may be.
+- **Inviting**: `Lobby.Invite()` opens Steam's overlay. A friend who accepts joins the lobby, and its game once started, with no code of the game's own, whether their game is running or Steam starts it for them (`+connect_lobby`). Joining a friend's lobby from their name in Steam does the same.
+- **The game is played over Steam's relay**: players reach the host by Steam ID, through Steam's servers, with no port to open and no address shown. Voxear's own encrypted connections go over it as over UDP.
+- **The owner leaving** passes the lobby to another member, rather than ending it.
+
+Steam needs to know the game: **Project Settings** ▸ Network ▸ **Steam App ID**, 480 (Steam's shared test game) until the game has its own. Runs from the editor, `vox run` and development builds write it to `steam_appid.txt` in the working folder, where Steam reads it for a game it did not start; a released game is started by Steam and writes none. `vox new --steam-app-id` sets it for a new project.
+
+**Project Settings** ▸ Network ▸ **Provider** chooses: Auto (Steam's where the library is there and Steam runs, else the local network's), Steam (Steam's alone), or Local Network.
+
+```toml
+[platform]
+provider = "auto"
+steam_app_id = 480
+```
+
+To try it on one machine, run two copies of the game under two Steam accounts, such as this machine and a Steam Deck.
+
 ## From the command line and tools
 
-`vox run --lobby create` makes a lobby and hosts its game, and says its code; `vox run --lobby 28T5CY4T` joins it and its game. A built game takes the same `--lobby`.
+`vox run --lobby create` makes a lobby and hosts its game, and says its code; `vox run --lobby 28T5CY4T` joins it and its game. A built game takes the same `--lobby`, and Steam's `+connect_lobby`.
 
-While the game plays in the editor, `vox editor call` and `vox mcp` reach its lobbies: `lobby.state`, `lobby.create`, `lobby.find`, `lobby.join`, `lobby.leave`, `lobby.set_data`, `lobby.set_member_data`, `lobby.set_joinable`, `lobby.say`, `lobby.kick`, `lobby.start_game`, `lobby.set_name` and `lobby.events`.
+While the game plays in the editor, `vox editor call` and `vox mcp` reach its lobbies: `lobby.state`, `lobby.create`, `lobby.find`, `lobby.join`, `lobby.leave`, `lobby.set_data`, `lobby.set_member_data`, `lobby.set_joinable`, `lobby.say`, `lobby.kick`, `lobby.invite`, `lobby.start_game`, `lobby.set_name` and `lobby.events`.

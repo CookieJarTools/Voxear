@@ -22,6 +22,8 @@ internal static unsafe class NativeLobby
 	public const int StartGame = 10;
 	public const int TakeEvents = 11;
 	public const int SetName = 12;
+	public const int Events = 13;
+	public const int Invite = 14;
 
 	/// <summary>What the engine answers; null away from it, or where it refused, as the Console then says.</summary>
 	public static JsonNode? Call(int what, JsonObject? args = null)

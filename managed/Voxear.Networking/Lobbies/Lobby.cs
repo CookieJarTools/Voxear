@@ -19,9 +19,9 @@ namespace Voxear;
 /// await Lobby.QuickJoin();                    // joins an open lobby and its game, or hosts one
 /// Lobby.MemberJoined += member => Log.Info($"{member.Name} joined");
 /// </code>
-/// Lobbies are found on the local network until the game is on a store. Once the owner starts the game, everyone in
-/// the lobby joins it as a client joins a server, and Net takes over. Lobbies (the full way) makes, finds and joins
-/// them with every choice open.
+/// Lobbies are Steam's where the game has Steam, and else found on the local network. Once the owner starts the game,
+/// everyone in the lobby joins it as a client joins a server, and Net takes over. Lobbies (the full way) makes, finds
+/// and joins them with every choice open.
 /// </summary>
 public static class Lobby
 {
@@ -170,6 +170,20 @@ public static class Lobby
 	public static void SetMine<T>(LobbyKey<T> key, T value)
 	{
 		Ask(NativeLobby.SetMemberData, new JsonObject { ["key"] = key.Name, ["value"] = LobbyText.Write(value) });
+	}
+
+	/// <summary>
+	/// Opens Steam's overlay to invite friends to the lobby; a friend who accepts joins it, and its game, with no code
+	/// of the game's own. False where there is no such overlay, as on the local network: friends join by Code there.
+	/// </summary>
+	public static bool Invite()
+	{
+		if (NativeLobby.Call(NativeLobby.Invite) is not { } answer)
+		{
+			return false;
+		}
+		state = new LobbySnapshot(answer);
+		return answer["invited"]?.GetValue<bool>() ?? false;
 	}
 
 	/// <summary>Puts a member out of the lobby: the owner's alone.</summary>

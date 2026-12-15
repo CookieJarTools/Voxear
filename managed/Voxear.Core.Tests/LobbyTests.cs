@@ -93,6 +93,7 @@ internal static class LobbyTests
 		Lobby.Say("hello");
 		Lobby.Set(ModeKey, Mode.Coop);
 		Lobby.StartGame();
+		Check.True(!Lobby.Invite(), "no overlay");
 		Lobby.Leave();
 		Lobby.Joinable = false;
 		Lobby.Dispatch();

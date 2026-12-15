@@ -176,6 +176,7 @@ const REVERB: &[(&str, &str)] = &[("Parametric", "parametric"), ("Convolution", 
 const RAY_QUALITY: &[(&str, &str)] = &[("Low", "low"), ("Medium", "medium"), ("High", "high")];
 const COMPRESSION: &[(&str, &str)] = &[("LZ4", "lz4"), ("Zstandard", "zstd"), ("None", "none")];
 const AUTHORITY: &[(&str, &str)] = &[("Server", "server"), ("Shared", "shared")];
+const LOBBY_PROVIDER: &[(&str, &str)] = &[("Auto", "auto"), ("Steam", "steam"), ("Local Network", "local")];
 const ORIGIN: &[(&str, &str)] = &[("Off", "off"), ("Endless Worlds", "endless"), ("Every Level", "always")];
 const TRAIL_QUALITY: &[(&str, &str)] = &[("Off", "off"), ("Low", "low"), ("Medium", "medium"), ("High", "high")];
 const PORTAL_LIGHT: &[(&str, &str)] = &[("Off", "off"), ("Average", "average"), ("Picture", "picture")];
@@ -546,6 +547,13 @@ const FIXED: &[Setting] = &[
     ),
     Setting::new(
         ("Network", "Lobbies"),
+        "platform.provider",
+        "Provider",
+        Kind::Choice(LOBBY_PROVIDER),
+        "Whose lobbies the game uses. Auto: Steam's where the game has the Steamworks library and Steam runs, else the local network's.",
+    ),
+    Setting::new(
+        ("Network", "Lobbies"),
         "platform.lan_port",
         "Lobby port",
         whole(1.0, 65535.0, ""),
@@ -556,7 +564,7 @@ const FIXED: &[Setting] = &[
         "platform.steam_app_id",
         "Steam App ID",
         whole(1.0, 4_294_967_295.0, ""),
-        "The game's App ID on Steam, for its lobbies there. 480 is Steam's shared test game, for development until the game has its own.",
+        "The game's App ID on Steam, for its lobbies there. 480 is Steam's shared test game, for development until the game has its own. Runs from the editor and development builds write it to steam_appid.txt.",
     ),
     // Physics
     Setting::new(

@@ -6,7 +6,9 @@
 //!   by asking on a multicast group ([`MulticastDiscovery`]), each held by
 //!   its owner's game and joined over Voxear's own encrypted connections.
 //!   [`MemoryDiscovery`] does the same in one process, for tests.
-//! - A store's lobbies (Steam's, next) answer the same calls.
+//! - [`SteamLobbies`] are Steam's, through the developer's own Steamworks
+//!   library, with the game's packets through Steam's relay
+//!   ([`SteamTransport`]).
 //!
 //! A lobby only gathers players. When its owner starts the game, the engine
 //! hosts it and the members join it as any client joins a server (see
@@ -17,6 +19,7 @@
 
 mod discovery;
 mod local;
+pub mod steam;
 mod wire;
 
 use std::collections::BTreeMap;
@@ -26,6 +29,7 @@ pub use discovery::{
     DISCOVERY_GROUP, DISCOVERY_PORT, Discovery, MemoryDiscovery, MemoryDiscoveryBoard, MulticastDiscovery,
 };
 pub use local::LocalLobbies;
+pub use steam::{SteamLobbies, SteamTransport};
 
 /// A lobby, by the number its provider gave it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
@@ -337,6 +341,16 @@ pub trait Lobbies: Send + Sync {
     fn take_event(&mut self) -> Option<LobbyEvent>;
     /// Where the owner's game is served on `port`, for a member to join it.
     fn game_address(&self, port: u16) -> Option<SocketAddr>;
+    /// Opens the platform's own way to invite friends to the lobby, as
+    /// Steam's overlay; refused where there is none.
+    fn invite(&mut self) -> Result<(), LobbyError> {
+        Err(LobbyError::Unavailable)
+    }
+    /// What the lobby's game is played over, where the provider has its
+    /// own way, as Steam's relay; none plays it over UDP.
+    fn transport(&self) -> Option<Box<dyn voxear_net::Transport>> {
+        None
+    }
 }
 
 /// Checks a key and value against the limits, and that a lobby's data with

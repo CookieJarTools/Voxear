@@ -50,6 +50,11 @@ fn main() -> Result<()> {
                 let lobby = given.next().context("--lobby needs `create` or a lobby's code")?;
                 args.lobby = Some(voxear_engine::lobby::LobbyStart::parse(&lobby)?);
             }
+            // Steam starts the game this way for an invitation accepted while it was not running.
+            "+connect_lobby" => {
+                let lobby = given.next().context("+connect_lobby needs a lobby's Steam ID")?;
+                args.lobby = Some(voxear_engine::lobby::LobbyStart::steam_lobby(&lobby)?);
+            }
             // A store or launcher may pass arguments of its own.
             _ => {}
         }

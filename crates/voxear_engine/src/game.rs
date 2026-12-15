@@ -169,6 +169,8 @@ impl Game {
         game.audio.tracer.project = game.project.file.audio.sound_tracing();
         game.load_input_actions();
         game.load_fonts();
+        // Steam first, where the game has it: it says the language to start in.
+        crate::lobby::open_steam(&game.project.file.platform);
         game.load_strings();
         game.engine.world.insert_resource(game.project.layers());
         crate::modules::put(&mut game.engine.world, game.project.modules());

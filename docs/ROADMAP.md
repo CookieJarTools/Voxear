@@ -4576,9 +4576,16 @@ placed can be moved or deleted and the ground comes back. The plan, with answers
     `Lobbies.Create/Find/Join` with `LobbyOptions`, `LobbyQuery` and typed `LobbyKey<T>` data the full way;
     `vox run --lobby create|CODE` and the player's `--lobby`; `lobby.*` in `vox editor call` and `vox mcp`;
     `[platform]` in `voxear.toml`. Manual: Lobbies.
-  - [ ] **Steam lobbies** through the developer's own Steamworks library, loaded at run time as for the store's
-    language (App ID 480 until the game has its own): matchmaking, the overlay's invites, joining from a friend,
-    and the game's traffic over Steam's relay (`ISteamNetworkingMessages`) as a `voxear_net` transport.
+  - [x] **Steam lobbies** (2026-12-15, `voxear_platform::steam`): the developer's own Steamworks library, loaded
+    at run time through the flat API with callbacks taken by hand, as for the store's language. `SteamLobbies`
+    answers the same `Lobbies` calls: made, found through Steam's matchmaking (data filters, free places,
+    distance), joined, left, lobby and member data, chat, kicks (a chat line the member obeys), closing, and the
+    lobby passing on when its owner leaves. Invites: `Lobby.Invite()` opens the overlay; an invitation accepted
+    while the game runs, or by Steam starting it with `+connect_lobby`, joins. The game's traffic goes over Steam's
+    relay (`ISteamNetworkingMessages`) as a `voxear_net` transport, Steam IDs standing in as private IPv6
+    addresses. `[platform] provider` auto/steam/local; the App ID (480 for now) written to `steam_appid.txt` for
+    development runs; `vox new --steam-app-id`; `lobby.invite`. Not yet tried against Steam itself: that needs
+    two Steam accounts.
   - [ ] Per-member connect tokens from the lobby's owner, so the server knows each player's account and strangers
     can't join; kicks and bans in the game.
   - [ ] A lobby screen in the 2.5D platformer sample.

@@ -7,22 +7,9 @@
 //! its executable (`steam_api64.dll` on Windows, `libsteam_api.so` on
 //! Linux, `libsteam_api.dylib` on macOS, from the SDK's
 //! `redistributable_bin`), or names it with `VOXEAR_STEAMWORKS`. Voxear
-//! loads it while the game starts, and with Steam running asks it the
-//! game's language. With no library, or no Steam, there is none, and the
-//! system's language is used as before.
-
-use std::{
-    ffi::{CStr, c_char, c_void},
-    path::PathBuf,
-};
-
-/// The redistributable's name on this system.
-#[cfg(windows)]
-const LIBRARY: &str = "steam_api64.dll";
-#[cfg(target_os = "macos")]
-const LIBRARY: &str = "libsteam_api.dylib";
-#[cfg(all(unix, not(target_os = "macos")))]
-const LIBRARY: &str = "libsteam_api.so";
+//! starts Steam with it as the game starts (see `voxear_platform::steam`),
+//! and with Steam running asks it the game's language. With no library, or
+//! no Steam, there is none, and the system's language is used as before.
 
 /// Steam's names for its languages, and their codes.
 const LANGUAGES: [(&str, &str); 30] = [
@@ -61,46 +48,7 @@ const LANGUAGES: [(&str, &str); 30] = [
 /// The game's language as Steam has it, by its code; none without the
 /// developer's Steamworks library or without Steam running.
 pub fn steam_language() -> Option<String> {
-    let path = library()?;
-    // SAFETY: the library is Steam's own redistributable, which the developer put beside the game; its flat API
-    // is C, and each call is given what Steamworks' steam_api_flat.h says it takes.
-    unsafe {
-        let library = libloading::Library::new(&path).ok()?;
-        if !initialised(&library) {
-            tracing::info!("{}: Steam is not running for this game; the system's language is used", path.display());
-            return None;
-        }
-        let apps: libloading::Symbol<unsafe extern "C" fn() -> *mut c_void> =
-            library.get(b"SteamAPI_SteamApps_v008\0").ok()?;
-        let language: libloading::Symbol<unsafe extern "C" fn(*mut c_void) -> *const c_char> =
-            library.get(b"SteamAPI_ISteamApps_GetCurrentGameLanguage\0").ok()?;
-        let apps = apps();
-        let named = (!apps.is_null()).then(|| language(apps)).filter(|named| !named.is_null())?;
-        let code = code_of(&CStr::from_ptr(named).to_string_lossy());
-        // Steam stays initialised for the game's life, as it is meant to be: the library is kept loaded.
-        std::mem::forget(library);
-        code
-    }
-}
-
-/// Starts Steam's API: `SteamAPI_InitFlat` from Steamworks 1.59 on, or
-/// `SteamAPI_Init` before.
-unsafe fn initialised(library: &libloading::Library) -> bool {
-    unsafe {
-        if let Ok(init) = library.get::<unsafe extern "C" fn(*mut [c_char; 1024]) -> i32>(b"SteamAPI_InitFlat\0") {
-            let mut message = [0 as c_char; 1024];
-            return init(&mut message) == 0;
-        }
-        library.get::<unsafe extern "C" fn() -> bool>(b"SteamAPI_Init\0").is_ok_and(|init| init())
-    }
-}
-
-/// Where the developer's Steamworks library is: named by
-/// `VOXEAR_STEAMWORKS`, or beside the game's executable.
-fn library() -> Option<PathBuf> {
-    let named = std::env::var_os("VOXEAR_STEAMWORKS").map(PathBuf::from);
-    let beside = || std::env::current_exe().ok()?.parent().map(|folder| folder.join(LIBRARY));
-    named.or_else(beside).filter(|path| path.is_file())
+    code_of(&voxear_platform::steam::get()?.game_language()?)
 }
 
 /// A language's code by Steam's name for it.

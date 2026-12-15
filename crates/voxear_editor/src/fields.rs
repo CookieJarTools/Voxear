@@ -838,6 +838,7 @@ fn component_check(name: &str) -> Option<fn(&World, Entity) -> bool> {
         "Walkable" => |world, entity| world.has::<voxear_engine::walkable_models::Walkable>(entity),
         "StreamsWithGround" => |world, entity| world.has::<voxear_engine::ground_streaming::StreamsWithGround>(entity),
         "NavObstacle" => |world, entity| world.has::<voxear_engine::nav_obstacle::NavObstacle>(entity),
+        "CameraRig" => |world, entity| world.has::<voxear_engine::camera_rigs::CameraRig>(entity),
         "CrowdMember" => |world, entity| world.has::<voxear_engine::crowds::CrowdMember>(entity),
         "Animator" => |world, entity| world.has::<animation::Animator>(entity),
         "BoneAttachment" => |world, entity| world.has::<animation::BoneAttachment>(entity),

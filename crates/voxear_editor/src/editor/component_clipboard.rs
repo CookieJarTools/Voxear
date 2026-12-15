@@ -75,6 +75,7 @@ pub(super) enum Copied {
     PrefabBrush(voxear_engine::prefab_placing::PrefabBrush),
     Walkable(voxear_engine::walkable_models::Walkable),
     NavObstacle(voxear_engine::nav_obstacle::NavObstacle),
+    CameraRig(Box<voxear_engine::camera_rigs::CameraRig>),
     CrowdMember(voxear_engine::crowds::CrowdMember),
     MotionMatcher(Box<voxear_engine::animation::MotionMatcher>),
     BoneAttachment(Box<voxear_engine::animation::BoneAttachment>),
@@ -172,6 +173,9 @@ impl Copied {
                 Self::StreamsWithGround(*world.get::<voxear_engine::ground_streaming::StreamsWithGround>(entity)?)
             }
             Part::NavObstacle => Self::NavObstacle(*world.get::<voxear_engine::nav_obstacle::NavObstacle>(entity)?),
+            Part::CameraRig => {
+                Self::CameraRig(Box::new(world.get::<voxear_engine::camera_rigs::CameraRig>(entity)?.clone()))
+            }
             Part::CrowdMember => Self::CrowdMember(*world.get::<voxear_engine::crowds::CrowdMember>(entity)?),
             Part::Gun => Self::Gun(Box::new(world.get::<voxear_engine::guns::Gun>(entity)?.clone())),
             Part::GunHolder => Self::GunHolder(Box::new(world.get::<voxear_engine::guns::GunHolder>(entity)?.clone())),
@@ -256,6 +260,7 @@ impl Copied {
             Self::PrefabBrush(brush) => drop(world.insert(entity, brush.clone())),
             Self::Walkable(walkable) => drop(world.insert(entity, *walkable)),
             Self::NavObstacle(obstacle) => drop(world.insert(entity, *obstacle)),
+            Self::CameraRig(rig) => drop(world.insert(entity, (**rig).clone())),
             Self::CrowdMember(member) => drop(world.insert(entity, *member)),
             Self::MotionMatcher(matcher) => drop(world.insert(entity, (**matcher).clone())),
             Self::BoneAttachment(attachment) => drop(world.insert(entity, (**attachment).clone())),

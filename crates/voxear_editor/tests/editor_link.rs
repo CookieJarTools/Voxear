@@ -844,6 +844,60 @@ fn a_scripts_obj_and_camera_fields_take_their_targets_and_read_them_back() {
 }
 
 #[test]
+fn a_tool_gives_a_camera_rig_its_targets_and_shakes_it_while_playing() {
+    let dir = hello_copy();
+    // A level of its own, empty, with no behaviours to play.
+    let write = |path: &str, text: &str| std::fs::write(dir.path().join(path), text).unwrap();
+    write("Scenes/Yard.scene", "format = 1\n");
+    write("Scenes/Yard.scene.meta", "guid = \"6a1f0c2e3b4d5e6f708192a3b4c5d6e7\"\n");
+    write("Levels/Yard.level", "format = 1\n\n[[scene]]\nscene = \"Scenes/Yard.scene\"\n");
+    let settings = dir.path().join("voxear.toml");
+    let project = std::fs::read_to_string(&settings).unwrap();
+    std::fs::write(&settings, project.replace("Levels/Day.level", "Levels/Yard.level")).unwrap();
+    let Some((mut renderer, mut editor)) = open(dir.path()) else { return };
+    let made = |editor: &mut Editor, renderer: &mut Renderer, kind: &str, name: &str, position: [f32; 3]| {
+        let made = done(editor, renderer, "obj.create", json!({ "kind": kind, "name": name, "position": position }));
+        made["obj"].clone()
+    };
+    let eye = made(&mut editor, &mut renderer, "Camera", "Rig Eye", [0.0, 0.0, -30.0]);
+    let one = made(&mut editor, &mut renderer, "Empty", "Player One", [-4.0, 50.0, 0.0]);
+    let two = made(&mut editor, &mut renderer, "Empty", "Player Two", [4.0, 52.0, 0.0]);
+    done(&mut editor, &mut renderer, "component.add", json!({ "obj": eye, "component": "camera_rig" }));
+    // The row after the targets adds one: `targets` with none yet, then `targets#2`.
+    for (field, target) in [("targets", &one), ("targets#2", &two)] {
+        let set = json!({ "obj": eye, "component": "camera_rig", "field": field, "value": target });
+        assert_eq!(done(&mut editor, &mut renderer, "field.set", set)["changed"], true);
+    }
+    let settings = [("side_view", json!(true)), ("follow_damping", json!(0.0)), ("dead_zone", json!([0.0, 0.0]))];
+    for (name, value) in settings {
+        let set = json!({ "obj": eye, "component": "camera_rig", "field": name, "value": value });
+        done(&mut editor, &mut renderer, "field.set", set);
+    }
+    let shown = done(&mut editor, &mut renderer, "obj.get", json!({ "obj": eye }));
+    assert_eq!(field(&shown, "camera_rig", "targets")["value"], one, "{shown}");
+    assert_eq!(field(&shown, "camera_rig", "targets#2")["value"], two, "{shown}");
+    assert_eq!(field(&shown, "camera_rig", "side_view")["value"], true, "{shown}");
+    // Not shaken while editing: the rig moves only in play.
+    let shake = |obj: &Value, amount: f32| json!({ "obj": obj, "amount": amount, "duration": 1.0 });
+    let refused = ask(&mut editor, &mut renderer, "camera_rig.shake", shake(&one, 0.5));
+    assert!(refused.is_err(), "Player One has no Camera Rig");
+    frames(&mut editor, &mut renderer, 2);
+    let still = done(&mut editor, &mut renderer, "obj.get", json!({ "obj": eye }));
+    assert_eq!(still["position"], json!([0.0, 0.0, -30.0]), "{still}");
+
+    done(&mut editor, &mut renderer, "play", json!({}));
+    frames(&mut editor, &mut renderer, 3);
+    let framed = done(&mut editor, &mut renderer, "obj.get", json!({ "obj": eye }));
+    let at: Vec<f64> = framed["position"].as_array().unwrap().iter().map(|n| n.as_f64().unwrap()).collect();
+    assert!(at[0].abs() < 0.01 && (at[1] - 51.0).abs() < 0.01, "between the players: {framed}");
+    let shaken = done(&mut editor, &mut renderer, "camera_rig.shake", shake(&eye, 0.5));
+    assert!(shaken["shaking"].as_f64().unwrap() > 0.4, "{shaken}");
+    let every = done(&mut editor, &mut renderer, "camera_rig.shake", json!({ "amount": 0.2, "duration": 0.5 }));
+    assert_eq!(every["shaken"], 1, "{every}");
+    done(&mut editor, &mut renderer, "stop", json!({}));
+}
+
+#[test]
 fn a_maps_open_action_is_set_from_its_menu() {
     let dir = hello_copy();
     let Some((mut renderer, mut editor)) = open(dir.path()) else { return };

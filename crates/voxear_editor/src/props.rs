@@ -168,6 +168,8 @@ pub enum Part {
     Walkable,
     /// A box agents go round, cut out of the nav where it stands still (see `nav_props`).
     NavObstacle,
+    /// A camera that keeps a group of Objs in view, and shakes (see `rig_props`).
+    CameraRig,
     /// An Obj's own place in a crowd: its tier, or how much it matters (see `nav_props`).
     CrowdMember,
     HeatSource,
@@ -267,6 +269,7 @@ impl Part {
             Part::PrefabBrush => "prefab_brush".into(),
             Part::Walkable => "walkable".into(),
             Part::NavObstacle => "nav_obstacle".into(),
+            Part::CameraRig => "camera_rig".into(),
             Part::CrowdMember => "crowd_member".into(),
             Part::HeatSource => "heat_source".into(),
             Part::HeatZone => "heat_zone".into(),
@@ -367,6 +370,7 @@ impl Part {
             Part::PrefabBrush => "Prefab Brush",
             Part::Walkable => "Walkable",
             Part::NavObstacle => "Nav Obstacle",
+            Part::CameraRig => "Camera Rig",
             Part::CrowdMember => "Crowd Member",
             Part::HeatSource => "Heat Source",
             Part::HeatZone => "Heat Zone",
@@ -482,6 +486,7 @@ impl Part {
             Part::PrefabBrush => "sprout",
             Part::Walkable => "map-player",
             Part::NavObstacle => "box",
+            Part::CameraRig => "camera",
             Part::CrowdMember => "map-player",
             Part::HeatSource | Part::HeatBody => "sun",
             Part::HeatZone => "box",
@@ -1053,6 +1058,8 @@ pub enum Prop {
     WalkableDoor,
     /// A value of an Obj's Nav Obstacle (see `nav_props`).
     NavObstacle(crate::nav_props::NavObstacleField),
+    /// A value of an Obj's Camera Rig (see `rig_props`).
+    Rig(crate::rig_props::RigField),
     /// A value of an Obj's Crowd Member (see `nav_props`).
     CrowdMember(crate::nav_props::CrowdMemberField),
     /// A Camera's projection: perspective or orthographic.
@@ -1238,6 +1245,7 @@ impl Prop {
             Prop::PrefabBrush(_) => Part::PrefabBrush,
             Prop::WalkableDoor => Part::Walkable,
             Prop::NavObstacle(_) => Part::NavObstacle,
+            Prop::Rig(_) => Part::CameraRig,
             Prop::CrowdMember(_) => Part::CrowdMember,
             Prop::LightKind
             | Prop::LightAppearance
@@ -1717,6 +1725,7 @@ impl Prop {
             Prop::VoxelGrowth(field) => crate::voxel_growth_props::key(*field),
             Prop::WalkableDoor => "door",
             Prop::NavObstacle(field) => crate::nav_props::obstacle_key(*field),
+            Prop::Rig(field) => crate::rig_props::key(*field),
             Prop::CrowdMember(field) => crate::nav_props::crowd_key(*field),
             Prop::Mesh => "mesh",
             Prop::Material => "material",
@@ -2305,6 +2314,7 @@ pub fn parts(world: &World, entity: Entity) -> Vec<Part> {
         parts.push(Part::Walkable);
     }
     crate::nav_props::obstacle_parts(world, entity, &mut parts);
+    crate::rig_props::parts(world, entity, &mut parts);
     crate::nav_props::crowd_parts(world, entity, &mut parts);
     if world.has::<voxear_engine::net::NetObject>(entity) {
         parts.push(Part::NetObject);
@@ -2672,6 +2682,7 @@ pub fn props(world: &World, entity: Entity, part: &Part, types: &ScriptTypes) ->
         Part::PrefabBrush => crate::road_props::brush_props(world, entity),
         Part::Walkable => vec![Prop::WalkableDoor],
         Part::NavObstacle => crate::nav_props::obstacle_props(),
+        Part::CameraRig => crate::rig_props::props(world, entity),
         Part::CrowdMember => crate::nav_props::crowd_props(),
         Part::NetObject => vec![Prop::NetPriority, Prop::NetRange],
         Part::Animator => vec![
@@ -3122,6 +3133,7 @@ pub fn label(prop: &Prop) -> String {
         Prop::VoxelGrowth(field) => return crate::voxel_growth_props::label(*field),
         Prop::WalkableDoor => return "Door".into(),
         Prop::NavObstacle(field) => return crate::nav_props::obstacle_label(*field),
+        Prop::Rig(field) => return crate::rig_props::label(*field),
         Prop::CrowdMember(field) => return crate::nav_props::crowd_label(*field),
         Prop::Terrain(field) => crate::terrain_props::label(*field),
         Prop::BlockWorld(field) => crate::block_props::label(*field),
@@ -3654,6 +3666,7 @@ pub fn unit_on(world: &World, entity: Entity, prop: &Prop) -> Option<&'static st
             _,
         ) => Some("m"),
         (Prop::NavObstacle(crate::nav_props::NavObstacleField::StillTime), _) => Some("s"),
+        (Prop::Rig(field), _) => crate::rig_props::unit(*field),
         (Prop::Camera(field), _) => crate::camera_props::unit(*field),
         (Prop::JointMin | Prop::JointMax, _) => match world.get::<Joint>(entity)?.kind {
             JointType::Hinge => Some("°"),
@@ -3839,6 +3852,7 @@ pub fn add(
         Part::PrefabBrush => drop(world.insert(entity, voxear_engine::prefab_placing::PrefabBrush::default())),
         Part::Walkable => drop(world.insert(entity, voxear_engine::walkable_models::Walkable::default())),
         Part::NavObstacle => crate::nav_props::obstacle_add(world, entity),
+        Part::CameraRig => crate::rig_props::add(world, entity),
         Part::CrowdMember => crate::nav_props::crowd_add(world, entity),
         Part::NetObject => {
             world.insert(entity, voxear_engine::net::NetObject::default());
@@ -4002,6 +4016,7 @@ pub fn remove(world: &mut World, entity: Entity, part: &Part) {
         Part::PrefabBrush => drop(world.remove::<voxear_engine::prefab_placing::PrefabBrush>(entity)),
         Part::Walkable => drop(world.remove::<voxear_engine::walkable_models::Walkable>(entity)),
         Part::NavObstacle => crate::nav_props::obstacle_remove(world, entity),
+        Part::CameraRig => crate::rig_props::remove(world, entity),
         Part::CrowdMember => crate::nav_props::crowd_remove(world, entity),
         Part::NetObject => {
             world.remove::<voxear_engine::net::NetObject>(entity);
@@ -4131,6 +4146,7 @@ pub fn get(game: &Game, types: &ScriptTypes, entity: Entity, prop: &Prop) -> Opt
             return Some(Value::Toggle(walkable.door));
         }
         Prop::NavObstacle(field) => return crate::nav_props::obstacle_get(game, entity, *field),
+        Prop::Rig(field) => return crate::rig_props::get(game, entity, *field),
         Prop::CrowdMember(field) => return crate::nav_props::crowd_get(game, entity, *field),
         Prop::Shape2D => {
             let shape = collider2d()?.shape;
@@ -4972,6 +4988,10 @@ pub fn set(
             choice.is_some_and(|(_, choice)| pick(game, renderer.as_deref_mut(), types, entity, prop, &choice))
         }
         (Prop::Camera(field), value) => crate::camera_props::set(game, entity, *field, value),
+        (Prop::Rig(field), Value::Obj(label)) if crate::rig_props::picks_obj(*field) => {
+            let choice = choices(game, types, entity, prop).into_iter().find(|(l, _)| *l == label);
+            choice.is_some_and(|(_, choice)| pick(game, renderer.as_deref_mut(), types, entity, prop, &choice))
+        }
         (Prop::CameraSees(layer, _), Value::Toggle(on)) => with(&mut game.engine.world, entity, |camera: &mut Camera| {
             camera.layers = if on { camera.layers | 1 << layer } else { camera.layers & !(1 << layer) };
         }),
@@ -5082,6 +5102,7 @@ pub fn set(
         (Prop::NavArea(field), value) => crate::nav_props::area_set(game, entity, *field, value),
         (Prop::NavLink(field), value) => crate::nav_props::link_set(game, entity, *field, value),
         (Prop::NavObstacle(field), value) => crate::nav_props::obstacle_set(game, entity, *field, value),
+        (Prop::Rig(field), value) => crate::rig_props::set(game, entity, *field, value),
         (Prop::CrowdMember(field), value) => crate::nav_props::crowd_set(game, entity, *field, value),
         (prop, value) => set_component(&mut game.engine.world, entity, prop, value),
     };
@@ -5491,6 +5512,7 @@ pub fn pick(
         (Prop::Camera(field), Pick::Obj(obj)) => {
             crate::camera_props::pick_obj(&mut game.engine.world, entity, *field, *obj)
         }
+        (Prop::Rig(field), Pick::Obj(obj)) => crate::rig_props::pick_obj(&mut game.engine.world, entity, *field, *obj),
         (Prop::CameraFollows, Pick::Obj(obj)) => {
             let world = &mut game.engine.world;
             match obj.filter(|&obj| obj != entity) {
@@ -5533,6 +5555,7 @@ pub fn obj_target(world: &World, entity: Entity, prop: &Prop) -> Option<Entity> 
         Prop::PortalTo => world.get::<Portal>(entity)?.to,
         Prop::CameraFollows => world.get::<voxear_render::CameraFollows>(entity).map(|follows| follows.0),
         Prop::Camera(field) => crate::camera_props::picked(world, entity, *field),
+        Prop::Rig(field) => crate::rig_props::picked(world, entity, *field),
         _ => None,
     }
 }
@@ -5786,6 +5809,16 @@ pub fn choices(game: &Game, types: &ScriptTypes, entity: Entity, prop: &Prop) ->
             found.insert(0, ("None".to_string(), Pick::Obj(None)));
             return found;
         }
+        Prop::Rig(field) if crate::rig_props::picks_obj(*field) => {
+            let world = &game.engine.world;
+            let mut found: Vec<(String, Pick)> = crate::rig_props::obj_choices(world, entity, *field)
+                .into_iter()
+                .filter_map(|obj| Some((world.get::<Name>(obj)?.0.clone(), Pick::Obj(Some(obj)))))
+                .collect();
+            found.sort_by(|a, b| a.0.cmp(&b.0));
+            found.insert(0, ("None".to_string(), Pick::Obj(None)));
+            return found;
+        }
         Prop::PortalTo | Prop::CameraFollows => {
             let world = &game.engine.world;
             let mut found = vec![("None".to_string(), Pick::Obj(None))];
@@ -5923,6 +5956,7 @@ pub fn title(types: &ScriptTypes, prop: &Prop) -> String {
         Prop::CameraFollows => "Obj".into(),
         Prop::Camera(crate::camera_props::CameraField::Over) => "Camera".into(),
         Prop::Camera(_) => "Obj".into(),
+        Prop::Rig(_) => "Obj".into(),
         Prop::Terrain(field) if crate::terrain_props::is_picked(*field) => crate::terrain_props::label(*field).into(),
         Prop::BlockWorld(field) if crate::block_props::is_picked(*field) => {
             crate::block_props::takes_name(*field).into()

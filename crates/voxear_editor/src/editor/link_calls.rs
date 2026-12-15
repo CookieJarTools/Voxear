@@ -522,6 +522,25 @@ impl Editor {
                 voxear_engine::nav_agent::direct(&mut self.game.engine.world, entity);
                 done(json!({}))
             }
+            "camera_rig.shake" => {
+                let number = |name: &str| {
+                    need(args, name)?.as_f64().map(|n| n as f32).ok_or_else(|| bad(format!("`{name}` is a number")))
+                };
+                let (amount, duration) = (number("amount")?, number("duration")?);
+                let world = &mut self.game.engine.world;
+                if args.get("obj").is_none_or(Json::is_null) {
+                    let shaken = voxear_engine::camera_rigs::shake_all(world, amount, duration);
+                    return done(json!({ "shaken": shaken }));
+                }
+                let entity = self.obj_arg(args)?;
+                let world = &mut self.game.engine.world;
+                if !voxear_engine::camera_rigs::shake(world, entity, amount, duration) {
+                    return Err(refuse(ErrorKind::NoSuchComponent, "the Obj has no Camera Rig"));
+                }
+                let shaking = voxear_engine::camera_rigs::shaking(world, entity);
+                let size = voxear_engine::camera_rigs::size_of(world, entity);
+                done(json!({ "shaken": 1, "shaking": shaking, "size": size }))
+            }
             "reflection_probe.capture" => {
                 let entity = self.obj_arg(args)?;
                 let probe = self.game.engine.world.get_mut::<voxear_render::ReflectionProbe>(entity);

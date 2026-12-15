@@ -1040,6 +1040,11 @@ impl Editor {
             for &(viewport, camera) in &views {
                 let Some((output, output_size)) = self.output_of(viewport, size) else { continue };
                 let (rect, options) = (self.viewport_rect(Some(viewport), output_size), self.view_options(viewport, camera));
+                // Camera Rigs frame for the Game view's shape, as the game's window.
+                if viewport == self.nodes.game_viewport {
+                    let world = &mut self.game.engine.world;
+                    voxear_engine::camera_rigs::set_view_aspect(world, rect[2] as f32, rect[3] as f32);
+                }
                 let cameras = match viewport == self.nodes.game_viewport {
                     true => renderer.camera_view_list(&self.game.engine.world, (output, rect), options)?,
                     false => Vec::new(),
@@ -3176,7 +3181,7 @@ impl Editor {
         let world = &self.game.engine.world;
         let target = match prop {
             Prop::Field { behaviour, path } => fields::target(world, self.inspector.types(), entity, behaviour, path),
-            Prop::LodObj(..) => props::obj_target(world, entity, prop).map(fields::Target::Obj),
+            Prop::LodObj(..) | Prop::Rig(_) => props::obj_target(world, entity, prop).map(fields::Target::Obj),
             // A mesh, material or other asset of the project's, by its file.
             _ => props::asset_path(&self.game, entity, prop).map(fields::Target::Asset),
         };

@@ -1211,6 +1211,17 @@ pub const CALLS: &[CallInfo] = &[
         returns: "{}",
     },
     CallInfo {
+        name: "camera_rig.shake",
+        about: "Shakes a Camera Rig, as `CameraRig.Shake` does from a script, or every rig in the level with no `obj`: it jolts `amount` metres at first and fades out over `duration` seconds. Rigs move only while playing. Answers how many rigs shook, and how far each rig named jolts now and how much it keeps in view.",
+        args: &[
+            maybe("obj", ArgKind::Obj, "The Obj with the Camera Rig; every rig when left out."),
+            arg("amount", ArgKind::Number, "How far it jolts at first, in metres."),
+            arg("duration", ArgKind::Number, "How long it lasts, in seconds."),
+        ],
+        changes: false,
+        returns: "{ shaken, shaking, size }",
+    },
+    CallInfo {
         name: "reflection_probe.capture",
         about: "Captures a Reflection Probe again, as its Capture button does: what it shows then stays until it is captured again or baked.",
         args: &[arg("obj", ArgKind::Obj, "An Obj with a Reflection Probe.")],
@@ -2062,6 +2073,7 @@ pub fn every_part() -> Vec<(Part, &'static str)> {
             | Part::PrefabBrush
             | Part::Walkable
             | Part::NavObstacle
+            | Part::CameraRig
             | Part::CrowdMember
             | Part::MotionMatcher
             | Part::BoneAttachment

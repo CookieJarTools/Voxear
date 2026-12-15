@@ -126,6 +126,7 @@ pub struct ObjState {
     pub portal_into: Option<Box<voxear_engine::portals::PortalInto>>,
     pub post_volume: Option<Box<voxear_render::PostVolume>>,
     pub camera_follows: Option<voxear_render::CameraFollows>,
+    pub camera_rig: Option<Box<voxear_engine::camera_rigs::CameraRig>>,
     pub collider2d: Option<Box<Collider2D>>,
     pub rigidbody2d: Option<Box<Rigidbody2D>>,
     pub vehicle: Option<Box<Vehicle>>,
@@ -275,6 +276,7 @@ impl ObjState {
             portal_into: world.get::<voxear_engine::portals::PortalInto>(entity).cloned().map(Box::new),
             post_volume: world.get::<voxear_render::PostVolume>(entity).cloned().map(Box::new),
             camera_follows: world.get::<voxear_render::CameraFollows>(entity).copied(),
+            camera_rig: world.get::<voxear_engine::camera_rigs::CameraRig>(entity).cloned().map(Box::new),
             collider2d: world.get::<Collider2D>(entity).copied().map(Box::new),
             rigidbody2d: world.get::<Rigidbody2D>(entity).copied().map(Box::new),
             vehicle: world.get::<Vehicle>(entity).copied().map(Box::new),
@@ -296,6 +298,9 @@ impl ObjState {
         }
         if let Some(obj) = self.portal.as_mut().and_then(|portal| portal.to.as_mut()) {
             *obj = renamed.get(obj).copied().unwrap_or(*obj);
+        }
+        for target in self.camera_rig.iter_mut().flat_map(|rig| rig.targets.iter_mut()) {
+            *target = renamed.get(target).copied().unwrap_or(*target);
         }
         if let Some(follows) = self.camera_follows.as_mut() {
             follows.0 = renamed.get(&follows.0).copied().unwrap_or(follows.0);
@@ -398,6 +403,7 @@ impl ObjState {
         put(world, entity, self.portal_into.as_deref().cloned());
         put(world, entity, self.post_volume.as_deref().cloned());
         put(world, entity, self.camera_follows);
+        put(world, entity, self.camera_rig.as_deref().cloned());
         put(world, entity, self.collider2d.as_deref().copied());
         put(world, entity, self.rigidbody2d.as_deref().copied());
         put(world, entity, self.vehicle.as_deref().copied());

@@ -5457,6 +5457,19 @@ horizon, editable a voxel at a time. Research, measurements and the plan:
   - Fast bodies no longer pass through thin walls between steps (2026-12-14): the voxels' collision chunks are made
     as far as each body's collider reaches, and at once along the way it goes in the next tenth of a second.
     A hit breaks through by pushing the skin out as a plug, and breaks joins further round the more energy it has.
+- **For a side-on game of courses built and blown apart (2026-12-15).**
+  - An endless volume with no ground and no generator is empty air, no floor either, on the GPU as on the CPU: a
+    course is built in it from nothing (manual: No ground: building from nothing). A volume of a set size still
+    can't be changed and doesn't collide.
+  - Edits, prints and voxels placed **anchored** hold as the ground does, whatever the Anchor: a frame pinned in
+    the air holds what hangs from it. Kept in scenes, region files and deltas (a bit of the material byte).
+  - Every `Voxels` change, blast and print takes a `VoxelVolume` (a typed field, or `obj.VoxelVolume`) to change
+    that volume alone; `vox editor call` takes `obj`. A player's request still reaches every volume on the server.
+  - `Voxels.CaptureEdits`, `ApplyEdits` and `ResetEdits`: a volume's changes since its scene as bytes (21 edits
+    and 65 voxels in 720), put back or cleared with its falling pieces; `voxels.capture`, `apply`, `reset`. Not yet
+    sent to players already in a game.
+  - A print's ghost before it is placed: `Voxels.Ghost` draws it see-through, green where it fits and red where
+    not (`Voxels.PrintFits`, every quarter metre), and `vox editor call voxels.ghost`.
 - **Ways over voxel ground (2026-11-26).** Nav Agents and Block Mobs on an endless Voxel Volume find their way round
   walls, trunks and pits, up banks and through shallow water, with nothing baked. The voxels are gathered into
   cells a quarter of a metre a side, solid where collision finds anything within a quarter of a metre, and walked

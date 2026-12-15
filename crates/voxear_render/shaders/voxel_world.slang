@@ -470,6 +470,13 @@ int heightAt(WorldMake* make, int x, int z)
     return int(floor(metres / v + ringRounding(make)));
 }
 
+// Whether the volume's bottom voxels are solid: unless it has neither a generator nor ground of its own over its floor
+// anywhere, so that it is empty but for what edits put there (`has_floor` in voxel_volume/solid.rs).
+bool hasFloor(WorldMake* make)
+{
+    return make->programWords != 0 || make->height + max(make->hills, 0.0) >= 0.0;
+}
+
 // Each column's height is kept with a border of four round the column made, so its slope and the flowers from the
 // columns beside it are found; what it is, and its grass, with a border of two.
 static const int BORDER = 4;
@@ -3874,7 +3881,7 @@ void voxelWorldBricks(uint3 group: SV_GroupID, uint index: SV_GroupIndex)
                     continue;
                 }
                 int3 q = base + r;
-                bool solid = q.y <= 0;
+                bool solid = q.y <= 0 && hasFloor(make);
                 if (q.y > 0 && q.y < tall && volume)
                 {
                     if (!latticeSure(r, margin, solid))

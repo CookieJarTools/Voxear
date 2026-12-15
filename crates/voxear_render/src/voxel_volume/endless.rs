@@ -3242,7 +3242,15 @@ impl Endless {
     /// As [`write`](Self::write), with no columns to make as well: the
     /// record the horizon's passes read its generator and palette from.
     pub fn write_any(&self, slot: usize) -> u64 {
-        let ground = self.from.ground.unwrap_or(VoxelGround { grass: 0.0, flowers: 0.0, ..VoxelGround::default() });
+        // With neither its own ground nor a generator, its ground is under its floor everywhere, as the CPU has it:
+        // nothing is there but what edits put there.
+        let ground = match (self.from.ground, &self.from.generator) {
+            (Some(ground), _) => ground,
+            (None, Some(_)) => VoxelGround { grass: 0.0, flowers: 0.0, ..VoxelGround::default() },
+            (None, None) => {
+                VoxelGround { height: -self.voxel(), hills: 0.0, grass: 0.0, flowers: 0.0, ..VoxelGround::default() }
+            }
+        };
         // The jobs made first, each kept or not, then those put back as they were kept, where they start among the
         // record's words.
         let made_count = self.jobs.len() - self.put_back.len();

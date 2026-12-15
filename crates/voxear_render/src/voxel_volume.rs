@@ -1516,8 +1516,12 @@ impl VoxelVolumes {
                 drop(following);
                 let _rocks = voxear_core::profile_marker!("Rocks").scope();
                 self.hang_rocks(gpu, frames, (entity, &volume, dimension), (corner, follow), time)?;
-                // Its ground past the last ring, as far as it asks for.
-                if self.horizon_place.is_none() && volume.horizon > volume.distance && volume.distance > 0.0 {
+                // Its ground past the last ring, as far as it asks for: none where it has no ground.
+                if self.horizon_place.is_none()
+                    && volume.horizon > volume.distance
+                    && volume.distance > 0.0
+                    && solid::has_floor(&volume)
+                {
                     let (at, floor) = volume.generator.as_ref().map_or(([0.0; 2], 0.0), |made| (made.at, made.floor));
                     let ground = match &volume.generator {
                         Some(made) => {

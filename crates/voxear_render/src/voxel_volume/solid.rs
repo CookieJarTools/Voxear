@@ -68,6 +68,8 @@ pub(super) struct Ground<'a> {
     pub volume: &'a VoxelVolume,
     pub voxel: f32,
     pub tall: i32,
+    /// Whether its bottom voxels are solid (see [`has_floor`]).
+    pub floor: bool,
     woods: Option<&'a Woods>,
     /// How many voxels tall the GPU's columns are, which a tree's foot must
     /// stand under.
@@ -104,6 +106,7 @@ impl<'a> Ground<'a> {
             volume,
             voxel,
             tall,
+            floor: has_floor(volume),
             woods,
             rows,
             seed,
@@ -267,7 +270,7 @@ impl<'a> Ground<'a> {
     /// and edits.
     pub fn made(&mut self, c: IVec3) -> bool {
         if c.y <= 0 {
-            return true;
+            return self.floor;
         }
         if c.y >= self.tall {
             return false;
@@ -590,7 +593,7 @@ impl<'a> Ground<'a> {
                 for y in 0..size.y {
                     let wy = low.y + y;
                     let solid = match &densities {
-                        _ if wy <= 0 => true,
+                        _ if wy <= 0 && self.floor => true,
                         _ if wy > top => false,
                         Some(d) => d[(wy - from) as usize] > 0.0,
                         None => !has_volume,
@@ -654,7 +657,11 @@ impl<'a> Ground<'a> {
         };
         // The edits filled are looked for within a few metres: a step goes no further than that.
         let near = self.index.fill_distance(&self.volume.edits, p * self.voxel, FILL_LOOK) / self.voxel;
-        let mut clear = ground.min(near - 1.0).min(p.y);
+        // Without a floor or ground, only what was built is anywhere near.
+        let mut clear = match self.floor {
+            true => ground.min(near - 1.0).min(p.y),
+            false => near - 1.0,
+        };
         // Voxels placed one at a time, in the columns of bricks round it.
         if !self.volume.changes.is_empty() && clear > 0.0 {
             let brick = c.to_array().map(|a| a.div_euclid(8));
@@ -678,6 +685,14 @@ impl<'a> Ground<'a> {
         }
         clear
     }
+}
+
+/// Whether an endless volume's bottom voxels are solid, a floor under
+/// everything: unless it has neither a generator nor ground of its own that
+/// stands over its floor anywhere, when it is empty but for what edits put
+/// there. The GPU has it as `hasFloor` in `shaders/voxel_world.slang`.
+pub fn has_floor(volume: &VoxelVolume) -> bool {
+    volume.generator.is_some() || volume.ground.is_some_and(|ground| ground.height + ground.hills.max(0.0) >= 0.0)
 }
 
 /// What the ground of an endless volume is under (`x`, `z`), in metres from
@@ -791,7 +806,7 @@ impl VoxelSolids {
                 for y in 0..size.y {
                     let wy = low.y + y;
                     let made = match &densities {
-                        _ if wy <= 0 => true,
+                        _ if wy <= 0 && ground.floor => true,
                         _ if wy > top => false,
                         Some(d) => d[(wy - from) as usize] > 0.0,
                         None => volume.is_none(),

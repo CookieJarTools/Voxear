@@ -5244,3 +5244,130 @@ fn a_prints_leaves_let_the_sun_through_as_a_volumes_own_do() {
     eprintln!("leaves against the sun: {through:.1} as foliage, {solid:.1} as solid");
     assert!(through > solid * 1.15, "the sun comes through foliage: {through:.1} against {solid:.1}");
 }
+
+/// An endless volume with neither its own ground nor a generator, 16 m tall
+/// with rings out to 400 m, `edits` made in it, seen from `camera`.
+fn empty_endless(edits: Vec<VoxelEdit>, camera: Transform) -> World {
+    let mut world = World::new();
+    let volume = VoxelVolume {
+        size: Vec3::new(16.0, 16.0, 16.0),
+        ground: None,
+        endless: true,
+        reach: 24.0,
+        distance: 400.0,
+        edits: VoxelEdits::from(edits),
+        ..VoxelVolume::default()
+    };
+    world.spawn((volume, Transform::default()));
+    world.spawn((Camera::default(), camera));
+    let towards_sun = Vec3::new(-35f32.to_radians().cos(), 35f32.to_radians().sin(), 0.3).normalize();
+    let sun = Quat::from_rotation_arc(Vec3::Z, -towards_sun);
+    world.spawn((Light::directional(Vec3::ONE, 3.0), Transform::new(Vec3::ZERO, sun, Vec3::ONE)));
+    world.insert_resource(Sky { ambient: 0.3, ..Sky::default() });
+    let anti_aliasing = AntiAliasing { mode: AntiAliasingMode::Off, ..AntiAliasing::default() };
+    world.insert_resource(PostProcess { anti_aliasing, ..PostProcess::neutral() });
+    world
+}
+
+#[test]
+fn an_endless_volume_with_no_ground_is_empty_until_edits_build_in_it() {
+    let Some(mut renderer) = renderer() else { return };
+    let down = Transform::new(Vec3::new(8.0, 14.0, 8.0), Quat::from_rotation_x(std::f32::consts::FRAC_PI_2), Vec3::ONE);
+    let out = Transform::new(Vec3::new(8.0, 8.0, 8.0), Quat::from_rotation_x(12f32.to_radians()), Vec3::ONE);
+    // The sky alone, with no volume.
+    let mut nothing = empty_endless(Vec::new(), down.clone());
+    let volume = nothing.query::<(voxear_ecs::Entity, &VoxelVolume)>().into_iter().next().unwrap().0;
+    nothing.despawn(volume);
+    let sky = render(&mut renderer, &nothing, 3);
+    // Empty, and with a ball carved at its bottom, which leaves no floor there: the sky, as with no volume.
+    let carved = VoxelEdit::ball(Vec3::new(3.0, 0.5, 12.0), 1.0, None);
+    let mut world = empty_endless(vec![carved.clone()], down.clone());
+    let empty = render(&mut renderer, &world, 3);
+    keep_image("empty volume from above.png", &empty);
+    let unlike = |pixels: &[u8], skip: &dyn Fn(u32, u32) -> bool| {
+        (0..HEIGHT)
+            .step_by(4)
+            .flat_map(|y| (0..WIDTH).step_by(4).map(move |x| (x, y)))
+            .filter(|&(x, y)| {
+                !skip(x, y) && (0..3).any(|i| (rgb_at(pixels, x, y)[i] - rgb_at(&sky, x, y)[i]).abs() > 6)
+            })
+            .count()
+    };
+    assert_eq!(unlike(&empty, &|_, _| false), 0, "nothing but sky");
+    let volume = world.query::<&VoxelVolume>().into_iter().next().unwrap().clone();
+    assert!(voxear_render::voxel_raycast(&volume, Vec3::ZERO, down.position, -Vec3::Y, 100.0).is_none(), "no floor");
+    let empty_out = render(&mut renderer, &empty_endless(vec![carved.clone()], out.clone()), 3);
+    keep_image("empty volume looking out.png", &empty_out);
+    // A rock platform 4 m square and a metre thick, its foot 6 m up, over nothing: drawn where the edit put it, and
+    // met by a ray on the CPU; round it, still the sky.
+    let platform =
+        VoxelEdit::boxed(Vec3::new(8.0, 6.0, 8.0), Vec3::new(4.0, 1.0, 4.0), Quat::IDENTITY, Some(VoxelMaterial::Rock));
+    world.query::<&mut VoxelVolume>().into_iter().next().unwrap().edits =
+        VoxelEdits::from(vec![carved.clone(), platform.clone()]);
+    let built = render(&mut renderer, &world, 3);
+    keep_image("platform in an empty volume.png", &built);
+    let volume = world.query::<&VoxelVolume>().into_iter().next().unwrap().clone();
+    let hit = voxear_render::voxel_raycast(&volume, Vec3::ZERO, down.position, -Vec3::Y, 100.0).expect("the platform");
+    assert!((hit.point.y - 7.0).abs() < 1e-3, "{hit:?}");
+    let [r, g, b] = rgb_at(&built, WIDTH / 2, HEIGHT / 2);
+    let [sr, sg, _] = rgb_at(&sky, WIDTH / 2, HEIGHT / 2);
+    assert!((r - g).abs() < 20 && (g - b).abs() < 20 && (r - sr).abs() + (g - sg).abs() > 30, "rock: {r} {g} {b}");
+    // The platform is 4 m across seen from 7 m over it: within a third of the picture's height of its middle.
+    let (cx, cy) = (WIDTH as i32 / 2, HEIGHT as i32 / 2);
+    let near = |x: u32, y: u32| (x as i32 - cx).abs().max((y as i32 - cy).abs()) < HEIGHT as i32 / 3;
+    assert_eq!(unlike(&built, &near), 0, "the sky round the platform");
+    let built_out = render(&mut renderer, &empty_endless(vec![carved, platform], out), 3);
+    keep_image("platform in an empty volume looking out.png", &built_out);
+}
+
+#[test]
+fn what_is_built_in_an_endless_volume_with_no_ground_collides_and_holds_as_its_anchor_says() {
+    use voxear_core::math::IVec3;
+    use voxear_render::{VoxelAnchor, VoxelChanges, VoxelSolids, voxel_loosen};
+    // Over nothing: a floor of rock 2 m square, its foot 4 m up, and one of planks as large beside it, 8 m up.
+    let rock = VoxelEdit::boxed(
+        Vec3::new(3.0, 4.0, 3.0),
+        Vec3::new(2.0, 0.25, 2.0),
+        Quat::IDENTITY,
+        Some(VoxelMaterial::Rock),
+    );
+    let planks = VoxelEdit::boxed(
+        Vec3::new(9.0, 8.0, 3.0),
+        Vec3::new(2.0, 0.25, 2.0),
+        Quat::IDENTITY,
+        Some(VoxelMaterial::Planks),
+    );
+    let volume = VoxelVolume {
+        size: Vec3::new(16.0, 16.0, 16.0),
+        ground: None,
+        endless: true,
+        edits: VoxelEdits::from(vec![rock, planks]),
+        ..VoxelVolume::default()
+    };
+    // Collision finds the two floors built and nothing else.
+    let solids = VoxelSolids::of(&volume).expect("endless");
+    let (low, size) = ([0, 0, 0], [192, 160, 96]);
+    let mut solid = vec![false; (size[0] * size[1] * size[2]) as usize];
+    solids.fill(low, size, &mut solid);
+    let at = |c: [i32; 3]| solid[(c[0] + size[0] * (c[1] + size[1] * c[2])) as usize];
+    let count = solid.iter().filter(|&&s| s).count();
+    assert_eq!(count, 2 * 32 * 4 * 32, "the two built floors, and no floor at the volume's bottom");
+    assert!(!at([10, 0, 10]) && !at([100, 40, 40]));
+    assert!(at([48, 64, 48]) && at([144, 128, 48]) && !at([144, 120, 48]), "the rock's and the planks' voxels");
+    // A voxel dug from each. Untinted rock holds as earth does with the volume's Anchor as it comes, and the planks,
+    // which nothing holds, come loose whole.
+    let dug = [IVec3::new(48, 64, 48), IVec3::new(144, 128, 48)];
+    let mut changes = VoxelChanges::default();
+    for &c in &dug {
+        changes.set(c, None);
+    }
+    let dug_out = VoxelVolume { changes: Arc::new(changes), ..volume };
+    let (_, done) = voxel_loosen(&dug_out, &dug);
+    assert_eq!(done.pieces.len(), 1, "the planks");
+    assert_eq!(done.pieces[0].voxels.len(), 32 * 4 * 32 - 1);
+    assert!(done.pieces[0].low.y >= 128, "the planks, not the rock: {:?}", done.pieces[0].low);
+    // With everything holding, nothing comes loose.
+    let held = VoxelVolume { anchor: VoxelAnchor::Everything, ..dug_out };
+    let (_, done) = voxel_loosen(&held, &dug);
+    assert!(done.pieces.is_empty() && done.loose == 0);
+}

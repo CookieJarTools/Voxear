@@ -759,7 +759,8 @@ fn read_changes(content: &mut Content, data: &VoxelVolumeData) -> VoxelChanges {
     changes
 }
 
-/// Writes the voxels dug and placed in each endless volume of `world` that
+/// Writes the voxels dug and placed in each volume of `world` that takes
+/// changes ([`changeable`]) and
 /// `ids` names (its Objs and their ids in the scene at `scene`, a project
 /// path) into region files beside the scene, in `project`: a folder for
 /// each volume, `<scene>.voxels/<id>`, a file for each region of 128 bricks
@@ -775,7 +776,7 @@ pub fn save_changes(
     use anyhow::Context;
     let mut written = Vec::new();
     for (&entity, &id) in ids {
-        let Some(volume) = world.get::<VoxelVolume>(entity).filter(|volume| volume.endless) else { continue };
+        let Some(volume) = world.get::<VoxelVolume>(entity).filter(|_| changeable(world, entity)) else { continue };
         let Some(data) = objs.iter_mut().find(|obj| obj.id == id).and_then(|obj| obj.voxel_volume.as_mut()) else {
             continue;
         };
@@ -812,34 +813,28 @@ pub fn save_changes(
 }
 
 /// Digs out (`to` none) or places the voxel at each of `points` in the
-/// world, one voxel each, in every endless Voxel Volume a point falls in,
-/// or in `only`'s alone, over everything its edits make; kept with the
-/// volume and saved in region files beside its scene. Gives how many
-/// voxels were set.
+/// world, one voxel each, in every Voxel Volume that takes changes
+/// ([`changeable`]) a point falls in, or in `only`'s alone, over everything
+/// its edits make; kept with the volume and saved in region files beside
+/// its scene. Gives how many voxels were set.
 pub fn set_voxels(world: &mut World, points: &[Vec3], to: Option<VoxelKind>, only: Option<Entity>) -> usize {
-    let volumes: Vec<(Entity, Vec3, f32, f32)> = world
-        .query_ref::<(Entity, &VoxelVolume, &voxear_scene::Transform, Option<&voxear_scene::WorldTransform>)>()
-        .into_iter()
-        .filter(|(entity, volume, ..)| volume.endless && only.is_none_or(|only| only == *entity))
-        .map(|(entity, volume, local, placed)| {
-            let corner = placed.map_or(local.position, |placed| placed.0.w_axis.truncate());
-            let per = volume.voxels_per_metre.clamp(1, voxear_render::MOST_VOXELS_A_METRE) as f32;
-            (entity, corner, per, volume.size.y)
-        })
-        .collect();
     let mut set = 0;
-    for (entity, corner, per, tall) in volumes {
+    for (entity, corner) in changeable_volumes(world, only) {
         let Some(volume) = world.get_mut::<VoxelVolume>(entity) else { continue };
-        let cells: Vec<voxear_core::math::IVec3> = points
-            .iter()
-            .map(|point| *point - corner)
-            .filter(|local| local.y >= 0.0 && local.y < tall)
-            .map(|local| (local * per).floor().as_ivec3())
-            .collect();
+        let per = volume.voxels_per_metre.clamp(1, voxear_render::MOST_VOXELS_A_METRE) as f32;
+        let (endless, size) = (volume.endless, volume.size);
+        let inside = |local: &Vec3| match endless {
+            true => local.y >= 0.0 && local.y < size.y,
+            false => local.cmpge(Vec3::ZERO).all() && local.cmplt(size).all(),
+        };
+        let cells: Vec<voxear_core::math::IVec3> =
+            points.iter().map(|point| *point - corner).filter(inside).map(|local| (local * per).floor().as_ivec3()).collect();
         // Water is poured where it is placed: it fills only what is open, falls to what holds it, and fills the
-        // hollow there as high as the hollow holds.
+        // hollow there as high as the hollow holds. A volume of a set size holds none.
         if to.is_some_and(|kind| kind.material.is_water()) {
-            set += voxear_render::voxel_pour(volume, &cells, None).voxels;
+            if endless {
+                set += voxear_render::voxel_pour(volume, &cells, None).voxels;
+            }
             continue;
         }
         let changes = Arc::make_mut(&mut volume.changes);
@@ -847,7 +842,7 @@ pub fn set_voxels(world: &mut World, points: &[Vec3], to: Option<VoxelKind>, onl
             set += usize::from(changes.set(cell, to));
         }
         // A hollow dug beside water fills from it.
-        if to.is_none() {
+        if to.is_none() && endless {
             voxear_render::voxel_water_after_dig(volume, &cells);
         }
     }
@@ -855,19 +850,12 @@ pub fn set_voxels(world: &mut World, points: &[Vec3], to: Option<VoxelKind>, onl
 }
 
 /// Lets the voxels at `points` in the world go back to what their volume's
-/// ground and edits make, in every endless volume, or `only`'s alone.
+/// ground and edits make, in every volume that takes changes, or `only`'s
+/// alone.
 pub fn unset_voxels(world: &mut World, points: &[Vec3], only: Option<Entity>) {
-    let volumes: Vec<(Entity, Vec3, f32)> = world
-        .query_ref::<(Entity, &VoxelVolume, &voxear_scene::Transform, Option<&voxear_scene::WorldTransform>)>()
-        .into_iter()
-        .filter(|(entity, volume, ..)| volume.endless && only.is_none_or(|only| only == *entity))
-        .map(|(entity, volume, local, placed)| {
-            let corner = placed.map_or(local.position, |placed| placed.0.w_axis.truncate());
-            (entity, corner, volume.voxels_per_metre.clamp(1, voxear_render::MOST_VOXELS_A_METRE) as f32)
-        })
-        .collect();
-    for (entity, corner, per) in volumes {
+    for (entity, corner) in changeable_volumes(world, only) {
         let Some(volume) = world.get_mut::<VoxelVolume>(entity) else { continue };
+        let per = volume.voxels_per_metre.clamp(1, voxear_render::MOST_VOXELS_A_METRE) as f32;
         let changes = Arc::make_mut(&mut volume.changes);
         for point in points {
             changes.unset(((*point - corner) * per).floor().as_ivec3());
@@ -1209,9 +1197,10 @@ fn script_piece(piece: &crate::voxel_felling::FelledPiece) -> voxear_scripting::
 }
 
 /// Where a ray from `origin` along `direction`, in the world, first meets
-/// the ground of an endless Voxel Volume within `reach` metres, or `only`'s
-/// alone: the volume, and where and how far. Its ground as it is made, its
-/// trees' logs and leaves, its edits over them; not its grass or flowers.
+/// the ground of a Voxel Volume that takes changes ([`changeable`]) within
+/// `reach` metres, or `only`'s alone: the volume, and where and how far. Its
+/// ground as it is made, its trees' logs and leaves, its stamps, its edits
+/// over them; not its grass or flowers.
 pub fn raycast(
     world: &World,
     origin: Vec3,
@@ -1233,13 +1222,15 @@ pub fn raycast_meeting(
     meets: VoxelRayMeets,
     only: Option<Entity>,
 ) -> Option<(Entity, voxear_render::VoxelRayHit)> {
-    world
-        .query_ref::<(Entity, &VoxelVolume, &voxear_scene::Transform, Option<&voxear_scene::WorldTransform>)>()
+    changeable_volumes(world, only)
         .into_iter()
-        .filter(|(entity, volume, ..)| volume.endless && only.is_none_or(|only| only == *entity))
-        .filter_map(|(entity, volume, local, placed)| {
-            let corner = placed.map_or(local.position, |placed| placed.0.w_axis.truncate());
-            voxear_render::voxel_raycast_meeting(volume, corner, origin, direction, reach, meets).map(|hit| (entity, hit))
+        .filter_map(|(entity, corner)| {
+            let volume = world.get::<VoxelVolume>(entity)?;
+            let hit = match volume.endless {
+                true => voxear_render::voxel_raycast_meeting(volume, corner, origin, direction, reach, meets),
+                false => fixed_solids(world, entity, volume)?.raycast(corner, origin, direction, reach),
+            };
+            hit.map(|hit| (entity, hit))
         })
         .min_by(|a, b| a.1.distance.total_cmp(&b.1.distance))
 }
@@ -1517,8 +1508,9 @@ pub fn shape_edit(world: &mut World, data: &VoxelEditData, only: Option<Entity>)
     for &(entity, corner) in &reached {
         let local = data.moved(-corner);
         // Water is poured into the shape, kept as the voxels it fills, not as an edit.
+        // A volume of a set size holds no water.
         if data.fill.is_some_and(VoxelMaterial::is_water) {
-            if let Some(volume) = world.get_mut::<VoxelVolume>(entity) {
+            if let Some(volume) = world.get_mut::<VoxelVolume>(entity).filter(|volume| volume.endless) {
                 voxear_render::voxel_water_fill(volume, &local.shaped());
             }
             continue;
@@ -1528,20 +1520,58 @@ pub fn shape_edit(world: &mut World, data: &VoxelEditData, only: Option<Entity>)
     reached.len()
 }
 
-/// The endless volumes (all, or `only`) a box from `low` to `high` in the
-/// world reaches, endless across the ground and as tall as each is, with
-/// their corners.
+/// The volumes that take changes (all, or `only`; see [`changeable`]) a
+/// box from `low` to `high` in the world reaches, an endless one endless
+/// across the ground and as tall as it is, with their corners.
 fn reached_by(world: &World, low: Vec3, high: Vec3, only: Option<Entity>) -> Vec<(Entity, Vec3)> {
-    world
-        .query_ref::<(Entity, &VoxelVolume, &voxear_scene::Transform, Option<&voxear_scene::WorldTransform>)>()
+    changeable_volumes(world, only)
         .into_iter()
-        .filter(|(entity, volume, ..)| volume.endless && only.is_none_or(|only| only == *entity))
-        .filter_map(|(entity, volume, local, placed)| {
-            let corner = placed.map_or(local.position, |placed| placed.0.w_axis.truncate());
-            let inside = high.y >= corner.y && low.y <= corner.y + volume.size.y;
-            inside.then_some((entity, corner))
+        .filter(|&(entity, corner)| {
+            let Some(volume) = world.get::<VoxelVolume>(entity) else { return false };
+            let (least, most) = if volume.endless {
+                (Vec3::new(f32::MIN, corner.y, f32::MIN), Vec3::new(f32::MAX, corner.y + volume.size.y, f32::MAX))
+            } else {
+                (corner, corner + volume.size)
+            };
+            high.cmpge(least).all() && low.cmple(most).all()
         })
         .collect()
+}
+
+/// Whether `entity`'s volume takes changes, collides and meets rays: an
+/// endless one; or one of a set size that a scene or the editor made (not a
+/// falling piece's voxels, or a rope's), unturned and unscaled with its Obj.
+pub fn changeable(world: &World, entity: Entity) -> bool {
+    let Some(volume) = world.get::<VoxelVolume>(entity) else { return false };
+    if volume.endless {
+        return true;
+    }
+    let unturned = match world.get::<voxear_scene::WorldTransform>(entity) {
+        Some(placed) => {
+            let m = placed.0;
+            [m.x_axis.truncate() - Vec3::X, m.y_axis.truncate() - Vec3::Y, m.z_axis.truncate() - Vec3::Z]
+                .iter()
+                .all(|off| off.length_squared() < 1e-8)
+        }
+        None => world.get::<voxear_scene::Transform>(entity).is_some_and(|local| {
+            local.rotation.angle_between(voxear_core::math::Quat::IDENTITY) < 1e-4
+                && (local.scale - Vec3::ONE).length_squared() < 1e-8
+        }),
+    };
+    unturned && world.get::<VoxelVolumeSource>(entity).is_some()
+}
+
+/// The volumes that take changes ([`changeable`]), all or `only`, and
+/// their corners in the world.
+pub fn changeable_volumes(world: &World, only: Option<Entity>) -> Vec<(Entity, Vec3)> {
+    let found: Vec<(Entity, Vec3)> = world
+        .query_ref::<(Entity, &VoxelVolume, &voxear_scene::Transform, Option<&voxear_scene::WorldTransform>)>()
+        .without::<voxear_scene::Destroying>()
+        .into_iter()
+        .filter(|(entity, ..)| only.is_none_or(|only| only == *entity))
+        .map(|(entity, _, local, placed)| (entity, placed.map_or(local.position, |placed| placed.0.w_axis.truncate())))
+        .collect();
+    found.into_iter().filter(|&(entity, _)| changeable(world, entity)).collect()
 }
 
 /// Keeps `edit` in `entity`'s volume after what was changed in it before,
@@ -1925,7 +1955,7 @@ mod tests {
         let source = &world.get::<VoxelVolumeSource>(endless).unwrap().0;
         assert_eq!(source.edits.len(), 4, "after the three it was written with");
         assert_eq!(source.edits[3].fill, Some(VoxelMaterial::Sand));
-        assert!(world.get::<VoxelVolume>(plain).unwrap().edits.is_empty(), "a volume of a set size is not edited");
+        assert!(world.get::<VoxelVolume>(plain).unwrap().edits.is_empty(), "a volume of a set size that no scene made, as a falling piece's, is not edited");
     }
 }
 
@@ -1951,16 +1981,129 @@ impl crate::physics::VoxelSolids for Solids {
     }
 }
 
+/// A Voxel Volume of a set size's solid voxels as physics asks for them:
+/// its ground, stamps and edits, as the CPU finds them.
+pub(crate) struct FixedSolids(pub(crate) Arc<voxear_render::VoxelFixedSolids>);
+
+impl crate::physics::VoxelSolids for FixedSolids {
+    fn voxel(&self) -> f32 {
+        self.0.voxel()
+    }
+
+    fn fill(&self, low: [i32; 3], size: [i32; 3], solid: &mut [bool]) {
+        self.0.fill(low, size, solid);
+    }
+
+    fn changed_from(&self, older: &dyn crate::physics::VoxelSolids) -> Option<Vec<([i32; 3], [i32; 3])>> {
+        self.0.changed_from(&older.as_any().downcast_ref::<FixedSolids>()?.0)
+    }
+
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+}
+
+/// The solid voxels of volumes of a set size made for rays since they last
+/// changed, before their colliders are made again: the latest few.
+static FOR_RAYS: std::sync::Mutex<Vec<Arc<voxear_render::VoxelFixedSolids>>> = std::sync::Mutex::new(Vec::new());
+
+/// How many volumes' voxels [`FOR_RAYS`] keeps.
+const KEPT_FOR_RAYS: usize = 8;
+
+/// The solid voxels of `entity`'s volume of a set size as it is now: as its
+/// collider has them where it is made from the volume as it is, else made
+/// now and kept for the rays after until it changes again.
+fn fixed_solids(world: &World, entity: Entity, volume: &VoxelVolume) -> Option<Arc<voxear_render::VoxelFixedSolids>> {
+    let kept = world.get::<crate::physics::VoxelCollider>(entity);
+    if let Some(kept) = kept.and_then(|collider| collider.0.as_any().downcast_ref::<FixedSolids>()) {
+        if kept.0.volume() == volume {
+            return Some(kept.0.clone());
+        }
+    }
+    let mut made = FOR_RAYS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some(found) = made.iter().find(|solids| solids.volume() == volume) {
+        return Some(found.clone());
+    }
+    let solids = Arc::new(voxear_render::VoxelFixedSolids::of(volume)?);
+    if made.len() >= KEPT_FOR_RAYS {
+        made.remove(0);
+    }
+    made.push(solids.clone());
+    Some(solids)
+}
+
+/// The solid voxels of volumes of a set size being made again after they
+/// changed, on threads of their own: the volume each is made from.
+#[derive(Default)]
+struct FixedMaking(Vec<(Entity, VoxelVolume, std::thread::JoinHandle<Option<voxear_render::VoxelFixedSolids>>)>);
+
+/// Gives each Voxel Volume of a set size that takes changes ([`changeable`])
+/// a Voxel Collider of its solid voxels: made at once the first time, so
+/// what stands on it as a level starts stands; made again on a thread of
+/// its own after it changes, its last kept meanwhile.
+fn sync_fixed(world: &mut World, changed: &mut Vec<(Entity, Option<crate::physics::VoxelCollider>)>) {
+    use crate::physics::VoxelCollider;
+    let mut making = world.remove_resource::<FixedMaking>().unwrap_or_default();
+    let fixed: Vec<Entity> = world
+        .query_ref::<(Entity, &VoxelVolume)>()
+        .into_iter()
+        .filter(|(_, volume)| !volume.endless)
+        .map(|(entity, _)| entity)
+        .collect();
+    let collider = |solids: voxear_render::VoxelFixedSolids| VoxelCollider(Arc::new(FixedSolids(Arc::new(solids))));
+    for entity in fixed {
+        let Some(volume) = world.get::<VoxelVolume>(entity) else { continue };
+        let any = world.get::<VoxelCollider>(entity);
+        let kept = any.and_then(|collider| collider.0.as_any().downcast_ref::<FixedSolids>());
+        if !changeable(world, entity) {
+            // One it had as an endless volume or while it took changes goes.
+            if kept.is_some() || any.is_some_and(|collider| collider.0.as_any().is::<Solids>()) {
+                changed.push((entity, None));
+            }
+            continue;
+        }
+        if kept.is_some_and(|kept| kept.0.volume() == volume) {
+            continue;
+        }
+        if kept.is_none() {
+            changed.extend(voxear_render::VoxelFixedSolids::of(volume).map(|solids| (entity, Some(collider(solids)))));
+            continue;
+        }
+        if making.0.iter().any(|(at, from, _)| *at == entity && from == volume) {
+            continue;
+        }
+        let from = volume.clone();
+        let job = std::thread::Builder::new()
+            .name("Voxel Volume collision".into())
+            .spawn(move || voxear_render::VoxelFixedSolids::of(&from));
+        if let Ok(job) = job {
+            making.0.push((entity, volume.clone(), job));
+        }
+    }
+    // Those made, kept where the volume is still as they were made from; the latest for each.
+    let (done, waiting): (Vec<_>, Vec<_>) = making.0.into_iter().partition(|(.., job)| job.is_finished());
+    making.0 = waiting;
+    for (entity, from, job) in done {
+        let current = world.get::<VoxelVolume>(entity).is_some_and(|volume| *volume == from);
+        if let (true, Ok(Some(solids))) = (current, job.join()) {
+            changed.push((entity, Some(collider(solids))));
+        }
+    }
+    world.insert_resource(making);
+}
+
 /// Gives each endless Voxel Volume a Voxel Collider of its solid voxels,
 /// given again when the volume changes, so characters and bodies stand on
 /// its ground and bump into its trees' trunks; and takes it from those no
-/// longer endless or gone.
+/// longer endless or gone. Volumes of a set size that take changes get
+/// theirs too ([`sync_fixed`]).
 pub fn sync_colliders(world: &mut World) {
     use crate::physics::VoxelCollider;
     let mut changed: Vec<(Entity, Option<VoxelCollider>)> = Vec::new();
+    sync_fixed(world, &mut changed);
     for (entity, volume, collider) in world.query_ref::<(Entity, &VoxelVolume, Option<&VoxelCollider>)>().into_iter() {
         let kept = collider.and_then(|collider| collider.0.as_any().downcast_ref::<Solids>());
-        if kept.is_some_and(|kept| kept.0.volume() == volume) || (!volume.endless && collider.is_none()) {
+        if kept.is_some_and(|kept| kept.0.volume() == volume) || !volume.endless {
             continue;
         }
         let solids = voxear_render::VoxelSolids::of(volume).map(|solids| match kept {
@@ -1972,7 +2115,10 @@ pub fn sync_colliders(world: &mut World) {
     let left: Vec<Entity> = world
         .query_ref::<(Entity, &VoxelCollider)>()
         .into_iter()
-        .filter(|(entity, collider)| collider.0.as_any().is::<Solids>() && world.get::<VoxelVolume>(*entity).is_none())
+        .filter(|(entity, collider)| {
+            let ours = collider.0.as_any().is::<Solids>() || collider.0.as_any().is::<FixedSolids>();
+            ours && world.get::<VoxelVolume>(*entity).is_none()
+        })
         .map(|(entity, _)| entity)
         .collect();
     changed.extend(left.into_iter().map(|entity| (entity, None)));

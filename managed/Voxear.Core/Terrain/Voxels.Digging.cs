@@ -7,7 +7,7 @@ namespace Voxear;
 public static unsafe partial class Voxels
 {
 	/// <summary>
-	/// Digs out the one voxel at <paramref name="point"/> in every endless Voxel Volume it falls in, over everything its
+	/// Digs out the one voxel at <paramref name="point"/> in every Voxel Volume it falls in, over everything its
 	/// edits make: a pick's blow. Kept with the volume and saved in region files beside its scene. Gives how many
 	/// voxels were dug, 0 without the engine.
 	/// <code>
@@ -38,7 +38,7 @@ public static unsafe partial class Voxels
 
 	/// <summary>
 	/// Places one voxel of <paramref name="material"/> at <paramref name="point"/>, in <paramref name="tint"/> where
-	/// given, in every endless Voxel Volume it falls in, over everything its edits make. A volume keeps up to 255
+	/// given, in every Voxel Volume it falls in, over everything its edits make. A volume keeps up to 255
 	/// kinds of placed voxel, a ground or paving and a tint each. Gives how many voxels were placed.
 	/// <see cref="VoxelMaterial.Water"/> is poured there instead: it falls to what holds it and fills the hollow
 	/// there as high as the hollow holds, never over ground already there, and gives how many voxels of water it

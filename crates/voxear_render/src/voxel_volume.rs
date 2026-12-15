@@ -32,6 +32,7 @@ mod edits;
 mod endless;
 mod fell;
 mod finds;
+mod fixed;
 mod finish;
 mod growth;
 mod horizon;
@@ -78,6 +79,7 @@ pub use impact::{VoxelCrush, VoxelImpactShape, VoxelImpacts, crush as voxel_crus
 pub use edits::VoxelEdits;
 pub use edit::{PAVING_COLORS, VoxelEdit, VoxelHeld, VoxelMaterial, VoxelPrinted, VoxelShape};
 pub use finish::VoxelFinish;
+pub use fixed::VoxelFixedSolids;
 pub use ground::{GROUND_COLORS, VoxelGround};
 pub use growth::{MOST_COVER_KINDS, areas_allow as voxel_areas_allow};
 pub use voxear_terrain::generate::structures::AreaRules as VoxelAreaRules;
@@ -702,6 +704,16 @@ impl VoxelVolume {
     /// Its voxels, made from its ground and stamps, and the palette they
     /// take their colours from.
     pub fn build(&self) -> (Packed, Vec<[u8; 4]>) {
+        let (builder, palette) = self.built();
+        // The ground's blades, tips, flowers and stems, as grass.
+        let packed = builder.pack_with_grass(self.voxel_size(), &palette, Some(2..=12));
+        (packed, palette)
+    }
+
+    /// Its voxels before they are packed, and their palette: its ground,
+    /// its stamps, and over them, where it is of a set size, its edits and
+    /// the voxels dug and placed in it.
+    fn built(&self) -> (Builder, Vec<[u8; 4]>) {
         let size = self.voxel_size();
         let per_metre = self.voxels_per_metre.clamp(1, MOST_VOXELS_A_METRE) as f32;
         let mut builder = Builder::default();
@@ -713,9 +725,10 @@ impl VoxelVolume {
         for stamp in &self.stamps {
             stamp_into(&mut builder, &mut palette, &mut places, stamp, per_metre);
         }
-        // The ground's blades, tips, flowers and stems, as grass.
-        let packed = builder.pack_with_grass(size, &palette, Some(2..=12));
-        (packed, palette)
+        if !self.endless {
+            fixed::edit_into(self, &mut builder, &mut palette, &mut places, size, per_metre);
+        }
+        (builder, palette)
     }
 }
 

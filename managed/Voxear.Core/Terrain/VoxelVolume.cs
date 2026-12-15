@@ -44,7 +44,7 @@ public sealed class VoxelVolume : IEquatable<VoxelVolume>, IObjComponent
 		}
 	}
 
-	/// <summary>Whether its ground goes on without end, made round the camera: only an endless one can be changed.</summary>
+	/// <summary>Whether its ground goes on without end, made round the camera: an endless one, or one of a set size, can be changed.</summary>
 	public bool IsEndless => Number(EndlessValue) != 0f;
 
 	/// <summary>How large each of its voxels is a side, in metres.</summary>

@@ -127,6 +127,35 @@ pub(super) struct Look {
     pub stuff: VoxelStuff,
 }
 
+/// The colours a ground's or a paving's shades are picked from, by the
+/// places [`places_of`] gives.
+pub(super) fn fill_base() -> Vec<[u8; 4]> {
+    GROUND_COLORS.iter().chain(&GENERATED_COLORS).chain(&PAVING_COLORS).copied().collect()
+}
+
+/// The shades `material` is filled in, tinted by `tint`, from `base`
+/// ([`fill_base`]).
+pub(super) fn fill_shades(base: &[[u8; 4]], material: VoxelMaterial, tint: Option<[u8; 3]>) -> Vec<[u8; 4]> {
+    let own: Vec<[u8; 4]> = places_of(material).into_iter().map(|at| base[at]).collect();
+    match tint {
+        Some(tint) => tinted_colours(&own, tint),
+        None => own,
+    }
+}
+
+/// Which of `count` shades `material` has at voxel `c` of `volume`, its
+/// voxels `voxel` metres across: a paving's as the GPU lays its stones and
+/// joints (`pavedVoxel` in `shaders/voxel_world.slang`), a ground's one of
+/// its shades.
+pub(super) fn fill_place(volume: &VoxelVolume, material: VoxelMaterial, c: IVec3, voxel: f32, count: usize) -> usize {
+    let seed = volume.ground.map_or(super::VoxelGround::default().seed, |ground| ground.seed);
+    let place = match material.is_paving() {
+        true => paved_place(material as u32 - VoxelMaterial::Cobbles as u32, c, voxel, seed),
+        false => super::ground::hash(c.x, c.y, c.z, seed) as usize % count.max(1),
+    };
+    place.min(count.max(1) - 1)
+}
+
 /// How many voxels a brick measures each way.
 pub const B: i32 = 8;
 const CELLS: usize = 512;
@@ -203,7 +232,7 @@ impl<'a> Grid<'a> {
     pub fn new(volume: &'a VoxelVolume, woods: Option<&'a trees::Woods>) -> Self {
         let ground = Ground::new(volume, woods);
         let voxel = ground.voxel;
-        let base = GROUND_COLORS.iter().chain(&GENERATED_COLORS).chain(&PAVING_COLORS).copied().collect();
+        let base = fill_base();
         Self {
             ground,
             volume,
@@ -234,17 +263,8 @@ impl<'a> Grid<'a> {
     /// a paving's as the GPU lays its stones and joints (`pavedVoxel` in
     /// `shaders/voxel_world.slang`), a ground's one of its shades.
     fn fill_colour(&self, material: VoxelMaterial, tint: Option<[u8; 3]>, c: IVec3) -> [u8; 4] {
-        let own: Vec<[u8; 4]> = places_of(material).into_iter().map(|at| self.base[at]).collect();
-        let shades = match tint {
-            Some(tint) => tinted_colours(&own, tint),
-            None => own,
-        };
-        let seed = self.volume.ground.map_or(super::VoxelGround::default().seed, |ground| ground.seed);
-        let place = match material.is_paving() {
-            true => paved_place(material as u32 - VoxelMaterial::Cobbles as u32, c, self.voxel, seed),
-            false => super::ground::hash(c.x, c.y, c.z, seed) as usize % shades.len().max(1),
-        };
-        shades[place.min(shades.len() - 1)]
+        let shades = fill_shades(&self.base, material, tint);
+        shades[fill_place(self.volume, material, c, self.voxel, shades.len())]
     }
 
     fn classify(&mut self, made: Made, c: IVec3) -> (u8, u16) {

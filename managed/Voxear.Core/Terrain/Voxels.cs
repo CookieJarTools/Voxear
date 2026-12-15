@@ -5,11 +5,12 @@ using Voxear.Interop;
 namespace Voxear;
 
 /// <summary>
-/// The level's endless Voxel Volumes, ground of voxels a few centimetres across: where a ray meets it, balls carved
-/// out of it and filled with ground, boxes, banks and outlined areas laid with ground or paving, Voxel Prints printed
-/// into it, its voxels dug and built one at a time, the water of its rivers and lakes, and its sea. Each change reaches
-/// every endless Voxel Volume it falls in, which makes its ground there again within a frame or two, and a save of the
-/// scene keeps it, after what was changed before.
+/// The level's Voxel Volumes, ground of voxels a few centimetres across: where a ray meets it, balls carved out of it
+/// and filled with ground, boxes, banks and outlined areas laid with ground or paving, Voxel Prints printed into it,
+/// its voxels dug and built one at a time, the water of its rivers and lakes, and its sea. Each change reaches every
+/// volume it falls in that takes changes: every endless one, and each of a set size its scene made that isn't turned
+/// with its Obj. The volume is made there again within a frame or two, and a save of the scene keeps the change,
+/// after what was changed before.
 /// <code>
 /// // A crater where a shell lands, a heap of rock where a wall is raised, and sandbags round a dug-out.
 /// Voxels.Carve(landed, 1.5f);
@@ -34,7 +35,7 @@ namespace Voxear;
 public static unsafe partial class Voxels
 {
 	/// <summary>
-	/// Carves a ball of <paramref name="radius"/> metres round <paramref name="middle"/> out of every endless Voxel
+	/// Carves a ball of <paramref name="radius"/> metres round <paramref name="middle"/> out of every Voxel
 	/// Volume it falls in: its ground, grass, flowers and trees. Gives how many volumes it reached, 0 without the
 	/// engine.
 	/// </summary>
@@ -51,7 +52,7 @@ public static unsafe partial class Voxels
 
 	/// <summary>
 	/// Fills a ball of <paramref name="radius"/> metres round <paramref name="middle"/> with
-	/// <paramref name="material"/> in every endless Voxel Volume it falls in. Gives how many volumes it reached, 0
+	/// <paramref name="material"/> in every Voxel Volume it falls in. Gives how many volumes it reached, 0
 	/// without the engine. <paramref name="anchored"/>, it holds up what is built as the ground does.
 	/// </summary>
 	public static int Fill(Vector3 middle, float radius, VoxelMaterial material, bool anchored = false)
@@ -66,7 +67,7 @@ public static unsafe partial class Voxels
 	}
 
 	/// <summary>
-	/// Prints <paramref name="print"/> into every endless Voxel Volume its box reaches, its model's origin at
+	/// Prints <paramref name="print"/> into every Voxel Volume its box reaches, its model's origin at
 	/// <paramref name="at"/>, turned <paramref name="turn"/> degrees about the up axis. It is solid all through, so a
 	/// ball carved into it later finds more of it, in the colours nearest its skin. It is printed once the frame is done;
 	/// gives whether it was asked for, false without the engine or a print.
@@ -146,7 +147,7 @@ public static unsafe partial class Voxels
 
 	/// <summary>
 	/// Where a ray from <paramref name="origin"/> along <paramref name="direction"/> first meets the ground of an
-	/// endless Voxel Volume within <paramref name="maxDistance"/> metres: its ground as it is made and as it was changed,
+	/// Voxel Volume that takes changes within <paramref name="maxDistance"/> metres: its ground as it is made and as it was changed,
 	/// the prints printed into it with the rest, and its trees' logs and leaves; and with <paramref name="meets"/>
 	/// <see cref="VoxelRayMeets.Cover"/> its grass, cover and crops too, as tall as they grow, for a blade to cut them.
 	/// Every machine finds the same, so a game can carve where a player aims.

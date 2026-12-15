@@ -1006,6 +1006,24 @@ fn a_tool_carves_and_fills_an_endless_voxel_volume_each_one_step_to_undo() {
     let refused = ask(&mut editor, &mut renderer, "voxels.apply", json!({ "obj": volume, "edits": "not edits" })).unwrap_err();
     assert_eq!(refused.kind, ErrorKind::BadArguments, "{refused}");
     assert_eq!((edits(&editor), set(&editor)), built, "left as it was");
+    // A crate of a set size, no ground of its own, far off: a box built in it, aimed and not, and a ray meets it.
+    let crate_ = done(&mut editor, &mut renderer, "obj.create", json!({ "kind": "Empty", "name": "Crate", "position": [40, 0, 0] }));
+    let crate_ = crate_["obj"].clone();
+    done(&mut editor, &mut renderer, "component.add", json!({ "obj": crate_, "component": "voxel_volume" }));
+    let bare = json!({ "obj": crate_, "component": "voxel_volume", "field": "ground", "value": false });
+    done(&mut editor, &mut renderer, "field.set", bare);
+    let floor = json!({ "at": [44.0, 0.0, 4.0], "size": [8.0, 1.0, 8.0], "material": "rock", "obj": crate_ });
+    assert_eq!(done(&mut editor, &mut renderer, "voxels.box", floor)["reached"], 1);
+    // Not aimed, a wall reaches the endless volume too, endless across the ground.
+    let wall = json!({ "at": [42.0, 1.0, 4.0], "size": [0.5, 2.0, 8.0], "material": "bricks" });
+    assert_eq!(done(&mut editor, &mut renderer, "voxels.box", wall)["reached"], 2);
+    let down = json!({ "from": [45.0, 6.0, 4.0], "direction": [0, -1, 0], "obj": crate_ });
+    let met = done(&mut editor, &mut renderer, "voxels.raycast", down);
+    assert_eq!(met["obj"], crate_, "{met}");
+    assert!((met["point"][1].as_f64().unwrap() - 1.0).abs() < 1e-3, "on the floor: {met}");
+    let crate_volume = link::resolve_obj(&editor.game, &crate_).unwrap();
+    let crate_edits = editor.game.engine.world.get::<voxear_render::VoxelVolume>(crate_volume).unwrap().edits.len();
+    assert_eq!(crate_edits, 2, "its floor and the wall");
     // Opened again, the voxels dug come back from their region.
     drop(editor);
     let Some((_, editor)) = open(dir.path()) else { return };

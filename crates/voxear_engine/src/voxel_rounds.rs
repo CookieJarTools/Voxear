@@ -28,15 +28,10 @@ struct WaitingEdits(Vec<(Entity, Vec<VoxelEditData>, VoxelDelta)>);
 /// The most edits a capture holds for one volume.
 const MOST_EDITS: usize = 1 << 20;
 
-/// The endless volumes: `only`, where it is one, or every one.
+/// The volumes that take changes (see [`crate::voxel_volumes::changeable`]):
+/// `only`, where it is one, or every one.
 pub fn volumes(world: &World, only: Option<Entity>) -> Vec<Entity> {
-    world
-        .query_ref::<(Entity, &VoxelVolume)>()
-        .without::<voxear_scene::Destroying>()
-        .into_iter()
-        .filter(|(entity, volume)| volume.endless && only.is_none_or(|only| only == *entity))
-        .map(|(entity, _)| entity)
-        .collect()
+    crate::voxel_volumes::changeable_volumes(world, only).into_iter().map(|(entity, _)| entity).collect()
 }
 
 /// What `entity`'s volume was as its scene made it: how many edits its scene
@@ -50,9 +45,9 @@ fn loaded(world: &World, entity: Entity) -> VoxelVolumeLoaded {
 }
 
 /// `entity`'s changes since its scene made it, as bytes: none for an Obj
-/// that is no endless volume.
+/// whose volume takes no changes.
 pub fn capture(world: &World, entity: Entity) -> Option<Vec<u8>> {
-    let volume = world.get::<VoxelVolume>(entity).filter(|volume| volume.endless)?;
+    let volume = world.get::<VoxelVolume>(entity).filter(|_| crate::voxel_volumes::changeable(world, entity))?;
     let loaded = loaded(world, entity);
     let edits = world.get::<VoxelVolumeSource>(entity).map(|source| source.0.edits.as_slice()).unwrap_or_default();
     let added = edits.get(loaded.edits..).unwrap_or_default();
@@ -70,9 +65,9 @@ pub fn capture(world: &World, entity: Entity) -> Option<Vec<u8>> {
 
 /// Puts `entity`'s volume back as its scene made it: its edits since, the
 /// voxels set, the grass cut and the trees felled, and the pieces of it still
-/// falling. Whether it is an endless volume.
+/// falling. Whether its volume takes changes.
 pub fn reset(world: &mut World, entity: Entity) -> bool {
-    if !world.get::<VoxelVolume>(entity).is_some_and(|volume| volume.endless) {
+    if !crate::voxel_volumes::changeable(world, entity) {
         return false;
     }
     let loaded = loaded(world, entity);
@@ -97,8 +92,8 @@ pub fn reset(world: &mut World, entity: Entity) -> bool {
 
 /// Puts `entity`'s volume back as its scene made it, then makes the changes
 /// `bytes` ([`capture`]) say. Edits that print wait for the frame's end,
-/// when the project's files are read ([`apply_waiting`]). Whether it is an
-/// endless volume, or an error for bytes that are not its changes.
+/// when the project's files are read ([`apply_waiting`]). Whether its
+/// volume takes changes, or an error for bytes that are not its changes.
 pub fn apply(world: &mut World, entity: Entity, bytes: &[u8]) -> Result<bool> {
     let mut at = 0;
     let length = take_length(bytes, &mut at)?;

@@ -2739,7 +2739,7 @@ impl Editor {
 
     fn voxels_cut(&mut self, args: &Json) -> Called {
         use voxear_engine::voxel_felling::{CutOptions, CutPieces};
-        use voxear_render::{VoxelCut, VoxelVolume};
+        use voxear_render::VoxelCut;
         let cut = match args.get("points").filter(|points| !points.is_null()) {
             Some(points) => {
                 let points = points.as_array().ok_or_else(|| bad("`points` is a list of [x, y, z]"))?;
@@ -2769,15 +2769,8 @@ impl Editor {
         };
         // In the editor nothing falls: what comes loose is taken away.
         let pieces = if self.game.engine.is_edit_mode() { CutPieces::Gone } else { CutPieces::Fall };
-        let volumes: Vec<Entity> = self
-            .game
-            .engine
-            .world
-            .query_ref::<(Entity, &VoxelVolume)>()
-            .into_iter()
-            .filter(|(entity, volume)| volume.endless && only.is_none_or(|only| only == *entity))
-            .map(|(entity, _)| entity)
-            .collect();
+        let volumes: Vec<Entity> =
+            voxear_engine::voxel_volumes::changeable_volumes(&self.game.engine.world, only).into_iter().map(|(entity, _)| entity).collect();
         let (mut reached, mut columns, mut voxels, mut felled) = (0, 0, 0, Vec::new());
         for entity in volumes {
             let Some(before) = ObjState::of(&self.game.engine.world, entity) else { continue };
@@ -2810,7 +2803,6 @@ impl Editor {
     fn voxels_blast(&mut self, args: &Json) -> Called {
         use voxear_engine::voxel_collapse::BlastOptions;
         use voxear_engine::voxel_felling::CutPieces;
-        use voxear_render::VoxelVolume;
         let at = Vec3::from_array(opt_vector(args, "at")?.ok_or_else(|| bad("`at` is missing"))?);
         let radius = need(args, "radius")?.as_f64().ok_or_else(|| bad("`radius` is a number of metres"))? as f32;
         let throw = args.get("throw").and_then(Json::as_f64).map_or(3.0, |t| t as f32).max(0.0);
@@ -2823,15 +2815,8 @@ impl Editor {
         let pieces = if editing { CutPieces::Gone } else { CutPieces::Fall };
         let wait = editing || args.get("wait").and_then(Json::as_bool).unwrap_or(false);
         let options = BlastOptions { pieces, throw, wait, ..BlastOptions::default() };
-        let volumes: Vec<Entity> = self
-            .game
-            .engine
-            .world
-            .query_ref::<(Entity, &VoxelVolume)>()
-            .into_iter()
-            .filter(|(entity, volume)| volume.endless && only.is_none_or(|only| only == *entity))
-            .map(|(entity, _)| entity)
-            .collect();
+        let volumes: Vec<Entity> =
+            voxear_engine::voxel_volumes::changeable_volumes(&self.game.engine.world, only).into_iter().map(|(entity, _)| entity).collect();
         let (mut reached, mut dug, mut broken, mut rounds, mut loose) = (0, 0, 0, 0, Vec::new());
         for entity in volumes {
             let Some(before) = ObjState::of(&self.game.engine.world, entity) else { continue };
@@ -2989,12 +2974,8 @@ impl Editor {
             None => None,
         };
         let world = &mut self.game.engine.world;
-        let volumes: Vec<Entity> = world
-            .query_ref::<(Entity, &VoxelVolume)>()
-            .into_iter()
-            .filter(|(entity, volume)| volume.endless && only.is_none_or(|only| only == *entity))
-            .map(|(entity, _)| entity)
-            .collect();
+        let volumes: Vec<Entity> =
+            voxear_engine::voxel_volumes::changeable_volumes(world, only).into_iter().map(|(entity, _)| entity).collect();
         let mut reached = 0;
         // While the game plays, what a carve cuts off comes loose.
         let settles = fill.is_none() && !self.game.engine.is_edit_mode();
@@ -3105,7 +3086,6 @@ impl Editor {
     }
 
     fn voxels_print(&mut self, args: &Json) -> Called {
-        use voxear_render::VoxelVolume;
         let (guid, _, kind) = link::resolve_project_asset(&self.game, need(args, "print")?)?;
         if kind != AssetKind::VoxelPrint {
             return Err(refuse(ErrorKind::WrongValue, "`print` is not a .voxprint"));
@@ -3117,15 +3097,8 @@ impl Editor {
             Some(obj) if !obj.is_null() => Some(link::resolve_obj(&self.game, obj)?),
             _ => None,
         };
-        let volumes: Vec<Entity> = self
-            .game
-            .engine
-            .world
-            .query_ref::<(Entity, &VoxelVolume)>()
-            .into_iter()
-            .filter(|(entity, volume)| volume.endless && only.is_none_or(|only| only == *entity))
-            .map(|(entity, _)| entity)
-            .collect();
+        let volumes: Vec<Entity> =
+            voxear_engine::voxel_volumes::changeable_volumes(&self.game.engine.world, only).into_iter().map(|(entity, _)| entity).collect();
         let data = voxear_engine::voxel_volumes::VoxelEditData {
             fit: args.get("fit").and_then(Json::as_bool).unwrap_or(false),
             fill: material_of(args, "footing")?,
@@ -3152,7 +3125,6 @@ impl Editor {
 
     fn voxels_shape(&mut self, call: &str, args: &Json) -> Called {
         use voxear_engine::voxel_volumes::{VoxelEditData, VoxelEditShape};
-        use voxear_render::VoxelVolume;
         let number = |name: &str| args.get(name).and_then(Json::as_f64).map(|n| n as f32);
         let needed = |name: &str| number(name).ok_or_else(|| bad(format!("`{name}` is a number of metres")));
         let fill = material_of(args, "material")?;
@@ -3197,15 +3169,8 @@ impl Editor {
             Some(obj) if !obj.is_null() => Some(link::resolve_obj(&self.game, obj)?),
             _ => None,
         };
-        let volumes: Vec<Entity> = self
-            .game
-            .engine
-            .world
-            .query_ref::<(Entity, &VoxelVolume)>()
-            .into_iter()
-            .filter(|(entity, volume)| volume.endless && only.is_none_or(|only| only == *entity))
-            .map(|(entity, _)| entity)
-            .collect();
+        let volumes: Vec<Entity> =
+            voxear_engine::voxel_volumes::changeable_volumes(&self.game.engine.world, only).into_iter().map(|(entity, _)| entity).collect();
         let mut reached = 0;
         for entity in volumes {
             let Some(before) = ObjState::of(&self.game.engine.world, entity) else { continue };
@@ -3243,15 +3208,8 @@ impl Editor {
             Some(obj) if !obj.is_null() => Some(link::resolve_obj(&self.game, obj)?),
             _ => None,
         };
-        let volumes: Vec<Entity> = self
-            .game
-            .engine
-            .world
-            .query_ref::<(Entity, &VoxelVolume)>()
-            .into_iter()
-            .filter(|(entity, volume)| volume.endless && only.is_none_or(|only| only == *entity))
-            .map(|(entity, _)| entity)
-            .collect();
+        let volumes: Vec<Entity> =
+            voxear_engine::voxel_volumes::changeable_volumes(&self.game.engine.world, only).into_iter().map(|(entity, _)| entity).collect();
         let mut set = 0;
         // While the game plays, what digging cuts off comes loose.
         let settles = call == "voxels.dig" && !self.game.engine.is_edit_mode();

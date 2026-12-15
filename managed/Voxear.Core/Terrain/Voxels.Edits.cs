@@ -10,7 +10,7 @@ public static unsafe partial class Voxels
 	private const int ResetAct = 2;
 
 	/// <summary>
-	/// What was changed in every endless Voxel Volume since its scene made it, as few bytes as say it: the edits added,
+	/// What was changed in every Voxel Volume since its scene made it, as few bytes as say it: the edits added,
 	/// each in a few numbers and a print by its GUID, and the voxels dug and placed, the grass cut and the trees felled.
 	/// Give them to <see cref="ApplyEdits(byte[])"/> to put them back: a round replayed, a course saved and built again, a step
 	/// undone. A save of the scene keeps them anyway.
@@ -53,7 +53,7 @@ public static unsafe partial class Voxels
 	}
 
 	/// <summary>
-	/// Puts every endless Voxel Volume back as its scene made it: what was built, dug, cut and felled since is gone,
+	/// Puts every Voxel Volume back as its scene made it: what was built, dug, cut and felled since is gone,
 	/// and so are its pieces still falling. Gives how many volumes it reached.
 	/// </summary>
 	public static int ResetEdits()

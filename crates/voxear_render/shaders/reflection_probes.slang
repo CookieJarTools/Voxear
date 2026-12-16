@@ -36,10 +36,10 @@ float3 skyPictureSeen(Frame* frame, float3 direction, float roughness)
     return picture.SampleLevel(samplers[SAMPLER_LINEAR_REPEAT], uv, mip).rgb;
 }
 
-// The sky in a direction, as a surface `roughness` rough reflects it: the
-// atmosphere, or a gradient sky's picture, or its colours, scaled as the
-// sky's other light is, so a night scene's floor does not mirror a day sky.
-float3 reflectedSky(Frame* frame, float3 direction, bool atmosphere, float roughness = 0.0)
+// The sky along one direction, with the clouds in front of it: the atmosphere, or a gradient sky's picture (read as
+// a surface `roughness` rough reflects it), or its colours, scaled as the sky's other light is, so a night scene's
+// floor does not mirror a day sky.
+float3 skyAlong(Frame* frame, float3 direction, bool atmosphere, float roughness)
 {
     float3 sky;
     if (atmosphere)
@@ -60,6 +60,39 @@ float3 reflectedSky(Frame* frame, float3 direction, bool atmosphere, float rough
     // The clouds in front of it, as the sky pass lays them over the sky.
     float4 clouds = cloudsToward(frame, direction);
     return (sky * clouds.a + clouds.rgb) * frame->ambient;
+}
+
+// How many directions a rough surface's reflection of the sky is gathered from.
+static const uint SKY_BLUR_TAPS = 16;
+
+// The sky in a direction, as a surface `roughness` rough reflects it (skyAlong): gathered over its reflection's
+// spread, so wet ground and other glossy surfaces show the clouds as a soft sheen, not their sharp outlines.
+float3 reflectedSky(Frame* frame, float3 direction, bool atmosphere, float roughness = 0.0)
+{
+    // The spread in radians, about twice GGX's alpha, as skyPictureSeen reads its mips; under half a texel of the
+    // clouds' panorama, one direction is enough.
+    float spread = 2.0 * roughness * roughness;
+    if (spread < 0.025)
+    {
+        return skyAlong(frame, direction, atmosphere, roughness);
+    }
+    float3 side = normalize(cross(abs(direction.y) < 0.99 ? float3(0.0, 1.0, 0.0) : float3(1.0, 0.0, 0.0), direction));
+    float3 up = cross(direction, side);
+    // A sunflower's spiral of directions over the spread, weighted as a bell curve: even cover, with no rings to
+    // show as copies of a cloud's edge.
+    float3 sum = 0.0;
+    float weights = 0.0;
+    for (uint i = 0; i < SKY_BLUR_TAPS; i++)
+    {
+        float out = sqrt((float(i) + 0.5) / float(SKY_BLUR_TAPS));
+        float turn = float(i) * 2.39996323;
+        float2 offset = float2(cos(turn), sin(turn)) * out * spread;
+        float weight = exp(-2.0 * out * out);
+        float3 along = normalize(direction + side * offset.x + up * offset.y);
+        sum += skyAlong(frame, along, atmosphere, roughness) * weight;
+        weights += weight;
+    }
+    return sum / weights;
 }
 
 // The direction a cube map's texel looks along, from its face (+x, -x, +y,

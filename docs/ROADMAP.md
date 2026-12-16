@@ -1216,6 +1216,9 @@ Done:
   resolution: each pixel's mirror ray marched through the depth buffer, crossings refined by halving, the colour
   taken from last frame's TAA picture where that point was. On in the Voxear Look; needs TAA. About 0.16 ms at
   1440p. GPU test: a polished floor mirrors the cube on it.
+  - A rough surface's reflection of the sky and the clouds is gathered over its spread (`reflectedSky`: sixteen
+    directions in a spiral, weighted as a bell curve, past a spread of half a texel of the clouds' panorama), so wet
+    ground shows the clouds as a soft sheen, not their sharp outlines; mirrors and water still read one direction.
 - **Stylised shading:** a sun's shadow tint, a colour added where the sun does not reach (in shadow and on sides
   turned from it), lit by the sun's own colour; and foliage materials, lit with wrap lighting, light through the
   leaf against the sun (its shadow read from the leaf's sunlit side), and a rim of the sun's colour. Bloom takes a

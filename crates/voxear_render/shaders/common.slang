@@ -145,11 +145,14 @@ static const uint MESHLET_VERTICES = 64;
 static const uint MESHLET_TRIANGLES = 124;
 
 // Push.source: which lists a draw pass reads. With mesh shaders, DRAWS_AGAIN
-// draws the meshlet lists a second time, as the lit wireframe's edges,
-// without counting them in the stats again.
+// draws the meshlet lists a second time, as the lit wireframe's edges or a
+// shadow list's later pages, without counting them in the stats again, and
+// DRAWS_MOVING draws a page of what moves round a virtual shadow, counting
+// its list as the moving cull does.
 static const uint DRAWS_INSTANCES = 0;
 static const uint DRAWS_MESHLETS = 1;
 static const uint DRAWS_AGAIN = 2;
+static const uint DRAWS_MOVING = 3;
 
 // A draw's instance index, with its LOD and fade role packed in the top byte.
 static const uint DRAW_INSTANCE_MASK = 0xFFFFFF;

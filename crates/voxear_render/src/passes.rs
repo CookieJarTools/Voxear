@@ -29,9 +29,9 @@ use voxear_rhi::{StorageImageId, TextureId, vk};
 use crate::{
     ambient_occlusion, atmosphere, ddgi, glass,
     gpu::{
-        CLUSTER_COUNT, DRAW_COMMAND_SIZE, DRAWS_AGAIN, DRAWS_INSTANCES, DRAWS_MESHLETS, LAMP_PAGE_VIEW, LIST_EARLY,
-        LIST_LATE, LIST_LOCAL_SHADOW, LIST_SHADOW, LIST_TWO_SIDED, LOCAL_SHADOW_COLUMNS, LOCAL_SHADOW_TILE, Push,
-        VSM_CULL, VSM_CULL_MOVING, VSM_PAGE_VIEW, cleared_draw_counts, draw_count_offset, meshlet_count_offset,
+        CLUSTER_COUNT, DRAW_COMMAND_SIZE, DRAWS_AGAIN, DRAWS_INSTANCES, DRAWS_MESHLETS, DRAWS_MOVING, LAMP_PAGE_VIEW,
+        LIST_EARLY, LIST_LATE, LIST_LOCAL_SHADOW, LIST_SHADOW, LIST_TWO_SIDED, LOCAL_SHADOW_COLUMNS, LOCAL_SHADOW_TILE,
+        Push, VSM_CULL, VSM_CULL_MOVING, VSM_PAGE_VIEW, cleared_draw_counts, draw_count_offset, meshlet_count_offset,
         meshlet_list, stat, two_sided_shadow,
     },
     graph::{BufferAccess, BufferId, FrameGraph, ImageAccess, ImageId, PassContext},
@@ -1298,18 +1298,22 @@ fn record_virtual_shadows(
                 vk::ClearAttachment::default().aspect_mask(vk::ImageAspectFlags::DEPTH).clear_value(clear_depth(1.0));
             unsafe { ctx.gpu.device.cmd_clear_attachments(ctx.cmd, &[clear], &rects) };
             bind(ctx, shadow, vk::PipelineBindPoint::GRAPHICS, &draw_push);
+            let mut counted = PagesCounted::new(mesh.is_some(), false);
             for &(at, _, page, slot) in &pages {
                 set_viewport(ctx, slot_at(slot), extent);
                 let list = LIST_SHADOW + at;
-                ctx.bindless.push(ctx.gpu, ctx.cmd, &Push { list, level: VSM_PAGE_VIEW + page, ..draw_push });
+                let source = counted.source(draw_push.source, list);
+                ctx.bindless.push(ctx.gpu, ctx.cmd, &Push { list, level: VSM_PAGE_VIEW + page, source, ..draw_push });
                 indirect.draw(ctx, list);
             }
             if indirect.two_sided_shadows {
                 let two_sided = mesh.map_or(pipelines.shadow_two_sided, |mesh| mesh.shadow_two_sided);
                 bind(ctx, two_sided, vk::PipelineBindPoint::GRAPHICS, &draw_push);
+                let mut counted = PagesCounted::new(mesh.is_some(), false);
                 for &(at, _, page, slot) in &pages {
                     set_viewport(ctx, slot_at(slot), extent);
-                    let page_push = Push { level: VSM_PAGE_VIEW + page, ..draw_push };
+                    let source = counted.source(draw_push.source, LIST_SHADOW + at);
+                    let page_push = Push { level: VSM_PAGE_VIEW + page, source, ..draw_push };
                     indirect.draw_two_sided_shadow(ctx, LIST_SHADOW + at, &page_push);
                 }
             }
@@ -1392,17 +1396,23 @@ fn record_virtual_shadows(
                     })
                 };
                 bind(ctx, shadow, vk::PipelineBindPoint::GRAPHICS, &draw_push);
+                let mut counted = PagesCounted::new(mesh.is_some(), true);
                 for (list, page, corner) in pages() {
                     set_viewport(ctx, corner, extent);
-                    ctx.bindless.push(ctx.gpu, ctx.cmd, &Push { list, level: VSM_PAGE_VIEW + page, ..draw_push });
+                    let source = counted.source(draw_push.source, list);
+                    let page_push = Push { list, level: VSM_PAGE_VIEW + page, source, ..draw_push };
+                    ctx.bindless.push(ctx.gpu, ctx.cmd, &page_push);
                     indirect.draw(ctx, list);
                 }
                 if indirect.two_sided_shadows {
                     let two_sided = mesh.map_or(pipelines.shadow_two_sided, |mesh| mesh.shadow_two_sided);
                     bind(ctx, two_sided, vk::PipelineBindPoint::GRAPHICS, &draw_push);
+                    let mut counted = PagesCounted::new(mesh.is_some(), true);
                     for (list, page, corner) in pages() {
                         set_viewport(ctx, corner, extent);
-                        indirect.draw_two_sided_shadow(ctx, list, &Push { level: VSM_PAGE_VIEW + page, ..draw_push });
+                        let source = counted.source(draw_push.source, list);
+                        let page_push = Push { level: VSM_PAGE_VIEW + page, source, ..draw_push };
+                        indirect.draw_two_sided_shadow(ctx, list, &page_push);
                     }
                 }
                 unsafe { ctx.gpu.device.cmd_end_rendering(ctx.cmd) };
@@ -1478,18 +1488,23 @@ fn record_lamp_pages(
             vk::ClearAttachment::default().aspect_mask(vk::ImageAspectFlags::DEPTH).clear_value(clear_depth(1.0));
         unsafe { ctx.gpu.device.cmd_clear_attachments(ctx.cmd, &[clear], &rects) };
         bind(ctx, shadow, vk::PipelineBindPoint::GRAPHICS, &draw_push);
+        let mut counted = PagesCounted::new(mesh.is_some(), false);
         for (page, &(lamp, slot)) in drawn.iter().enumerate() {
             set_viewport(ctx, slot_at(slot), extent);
             let list = LIST_LOCAL_SHADOW + lamp;
-            ctx.bindless.push(ctx.gpu, ctx.cmd, &Push { list, level: LAMP_PAGE_VIEW + page as u32, ..draw_push });
+            let source = counted.source(draw_push.source, list);
+            let page_push = Push { list, level: LAMP_PAGE_VIEW + page as u32, source, ..draw_push };
+            ctx.bindless.push(ctx.gpu, ctx.cmd, &page_push);
             indirect.draw(ctx, list);
         }
         if indirect.two_sided_shadows {
             let two_sided = mesh.map_or(pipelines.local_shadow_two_sided, |mesh| mesh.local_shadow_two_sided);
             bind(ctx, two_sided, vk::PipelineBindPoint::GRAPHICS, &draw_push);
+            let mut counted = PagesCounted::new(mesh.is_some(), false);
             for (page, &(lamp, slot)) in drawn.iter().enumerate() {
                 set_viewport(ctx, slot_at(slot), extent);
-                let page_push = Push { level: LAMP_PAGE_VIEW + page as u32, ..draw_push };
+                let source = counted.source(draw_push.source, LIST_LOCAL_SHADOW + lamp);
+                let page_push = Push { level: LAMP_PAGE_VIEW + page as u32, source, ..draw_push };
                 indirect.draw_two_sided_shadow(ctx, LIST_LOCAL_SHADOW + lamp, &page_push);
             }
         }
@@ -1517,6 +1532,34 @@ fn record_lamp_pages(
     fg.add_pass("Lamp shadow lists reset", &[], &[(draws.count, BufferAccess::TransferWrite)], move |ctx| {
         reset_lists(ctx, count_handle, LIST_LOCAL_SHADOW, count);
     });
+}
+
+/// Which shadow lists' meshlets a pass drawing pages has counted. With mesh
+/// shaders each page's draw culls the list's meshlets to its page, so only
+/// the first page's draw of each list counts them, tested against the whole
+/// level or lamp, as the compute path counts a list once for all its pages.
+struct PagesCounted {
+    mesh: bool,
+    moving: bool,
+    lists: Vec<u32>,
+}
+
+impl PagesCounted {
+    fn new(mesh: bool, moving: bool) -> Self {
+        Self { mesh, moving, lists: Vec::new() }
+    }
+
+    /// The `Push::source` to draw a page of `list` with, from the pass's own.
+    fn source(&mut self, source: u32, list: u32) -> u32 {
+        if !self.mesh || source != DRAWS_MESHLETS {
+            return source;
+        }
+        if self.lists.contains(&list) {
+            return DRAWS_AGAIN;
+        }
+        self.lists.push(list);
+        if self.moving { DRAWS_MOVING } else { DRAWS_MESHLETS }
+    }
 }
 
 /// Empties `count` shadow lists from `first` on, and the two-sided lists

@@ -32,7 +32,11 @@ void meshletTask(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID)
     uint result = cullQueued(frame, list, group.x * MESHLET_ROUND + thread.x, tested, entry, lod);
     if (push.source != DRAWS_AGAIN)
     {
-        countMeshlets(list, tested, result);
+        // A shadow page's draw culls to its page, but counts as the compute path does, once for all the list's
+        // pages: only the first page's draw of each list counts.
+        bool page = list >= LIST_SHADOW && push.level >= VSM_PAGE_VIEW;
+        uint counted = page && tested ? cullForAllPages(frame, list, entry, lod, push.source == DRAWS_MOVING) : result;
+        countMeshlets(list, tested, counted);
     }
     if (tested && result == MESHLET_VISIBLE)
     {

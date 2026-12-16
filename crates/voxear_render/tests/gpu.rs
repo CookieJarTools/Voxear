@@ -510,14 +510,16 @@ fn meshlets_newly_in_view_behind_the_wall_are_culled() {
         let mut time = 0.0;
         run(&mut renderer, &world, &mut time, 4);
         // A tall pillar and a ball appear half behind the wall: new this frame, they are drawn late, after the
-        // depth pyramid, which hides the meshlets of their lower halves.
+        // depth pyramid, which hides the meshlets of their lower halves. The ball in full detail, as a coarser LOD's
+        // few meshlets are each too large to lie wholly behind the wall.
         let cube = renderer.primitive(Primitive::Cube).unwrap();
         let material = renderer.add_material(&MaterialDesc::default()).unwrap();
         let pillar = Transform::new(Vec3::new(-2.0, 3.0, 3.0), Quat::IDENTITY, Vec3::new(0.5, 6.0, 0.5));
         world.spawn((MeshRenderer::new(cube, material), pillar));
         let sphere = renderer.primitive(Primitive::Sphere).unwrap();
         let ball = Transform::new(Vec3::new(-2.0, 2.5, 3.0), Quat::IDENTITY, Vec3::splat(2.5));
-        world.spawn((MeshRenderer::new(sphere, material), ball));
+        let ball = world.spawn((MeshRenderer::new(sphere, material), ball));
+        world.get_mut::<MeshRenderer>(ball).unwrap().forced_lod = Some(0);
         let appeared = run(&mut renderer, &world, &mut time, 1);
         assert!(appeared.drawn_late > 0, "{meshlets:?}: {appeared:?}");
         assert!(appeared.meshlets_occlusion_culled > 0, "{meshlets:?}: {appeared:?}");
@@ -8539,11 +8541,14 @@ fn rain_darkens_the_ground_snow_whitens_it_and_lightning_lights_it() {
         Clouds,
         weather::{Weather, WeatherAmounts, WeatherGround, WeatherKind},
     };
-    // Looking down at soil under a half-clouded sky, the same every time but for what has fallen.
+    // Looking down at soil under a half-clouded sky, the same every time but for what has fallen. The soil is in the
+    // sun wherever the clouds gather, as their shadows are off, and it is seen with the sun behind and steeply enough
+    // that what wet soil mirrors of the bright clouds and the sun's glare is a sheen, not most of its light.
     let dull = WeatherAmounts { cloud: 0.5, ..WeatherAmounts::default() };
     let on = |weather: Weather| {
-        let looking = bearing(-35.0, 60.0);
-        let view = CloudView { looking, ground: true, soil: true, weather, ..CloudView::of(Clouds::covering(0.25)) };
+        let looking = bearing(-50.0, 180.0);
+        let clouds = Clouds { shadows: 0.0, ..Clouds::covering(0.25) };
+        let view = CloudView { looking, ground: true, soil: true, weather, ..CloudView::of(clouds) };
         cloud_render(&view).map(|(pixels, _)| pixels)
     };
     let ground = |pixels: &[u8]| pixels.chunks_exact(4).map(|p| u64::from(p[1])).sum::<u64>() / (640 * 360);

@@ -145,6 +145,12 @@ MeshletCuller meshletCuller(Frame* frame, Instance instance, uint list)
 // last frame without asking the pyramid, which is not built yet.
 uint cullMeshlet(Frame* frame, MeshletCuller culler, Meshlet meshlet)
 {
+    return cullMeshletIn(frame, culler, meshlet, push.level, push.output);
+}
+
+// As cullMeshlet, for the view `view` (a Push.level) with its `output`.
+uint cullMeshletIn(Frame* frame, MeshletCuller culler, Meshlet meshlet, uint view, uint output)
+{
     if (culler.whole)
     {
         return MESHLET_VISIBLE;
@@ -159,22 +165,22 @@ uint cullMeshlet(Frame* frame, MeshletCuller culler, Meshlet meshlet)
     {
         // A lamp page's draw tests its own page.
         uint light = list - LIST_LOCAL_SHADOW;
-        inside = push.level >= LAMP_PAGE_VIEW
-            ? insideProjection(lampPageViewProj(frame, push.level - LAMP_PAGE_VIEW), center, radius)
+        inside = view >= LAMP_PAGE_VIEW
+            ? insideProjection(lampPageViewProj(frame, view - LAMP_PAGE_VIEW), center, radius)
             : insideLocalShadow(frame, light, center, radius);
         toCenter = center - frame->localShadows.casters[light].xyz;
     }
     else if (list >= LIST_SHADOW)
     {
         // A virtual shadow page's draw tests its own page; a pass for pages, their level's.
-        uint level = vsmCullLevel(frame, list, push.level, push.output);
-        if (push.level >= VSM_PAGE_VIEW)
+        uint level = vsmCullLevel(frame, list, view, output);
+        if (view >= VSM_PAGE_VIEW)
         {
-            inside = insideVsmPage(frame, push.level - VSM_PAGE_VIEW, center, radius);
+            inside = insideVsmPage(frame, view - VSM_PAGE_VIEW, center, radius);
         }
         else if (level < VSM_LEVELS)
         {
-            inside = insideVsmLevel(frame, level, push.level == VSM_CULL_MOVING, center, radius);
+            inside = insideVsmLevel(frame, level, view == VSM_CULL_MOVING, center, radius);
         }
         else
         {
@@ -227,6 +233,24 @@ uint cullQueued(Frame* frame, uint list, uint work, out bool tested, out uint2 e
     lod = buffers()->meshes[instance.mesh].lods[(entry.x >> DRAW_LOD_SHIFT) & 0xF];
     Meshlet meshlet = buffers()->meshlets[lod.meshletOffset + entry.y];
     return cullMeshlet(frame, meshletCuller(frame, instance, list), meshlet);
+}
+
+// The meshlet `entry` of `lod` in a shadow list, tested as the compute path
+// tests it, once for all the list's pages: against its virtual shadow level
+// (round what moves, with `moving`) or its lamp, not one page.
+uint cullForAllPages(Frame* frame, uint list, uint2 entry, MeshLod lod, bool moving)
+{
+    Instance instance = buffers()->instances[entry.x & DRAW_INSTANCE_MASK];
+    Meshlet meshlet = buffers()->meshlets[lod.meshletOffset + entry.y];
+    uint view = 0;
+    uint output = 0;
+    if (push.level >= VSM_PAGE_VIEW && push.level < LAMP_PAGE_VIEW)
+    {
+        // The page's level, for whichever of the four lists of a round this is.
+        view = moving ? VSM_CULL_MOVING : VSM_CULL;
+        output = uint(frame->vsm.pages[push.level - VSM_PAGE_VIEW].x) * 0x01010101u;
+    }
+    return cullMeshletIn(frame, meshletCuller(frame, instance, list), meshlet, view, output);
 }
 
 // What the task shader hands its mesh shaders: each surviving meshlet's draw

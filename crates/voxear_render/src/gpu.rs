@@ -380,10 +380,13 @@ pub const MESHLET_CULLING: u32 = 4;
 
 /// `Push::source`: which lists a draw pass reads. With mesh shaders,
 /// `DRAWS_AGAIN` draws the meshlet lists a second time, as the lit
-/// wireframe's edges, without counting them in the stats again.
+/// wireframe's edges or a shadow list's later pages, without counting them
+/// in the stats again, and `DRAWS_MOVING` draws a page of what moves round
+/// a virtual shadow, counting its list as the moving cull does.
 pub const DRAWS_INSTANCES: u32 = 0;
 pub const DRAWS_MESHLETS: u32 = 1;
 pub const DRAWS_AGAIN: u32 = 2;
+pub const DRAWS_MOVING: u32 = 3;
 
 /// Froxel grid for clustered lighting: screen tiles by depth slices.
 pub const CLUSTER_GRID: [u32; 3] = [16, 9, 24];

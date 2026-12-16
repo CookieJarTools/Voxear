@@ -498,6 +498,10 @@ fn main() -> Result<()> {
         Commands::Editor { action: Some(_), .. } | Commands::Mcp { .. } => {
             Some(voxear_core::logging::init_capturing_stderr())
         }
+        // The windowed editor also keeps its log in the project, for after a crash.
+        Commands::Editor { project, screenshot: None, .. } => {
+            Some(voxear_core::logging::init_capturing_with_file(voxear_editor::open_log(project)))
+        }
         Commands::Editor { .. } => Some(voxear_core::logging::init_capturing()),
         // The launcher reads these commands' stdout, so their logs go to stderr.
         Commands::New { json: true, .. } | Commands::Upgrade { json: true, .. } => {
@@ -538,7 +542,13 @@ fn main() -> Result<()> {
                     println!("wrote {}", out.display());
                     Ok(())
                 }
-                None => voxear_editor::run_editor(project, settings, log),
+                None => {
+                    voxear_core::logging::log_panics();
+                    tracing::info!("Voxear {} opens {}", voxear_engine::engine_version(), project.root.display());
+                    // Kept in the log too, not only printed when the editor stops.
+                    voxear_editor::run_editor(project, settings, log)
+                        .inspect_err(|error| tracing::error!("the editor stopped: {error:#}"))
+                }
             }
         }
         Commands::Doctor => doctor(),

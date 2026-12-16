@@ -1171,6 +1171,32 @@ pub(crate) fn log_player_line(text: &str, errors: bool) {
     }
 }
 
+/// The editor's log of the run before, into this run's a line at a time at
+/// its level, in the Editor Log category. A line without a time of its own,
+/// such as a panic's stack, stays with the line it follows.
+pub(crate) fn log_editor_lines(text: &str) {
+    let mut lines: Vec<(Level, String)> = Vec::new();
+    for line in text.lines() {
+        let Some((level, message)) = player_line(line, false) else { continue };
+        let stamped = without_colours(line).trim().split_whitespace().next().is_some_and(|w| w.ends_with('Z'));
+        match lines.last_mut() {
+            Some((_, last)) if !stamped => {
+                last.push('\n');
+                last.push_str(line.trim_end());
+            }
+            _ => lines.push((level, message)),
+        }
+    }
+    for (level, message) in lines {
+        match level {
+            Level::ERROR => tracing::error!(target: "editor_log", "{message}"),
+            Level::WARN => tracing::warn!(target: "editor_log", "{message}"),
+            Level::INFO => tracing::info!(target: "editor_log", "{message}"),
+            _ => tracing::debug!(target: "editor_log", "{message}"),
+        }
+    }
+}
+
 /// A line a game started from the editor printed, into the editor's log
 /// with the game's name before it, as "Player 2".
 pub(crate) fn log_named_line(name: &str, text: &str, errors: bool) {

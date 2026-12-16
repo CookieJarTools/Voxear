@@ -372,7 +372,11 @@ Done so far:
 - **`vox upgrade`** for the launcher: a project moved onto this version, pinned and given what this version's
   projects have, each change said in plain words, refused before any change for files from a newer Voxear.
 - **The player's log kept:** a built game writes its log to the user's data folder, the run before's beside it, and
-  the Console's Player Log reads either in.
+  the Console's Logs menu reads either in.
+- **The editor's log kept (2026-12-16):** the windowed editor writes its log to `.voxear/Editor.log` in the project
+  and keeps the run before's as `Editor-prev.log`, so a crash leaves a record when the launcher started it; panics
+  are logged with their stack, in the editor, the player and the server, as is the error the editor stops with.
+  The Console's **Logs** menu (once Player Log) reads the editor's run before back in.
 - **Bundle compression:** LZ4, quick to load, Zstd, smaller, or none, from the project's `[content]` or a build
   profile, chosen in the Build window too, and recorded in the build report. A build log line naming a file shows it
   in the Project panel when picked.

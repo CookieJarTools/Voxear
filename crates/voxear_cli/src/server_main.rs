@@ -22,6 +22,7 @@ fn main() -> Result<()> {
         Some(log) => voxear_core::logging::init_with_file(log),
         None => voxear_core::logging::init(),
     }
+    voxear_core::logging::log_panics();
     let mut args = PlayerArgs { headless: true, net: Some(NetStart::Server(0)), ..PlayerArgs::default() };
     let mut given = std::env::args().skip(1);
     while let Some(arg) = given.next() {

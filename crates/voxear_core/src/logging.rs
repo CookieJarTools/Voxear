@@ -150,15 +150,49 @@ impl LogLine {
 /// Installs the global log subscriber as [`init`] does, and also keeps every
 /// line for the editor's Console to show.
 pub fn init_capturing() -> LogCapture {
+    init_capturing_with_file(None)
+}
+
+/// [`init_capturing`], also writing every line to `file` when there is one,
+/// without the terminal's colours, as the editor keeps `.voxear/Editor.log`:
+/// started from the launcher, nothing else keeps what it said before a crash.
+pub fn init_capturing_with_file(file: Option<std::fs::File>) -> LogCapture {
     let filter =
         std::env::var("VOXEAR_LOG").or_else(|_| std::env::var("RUST_LOG")).unwrap_or_else(|_| DEFAULT_FILTER.into());
     let capture = LogCapture::default();
+    let kept = file.map(|file| {
+        tracing_subscriber::fmt::layer()
+            .with_target(false)
+            .with_ansi(false)
+            .fmt_fields(printed_fields())
+            .with_writer(std::sync::Mutex::new(file))
+    });
     let _ = tracing_subscriber::registry()
         .with(EnvFilter::new(filter))
         .with(tracing_subscriber::fmt::layer().with_target(false).fmt_fields(printed_fields()))
+        .with(kept)
         .with(Capture::new(capture.clone()))
         .try_init();
     capture
+}
+
+/// Logs a panic as an error, with its thread, place and stack, before Rust
+/// prints it as it always does, so a log file keeps why a program stopped.
+pub fn log_panics() {
+    let printed = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let message = info
+            .payload()
+            .downcast_ref::<&str>()
+            .map(|m| m.to_string())
+            .or_else(|| info.payload().downcast_ref::<String>().cloned())
+            .unwrap_or_else(|| "no message".into());
+        let place = info.location().map(|l| format!(" at {}:{}", l.file(), l.line())).unwrap_or_default();
+        let thread = std::thread::current().name().unwrap_or("unnamed").to_string();
+        let stack = std::backtrace::Backtrace::force_capture();
+        tracing::error!("panicked on the {thread} thread{place}: {message}\n{stack}");
+        printed(info);
+    }));
 }
 
 /// [`init_capturing`], printing to stderr, for a command whose stdout
@@ -302,5 +336,24 @@ impl tracing::field::Visit for Message {
         } else {
             let _ = write!(self.text, " {}={value:?}", field.name());
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_panic_is_logged_with_its_place_and_stack() {
+        let log = LogCapture::default();
+        let _kept = tracing::subscriber::set_default(capturing_only(log.clone()));
+        log_panics();
+        let _ = std::panic::catch_unwind(|| panic!("the device was lost"));
+        let _ = std::panic::take_hook();
+        let log = log.lock().unwrap();
+        let line = log.lines.iter().find(|l| l.message.contains("the device was lost")).expect("the panic logged");
+        assert_eq!(line.level, Level::ERROR);
+        assert!(line.message.contains("logging.rs:"), "{}", line.message);
+        assert!(line.message.contains("a_panic_is_logged_with_its_place_and_stack"), "{}", line.message);
     }
 }

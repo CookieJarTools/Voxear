@@ -239,6 +239,25 @@ pub fn call_headless(
     Ok(answers)
 }
 
+/// The editor's log of this run, and of the run before, in the project's
+/// `.voxear` folder.
+pub const EDITOR_LOG: &str = ".voxear/Editor.log";
+pub const PREVIOUS_EDITOR_LOG: &str = ".voxear/Editor-prev.log";
+
+/// Starts the editor's log of this run for the project at `project` (its
+/// folder or `voxear.toml`), keeping the last run's as `Editor-prev.log`.
+/// `None` when it cannot be written, so the editor still opens.
+pub fn open_log(project: &Path) -> Option<std::fs::File> {
+    let root = if project.is_file() { project.parent()?.to_path_buf() } else { project.to_path_buf() };
+    if !root.join(voxear_engine::PROJECT_FILE).is_file() {
+        return None;
+    }
+    let log = root.join(EDITOR_LOG);
+    std::fs::create_dir_all(log.parent()?).ok()?;
+    let _ = std::fs::rename(&log, root.join(PREVIOUS_EDITOR_LOG));
+    std::fs::File::create(&log).ok()
+}
+
 /// Asks a headless editor serving the project, as `vox mcp` starts one, to
 /// save and close, so the editor opening now has the project and its link.
 /// A windowed editor open on it already keeps its link; this one goes on

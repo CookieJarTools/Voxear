@@ -2928,8 +2928,12 @@ level in **edit mode**, in the editor's design (below), built in Voxear UI:
     as My code only does, for the one library that fills every trace.
   - **The player's log**: Run in the Build window starts the built game with its output piped back, and each line
     comes into the Console at its level, in the Player category, ending with how the game closed. A game run on its
-    own keeps its log in a file (see "The player"), and **Player Log** in the toolbar lists each build that has
+    own keeps its log in a file (see "The player"), and **Logs** in the toolbar lists each build that has
     run, its last run and the one before, to read into the Console the same way.
+  - **The editor's own log**: the windowed editor writes every line to `.voxear/Editor.log` in the project, the run
+    before kept as `Editor-prev.log`; a panic is logged as an error with its thread, place and stack (the player
+    and server log theirs the same way), and an error the editor stops with is logged too. **Logs** lists the run
+    before first and reads it in, in the Editor Log category, a panic's stack kept with its line.
 - **The Profiler** (`profiler`), in the Profiling layout, after Unity's. It keeps the last 300 frames as a chart of
   their CPU and GPU
   milliseconds, under lines at 60 and 30 frames a second, and breaks one frame down. Its **Hierarchy** is the

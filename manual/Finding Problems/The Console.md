@@ -63,7 +63,11 @@ Right-click a message and choose **Mute this message** to stop it showing. **Mut
 
 ## Messages from a build
 
-When you start a build with **Run** in the Build panel, its messages come into the Console too, in the Player category. A build run on its own keeps its messages in a file; **Player Log** reads the last run of each build back into the Console.
+When you start a build with **Run** in the Build panel, its messages come into the Console too, in the Player category. A build run on its own keeps its messages in a file; **Logs** reads the last run of each build back into the Console.
+
+## After the editor crashes
+
+The editor writes everything the Console shows to `.voxear/Editor.log` in your project as it goes, and keeps the run before as `.voxear/Editor-prev.log`. If the editor closes without warning, open it again and choose **Logs** > **Editor, the run before**: the last run's messages come back in the Editor Log category, ending with why it stopped. A crash in the engine itself is written there as an error with its stack. If the graphics driver stops the editor, the log ends where it stopped, without an error.
 
 ## The Console's settings
 

@@ -27,9 +27,10 @@
 //!   shows its category in it.
 //! - **Filters** saves the search, levels and categories hidden under a
 //!   name, to pick again, kept per user.
-//! - **Player Log** opens the log a built game kept the last time it ran
-//!   (or the time before), each line coming in at its level, in the Player
-//!   category, as Sifter reads a player's log.
+//! - **Logs** reads back the editor's log of the run before (after a crash,
+//!   why it stopped), in the Editor Log category, or the log a built game
+//!   kept the last time it ran (or the time before), in the Player category;
+//!   each line comes in at its level, as Sifter reads a player's log.
 //! - **Hide…** in the trace pane folds away the frames of chosen assemblies
 //!   (a frame's root namespace, such as `Voxear`, or an engine crate), for
 //!   the one library that fills every trace.
@@ -539,13 +540,16 @@ impl Console {
         false
     }
 
-    /// The Player Log menu: each of the project's builds, its log from the
-    /// last run and the one before, where the game has kept them.
+    /// The Logs menu: the editor's log of the run before, then each of the
+    /// project's builds, its log from the last run and the one before, where
+    /// they have been kept.
     fn open_player_logs(&mut self, ui: &mut Ui) {
-        self.log_menu = player_logs(&self.project, player::log_path);
+        let editor = self.project.join(crate::PREVIOUS_EDITOR_LOG);
+        let editor = editor.is_file().then(|| (EDITOR_BEFORE.to_string(), editor));
+        self.log_menu = editor.into_iter().chain(player_logs(&self.project, player::log_path)).collect();
         let mut items: Vec<MenuItem> = self.log_menu.iter().map(|(label, _)| MenuItem::new(label)).collect();
         if items.is_empty() {
-            items.push(MenuItem::new("No build has run yet").enabled(false));
+            items.push(MenuItem::new("No log kept yet").enabled(false));
         }
         let [x, y, _, height] = ui.rect(self.toolbar.player_log);
         ui.open_menu(self.toolbar.player_log, (x, y + height + 4.0), &items);
@@ -946,7 +950,7 @@ fn toolbar(ui: &mut Ui, root: NodeId) -> Toolbar {
     });
     let categories = button(ui, "Categories");
     let filters = button(ui, "Filters");
-    let player_log = button(ui, "Player Log");
+    let player_log = button(ui, "Logs");
     let filter_name = ui.text_field(bar, "");
     ui.add_class(filter_name, "console-filter-name");
     ui.set_placeholder(filter_name, "Name this filter, then Enter");
@@ -1145,10 +1149,18 @@ fn player_logs(project: &Path, log_of: impl Fn(Option<&str>, &str) -> Option<Pat
     logs
 }
 
+/// The Logs menu's name for the editor's log of the run before.
+const EDITOR_BEFORE: &str = "Editor, the run before";
+
 /// Reads a built game's log into the editor's, each line at its level in
-/// the Player category, after a line saying whose and where it is.
+/// the Player category, after a line saying whose and where it is; the
+/// editor's own log of the run before goes in the Editor Log category.
 fn read_player_log(name: &str, path: &Path) {
     match std::fs::read_to_string(path) {
+        Ok(text) if name == EDITOR_BEFORE => {
+            tracing::info!(target: "editor_log", "The editor's log of the run before, from {}", path.display());
+            crate::build_window::log_editor_lines(&text);
+        }
         Ok(text) => {
             tracing::info!(target: "player", "The player's log of {name}, from {}", path.display());
             text.lines().for_each(|line| crate::build_window::log_player_line(line, false));
@@ -1234,5 +1246,42 @@ mod tests {
         std::fs::write(logs.path().join("Orbit").join(player::PREVIOUS_LOG), "an older line").unwrap();
         let labels: Vec<String> = player_logs(project.path(), log_of).into_iter().map(|(label, _)| label).collect();
         assert_eq!(labels, ["Linux Release", "Linux Release, the run before"]);
+    }
+
+    #[test]
+    fn the_editor_keeps_its_log_of_the_run_before() {
+        let project = tempfile::tempdir().unwrap();
+        assert!(crate::open_log(project.path()).is_none(), "not a project");
+        std::fs::write(project.path().join(voxear_engine::PROJECT_FILE), "").unwrap();
+        crate::open_log(project.path()).unwrap();
+        std::fs::write(project.path().join(crate::EDITOR_LOG), "the first run").unwrap();
+        crate::open_log(&project.path().join(voxear_engine::PROJECT_FILE)).unwrap();
+        let before = std::fs::read_to_string(project.path().join(crate::PREVIOUS_EDITOR_LOG)).unwrap();
+        assert_eq!(before, "the first run");
+        assert_eq!(std::fs::read_to_string(project.path().join(crate::EDITOR_LOG)).unwrap(), "");
+    }
+
+    #[test]
+    fn a_panic_read_back_keeps_its_stack_in_its_line() {
+        let log = voxear_core::logging::LogCapture::default();
+        let _kept = tracing::subscriber::set_default(voxear_core::logging::capturing_only(log.clone()));
+        let text = "2026-12-16T22:54:40.1Z  INFO opened\n\
+                    2026-12-16T22:54:45.2Z ERROR panicked on the main thread: lost\n   0: voxear_rhi::submit\n   1: main\n\
+                    2026-12-16T22:54:45.3Z ERROR the editor stopped\n";
+        crate::build_window::log_editor_lines(text);
+        let log = log.lock().unwrap();
+        let lines: Vec<_> = log.lines.iter().map(|l| (l.level, l.target.as_str(), l.message.as_str())).collect();
+        assert_eq!(
+            lines,
+            [
+                (tracing::Level::INFO, "editor_log", "opened"),
+                (
+                    tracing::Level::ERROR,
+                    "editor_log",
+                    "panicked on the main thread: lost\n   0: voxear_rhi::submit\n   1: main"
+                ),
+                (tracing::Level::ERROR, "editor_log", "the editor stopped"),
+            ]
+        );
     }
 }

@@ -743,13 +743,25 @@ impl Engine {
             profile_scope!("Animation");
             // What was hidden last frame shows, unless hidden again as the pose stage and the attachments pose it.
             // Places to walk kept up with this frame's blocks, for the next tick's agents.
-            crate::navigation::update(&mut self.world);
-            // And ways over endless Voxel Volumes' ground, round what walks there.
-            crate::voxel_nav::update(&mut self.world);
+            {
+                profile_scope!("Navigation");
+                crate::navigation::update(&mut self.world);
+                // And ways over endless Voxel Volumes' ground, round what walks there.
+                crate::voxel_nav::update(&mut self.world);
+            }
             crate::animation::show_all(&mut self.world);
-            crate::animation::animate(&mut self.world, self.time.delta);
-            crate::animation::match_motion(&mut self.world, self.time.delta);
-            crate::animation::animate_mobs(&mut self.world, self.time.delta);
+            {
+                profile_scope!("Animators");
+                crate::animation::animate(&mut self.world, self.time.delta);
+            }
+            {
+                profile_scope!("Motion Matching");
+                crate::animation::match_motion(&mut self.world, self.time.delta);
+            }
+            {
+                profile_scope!("Mobs");
+                crate::animation::animate_mobs(&mut self.world, self.time.delta);
+            }
             // The pose stage's systems read the frame's time from the world.
             self.world.insert_resource(self.time);
             self.schedule.run_stage(POSE, &mut self.world);

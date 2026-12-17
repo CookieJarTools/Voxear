@@ -1568,10 +1568,10 @@ impl Game {
             crate::guns::contact::give_shapes(&mut self.engine.world, renderer.as_deref());
             crate::guns::handling::give_handlings(&mut self.engine.world, &mut self.content);
         }
-        // After the handlings, whose actions may be based on clips.
+        // After the handlings, whose actions may be based on clips. Files not read yet are read behind the game.
         {
             profile_scope!("Clips");
-            crate::animation::give_clips(&mut self.engine.world, &mut self.content);
+            crate::animation::give_clips_behind(&mut self.engine.world, &mut self.content);
             crate::animation::give_mob_bones(&mut self.engine.world, &mut self.content);
         }
         {

@@ -34,6 +34,7 @@ then, not for each change.
 - **Timing a pass on the GPU:** take the least of about sixty frames, not one frame.
 - **Performance against CubeGame:** `tools/cubegame-perf.py --vox <a release vox>` measures its zombie and main
   levels as the game draws them and as the editor plays them, on a copy; `--save` one build and `--compare` another.
+  The copy keeps its import cache from run to run; `--cold` starts without it.
 - **A picture is checked close up.** Crop and enlarge the part in question and compare it with the picture
   from before; a thumbnail hides what is wrong.
 - **Tests that copy `samples/Hello`** need it as committed. If your checkout has local edits there, run them in

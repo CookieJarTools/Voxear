@@ -28,6 +28,7 @@ use voxear_scene::Destroying;
 
 use crate::{
     audio::{AudioSource, Sound, SoundCache, SoundId, load_sound},
+    import_cache::Kept,
     loading::ReadyModel,
     physics::ColliderMesh,
     prefab::{self, PREFAB_FORMAT, PrefabCache, PrefabFile, PrefabId, PrefabInstance, Template},
@@ -512,6 +513,8 @@ pub struct Content {
     file_roles: HashMap<AssetGuid, Arc<[voxear_render::BoneRole]>>,
     /// Clip files being read behind the game, for the clips scripts ask for.
     clip_reads: crate::clip_reads::ClipReads,
+    /// Models read from their own files, kept cooked: none for built content.
+    import_cache: crate::import_cache::ImportCache,
     /// Each clip file's clip settings, from its `.meta`.
     clip_settings: HashMap<AssetGuid, ClipSettings>,
     /// Goes up whenever a clip file or its settings change.
@@ -654,7 +657,9 @@ impl Content {
         for path in &report.reassigned {
             tracing::warn!("{path} had the same GUID as another asset (copied with its .meta?); it has a new one");
         }
+        let import_cache = crate::import_cache::ImportCache::open(mounts.root());
         let mut content = Self::with_source(db, Source::Folder(FolderReader::mounted(mounts.clone()), mounts));
+        content.import_cache = import_cache;
         content.read_shaders();
         Ok(content)
     }
@@ -730,6 +735,7 @@ impl Content {
             clip_files: HashMap::new(),
             file_roles: HashMap::new(),
             clip_reads: Default::default(),
+            import_cache: Default::default(),
             clip_settings: HashMap::new(),
             clips_version: 0,
             motion_sets: HashMap::new(),
@@ -1147,8 +1153,28 @@ impl Content {
             let model = if self.cooked.contains(&guid) {
                 renderer.upload_cooked(&CookedModel::from_bytes(&path, &self.read(&path)?)?)?
             } else {
+                // Made from its files, or read back as it was made from the same files before.
+                let cache = self.import_cache.clone();
                 let reader = self.reader();
-                renderer.import_model(&path, &mut |file| reader.read(file))?
+                let key = cache.key(&path, Kept::Whole, &mut |file| reader.read(file));
+                match key.as_deref().and_then(|key| cache.get(key, &path)) {
+                    Some(cooked) => {
+                        voxear_core::profile_scope!("Upload Model");
+                        renderer.upload_cooked(&cooked)?
+                    }
+                    None => {
+                        let prepared = {
+                            voxear_core::profile_scope!("Prepare Model");
+                            voxear_render::prepare_model(&path, &mut |file| reader.read(file))?
+                        };
+                        let model = {
+                            voxear_core::profile_scope!("Upload Model");
+                            renderer.upload_model(&prepared)?
+                        };
+                        cache.keep(key, Kept::Whole, prepared);
+                        model
+                    }
+                }
             };
             self.register_model(renderer, guid, model);
         }
@@ -1244,7 +1270,8 @@ impl Content {
     fn clip_job(&self, guid: AssetGuid) -> Result<crate::clip_reads::ClipJob> {
         let entry = self.db.get(guid).with_context(|| format!("no asset with GUID {guid}"))?;
         ensure!(entry.kind == AssetKind::Model, "{} is not a model", entry.path);
-        Ok(crate::clip_reads::ClipJob { guid, path: entry.path.clone(), cooked: self.cooked.contains(&guid) })
+        let (path, cooked, cache) = (entry.path.clone(), self.cooked.contains(&guid), self.import_cache.clone());
+        Ok(crate::clip_reads::ClipJob { guid, path, cooked, cache })
     }
 
     /// Keeps what a clip file gave, or that it could not be read.

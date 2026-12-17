@@ -80,6 +80,18 @@ Done so far:
   looked for once per clip rather than per Obj. Median CPU a frame, editor playing: Zombie Ruins 26.0 → 6.8 ms,
   Greywater Basin 22.0 → 8.1 ms; `vox render`: 7.6 → 4.9 ms and 8.5 → 6.1 ms. `tools/cubegame-perf.py` measures
   both levels both ways on a copy of the project.
+- **No second-long stall when CubeGame's first zombies come (2026-12-17).** The horde's first spawn stopped the game
+  for 1.1 s while about 35 FBX clip files were read, about 50 ms each. Clips the game plays are now read behind it,
+  an Obj whose clips are not read yet standing at rest until they are, and a Motion Set is given once all its clips
+  are. Models made from their own files, box models' meshes and meshlets and clip files alike, are kept cooked in
+  `.voxear/ImportCache`, keyed by their files, settings and the engine's build, and read back next time; entries
+  unused for a month go. The spawn's worst frame, `vox render`: 1113 ms → 107 ms the first time, 71 ms after; what
+  remains is the game loading its zombie prefab with the blocking `Prefab.Load` (uploading its models, 30 ms) and
+  motion matching's first search data (11–18 ms). The shadow cache keeps its Objs in draw order and finds each by
+  its place, by a map only where the order differs: Greywater Basin's Shadow Cache 1.66 → 0.37 ms a frame
+  (`vox render`), 2.00 → 0.38 ms (editor playing). Tracing the sun's voxel shadows at half size and filling in was
+  tried and left out: it kept 0.75 ms only by losing the one-pixel shadows ribs cast on walls, and 0.2 ms keeping
+  them. `tools/cubegame-perf.py` lists each run's longest frames and takes `--cold`.
 
 Moved to M5 (Lighting), where they belong with the rest of the shadow and geometry work:
 - Shadows for point and spot lights.

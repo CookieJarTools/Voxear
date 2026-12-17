@@ -17,6 +17,8 @@ use anyhow::Result;
 use voxear_assets::{AssetGuid, AssetReader};
 use voxear_render::{BoneRole, CookedModel, ModelAnimation};
 
+use crate::import_cache::{ImportCache, Kept};
+
 /// How many threads read clip files at once.
 const THREADS: usize = 4;
 
@@ -27,24 +29,34 @@ pub(crate) struct ClipFile {
     pub roles: Arc<[BoneRole]>,
 }
 
-/// A file to read: its path, and whether it was cooked.
+/// A file to read: its path, whether it was cooked, and the cache of clip
+/// files read before.
 #[derive(Clone)]
 pub(crate) struct ClipJob {
     pub guid: AssetGuid,
     pub path: String,
     pub cooked: bool,
+    pub cache: ImportCache,
 }
 
-/// Reads a clip file with `reader`.
+/// Reads a clip file with `reader`: cooked, kept from when it was read
+/// before, or read and kept.
 pub(crate) fn read(job: &ClipJob, reader: &mut dyn AssetReader) -> Result<ClipFile> {
-    if job.cooked {
-        let cooked = CookedModel::from_bytes(&job.path, &reader.read(&job.path)?)?;
+    let cooked = |cooked: CookedModel| {
         let animation = cooked.animation().cloned().map(Arc::new);
-        return Ok(ClipFile { animation, roles: cooked.roles().into() });
+        ClipFile { animation, roles: cooked.roles().into() }
+    };
+    if job.cooked {
+        return Ok(cooked(CookedModel::from_bytes(&job.path, &reader.read(&job.path)?)?));
+    }
+    let key = job.cache.key(&job.path, Kept::Clips, &mut |file| reader.read(file));
+    if let Some(kept) = key.as_deref().and_then(|key| job.cache.get(key, &job.path)) {
+        return Ok(cooked(kept));
     }
     let model = voxear_render::prepare_model(&job.path, &mut |file| reader.read(file))?;
-    let animation = model.animation().cloned().map(Arc::new);
-    Ok(ClipFile { animation, roles: model.roles().into() })
+    let file = ClipFile { animation: model.animation().cloned().map(Arc::new), roles: model.roles().into() };
+    job.cache.keep(key, Kept::Clips, model);
+    Ok(file)
 }
 
 /// Reads every file in `jobs` at once, on up to [`THREADS`] threads, each

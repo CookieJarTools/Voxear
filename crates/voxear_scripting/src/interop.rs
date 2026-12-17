@@ -2056,6 +2056,7 @@ unsafe extern "C" fn behaviour_add(entity: u64, type_name: *const u8, len: i32) 
 }
 
 unsafe extern "C" fn prefab_load(reference: *const u8, len: i32) -> i32 {
+    voxear_core::profile_scope!("Prefab.Load");
     let reference = unsafe { utf8(reference, len) };
     match with_services(|services| services.load_prefab(&reference)) {
         Some(Ok(id)) => id as i32,
@@ -2077,6 +2078,7 @@ unsafe extern "C" fn prefab_instantiate(
     parent: u64,
     out_root: *mut u64,
 ) -> i32 {
+    voxear_core::profile_scope!("Prefab.Instantiate");
     let spawn = |services: &mut dyn ScriptServices, world: &mut World, parent, placement| {
         services.spawn_prefab(world, prefab as u32, parent, placement)
     };

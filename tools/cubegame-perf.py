@@ -13,8 +13,11 @@ script of its own, Perf Hunt, which makes a loud noise at the player every two s
 them, and logs how many zombies walk and how near they are: the fight the levels are slow in, without anyone playing.
 
 What it prints, for each level and each way: the frame's CPU and GPU time (median, the 90th in 100, and the least),
-the CPU samples that take most, and the GPU passes. Take the least of a GPU pass over a run as its own time: other
-programs on the same GPU slow single frames. Runs wait for `target/gpu-render.lock`, as other GPU work does.
+the CPU samples that take most, the GPU passes, and the longest frames of the whole run, from the level's start or
+the editor pressing Play: the moments the game stops, with what took most in each. The copy's import cache stays from
+run to run, as a project's does; `--cold` starts without it, as a project opened for the first time. Take the least
+of a GPU pass over a run as its own time: other programs on the same GPU slow single frames. Runs wait for
+`target/gpu-render.lock`, as other GPU work does.
 
 Its numbers move with what else the machine does: compare runs taken close together, and run each side twice.
 """
@@ -69,11 +72,16 @@ HUNT_OBJ = '\n[[obj]]\nid = 9001\nname = "Perf Hunt"\nbehaviours = ["CubeGame.Pe
 HUNT_SCENES = ["Scenes/Zombie Ruins Test.scene", "Scenes/Basin Zombies.scene"]
 
 
-def copy_project(source: Path, work: Path) -> Path:
-    """A copy of the project to measure, with Perf Hunt added; made again from the source each run."""
+def copy_project(source: Path, work: Path, cold: bool) -> Path:
+    """A copy of the project to measure, with Perf Hunt added; made again from the source each run. The copy's import
+    cache stays from run to run, as a project's does from session to session, unless `cold`."""
     copy = work / "CubeGame"
     work.mkdir(parents=True, exist_ok=True)
     left_out = ["--exclude=.voxear/VoxelColumns", "--exclude=.voxear/Editor", "--exclude=.voxear/Backups", "--exclude=.git"]
+    if cold:
+        shutil.rmtree(copy / ".voxear" / "ImportCache", ignore_errors=True)
+    else:
+        left_out.append("--exclude=.voxear/ImportCache")
     subprocess.run(["rsync", "-a", "--delete", *left_out, f"{source}/", f"{copy}/"], check=True)
     # Calls to the copy must not reach an editor open on the user's own project.
     shutil.rmtree(copy / ".voxear" / "Editor", ignore_errors=True)
@@ -102,18 +110,19 @@ def environment():
 
 
 def render(vox, copy, level, frames, out: Path):
-    """The level as the game draws it, every frame's samples saved; the last 600 frames are measured."""
+    """The level as the game draws it, every frame's samples saved: every frame after it loaded."""
     json_out = out / f"render-{level}.json"
     command = [vox, "render", str(copy), "--level", f"Levels/{level}.level", "--width", "1920", "--height", "1080",
                "--frames", str(frames), "--profile", "--profile-out", str(json_out), "--out", str(out / f"render-{level}.png")]
     with open(out / f"render-{level}.log", "w") as log:
         locked(command, stdout=log, stderr=log, env=environment(), check=False)
     frames = json.loads(json_out.read_text())["frames"] if json_out.exists() else []
-    return [frame for frame in frames if not frame.get("loading")][-600:]
+    return [frame for frame in frames if not frame.get("loading")]
 
 
 def editor(vox, copy, level, settle, read, out: Path):
-    """The level as the editor plays it: opened, played, left `settle` seconds, then the Profiler read for `read`."""
+    """The level as the editor plays it, opened and played: the frames from when it starts playing, and the first of
+    those `settle` seconds after it started, from which the Profiler is read for `read` more."""
     env = environment()
     log = open(out / f"editor-{level}.log", "w")
 
@@ -136,14 +145,16 @@ def editor(vox, copy, level, settle, read, out: Path):
             time.sleep(1)
         call("level.open", f"level=Levels/{level}.level", "discard=true")
         time.sleep(20)
+        after = call("profiler.frames", "limit=1").get("next")
         call("play")
-        time.sleep(settle)
-        after, end = None, time.time() + read
-        while time.time() < end:
+        started, settled = time.time(), None
+        while time.time() < started + settle + read:
             answer = call("profiler.frames", "limit=300", *([] if after is None else [f"after={after}"]))
             for frame in answer.get("frames", []):
                 frames[frame["frame"]] = frame
             after = answer.get("next", after)
+            if settled is None and time.time() >= started + settle:
+                settled = max(frames, default=0)
             time.sleep(0.5)
     finally:
         call("stop")
@@ -154,7 +165,9 @@ def editor(vox, copy, level, settle, read, out: Path):
             server.kill()
     found = [frames[number] for number in sorted(frames)]
     (out / f"editor-{level}.json").write_text(json.dumps({"frames": found}))
-    return found
+    # From the first frame the game plays in, as the render's frames are from when the level loaded.
+    playing = next((at for at, frame in enumerate(found) if any(s["name"] == "Game" for s in frame["samples"])), 0)
+    return found[playing:], [frame for frame in found if frame["frame"] > (settled or 0)]
 
 
 def summary(frames):
@@ -187,6 +200,24 @@ def summary(frames):
     }
 
 
+def hitches(frames, count=3):
+    """The longest frames of a run past its first few, each with what took most in it: what stops the game for a
+    moment, as the first of a kind of zombie coming does."""
+    worst = sorted(frames[5:], key=lambda frame: -frame["cpu_ms"])[:count]
+    found = []
+    for frame in sorted(worst, key=lambda frame: frame["frame"]):
+        stack, took = [], defaultdict(float)
+        for sample in frame.get("samples", []):
+            stack = stack[: sample["depth"]] + [sample["name"]]
+            took[" / ".join(stack)] += sample["ms"]
+        # The deepest samples that took most, rather than every frame's Update round them.
+        deepest = [name for name in took if not any(other.startswith(name + " / ") and took[other] > 0.5 * took[name]
+                                                    for other in took)]
+        top = sorted(deepest, key=lambda name: -took[name])[:3]
+        found.append({"frame": frame["frame"], "ms": frame["cpu_ms"], "top": [(name, took[name]) for name in top]})
+    return found
+
+
 def show(name, now, before):
     print(f"\n{name}: {now['frames']} frames")
     for figure in ("cpu", "gpu"):
@@ -204,6 +235,11 @@ def show(name, now, before):
     for done, ms in sorted(now["passes"].items(), key=lambda kv: -kv[1])[:10]:
         was = f"  (was {old[done]:.2f})" if done in old else ""
         print(f"    {ms:7.3f}  {done}{was}")
+    old = [hitch["ms"] for hitch in before.get("hitches", [])] if before else []
+    print("  Longest frames:" + (f"  (were {', '.join(f'{ms:.0f}' for ms in old)} ms)" if old else ""))
+    for hitch in now.get("hitches", []):
+        took = "; ".join(f"{name} {ms:.1f}" for name, ms in hitch["top"])
+        print(f"    {hitch['ms']:7.1f} ms  frame {hitch['frame']}: {took}")
 
 
 def main():
@@ -214,6 +250,7 @@ def main():
     parser.add_argument("--level", action="append", help="a level to measure, by its name; both when left out")
     parser.add_argument("--only", choices=["render", "editor"], help="measure one way only")
     parser.add_argument("--frames", type=int, default=2400, help="frames to render; the last 600 are measured")
+    parser.add_argument("--cold", action="store_true", help="start without the copy's import cache, as a first run")
     parser.add_argument("--settle", type=float, default=30, help="seconds the editor plays before it is read")
     parser.add_argument("--read", type=float, default=25, help="seconds the editor's Profiler is read for")
     parser.add_argument("--save", help="write the summaries here, to compare against later")
@@ -221,17 +258,19 @@ def main():
     args = parser.parse_args()
 
     work = Path(args.work)
-    copy = copy_project(Path(args.project), work)
+    copy = copy_project(Path(args.project), work, args.cold)
     out = work / "out"
     out.mkdir(exist_ok=True)
     before = json.loads(Path(args.compare).read_text()) if args.compare else {}
     results = {}
     for level in args.level or LEVELS:
         if args.only in (None, "render"):
-            results[f"{level}, render"] = summary(render(args.vox, copy, level, args.frames, out))
+            frames = render(args.vox, copy, level, args.frames, out)
+            results[f"{level}, render"] = dict(summary(frames[-600:]), hitches=hitches(frames))
             show(f"{level}, render", results[f"{level}, render"], before.get(f"{level}, render"))
         if args.only in (None, "editor"):
-            results[f"{level}, editor"] = summary(editor(args.vox, copy, level, args.settle, args.read, out))
+            played, settled = editor(args.vox, copy, level, args.settle, args.read, out)
+            results[f"{level}, editor"] = dict(summary(settled), hitches=hitches(played))
             show(f"{level}, editor", results[f"{level}, editor"], before.get(f"{level}, editor"))
     if args.save:
         Path(args.save).write_text(json.dumps(results, indent=1))

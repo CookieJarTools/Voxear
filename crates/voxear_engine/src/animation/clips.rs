@@ -99,6 +99,19 @@ pub fn clips_found_for_scripts(world: &mut World) -> bool {
 /// ask for are read behind the game, and scripts told they are being found
 /// meanwhile.
 pub fn give_clips(world: &mut World, content: &mut Content) {
+    give(world, content, true);
+}
+
+/// As [`give_clips`], without waiting for files as the game plays: those
+/// not read yet are read behind the game, and an Obj made from a prefab
+/// whose clips were never read stands at rest until they are, rather than
+/// the game stopping while dozens of files are read. A Motion Set is given
+/// once all its clips are, so its states are made from every clip of them.
+pub fn give_clips_behind(world: &mut World, content: &mut Content) {
+    give(world, content, false);
+}
+
+fn give(world: &mut World, content: &mut Content, wait: bool) {
     // Each clip and set once, however many Objs play it: a crowd plays the same few.
     let (mut wanted, sets) = {
         let clips: BTreeSet<&str> =
@@ -124,24 +137,46 @@ pub fn give_clips(world: &mut World, content: &mut Content) {
         clips.sets.clear();
         clips.version = content.clips_version();
     }
+    let mut unset = Vec::new();
     for reference in sets {
-        let set = clips.sets.entry(reference.clone()).or_insert_with(|| {
-            let guid = content.parse(&reference).ok().and_then(|parsed| parsed.guid());
-            guid.and_then(|guid| content.motion_set(guid))
-        });
+        let set = match clips.sets.get(&reference) {
+            Some(set) => set.clone(),
+            None => {
+                let guid = content.parse(&reference).ok().and_then(|parsed| parsed.guid());
+                let set = guid.and_then(|guid| content.motion_set(guid));
+                unset.push((reference, set.clone()));
+                set
+            }
+        };
         let unfound = set.iter().flat_map(|set| set.clips()).filter(|clip| !clips.found.contains_key(*clip));
         wanted.extend(unfound.map(str::to_string));
     }
     wanted.retain(|reference| !clips.found.contains_key(reference));
-    let files: Vec<_> =
-        wanted.iter().filter_map(|reference| content.parse(reference).ok().and_then(|parsed| parsed.guid())).collect();
-    content.read_clip_files(&files);
+    if wait {
+        let files: Vec<_> = wanted
+            .iter()
+            .filter_map(|reference| content.parse(reference).ok().and_then(|parsed| parsed.guid()))
+            .collect();
+        content.read_clip_files(&files);
+    }
     for reference in wanted {
         if clips.found.contains_key(&reference) {
             continue;
         }
-        let source = content.parse(&reference).ok().and_then(|parsed| content.clip(&parsed));
-        clips.found.insert(reference, source);
+        let source = match (content.parse(&reference), wait) {
+            (Ok(parsed), true) => Some(content.clip(&parsed)),
+            (Ok(parsed), false) => content.ask_clip(&parsed),
+            (Err(_), _) => Some(None),
+        };
+        if let Some(source) = source {
+            clips.found.insert(reference, source);
+        }
+    }
+    for (reference, set) in unset {
+        let read = set.iter().flat_map(|set| set.clips()).all(|clip| clips.found.contains_key(clip));
+        if read {
+            clips.sets.insert(reference, set);
+        }
     }
     for reference in asked {
         if clips.found.contains_key(&reference) {

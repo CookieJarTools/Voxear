@@ -340,6 +340,21 @@ impl PreparedModel {
         }
     }
 
+    /// Its skeleton, skins, clips and bones' roles alone, with nothing to
+    /// draw: what a file read only for its clips keeps.
+    pub fn animation_only(&self) -> PreparedModel {
+        PreparedModel {
+            path: self.path.clone(),
+            meshes: Vec::new(),
+            textures: Vec::new(),
+            materials: Vec::new(),
+            nodes: Vec::new(),
+            animation: self.animation.clone(),
+            roles: self.roles.clone(),
+            source: None,
+        }
+    }
+
     pub fn compress_textures(&mut self) {
         let normals: Vec<usize> = self.materials.iter().filter_map(|m| m.normal).collect();
         for (index, texture) in self.textures.iter_mut().enumerate() {

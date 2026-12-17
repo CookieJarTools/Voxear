@@ -32,6 +32,8 @@ then, not for each change.
   `-- --test-threads=8`, or `2` while an editor, a game or another test run is using the same GPU. More at once
   runs the GPU out of memory, which shows as tests failing at random. The helper adds the flag.
 - **Timing a pass on the GPU:** take the least of about sixty frames, not one frame.
+- **Performance against CubeGame:** `tools/cubegame-perf.py --vox <a release vox>` measures its zombie and main
+  levels as the game draws them and as the editor plays them, on a copy; `--save` one build and `--compare` another.
 - **A picture is checked close up.** Crop and enlarge the part in question and compare it with the picture
   from before; a thumbnail hides what is wrong.
 - **Tests that copy `samples/Hello`** need it as committed. If your checkout has local edits there, run them in

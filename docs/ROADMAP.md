@@ -70,6 +70,16 @@ Done so far:
   Parts by itself 0.6 ms; on a busy machine 25 → 2 ms. The pictures match. The profiler shows Extract's parts: Scene
   (View, LODs, Lights, Surroundings, Renderers, Model Parts, Straddles), Portal Glows, Proxies, Glass Sort, Baked
   Light, Motion, Mark Still and Sun Pages.
+- **CubeGame's levels played in the editor at three times the speed (2026-12-17).** Playing CubeGame's Zombie Ruins
+  Test and Greywater Basin in the editor took 22–26 ms of CPU a frame against 7–8 ms on the GPU. Most of it was the
+  endless voxel rings comparing the played world's biome map word by word each frame, because play brings copies of
+  the same ground: a ring now keeps the ground it was found equal to. Smaller costs went too: voxel navigation
+  measures each column once before sorting, the lifecycle keeps each phase's list of behaviours until those running
+  change, gizmos and gizmo icons find their types once, and the shadow cache, voxel rays, the edit index, switches and
+  dimensions use quick hashers for their keys. A loaded prefab starts reading its clips behind the game, and clips are
+  looked for once per clip rather than per Obj. Median CPU a frame, editor playing: Zombie Ruins 26.0 → 6.8 ms,
+  Greywater Basin 22.0 → 8.1 ms; `vox render`: 7.6 → 4.9 ms and 8.5 → 6.1 ms. `tools/cubegame-perf.py` measures
+  both levels both ways on a copy of the project.
 
 Moved to M5 (Lighting), where they belong with the rest of the shadow and geometry work:
 - Shadows for point and spot lights.

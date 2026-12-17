@@ -2620,6 +2620,11 @@ fn fit(
             }
         }
         made.fine = fine;
+    } else {
+        // The same ground, perhaps in copies of their own, as the editor's played world brings: the ring keeps these,
+        // so that next frame it knows them by where they are rather than comparing a biome map word by word.
+        made.from.generator.clone_from(&volume.generator);
+        made.from.areas = volume.areas.clone();
     }
     // A room filling up takes more memory, and the columns that ran short of it are made again; one that ran short and
     // can take no more is made again half as large again: the window is made over.

@@ -3976,6 +3976,45 @@ Puff's maps are made with it, as a ball of smoke: a side lights the half that fa
 it, less the further the light has come through the ball, and light from behind comes through where it is thin.
 A puff has no shadow from the puffs beside it; that waits on particles in the fog volume.
 
+**Six-way lighting, flipbooks and fire** *(implemented)*. The light from each side is worked out at each corner of
+the quad and blended across it, not once at its middle: a corner's own sun shadow and cluster (its pixel held on
+the screen), so a lamp beside a puff ten metres across lights its near half more, for no more work than before,
+as every corner ran the same sum. **Six-Way Lighting** (`ParticleSystem::six_way`) turns the maps off, lit as a
+ball, to compare. The second map's alpha is a temperature: with **Emission** above 0 (`PARTICLES_HEAT`) each
+pixel adds its **Emission Ramp** at that temperature times the Emission, read from the system in the fragment
+shader by `push.source` (`particleHeat`); an empty ramp is `six_way::fire_ramp`, filled in on the CPU so the shader
+has one path. The glow goes past the particle's colour, which tints only the light it takes, and is dimmed by the
+air as the rest is; it lights nothing round it, which is what a system's Light is for.
+
+The format is the one smoke tools write for six-way lighting, so baked flipbooks import as they are: the first
+picture right, top, back and opacity, the second left, bottom, front and temperature, the light values sRGB as
+every particle picture is read, the temperature linear in alpha. Chose sRGB over linear for the light values: the
+engine reads every particle picture as sRGB already, and 8 bits spent on how the eye sees keep the steps out of
+dark folds.
+
+The flipbooks are baked by the engine (`six_way::SixWayBake`), from a small simulation rather than a fluid solver:
+balls of gas set out from a point (an explosion, a puff) or a bed (fire), flung out against drag, rising, swelling
+and cooling, each with a heat that falls off by its own rate. A frame lays the balls into a grid, reads each cell
+through a swirl of noise and eats into the edges with smaller noise, so one ball's falloff turns into rolling,
+folded billows; the hotter the middle of a ball, the hotter the cell. Each of the six lights is then swept along
+its axis through the grid, the light left at each cell with a softer share kept for light scattered round, and
+each pixel marched front to back through it, adding each light as the smoke takes it, weighted forward from
+behind, and the temperature seen. Fire loops: every ball is always out, its age coming round, fading in and out at
+the ends. Chose this over baking the volumetric smoke: the smoke's grid is a cloud that spreads to fill a room,
+with no fireball or billows, and a bake needs no GPU, so it runs in a test, a build or a thread. The renderer
+bakes its three built-in flipbooks (Fireball, Billow, Blaze; 8 by 8 frames of 64 pixels on a 48-cell grid) on a
+thread as it starts and uploads them when done (`Assets::take_flipbooks`); a frame that draws one before then
+waits for the bake once rather than drawing it plain. `particles.bake_flipbook` bakes a project's own, 128
+pixels a frame on a 96-cell grid unless told, and writes the two pictures.
+
+What it costs, on an RTX 3070 at 1280 by 720, the least of 60 frames of the half-size particle pass: about 1,200
+Billow particles two to three metres across over the middle of the screen took 0.30 ms lit as a ball, 0.55 ms
+lit from six sides and 0.63 ms glowing too; the sample's Six-Way Lighting level, 0.034 ms. The lights' sums are
+per corner, as a ball's were, so the extra is all in the pixels: the second map's read and, played through, both
+maps' reads of the next frame, and the weighted sum. A bake of a built-in flipbook takes 0.6 to 1.4 s on four
+threads in a development build, behind the first frames.
+
+
 **Lights from effects** *(implemented)*. An emitter's Light is a point light at its Obj, worked out on the CPU
 from when it started (`particles::lights`): steady with a flicker while a stream runs, full as a burst goes off
 and fading with the square of how far through its particles' lives it is. They join the frame's lamps before

@@ -23,7 +23,7 @@ MILESTONES = [
     ("", "Water", "The sea, pools, rivers and lava: shores, foam, trails, going under, buoyancy", "done"),
     ("M6", "Animation", "GPU skinning, motion matching, rigs and IK, box models, state machines", "now"),
     ("", "Gameplay kits", "Guns with procedural recoil, heat and cold, controllers, destruction with pooled debris", "now"),
-    ("M7", "Materials and particles", "Custom shaders, VoxShade, material variants, GPU particles", "now"),
+    ("M7", "Materials and particles", "Custom shaders, VoxShade, material variants, GPU particles, six-way lit flipbooks", "now"),
     ("M8", "Terrain", "Heightmaps, digging, block worlds, biomes, caves, dungeons, maps, texture packs", "now"),
     ("", "World building", "Ground fits, roads, kits, painted land, areas, routes, worlds of any size", "done"),
     ("M9", "Navigation, cameras, Timeline", "Ways over blocks and meshes, agents, crowds, obstacles, camera rigs, Timeline", "now"),

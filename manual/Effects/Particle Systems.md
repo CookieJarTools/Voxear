@@ -22,6 +22,10 @@ Every project has these starters:
 | Explosion | Flash, fireball, smoke, sparks, tumbling debris and a shockwave, once |
 | Magic | Glowing motes that draw threads of light, round a pulsing light |
 | Mud | Clods and spatter thrown up, once |
+| Clippings | Bits of grass blades tossed up and fluttering down, once |
+| Fireball | An explosion [lit from six sides](#six-way-lighting): a fireball that rolls up glowing and cools into smoke the sun and lamps light, with its flash, sparks and debris, once |
+| Smoke Cloud | A column of billowing smoke lit from six sides |
+| Bonfire | Flames lit from six sides that glow by their temperature, with smoke and embers |
 
 In a game an effect that plays once plays once each time it starts: `Play()` starts it over. To play one where something happens, with no Obj set up for it, see [Playing an effect at a place](#playing-an-effect-at-a-place).
 
@@ -172,16 +176,73 @@ The stats overlay (**F1** in a game) and the Profiler show **Particles**: how ma
 - **Intensity**: how much brighter than their colour they glow. Sparks and fire want 2 or more, so they glow and bloom.
 - **Lit**: lit by the sun, the sky and lamps, as smoke is. Turn it off for particles that make their own light, such as sparks. A lit **Puff** is lit from six sides: each puff is brighter toward the sun or a lamp and darker away from it, so smoke has shape, and lets light from behind through its thin edges.
 - **Softness**: how far before the ground or a wall they fade out, in metres, rather than cutting a hard line where they meet it.
-- **Texture**: what each particle is drawn with. **Dot** is a soft round dot. **Puff**, **Flame**, **Ring**, **Flare** and **Shard** are built in, most of them four different shapes so no two particles need look alike, and white, so they take the particle's colour. Or pick one of the project's pictures.
+- **Texture**: what each particle is drawn with. **Dot** is a soft round dot. **Puff**, **Flame**, **Ring**, **Flare** and **Shard** are built in, most of them four different shapes so no two particles need look alike, and white, so they take the particle's colour. **Fireball**, **Billow** and **Blaze** are flipbooks lit from six sides (see [Six-way lighting](#six-way-lighting)). Or pick one of the project's pictures.
 - **Tiles**: for a picture of your own that holds several, as a flipbook does: how many across and down. Each particle is drawn with one of them.
 - **Animate**: each particle plays through its texture's pictures over its life, rather than keeping one. Each picture fades into the next, so a few play smoothly.
-- **Light Map**: for a lit picture of your own, a second picture that lights it from six sides, as smoke baked in a simulation tool comes: the Texture says how bright each pixel is lit from the right (red), from above (green) and from behind (blue), with its shape in alpha, and the Light Map from the left, from below and from in front.
+- **Light Map**: for a picture of your own, a second picture that lights it from six sides and holds its temperature. See [Six-way lighting](#six-way-lighting).
 - **Light**: how bright a light the system casts on what's round it, as a Point Light's Intensity, in the colour its particles start with. A stream's flickers, as a fire does. A burst's flashes and fades as its particles die, as an explosion's does. **Light Range** is how far it reaches, in metres. The 16 nearest the camera shine.
 - **Stretch**: draws each particle longer along the way it's going, in metres for each metre a second: sparks and rain become streaks. A stretched particle doesn't spin.
 - **Mesh**: draws each particle as a mesh in place of a flat picture. See [Mesh particles](#mesh-particles).
 - Particles sit in the scene's fog and haze as far off as they are: near ones show clearly, far ones fade into the mist.
 - Soft particles that are large on screen, such as smoke you stand next to, are drawn at half size and laid over the picture. They look the same and cost about a third as much, which is what keeps thick smoke cheap. There's nothing to set: a system with a **Softness** above 0 goes that way once its particles are wide enough for how far off it is.
 - **Seed**: two systems that are alike but for their Seed send out different particles.
+
+## Six-way lighting
+
+A flat picture of smoke is lit the same all over, so it looks pasted on. A flipbook lit from six sides carries, for every pixel of every frame, how bright the smoke there shows lit from the right, the left, above, below, in front and behind. As it's drawn, each of the six is lit by the light that comes from that side: the sun, the sky, every lamp, spot and area light that reaches it, the light an effect casts, each with its shadows. So the side of an explosion toward the sun is bright and the far side dark, a lamp beside a smoke column lights the near side of each puff in its colour, and a light that moves round it lights each side in turn. Thin edges glow when the light is behind them. Each corner of a particle works out its own light, so a lamp lights the near side of a puff ten metres across more than its far side.
+
+### The easy way
+
+Pick **Fireball**, **Smoke Cloud** or **Bonfire** as a Particle System's **Effect**, or play one from a script with `Particles.Play(ParticleEffect.Fireball, at)`. Or give a system of your own one of the built-in flipbooks as its **Texture**, turn on **Animate** and **Lit**, and it's lit from six sides:
+
+| Texture | What it is |
+| --- | --- |
+| Fireball | A fireball that bursts, rolls up, cools and leaves smoke, glowing by its temperature: 64 frames, played once over each particle's life |
+| Billow | A puff of smoke that swells, billows and thins away: 64 frames |
+| Blaze | Flames licking up from a bed, glowing by their temperature: 64 frames that loop |
+
+The built-in flipbooks are baked by the engine as it starts, in the background, from the same simulation as [your own](#baking-your-own-flipbooks). They're 64 pixels a frame, which is plenty for effects seen from a few metres off. Bake your own at 128 or more for effects seen close up.
+
+### Settings
+
+- **Lit** turns lighting on, and with it six-way lighting for a texture that has maps.
+- **Six-Way Lighting**: whether those maps light it. Off, each particle is lit as a ball is, the same all over. It shows for a lit texture with maps: the Puff, the flipbooks, or a picture with a Light Map.
+- **Emission**: how bright the fire in a flipbook glows. The flipbook's second picture keeps a temperature for each pixel, from cold to the hottest it burns, and this is how bright the hottest is. 0 has no glow. Fire glows even with Lit off, and its glow isn't tinted by the particle's colour, so a dark-grey Color makes sooty smoke round bright fire.
+- **Emission Ramp**: the colour each temperature glows, from cold on the left to hot on the right. With no keys it's the fire ramp: black, dark red embers, orange flame and a yellow-white core. A blue ramp makes gas burning; green, a magic fire.
+- **Color** tints the light the smoke takes, so grey smoke stays grey under a white sun and takes on a lamp's colour beside it. **Softness** fades each particle out before the ground or a wall, as it does for any particle.
+
+The fire's glow is light of its own: it doesn't light what's round it. Give the system a **Light** for that, which flashes with an explosion and flickers with a fire.
+
+### Pictures of your own
+
+A six-way flipbook is two pictures of the same frames, laid out alike: left to right, then top to bottom.
+
+| Picture | Red | Green | Blue | Alpha |
+| --- | --- | --- | --- | --- |
+| **Texture** | lit from the right | lit from above | lit from behind | opacity |
+| **Light Map** | lit from the left | lit from below | lit from in front | temperature |
+
+Each light value is how bright the smoke there shows lit from that side alone, as a white wall facing the light shows full brightness. In front is the camera's side; behind is the far side, so its light shows through thin edges. The light values are written as colours are, in sRGB; the temperature is linear, from 0, cold, to 1, the hottest. This is the layout most smoke simulation tools write for six-way lighting, so a flipbook baked in one comes in as it is.
+
+Pick the first as the system's **Texture** and the second as its **Light Map**, set **Tiles** to how many frames there are across and down, and turn on **Animate** to play through them over each particle's life. A flipbook with no fire leaves the Light Map's alpha at 0.
+
+### Baking your own flipbooks
+
+The engine bakes six-way flipbooks of its own from a small simulation: balls of hot gas flung out, slowed by the air, rising, swelling and cooling, their edges eaten into and folded by swirls. Then each frame is lit from each of the six sides through the smoke in front of it, with some light scattered round. Nothing is taken from anyone else's art, so what you bake is yours to ship.
+
+From a terminal, with the editor open on the project:
+
+```bash
+vox editor call particles.bake_flipbook '{ "kind": "explosion", "path": "Effects/Blast.png", "obj": "<scene>:<id>" }'
+```
+
+That writes `Effects/Blast.png` and `Effects/Blast Light Map.png` and, with an `obj`, gives them to its Particle System as one step to undo. **kind** is `explosion`, played once over a particle's life; `smoke`, a puff that swells and thins away; or `fire`, a loop. The rest change the bake: **tiles** (8 by 8), **frame_size** (128 pixels), **grid** (how many cells a side the simulation has, 96: more is sharper and slower), **seed** (another of the kind), **density**, **detail** (how much the swirls fold it), **heat** (how hot it burns) and **billows** (how many balls of gas). An 8 by 8 explosion at 128 pixels takes a few seconds. An AI assistant reaches the same call through `vox mcp`.
+
+### What it costs
+
+The light from each side is worked out at each particle's corners, so the sun, lamps and shadows cost no more than lighting a particle as a ball. What costs more is the pixels: each reads a second picture, and blends both from frame to frame. So it costs by how much of the screen the particles cover, not how many there are.
+
+On an RTX 3070 at 1280 by 720, about 1,200 smoke particles two to three metres across, covering the middle of the screen, took 0.30 ms to draw lit as a ball, 0.55 ms lit from six sides and 0.63 ms glowing as well. The whole **Six-Way Lighting** level's particles take under 0.04 ms. Where smoke fills the screen and the light from each side doesn't matter, turn **Six-Way Lighting** off.
 
 ## Mesh particles
 

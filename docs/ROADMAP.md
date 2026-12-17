@@ -2894,6 +2894,22 @@ plain C# in a package (see Packages). They build on input and physics (M4) and, 
   beside the lamps). The Fire, Explosion, Muzzle Flash and Magic starters cast one. C# `Light`,
   `LightRange`. Tests: the maps, a flicker and a flash, and on a GPU a puff lit from either side by a lamp and
   a floor lit by a system.
+- **Six-way lighting for flipbooks: explosions, fire and smoke ✅.** Flipbooks lit from six sides by the
+  scene's sun, sky, GI and every clustered lamp with their shadows, the light worked out at each corner of a
+  particle so a lamp lights the near side of a big puff more. The second map's alpha is a temperature: a
+  system's **Emission** glows it through its **Emission Ramp** (the fire ramp of embers, flame and a white core
+  when it has none), over Lit or not. **Six-Way Lighting** turns the maps off to compare. The format is the one
+  smoke tools write (right, top, back and opacity; left, bottom, front and temperature), so baked flipbooks import
+  as they are. The engine bakes its own from a small simulation of balls of gas flung out, rising, swelling,
+  cooling and folded by billowed noise, lit through the smoke from each side (`six_way::SixWayBake`):
+  explosion, smoke and a looping fire. Built-in **Fireball**, **Billow** and **Blaze** flipbooks baked on a
+  thread as the renderer starts, and the **Fireball**, **Smoke Cloud** and **Bonfire** starters.
+  `particles.bake_flipbook` bakes a project's own into two pictures and gives them to a Particle System.
+  C# `SixWay`, `Emission`, `EmissionRamp`, `ParticleTexture.Fireball` and the rest. `samples/Effects`' **Six-Way
+  Lighting** level: a low sun, a lamp and a light going round the smoke. Tests: the bake (lit sides, heat that
+  cools, loops, threads alike), the Inspector's rows, the ramp from scripts, and on a GPU the maps on and off, a
+  fireball glowing and cooling and a ramp's colour. Measured on an RTX 3070 at 720p: 1,200 two-metre smoke
+  particles over the middle of the screen draw in 0.55 ms lit from six sides against 0.30 ms as a ball.
 - **Trails and mesh particles ✅.** A Particle System's **Trails**: **Particles** draws each a tail along the way
   it has come, a strip through the last 15 points of it, which the step keeps after the system's particles in
   the pool, one a tick of the trail's clock, so a tail is as long in seconds as **Trail Time** says whatever the

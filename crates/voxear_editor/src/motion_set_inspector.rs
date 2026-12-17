@@ -421,7 +421,7 @@ fn action_row(
 }
 
 /// A clip field, showing the clip by its name and file.
-fn clip_slot(ui: &mut Ui, rows: NodeId, name: &str, clip: &str, label: &dyn Fn(&str) -> String) -> Slot {
+pub(crate) fn clip_slot(ui: &mut Ui, rows: NodeId, name: &str, clip: &str, label: &dyn Fn(&str) -> String) -> Slot {
     let field = slot(ui, rows, name, "play");
     ui.set_text(field.label, &if clip.is_empty() { "None (Clip)".to_string() } else { label(clip) });
     ui.set_visible(field.icon, !clip.is_empty());
@@ -436,28 +436,28 @@ fn clip_field(ui: &Ui, field: Slot, slot: ClipSlot) -> Option<SetChange> {
     (ui.clicked(field.arrow) || ui.clicked(field.field)).then(|| SetChange::Browse(slot, field.field))
 }
 
-fn text(ui: &mut Ui, rows: NodeId, label: &str, value: &str) -> NodeId {
+pub(crate) fn text(ui: &mut Ui, rows: NodeId, label: &str, value: &str) -> NodeId {
     let row = prop(ui, rows, label);
     let field = ui.text_field(row, value);
     ui.add_class(field, "value-input");
     field
 }
 
-fn choice(ui: &mut Ui, rows: NodeId, label: &str, options: &[&str], selected: usize) -> NodeId {
+pub(crate) fn choice(ui: &mut Ui, rows: NodeId, label: &str, options: &[&str], selected: usize) -> NodeId {
     let row = prop(ui, rows, label);
     let dropdown = ui.dropdown(row, options, selected);
     ui.add_class(dropdown, "value-choice");
     dropdown
 }
 
-fn toggle(ui: &mut Ui, rows: NodeId, label: &str, on: bool) -> NodeId {
+pub(crate) fn toggle(ui: &mut Ui, rows: NodeId, label: &str, on: bool) -> NodeId {
     let row = prop(ui, rows, label);
     ui.toggle(row, "", on)
 }
 
 /// Text typed into `field`, once done with (Enter, or the field left),
 /// when it differs from `shown`.
-fn typed(ui: &Ui, field: NodeId, shown: &str) -> Option<String> {
+pub(crate) fn typed(ui: &Ui, field: NodeId, shown: &str) -> Option<String> {
     let done = ui.submitted(field) || ui.focused() != Some(field);
     let text = ui.text(field).trim().to_string();
     (done && !text.is_empty() && text != shown).then_some(text)
@@ -465,7 +465,7 @@ fn typed(ui: &Ui, field: NodeId, shown: &str) -> Option<String> {
 
 /// A number typed into `field`, once done with, kept between `low` and
 /// `high`, when it differs from `shown`.
-fn typed_number(ui: &Ui, field: NodeId, shown: f32, low: f32, high: f32) -> Option<f32> {
+pub(crate) fn typed_number(ui: &Ui, field: NodeId, shown: f32, low: f32, high: f32) -> Option<f32> {
     let done = ui.submitted(field) || ui.focused() != Some(field);
     let value = ui.text(field).trim().parse::<f32>().ok().filter(|v| v.is_finite())?.clamp(low, high);
     (done && value != shown).then_some(value)

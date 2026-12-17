@@ -147,6 +147,7 @@ pub mod setting_search;
 pub mod setting_info;
 pub mod settings_window;
 mod shader_fields;
+mod animation_graph_inspector;
 mod motion_set_inspector;
 mod prompt_icons_inspector;
 mod world_gen_inspector;

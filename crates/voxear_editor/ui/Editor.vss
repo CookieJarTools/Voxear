@@ -821,6 +821,13 @@
     color: var(--vx-muted);
 }
 
+/* What is wrong with an Animation Graph, at the top of its Inspector. */
+.graph-problem {
+    padding: 0px 10px;
+    font-size: 11px;
+    color: var(--ed-warn);
+}
+
 .lighting-copy {
     align-self: flex-start;
     margin: 0px 10px;

@@ -2226,3 +2226,46 @@ fn a_dungeons_gate_opens_its_dimension_in_the_editor_and_its_way_out_goes_back()
     let listed = done(&mut editor, &mut renderer, "dimension.list", json!({}));
     assert_eq!(listed["dimensions"].as_array().unwrap().len(), 1, "{listed}");
 }
+
+#[test]
+fn a_tool_makes_an_animation_graph_and_drives_an_animators_parameters_and_states() {
+    let dir = hello_copy();
+    let Some((mut renderer, mut editor)) = open(dir.path()) else { return };
+    let made = done(&mut editor, &mut renderer, "asset.create", json!({ "kind": "Animation Graph", "folder": "Graphs" }));
+    let graph = made["asset"].clone();
+    let path = graph["path"].as_str().unwrap().to_string();
+    assert!(path.ends_with(".animgraph"), "{path}");
+    let read = done(&mut editor, &mut renderer, "animation_graph.get", json!({ "asset": graph }));
+    assert_eq!(read["graph"]["parameter"][0]["name"], "Speed", "the new graph's own speed: {read}");
+    assert_eq!(read["problems"], json!([]));
+
+    // Written whole with a state more, a transition to it, and one to a state it lacks.
+    let mut written = read["graph"].clone();
+    written["layer"][0]["state"] = json!([
+        { "name": "Idle", "transition": [{ "to": "Moving", "when": [{ "parameter": "Speed", "test": "above", "value": 0.5 }] }] },
+        { "name": "Moving", "transition": [{ "to": "Flying" }] },
+    ]);
+    let set = done(&mut editor, &mut renderer, "animation_graph.set", json!({ "asset": graph, "graph": written }));
+    assert_eq!(set["problems"].as_array().unwrap().len(), 1, "the state it lacks: {set}");
+    let text = std::fs::read_to_string(dir.path().join(&path)).unwrap();
+    assert!(text.contains("to = \"Moving\""), "written to its file:\n{text}");
+
+    let obj = done(&mut editor, &mut renderer, "obj.create", json!({ "kind": "Empty", "name": "Guard" }))["obj"].clone();
+    done(&mut editor, &mut renderer, "component.add", json!({ "obj": obj, "component": "animator" }));
+    let args = json!({ "obj": obj, "component": "animator", "field": "graph", "value": path });
+    done(&mut editor, &mut renderer, "field.set", args);
+    frames(&mut editor, &mut renderer, 3);
+    let got = done(&mut editor, &mut renderer, "animator.get", json!({ "obj": obj }));
+    assert_eq!(got["read"], true, "{got}");
+    assert_eq!(got["parameters"][0]["value"], 0.0);
+    done(&mut editor, &mut renderer, "animator.set", json!({ "obj": obj, "parameter": "Speed", "value": 2.5 }));
+    let got = done(&mut editor, &mut renderer, "animator.get", json!({ "obj": obj }));
+    assert_eq!(got["parameters"][0]["value"], 2.5);
+    let field = field(&done(&mut editor, &mut renderer, "obj.get", json!({ "obj": obj })), "animator", "parameters.Speed")["value"].clone();
+    assert_eq!(field, 2.5, "the Inspector shows it too");
+    done(&mut editor, &mut renderer, "animator.go_to", json!({ "obj": obj, "state": "Moving" }));
+    let got = done(&mut editor, &mut renderer, "animator.get", json!({ "obj": obj }));
+    assert_eq!(got["layers"][0]["state"], "Moving");
+    let refused = ask(&mut editor, &mut renderer, "animator.go_to", json!({ "obj": obj, "state": "Flying" }));
+    assert!(refused.is_err(), "no such state");
+}

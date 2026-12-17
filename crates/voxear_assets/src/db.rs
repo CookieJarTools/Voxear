@@ -79,6 +79,9 @@ pub enum AssetKind {
     /// A `.motionset` file: what a character can do, its states' looping
     /// clips and its actions, for a Motion Matcher to play.
     MotionSet,
+    /// An `.animgraph` file: state machines an Animator plays, their
+    /// parameters, layers, states, blend trees and transitions.
+    AnimationGraph,
     /// A `.gunhandling` file: how a gun is held and how its actions go,
     /// which a Gun picks.
     GunHandling,
@@ -159,6 +162,7 @@ impl AssetKind {
             "texturepack" => Self::TexturePack,
             "shader" => Self::Shader,
             "motionset" => Self::MotionSet,
+            "animgraph" => Self::AnimationGraph,
             "gunhandling" => Self::GunHandling,
             "asset" => Self::Data,
             "terrain" => Self::Terrain,

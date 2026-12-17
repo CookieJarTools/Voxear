@@ -1778,6 +1778,7 @@ fn assets(path: &Path) -> Result<()> {
             AssetKind::Shader => "shader",
             AssetKind::VoxShade => "voxshade",
             AssetKind::MotionSet => "motion set",
+            AssetKind::AnimationGraph => "animation graph",
             AssetKind::GunHandling => "gun handling",
             AssetKind::Particles => "particles",
             AssetKind::Data => "data",

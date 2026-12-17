@@ -520,6 +520,11 @@ impl Part {
     }
 }
 
+/// The Animation Graph an Animator names, once the game has read it.
+fn animator_graph(world: &World, reference: &str) -> Option<std::sync::Arc<voxear_engine::animation::AnimationGraph>> {
+    world.resource::<voxear_engine::animation::Clips>()?.graph(reference).cloned()
+}
+
 /// One value in a component.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Prop {
@@ -817,6 +822,9 @@ pub enum Prop {
     AnimatorLooping,
     AnimatorBlend,
     AnimatorRootMotion,
+    /// An Animator's Animation Graph, and a parameter of it by its name.
+    AnimatorGraph,
+    AnimatorParameter(String),
     /// A Mob Motion's amounts: how far legs and arms swing, how long a step is, how much the body bobs and
     /// breathes, how the head looks, and how much tails trail.
     MobLegSwing,
@@ -1461,7 +1469,9 @@ impl Prop {
             | Prop::AnimatorSpeed
             | Prop::AnimatorLooping
             | Prop::AnimatorBlend
-            | Prop::AnimatorRootMotion => Part::Animator,
+            | Prop::AnimatorRootMotion
+            | Prop::AnimatorGraph
+            | Prop::AnimatorParameter(_) => Part::Animator,
             Prop::MobLegSwing
             | Prop::MobArmSwing
             | Prop::MobStride
@@ -1949,6 +1959,8 @@ impl Prop {
             Prop::AnimatorLooping => "looping",
             Prop::AnimatorBlend => "blend",
             Prop::AnimatorRootMotion => "root_motion",
+            Prop::AnimatorGraph => "graph",
+            Prop::AnimatorParameter(name) => return format!("parameters.{name}"),
             Prop::MobLegSwing => "leg_swing",
             Prop::MobArmSwing => "arm_swing",
             Prop::MobStride => "stride",
@@ -2703,13 +2715,19 @@ pub fn props(world: &World, entity: Entity, part: &Part, types: &ScriptTypes) ->
         Part::CameraRig => crate::rig_props::props(world, entity),
         Part::CrowdMember => crate::nav_props::crowd_props(),
         Part::NetObject => vec![Prop::NetPriority, Prop::NetRange],
-        Part::Animator => vec![
-            Prop::AnimatorClip,
-            Prop::AnimatorSpeed,
-            Prop::AnimatorLooping,
-            Prop::AnimatorBlend,
-            Prop::AnimatorRootMotion,
-        ],
+        // With a graph, its parameters in place of the clip and its looping.
+        Part::Animator => {
+            let reference = world.get::<voxear_engine::animation::Animator>(entity).map(|a| a.graph.clone());
+            let graph = animator_graph(world, &reference.unwrap_or_default());
+            let mut props = vec![Prop::AnimatorGraph];
+            if graph.is_none() {
+                props.extend([Prop::AnimatorClip, Prop::AnimatorLooping]);
+            }
+            props.extend([Prop::AnimatorSpeed, Prop::AnimatorBlend, Prop::AnimatorRootMotion]);
+            let parameters = graph.iter().flat_map(|graph| graph.parameters.iter());
+            props.extend(parameters.map(|parameter| Prop::AnimatorParameter(parameter.name.clone())));
+            props
+        }
         Part::MobMotion => vec![
             Prop::MobLegSwing,
             Prop::MobArmSwing,
@@ -3373,6 +3391,8 @@ pub fn label(prop: &Prop) -> String {
         Prop::AnimatorLooping => "Looping",
         Prop::AnimatorBlend => "Blend Time",
         Prop::AnimatorRootMotion => "Root Motion",
+        Prop::AnimatorGraph => "Graph",
+        Prop::AnimatorParameter(name) => return nice_name(name),
         Prop::MobLegSwing => "Leg Swing",
         Prop::MobArmSwing => "Arm Swing",
         Prop::MobStride => "Stride",
@@ -4680,6 +4700,21 @@ pub fn get(game: &Game, types: &ScriptTypes, entity: Entity, prop: &Prop) -> Opt
         Prop::AnimatorLooping => Value::Toggle(world.get::<voxear_engine::animation::Animator>(entity)?.looping),
         Prop::AnimatorBlend => Value::Number(world.get::<voxear_engine::animation::Animator>(entity)?.blend),
         Prop::AnimatorRootMotion => Value::Toggle(world.get::<voxear_engine::animation::Animator>(entity)?.root_motion),
+        Prop::AnimatorGraph => {
+            let graph = &world.get::<voxear_engine::animation::Animator>(entity)?.graph;
+            let guid = game.content.parse(graph).ok().and_then(|reference| reference.guid());
+            Value::Asset(guid.and_then(|guid| game.content.db().get(guid)).map_or("None".into(), |e| e.path.clone()))
+        }
+        Prop::AnimatorParameter(name) => {
+            let animator = world.get::<voxear_engine::animation::Animator>(entity)?;
+            let graph = animator_graph(world, &animator.graph)?;
+            let parameter = &graph.parameters[graph.parameter(name)?];
+            let value = animator.parameters.get(name).copied().unwrap_or_else(|| parameter.start());
+            match parameter.kind {
+                voxear_engine::animation::ParameterKind::Number => Value::Number(value),
+                _ => Value::Toggle(value != 0.0),
+            }
+        }
         Prop::MobLegSwing => Value::Number(world.get::<voxear_engine::animation::MobMotion>(entity)?.leg_swing),
         Prop::MobArmSwing => Value::Number(world.get::<voxear_engine::animation::MobMotion>(entity)?.arm_swing),
         Prop::MobStride => Value::Number(world.get::<voxear_engine::animation::MobMotion>(entity)?.stride),
@@ -5479,6 +5514,20 @@ pub fn pick(
             let put = |matcher: &mut voxear_engine::animation::MotionMatcher| matcher.motion_set = set;
             with(&mut game.engine.world, entity, put)
         }
+        (Prop::AnimatorGraph, Pick::Asset(choice)) => {
+            let graph = match choice {
+                None => String::new(),
+                Some(path) => match game.content.parse(path) {
+                    Ok(reference) => reference.to_string(),
+                    Err(_) => return false,
+                },
+            };
+            let put = |animator: &mut voxear_engine::animation::Animator| {
+                animator.graph = graph;
+                animator.parameters.clear();
+            };
+            with(&mut game.engine.world, entity, put)
+        }
         (Prop::AnimatorClip, Pick::Asset(choice)) => {
             let clip = match choice {
                 None => String::new(),
@@ -5770,6 +5819,7 @@ pub fn choices(game: &Game, types: &ScriptTypes, entity: Entity, prop: &Prop) ->
             return fields::asset_choices(game, types, &kind);
         }
         Prop::MatcherMotionSet => return fields::assets_of(game, Some(AssetKind::MotionSet)),
+        Prop::AnimatorGraph => return fields::assets_of(game, Some(AssetKind::AnimationGraph)),
         Prop::UiPanelDocument | Prop::ScreenUiDocument => return fields::assets_of(game, Some(AssetKind::Ui)),
         Prop::MapOpenAction => return fields::action_choices(game),
         Prop::LocalizedKey => return fields::key_choices(game),
@@ -6375,6 +6425,12 @@ fn set_component(world: &mut World, entity: Entity, prop: &Prop, value: Value) -
         (Prop::AnimatorRootMotion, Value::Toggle(on)) => {
             with(world, entity, |animator: &mut voxear_engine::animation::Animator| animator.root_motion = on)
         }
+        (Prop::AnimatorParameter(name), Value::Number(n)) => with(world, entity, |a: &mut voxear_engine::animation::Animator| {
+            a.parameters.insert(name.clone(), n);
+        }),
+        (Prop::AnimatorParameter(name), Value::Toggle(on)) => with(world, entity, |a: &mut voxear_engine::animation::Animator| {
+            a.parameters.insert(name.clone(), if on { 1.0 } else { 0.0 });
+        }),
         (Prop::MobLegSwing, Value::Number(n)) => with(world, entity, |m: &mut voxear_engine::animation::MobMotion| m.leg_swing = n.clamp(0.0, 90.0)),
         (Prop::MobArmSwing, Value::Number(n)) => with(world, entity, |m: &mut voxear_engine::animation::MobMotion| m.arm_swing = n.clamp(0.0, 120.0)),
         (Prop::MobStride, Value::Number(n)) => with(world, entity, |m: &mut voxear_engine::animation::MobMotion| m.stride = n.clamp(0.0, 20.0)),

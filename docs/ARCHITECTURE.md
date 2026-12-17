@@ -3694,10 +3694,19 @@ off in a crowd share poses by their clip and the nearest fifteenth of a second. 
 posed at all: its Obj's `PlayedClip` names the clip and how far in, and the passes that draw it read the bones'
 matrices from the clip's frames, baked once for each model it plays on (`voxear_render::baked_clips`).
 
-**State machines.**
-- Layers, avatar masks and blend trees (1D, 2D and direct).
-- Sub-state machines and transitions with conditions.
-- Root motion and animation events.
+**State machines.** An Animation Graph (`.animgraph`, `voxear_engine::animation::graph`) is what an Animator plays in
+place of one clip: parameters (numbers, switches and triggers), and layers, each a state machine over the whole body
+or a part of it (the same `BodyPart` masks actions use), laid over the layers before it or added to them, by a weight
+or a number parameter. A state plays a clip or a blend tree: 1D, the two children either side of its parameter, or 2D,
+every child by gradient band interpolation. A layer's time is how far through its state it is, not seconds, so a
+tree's clips of different lengths keep in step and its root travel is theirs by weight. Transitions, a state's own
+and a layer's from any state, are taken when their conditions all hold and their exit time has passed; a trigger they
+use is taken off the Animator, which keeps parameters set by name over the graph's starting values. A change of state
+settles from the old pose into the new as a change of clip does, by inertialization (`Settling`), so there is no
+crossfade of two machines. Graphs are read as `Clips` reads Motion Sets, with every clip they name, and played by
+`graph_play` on the CPU. Scripts reach them through `ComponentKind::Animator`'s texts (`graph_scripts`), as tools do
+through `animator.*`. Sub-state machines, direct trees and clip events are not built: actions with marks, on a
+Motion Matcher, are the path for events.
 
 **Motion matching**, the "better system":
 - An offline **feature database** stores, per pose, foot positions and velocities, hip velocity, and the future

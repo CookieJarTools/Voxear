@@ -45,6 +45,7 @@ use crate::{
     project_view::{ItemKind, ProjectItem},
     shader_fields::{ShaderEdit, ShaderFields},
     gun_handling_inspector::{GunHandlingFields, HandlingChange, HandlingClip},
+    animation_graph_inspector::{GraphChange, GraphClip, GraphFields},
     motion_set_inspector::{ClipSlot, MotionSetFields, SetChange},
     prompt_icons_inspector::{IconSlot, IconsChange, PromptIconsFields},
     strings_inspector::{StringsChange, StringsFields},
@@ -105,6 +106,27 @@ pub enum AssetAction {
     DropClip {
         set: String,
         slot: ClipSlot,
+        source: DragSource,
+    },
+    /// Write the Animation Graph at this path as this, and when `rebuild`,
+    /// show it again.
+    SaveGraph {
+        path: String,
+        graph: voxear_engine::animation::AnimationGraph,
+        rebuild: bool,
+    },
+    /// Open the object picker under `anchor` for a clip field of the
+    /// Animation Graph at this path.
+    BrowseGraphClip {
+        graph: String,
+        slot: GraphClip,
+        anchor: NodeId,
+    },
+    /// Something was dragged onto a clip field of the Animation Graph at
+    /// this path.
+    DropGraphClip {
+        graph: String,
+        slot: GraphClip,
         source: DragSource,
     },
     /// Open the object picker under `anchor` for a control's picture in the
@@ -336,6 +358,8 @@ pub struct AssetView {
     clips: Option<(NodeId, bool, Option<ClipFields>)>,
     /// A Motion Set's states and actions.
     motion_set: Option<MotionSetFields>,
+    /// An Animation Graph's parameters and layers.
+    graph: Option<GraphFields>,
     /// A Gun Handling's holds and actions.
     gun_handling: Option<GunHandlingFields>,
     /// A World Generator's own rows.
@@ -545,6 +569,7 @@ impl AssetView {
             remaps: None,
             clips: None,
             motion_set: None,
+            graph: None,
             gun_handling: None,
             world_gen: None,
             block: None,
@@ -576,6 +601,13 @@ impl AssetView {
                 let label = |clip: &str| crate::props::clip_label(game, clip);
                 let bones = |clip: &str| crate::props::clip_bones(game, clip);
                 view.motion_set = Some(MotionSetFields::new(ui, root, set, &label, &bones));
+            }
+            ItemKind::Asset(AssetKind::AnimationGraph) => {
+                let text = std::fs::read_to_string(&file).unwrap_or_default();
+                let graph = toml::from_str(&text).unwrap_or_default();
+                let label = |clip: &str| crate::props::clip_label(game, clip);
+                let bones = |clip: &str| crate::props::clip_bones(game, clip);
+                view.graph = Some(GraphFields::new(ui, root, graph, &label, &bones));
             }
             ItemKind::Asset(AssetKind::GunHandling) => {
                 let text = std::fs::read_to_string(&file).unwrap_or_default();
@@ -797,6 +829,7 @@ impl AssetView {
             remaps: None,
             clips: None,
             motion_set: None,
+            graph: None,
             gun_handling: None,
             world_gen: None,
             block: None,
@@ -894,6 +927,17 @@ impl AssetView {
                 SetChange::Shape => AssetAction::SaveMotionSet { path, set, rebuild: true },
                 SetChange::Browse(slot, anchor) => AssetAction::BrowseClip { set: path, slot, anchor },
                 SetChange::Drop(slot, source) => AssetAction::DropClip { set: path, slot, source },
+            });
+        }
+        if let Some(fields) = self.graph.as_mut()
+            && let Some(change) = fields.update(ui)
+        {
+            let (path, graph) = (self.item.path.clone(), fields.graph.clone());
+            return Some(match change {
+                GraphChange::Typed => AssetAction::SaveGraph { path, graph, rebuild: false },
+                GraphChange::Shape => AssetAction::SaveGraph { path, graph, rebuild: true },
+                GraphChange::Browse(slot, anchor) => AssetAction::BrowseGraphClip { graph: path, slot, anchor },
+                GraphChange::Drop(slot, source) => AssetAction::DropGraphClip { graph: path, slot, source },
             });
         }
         if let Some(fields) = self.gun_handling.as_mut()
@@ -2134,6 +2178,7 @@ fn kind_name(kind: ItemKind) -> &'static str {
         ItemKind::Asset(AssetKind::Shader) => "Shader",
         ItemKind::Asset(AssetKind::VoxShade) => "VoxShade",
         ItemKind::Asset(AssetKind::MotionSet) => "Motion Set",
+        ItemKind::Asset(AssetKind::AnimationGraph) => "Animation Graph",
         ItemKind::Asset(AssetKind::GunHandling) => "Gun Handling",
         ItemKind::Asset(AssetKind::Particles) => "Particle Effect",
         ItemKind::Asset(AssetKind::PromptIcons) => "Prompt Icons",
@@ -2177,6 +2222,7 @@ fn icon(kind: ItemKind) -> &'static str {
         ItemKind::Asset(AssetKind::Shader) => "shader",
         ItemKind::Asset(AssetKind::VoxShade) => "nodes",
         ItemKind::Asset(AssetKind::MotionSet) => "play",
+        ItemKind::Asset(AssetKind::AnimationGraph) => "play",
         ItemKind::Asset(AssetKind::GunHandling) => "crosshair",
         ItemKind::Asset(AssetKind::Particles) => "particles",
         ItemKind::Asset(AssetKind::PromptIcons) => "gamepad",

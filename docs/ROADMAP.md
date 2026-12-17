@@ -2247,7 +2247,19 @@ The sea, lakes, rivers and lava, built in. Manual: `manual/Water`.
   the spine
 - [x] Bone Attachments, and bones read and posed from scripts after animation
 - [x] the First-Person View: the camera in a body that is seen, with kick, glance and framing
-- [ ] blend shapes, state machines, blend trees and layers
+- [x] state machines, blend trees and layers: Animation Graphs (`.animgraph`) an Animator plays in place of a clip,
+  with number, switch and trigger parameters; layers over the whole body or a part of it, overriding or added, by a
+  weight or a parameter; states of a clip or a 1D or 2D blend tree whose clips keep in step, sped by a parameter;
+  transitions from a state or from any, with exit times and conditions, a trigger used up by the one it starts, and a
+  change of state settled into as a change of clip is; root motion by the first layer's clips. Editor: Create ▸
+  Animation Graph, its Inspector (parameters, layers, states, trees and transitions, states and parameters picked
+  from the graph's own, renamed wherever named, what is wrong shown at the top, clips picked or dropped), and an
+  Animator's Graph field with its parameters. C#: `AnimationGraph`, `Animator.Graph`, `Set`, `Trigger`, `Get`,
+  `State`, `IsIn`, `GoTo`. Tools: `animation_graph.get`/`set`, `animator.get`/`set`/`trigger`/`go_to`. Tests: the
+  file read and written, its problems, tree weights, trees in step, triggers used once, exit times, layers by mask
+  and weight, additive layers, root travel by weight; an Animator walking and stopping by its parameters without a
+  jump; the Inspector's names and renames; a tool making a graph and driving an Animator.
+- [ ] blend shapes
 - [ ] GPU crowd search
 - [x] crowds of box characters posed by their bones where they are drawn, and characters animated less often
   further from the camera (see Crowds under M9)

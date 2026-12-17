@@ -95,6 +95,8 @@ pub enum PickFor {
     StandsOn { level: String },
     /// A clip field of the Motion Set at this path.
     MotionSetClip { set: String, slot: crate::motion_set_inspector::ClipSlot },
+    /// A clip field of the Animation Graph at this path.
+    GraphClip { graph: String, slot: crate::animation_graph_inspector::GraphClip },
     /// A map of the material at this path, for a picture.
     MaterialMap { material: String, map: voxear_engine::MaterialMap },
     /// A material of the model at this path, for the `.material` it draws with.
@@ -578,6 +580,7 @@ fn asset(game: &Game, path: &str) -> (&'static str, String) {
         Some(AssetKind::Shader) => "shader",
         Some(AssetKind::VoxShade) => "nodes",
         Some(AssetKind::MotionSet) => "play",
+        Some(AssetKind::AnimationGraph) => "play",
         Some(AssetKind::GunHandling) => "crosshair",
         Some(AssetKind::Particles) => "particles",
         Some(AssetKind::PromptIcons) => "gamepad",

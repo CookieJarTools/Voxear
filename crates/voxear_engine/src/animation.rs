@@ -13,6 +13,9 @@ pub(crate) mod bones;
 pub mod boxes;
 mod clips;
 pub mod follow;
+mod graph;
+mod graph_play;
+mod graph_scripts;
 pub mod grip;
 pub mod ik;
 pub(crate) mod pose_ops;
@@ -25,7 +28,7 @@ pub mod rig;
 mod settling;
 mod states;
 
-use std::sync::Arc;
+use std::{collections::BTreeMap, sync::Arc};
 
 use serde::{Deserialize, Serialize};
 use voxear_core::math::{Quat, Vec3};
@@ -38,6 +41,16 @@ pub use bone_attachment::{BoneAttachment, attach_to_bones, register as register_
 pub(crate) use bone_attachment::{hide, hide_only, show_all};
 pub use clips::{CLIP_PART, ClipSource, Clips, clips_found_for_scripts, give_clips, give_clips_behind, read_ahead};
 pub use follow::{FollowSkeleton, follow_skeletons, followed};
+pub use graph::{
+    AnimationGraph, BlendTree, Condition, GRAPH_STATE_PART, GraphLayer, GraphParameter, GraphState, LayerBlending,
+    ParameterKind, Test, Transition, TreeChild, TreeKind,
+};
+pub use graph_play::{GraphPlay, LayerPlay, tree_weights};
+pub use graph_scripts::register as register_graph_scripts;
+/// What scripts and tools ask of an Animator's graph, by number.
+pub mod graph_texts {
+    pub use super::graph_scripts::{GO_TO, LAYERS, PARAMETER, PARAMETERS, SET, STATE, STATES, TRIGGER, texts};
+}
 pub use mob_motion::{
     MobBones, MobMotion, MobMotionState, MobPoser, MotionInput, animate_mobs, attack as mob_attack, give_mob_bones,
     hurt as mob_hurt, register as register_mob_motion,
@@ -52,7 +65,7 @@ pub use motion_set::{
 };
 use settling::Settling;
 
-/// Plays a clip on its Obj's model.
+/// Plays a clip on its Obj's model, or an Animation Graph's state machines.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Animator {
@@ -68,13 +81,38 @@ pub struct Animator {
     /// Moving the Obj along the ground as the clip's root bone travels,
     /// rather than the model away from the Obj.
     pub root_motion: bool,
+    /// The Animation Graph it plays in place of its clip,
+    /// `Graphs/Guard.animgraph`; none plays the clip.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub graph: String,
+    /// The graph's parameters as set, by name, over what the graph starts
+    /// them at: a number, 1 for a switch on or a trigger set.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub parameters: BTreeMap<String, f32>,
 }
 
 impl Component for Animator {}
 
 impl Default for Animator {
     fn default() -> Self {
-        Self { clip: String::new(), speed: 1.0, looping: true, blend: 0.2, root_motion: false }
+        Self {
+            clip: String::new(),
+            speed: 1.0,
+            looping: true,
+            blend: 0.2,
+            root_motion: false,
+            graph: String::new(),
+            parameters: BTreeMap::new(),
+        }
+    }
+}
+
+impl Animator {
+    /// Each of `graph`'s parameters' values: as set here, or as the graph
+    /// starts it.
+    pub fn values(&self, graph: &AnimationGraph) -> Vec<f32> {
+        let set = |parameter: &GraphParameter| self.parameters.get(&parameter.name).copied();
+        graph.parameters.iter().map(|parameter| set(parameter).unwrap_or_else(|| parameter.start())).collect()
     }
 }
 
@@ -89,6 +127,9 @@ pub struct AnimatorState {
     shown: Vec<BonePose>,
     before: Vec<BonePose>,
     settling: Option<Settling>,
+    /// With a graph: the graph it plays, as its reference names it, and
+    /// what its layers are playing.
+    pub graph: Option<(String, GraphPlay)>,
 }
 
 impl Component for AnimatorState {}
@@ -126,6 +167,12 @@ pub fn animate(world: &mut World, delta: f32) {
         .collect();
     for (entity, animator, animation) in animators {
         let mut state = world.get::<AnimatorState>(entity).cloned().unwrap_or_default();
+        let graph = world.resource::<Clips>().and_then(|clips| clips.graph(&animator.graph)).cloned();
+        if let Some(graph) = graph {
+            play_graph(world, entity, &animator, &graph, &animation, &mut state, delta);
+            continue;
+        }
+        state.graph = None;
         let clip = clip_for(world, &animator.clip, &animation);
         let tier = world.resource::<crate::crowds::CrowdTiers>().map_or_else(Default::default, |tiers| tiers.of(entity));
         // Far off, playing on as it was with nothing to settle, its clip plays on the GPU.
@@ -181,6 +228,84 @@ pub fn animate(world: &mut World, delta: f32) {
         world.insert(entity, Pose { bones });
         world.insert(entity, state);
     }
+}
+
+/// Plays an Animator's graph `delta` seconds on and poses its model: its
+/// layers moved on and their transitions taken, the triggers they used
+/// unset, and a change of state settled into as a change of clip is.
+fn play_graph(
+    world: &mut World,
+    entity: Entity,
+    animator: &Animator,
+    graph: &AnimationGraph,
+    animation: &Arc<ModelAnimation>,
+    state: &mut AnimatorState,
+    delta: f32,
+) {
+    if world.has::<voxear_render::PlayedClip>(entity) {
+        world.remove::<voxear_render::PlayedClip>(entity);
+    }
+    let clips: graph_play::GraphClips = graph
+        .clips()
+        .into_iter()
+        .filter_map(|reference| Some((reference.to_string(), clip_for(world, reference, animation)?)))
+        .collect();
+    let values = animator.values(graph);
+    let rest = animation.skeleton.rest();
+    let fresh = state.shown.len() != rest.len();
+    if fresh {
+        state.shown = rest.clone();
+        state.before = rest.clone();
+    }
+    let mut changed = None;
+    if state.graph.as_ref().is_none_or(|(reference, _)| *reference != animator.graph) {
+        state.graph = Some((animator.graph.clone(), GraphPlay::start(graph)));
+        state.playing = None;
+        state.time = 0.0;
+        changed = (!fresh).then_some(animator.blend);
+    }
+    let Some((_, play)) = state.graph.as_mut() else { return };
+    let root = root_bone(animation);
+    let step = play.advance(graph, &values, &clips, root.filter(|_| animator.root_motion), delta * animator.speed);
+    let masks = graph_play::masks(graph, &animation.skeleton);
+    let mut pose = rest.clone();
+    play.pose(graph, &values, &clips, &masks, 0.0, &mut pose);
+    if let Some(blend) = step.changed.or(changed).filter(|blend| *blend > 0.0 && delta > 0.0) {
+        let mut pose_before = rest.clone();
+        play.pose(graph, &values, &clips, &masks, delta * animator.speed, &mut pose_before);
+        let old = [state.shown.as_slice(), &state.before];
+        state.settling = Some(Settling::between(old, [&pose, &pose_before], delta, blend * 0.5));
+    }
+    state.time += delta * animator.speed;
+    if animator.root_motion
+        && let Some(root) = root
+    {
+        pose[root].translation.x = rest[root].translation.x;
+        pose[root].translation.z = rest[root].translation.z;
+        pose[root].rotation = rest[root].rotation;
+        let (moved, turned) = step.travelled;
+        if let Some(transform) = world.get_mut::<Transform>(entity) {
+            transform.position += transform.rotation * moved;
+            transform.rotation = (transform.rotation * Quat::from_rotation_y(turned)).normalize();
+        }
+    }
+    if let Some(settling) = &mut state.settling
+        && !settling.settle(delta, &mut pose)
+    {
+        state.settling = None;
+    }
+    if !step.used.is_empty()
+        && let Some(animator) = world.get_mut::<Animator>(entity)
+    {
+        for parameter in step.used {
+            animator.parameters.remove(&graph.parameters[parameter].name);
+        }
+    }
+    state.before = std::mem::replace(&mut state.shown, pose);
+    let bones = animation.skeleton.model_matrices(&state.shown).into();
+    set_clip_glow(world, entity, None);
+    world.insert(entity, Pose { bones });
+    world.insert(entity, std::mem::take(state));
 }
 
 /// Has an Obj's Model Renderer glow as its clip keys it now, or as made
@@ -336,6 +461,74 @@ mod tests {
             step(&mut state, &animator, &animation, Some(("Still", &animation.clips[0])), dt);
         }
         assert!(state.shown[0].translation.z.abs() < 0.01, "settled into the new clip");
+    }
+
+/// An Animator playing a graph: a switch moves it from standing to
+    /// walking without a jump, a trigger from any state back, used up as it
+    /// is taken, and scripts read the state and send it to another.
+    #[test]
+    fn an_animator_plays_its_graph_as_its_parameters_say() {
+        let mut world = World::new();
+        let model = Arc::new(walker());
+        world.spawn((voxear_render::Camera::default(), Transform::IDENTITY));
+        let text = r#"
+[[parameter]]
+name = "Walking"
+kind = "switch"
+[[parameter]]
+name = "Stop"
+kind = "trigger"
+[[layer]]
+entry = "Standing"
+[[layer.any]]
+to = "Standing"
+[[layer.any.when]]
+parameter = "Stop"
+[[layer.state]]
+name = "Standing"
+clip = "Still"
+[[layer.state.transition]]
+to = "Walking"
+[[layer.state.transition.when]]
+parameter = "Walking"
+[[layer.state]]
+name = "Walking"
+clip = "Walk"
+"#;
+        let mut clips = Clips::default();
+        clips.put_graph("Graphs/Walker.animgraph", toml::from_str(text).unwrap());
+        world.insert_resource(clips);
+        let drawn = ModelRenderer { animation: Some(model.clone()), ..ModelRenderer::new(Vec::new()) };
+        let animator = Animator { graph: "Graphs/Walker.animgraph".into(), ..Animator::default() };
+        let walker = world.spawn((animator, drawn, Transform::IDENTITY));
+        crate::crowds::update(&mut world);
+        let dt = 1.0 / 60.0;
+        let ask = |world: &mut World, what: i32, text: &str| graph_scripts::texts(world, walker, what, text);
+        let z = |world: &World| world.get::<AnimatorState>(walker).unwrap().shown[0].translation.z;
+        for _ in 0..10 {
+            animate(&mut world, dt);
+        }
+        assert!(ask(&mut world, graph_scripts::STATE, "").unwrap().starts_with("Standing\n"));
+        assert_eq!(ask(&mut world, graph_scripts::PARAMETER, "Walking").as_deref(), Some("0"));
+        ask(&mut world, graph_scripts::SET, "Walking\n1").unwrap();
+        animate(&mut world, dt);
+        assert!(ask(&mut world, graph_scripts::STATE, "").unwrap().starts_with("Walking\n"));
+        assert!(z(&world).abs() < 0.03, "no jump: {}", z(&world));
+        for _ in 0..30 {
+            animate(&mut world, dt);
+        }
+        assert!(z(&world) > 0.3, "walking on: {}", z(&world));
+        ask(&mut world, graph_scripts::TRIGGER, "Stop").unwrap();
+        animate(&mut world, dt);
+        assert!(ask(&mut world, graph_scripts::STATE, "").unwrap().starts_with("Standing\n"), "from any state");
+        assert!(!world.get::<Animator>(walker).unwrap().parameters.contains_key("Stop"), "the trigger used up");
+        // The switch still on, it walks again, until sent straight back.
+        animate(&mut world, dt);
+        assert!(ask(&mut world, graph_scripts::STATE, "").unwrap().starts_with("Walking\n"));
+        assert_eq!(ask(&mut world, graph_scripts::GO_TO, "\nStanding").as_deref(), Some(""));
+        assert!(ask(&mut world, graph_scripts::GO_TO, "\nFlying").is_none(), "no such state");
+        assert_eq!(ask(&mut world, graph_scripts::STATES, "").as_deref(), Some("Standing\nWalking"));
+        assert!(world.get::<Pose>(walker).is_some());
     }
 
     /// A clip that keys the glow has its Obj's Model Renderer glow as it

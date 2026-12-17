@@ -388,6 +388,7 @@ pub fn server_reads(kind: AssetKind) -> bool {
         | AssetKind::Strings
         | AssetKind::AssetTable
         | AssetKind::MotionSet
+        | AssetKind::AnimationGraph
         | AssetKind::GunHandling
         | AssetKind::Data
         | AssetKind::Terrain
@@ -738,6 +739,7 @@ fn find_needs(db: &AssetDb, guid: AssetGuid, kind: AssetKind, path: &str) -> Res
         | AssetKind::AssetTable
         | AssetKind::Lighting
         | AssetKind::MotionSet
+        | AssetKind::AnimationGraph
         | AssetKind::GunHandling
         | AssetKind::Data
         | AssetKind::Terrain

@@ -1721,6 +1721,61 @@ pub const CALLS: &[CallInfo] = &[
         returns: "{ guid, path, kind, file, content?, text? }",
     },
     CallInfo {
+        name: "animation_graph.get",
+        about: "An Animation Graph: its parameters and layers, with each layer's states, blend trees and transitions, \
+                what is wrong with it, and the clips it plays.",
+        args: &[arg("asset", ArgKind::Asset, "")],
+        changes: false,
+        returns: "{ asset, graph: { parameter: [...], layer: [...] }, problems: [text], clips: [reference] }",
+    },
+    CallInfo {
+        name: "animation_graph.set",
+        about: "Writes an Animation Graph whole, as animation_graph.get gives it; Animators play it so from the next frame.",
+        args: &[
+            arg("asset", ArgKind::Asset, ""),
+            arg("graph", ArgKind::Value, "The graph, as animation_graph.get's `graph`."),
+        ],
+        changes: true,
+        returns: "{ asset, problems: [text] }",
+    },
+    CallInfo {
+        name: "animator.get",
+        about: "An Obj's Animator's graph: each parameter's value, and each layer's state, how far through it and how \
+                many seconds in (in Play).",
+        args: &[arg("obj", ArgKind::Obj, "")],
+        changes: false,
+        returns: "{ graph, read, parameters: [{ name, kind, value }], layers: [{ name, state, through, seconds }] }",
+    },
+    CallInfo {
+        name: "animator.set",
+        about: "Sets a parameter of an Obj's Animator's graph: a number, or true or false for a switch.",
+        args: &[
+            arg("obj", ArgKind::Obj, ""),
+            arg("parameter", ArgKind::Text, "The parameter's name."),
+            arg("value", ArgKind::Value, "A number, or true or false."),
+        ],
+        changes: true,
+        returns: "{}",
+    },
+    CallInfo {
+        name: "animator.trigger",
+        about: "Sets a trigger of an Obj's Animator's graph, unset again by the transition it starts.",
+        args: &[arg("obj", ArgKind::Obj, ""), arg("parameter", ArgKind::Text, "The trigger's name.")],
+        changes: true,
+        returns: "{}",
+    },
+    CallInfo {
+        name: "animator.go_to",
+        about: "Sends a layer of an Obj's Animator's graph straight to a state, from its start.",
+        args: &[
+            arg("obj", ArgKind::Obj, ""),
+            arg("state", ArgKind::Text, "The state's name."),
+            maybe("layer", ArgKind::Text, "The layer's name; the first when left out."),
+        ],
+        changes: true,
+        returns: "{}",
+    },
+    CallInfo {
         name: "asset.create",
         about: "Makes a new file as the Project panel's Create menu does, with a name not yet taken.",
         args: &[
@@ -2631,6 +2686,7 @@ pub fn asset_kind_id(kind: AssetKind) -> (&'static str, bool) {
         AssetKind::TexturePack => ("texturepack", true),
         AssetKind::Shader => ("shader", true),
         AssetKind::MotionSet => ("motionset", true),
+        AssetKind::AnimationGraph => ("animgraph", true),
         AssetKind::GunHandling => ("gunhandling", true),
         AssetKind::Data => ("data", true),
         AssetKind::Terrain => ("terrain", true),

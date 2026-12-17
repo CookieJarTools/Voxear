@@ -412,6 +412,7 @@ fn gather(
                 | AssetKind::Sound
                 | AssetKind::Lighting
                 | AssetKind::MotionSet
+                | AssetKind::AnimationGraph
                 | AssetKind::GunHandling
                 | AssetKind::Terrain => true,
                 // A source model reads its own buffers and images as it is prepared.

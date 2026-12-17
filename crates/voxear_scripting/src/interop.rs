@@ -848,10 +848,12 @@ pub enum ComponentKind {
     /// A box of small voxels: whether an Obj has one, how large it is, and
     /// whether it is endless.
     VoxelVolume = 49,
+    /// An Animator's Animation Graph: its parameters, and each layer's state.
+    Animator = 50,
 }
 
 /// The most kinds `kind_value` answers.
-const KINDS: usize = 50;
+const KINDS: usize = 51;
 static KIND_VALUES: [std::sync::OnceLock<ComponentValues>; KINDS] = [const { std::sync::OnceLock::new() }; KINDS];
 
 /// Sets what answers a kind of component in scripts; the first set is kept.

@@ -298,7 +298,7 @@ const NEW_CATEGORIES: [(&str, &[NewItem]); 6] = [
         ],
     ),
     ("Models", &[NewItem::File(NewFile::BoxModel)]),
-    ("Animation", &[NewItem::File(NewFile::MotionSet), NewItem::File(NewFile::GunHandling)]),
+    ("Animation", &[NewItem::File(NewFile::MotionSet), NewItem::File(NewFile::AnimationGraph), NewItem::File(NewFile::GunHandling)]),
     (
         "World",
         &[
@@ -468,6 +468,7 @@ impl Contents {
                 FileKind::Asset(AssetKind::Shader) => "shader",
                 FileKind::Asset(AssetKind::VoxShade) => "nodes",
                 FileKind::Asset(AssetKind::MotionSet) => "play",
+                FileKind::Asset(AssetKind::AnimationGraph) => "play",
                 FileKind::Asset(AssetKind::GunHandling) => "crosshair",
                 FileKind::Asset(AssetKind::Particles) => "particles",
                 FileKind::Asset(AssetKind::PromptIcons) => "gamepad",

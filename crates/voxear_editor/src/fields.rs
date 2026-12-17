@@ -625,6 +625,7 @@ fn built_in_kind(asset: &str) -> Option<AssetKind> {
         Some("TexturePack") => Some(AssetKind::TexturePack),
         Some("ShaderPack") => Some(AssetKind::ShaderPack),
         Some("MotionSet") => Some(AssetKind::MotionSet),
+        Some("AnimationGraph") => Some(AssetKind::AnimationGraph),
         Some("Block") => Some(AssetKind::Block),
         Some("Biome") => Some(AssetKind::Biome),
         Some("Structure") => Some(AssetKind::Structure),

@@ -715,6 +715,10 @@ impl Editor {
             }
             "assets.list" => done(self.assets_list(args)),
             "asset.get" => self.asset_get(args),
+            "animation_graph.get" => self.graph_get(args),
+            "animation_graph.set" => self.graph_set(args),
+            "animator.get" => self.animator_get(args),
+            "animator.set" | "animator.trigger" | "animator.go_to" => self.animator_call(call, args),
             "asset.create" => self.asset_create(args, renderer),
             "asset.rename" | "asset.move" | "asset.duplicate" | "asset.delete" => self.asset_file(call, args, renderer),
             "box_model.sheet_save" | "box_model.sheet_load" => self.box_model_sheet(call, args, renderer),
@@ -1139,7 +1143,7 @@ impl Editor {
         done(json!({ "rows": rows.iter().map(crate::debug_inspector::DebugRow::json).collect::<Vec<_>>() }))
     }
 
-    fn obj_arg(&self, args: &Json) -> Result<Entity, LinkError> {
+    pub(super) fn obj_arg(&self, args: &Json) -> Result<Entity, LinkError> {
         link::resolve_obj(&self.game, need(args, "obj")?)
     }
 
@@ -3855,6 +3859,7 @@ fn new_files() -> Vec<NewFile> {
             | NewFile::LookShader
             | NewFile::Script
             | NewFile::MotionSet
+            | NewFile::AnimationGraph
             | NewFile::GunHandling
             | NewFile::Terrain
             | NewFile::WorldGen
@@ -3882,6 +3887,7 @@ fn new_files() -> Vec<NewFile> {
         NewFile::LookShader,
         NewFile::Script,
         NewFile::MotionSet,
+        NewFile::AnimationGraph,
         NewFile::GunHandling,
         NewFile::Terrain,
         NewFile::WorldGen,

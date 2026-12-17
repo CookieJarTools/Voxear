@@ -503,6 +503,7 @@ fn assets(game: &Game) -> Vec<Entry> {
                 AssetKind::Shader => ("Shader", "shader"),
                 AssetKind::VoxShade => ("VoxShade", "nodes"),
                 AssetKind::MotionSet => ("Motion Set", "play"),
+                AssetKind::AnimationGraph => ("Animation Graph", "play"),
                 AssetKind::GunHandling => ("Gun Handling", "crosshair"),
                 AssetKind::Particles => ("Particle Effect", "particles"),
                 AssetKind::PromptIcons => ("Prompt Icons", "gamepad"),

@@ -1,7 +1,8 @@
 //! Clips as assets: a clip is a part of the model file that holds it,
 //! referenced as `Models/Walks.glb#clip:Walk_Loop`, as meshes and materials
 //! are. The world's Animators name the clips they play, and its Motion
-//! Matchers the Motion Sets they play, and gun actions the clips they are
+//! Matchers the Motion Sets they play, Animation Graphs the clips of their
+//! states, and gun actions the clips they are
 //! based on; before each tick the game resolves
 //! those it has not yet (`give_clips`), and the animation code reads them
 //! from [`Clips`], made to fit each character's own skeleton by
@@ -16,7 +17,7 @@ use voxear_assets::ClipImport;
 use voxear_ecs::World;
 use voxear_render::{Clip, ModelAnimation};
 
-use super::{Animator, MotionMatcher, MotionSet};
+use super::{AnimationGraph, Animator, MotionMatcher, MotionSet};
 use crate::content::Content;
 
 /// What a clip reference's part starts with.
@@ -48,6 +49,8 @@ pub struct Clips {
     found: HashMap<String, Option<ClipSource>>,
     /// Motion Sets, by reference.
     sets: HashMap<String, Option<Arc<MotionSet>>>,
+    /// Animation Graphs, by reference.
+    graphs: HashMap<String, Option<Arc<AnimationGraph>>>,
 }
 
 impl Clips {
@@ -62,6 +65,19 @@ impl Clips {
 
     pub fn set(&self, reference: &str) -> Option<&Arc<MotionSet>> {
         self.sets.get(reference)?.as_ref()
+    }
+
+    pub fn graph(&self, reference: &str) -> Option<&Arc<AnimationGraph>> {
+        if reference.is_empty() {
+            return None;
+        }
+        self.graphs.get(reference)?.as_ref()
+    }
+
+    /// Gives a graph by a reference without a file, as tests do with
+    /// graphs they make: it stays until the content's clips change.
+    pub fn put_graph(&mut self, reference: &str, graph: AnimationGraph) {
+        self.graphs.insert(reference.to_string(), Some(Arc::new(graph)));
     }
 
     /// Gives a clip by a reference without a file, as tests do with clips
@@ -113,15 +129,17 @@ pub fn give_clips_behind(world: &mut World, content: &mut Content) {
 
 fn give(world: &mut World, content: &mut Content, wait: bool) {
     // Each clip and set once, however many Objs play it: a crowd plays the same few.
-    let (mut wanted, sets) = {
+    let (mut wanted, sets, graphs) = {
         let clips: BTreeSet<&str> =
             world.query_ref::<&Animator>().into_iter().map(|animator| animator.clip.as_str()).collect();
+        let graphs: BTreeSet<&str> =
+            world.query_ref::<&Animator>().into_iter().map(|animator| animator.graph.as_str()).collect();
         let sets: BTreeSet<&str> =
             world.query_ref::<&MotionMatcher>().into_iter().map(|matcher| matcher.motion_set.as_str()).collect();
         let owned = |names: BTreeSet<&str>| -> Vec<String> {
             names.into_iter().filter(|name| !name.is_empty()).map(str::to_string).collect()
         };
-        (owned(clips), owned(sets))
+        (owned(clips), owned(sets), owned(graphs))
     };
     wanted.extend(crate::guns::handling::clips_wanted(world));
     let asked: Vec<String> = world
@@ -135,7 +153,22 @@ fn give(world: &mut World, content: &mut Content, wait: bool) {
     if clips.version != content.clips_version() {
         clips.found.clear();
         clips.sets.clear();
+        clips.graphs.clear();
         clips.version = content.clips_version();
+    }
+    let mut ungraphed = Vec::new();
+    for reference in graphs {
+        let graph = match clips.graphs.get(&reference) {
+            Some(graph) => graph.clone(),
+            None => {
+                let guid = content.parse(&reference).ok().and_then(|parsed| parsed.guid());
+                let graph = guid.and_then(|guid| content.animation_graph(guid));
+                ungraphed.push((reference, graph.clone()));
+                graph
+            }
+        };
+        let unfound = graph.iter().flat_map(|graph| graph.clips()).filter(|clip| !clips.found.contains_key(*clip));
+        wanted.extend(unfound.map(str::to_string));
     }
     let mut unset = Vec::new();
     for reference in sets {
@@ -178,6 +211,12 @@ fn give(world: &mut World, content: &mut Content, wait: bool) {
             clips.sets.insert(reference, set);
         }
     }
+    for (reference, graph) in ungraphed {
+        let read = graph.iter().flat_map(|graph| graph.clips()).all(|clip| clips.found.contains_key(clip));
+        if read {
+            clips.graphs.insert(reference, graph);
+        }
+    }
     for reference in asked {
         if clips.found.contains_key(&reference) {
             continue;
@@ -201,6 +240,11 @@ pub fn read_ahead(content: &mut Content, objs: &[crate::prefab::FlatObj]) {
     for obj in objs {
         if let Some(animator) = obj.data.animator.as_ref().filter(|animator| !animator.clip.is_empty()) {
             wanted.push(animator.clip.clone());
+        }
+        if let Some(animator) = obj.data.animator.as_ref().filter(|animator| !animator.graph.is_empty()) {
+            let guid = content.parse(&animator.graph).ok().and_then(|parsed| parsed.guid());
+            let graph = guid.and_then(|guid| content.animation_graph(guid));
+            wanted.extend(graph.iter().flat_map(|graph| graph.clips()).map(str::to_string));
         }
         let Some(matcher) = obj.data.motion_matcher.as_ref().filter(|matcher| !matcher.motion_set.is_empty()) else {
             continue;

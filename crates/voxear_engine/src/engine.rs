@@ -125,6 +125,7 @@ impl Engine {
         crate::net::register();
         crate::lobby::register();
         crate::animation::register();
+        crate::animation::register_graph_scripts();
         crate::animation::register_bone_attachments();
         crate::animation::register_mob_motion();
         crate::block_mob::register();

@@ -27,4 +27,15 @@ internal static class MotionTests
 		Check.True(matcher.State == MotionState.Grounded && !matcher.CurrentState.IsValid, "no state");
 		Check.True(!matcher.MotionSet.IsValid && !matcher.RootMotion, "no set");
 	}
+
+	[Test]
+	private static void AnimationGraphsAreAssetsAndAnObjWithoutAnAnimatorPlaysNoState()
+	{
+		Check.True(FieldValues.IsAsset(typeof(AnimationGraph)), "fields load them");
+		Check.True(AnimationGraph.Load("Graphs/Guard.animgraph") == AnimationGraph.Load("Graphs/Guard.animgraph"), "the same graph");
+		Check.True(AnimationGraph.Load("Graphs/Guard.animgraph") != AnimationGraph.Load("Graphs/Other.animgraph"), "another graph");
+		Check.True(!AnimationGraph.Load(string.Empty).IsValid && AnimationGraph.None == default, "unset is None");
+		Check.True(Obj.None.Animator == null, "no Animator");
+		Check.True(!AnimatorState.None.IsValid && new AnimatorState("Walking", 0.5f, 1f).IsValid, "a state by its name");
+	}
 }

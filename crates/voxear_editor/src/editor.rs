@@ -44,6 +44,8 @@ mod link_calls;
 mod material_drops;
 mod material_shaders;
 mod model_clips;
+mod animation_graph_calls;
+mod animation_graphs;
 mod motion_sets;
 mod prompt_icon_files;
 mod model_materials;
@@ -1579,6 +1581,9 @@ impl Editor {
             AssetAction::SaveMotionSet { path, set, rebuild } => self.save_motion_set(&path, &set, rebuild),
             AssetAction::BrowseClip { set, slot, anchor } => self.browse_clip(&set, slot, anchor),
             AssetAction::DropClip { set, slot, source } => self.drop_clip(&set, slot, &source),
+            AssetAction::SaveGraph { path, graph, rebuild } => self.save_graph(&path, &graph, rebuild),
+            AssetAction::BrowseGraphClip { graph, slot, anchor } => self.browse_graph_clip(&graph, slot, anchor),
+            AssetAction::DropGraphClip { graph, slot, source } => self.drop_graph_clip(&graph, slot, &source),
             AssetAction::SaveGunHandling { path, handling, rebuild } => {
                 self.save_gun_handling(&path, &handling, rebuild);
             }
@@ -3228,6 +3233,7 @@ impl Editor {
                 (PickFor::MotionSetClip { set, slot }, Chosen::Value(pick)) => {
                     self.pick_motion_set_clip(&set, &slot, &pick);
                 }
+                (PickFor::GraphClip { graph, slot }, Chosen::Value(pick)) => self.pick_graph_clip(&graph, &slot, &pick),
                 (PickFor::GunHandlingClip { handling, field }, Chosen::Value(pick)) => {
                     self.pick_gun_handling_clip(&handling, field, &pick);
                 }

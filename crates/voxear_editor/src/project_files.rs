@@ -170,6 +170,7 @@ pub enum NewFile {
     LookShader,
     Script,
     MotionSet,
+    AnimationGraph,
     GunHandling,
     Terrain,
     /// A world generator, which a terrain's Generate layer picks.
@@ -188,7 +189,7 @@ pub enum NewFile {
 }
 
 impl NewFile {
-    pub const ALL: [NewFile; 24] = [
+    pub const ALL: [NewFile; 25] = [
         NewFile::Folder,
         NewFile::Scene,
         NewFile::Dimension(voxear_engine::dimensions::DimensionKind::Overworld),
@@ -205,6 +206,7 @@ impl NewFile {
         NewFile::LookShader,
         NewFile::Script,
         NewFile::MotionSet,
+        NewFile::AnimationGraph,
         NewFile::GunHandling,
         NewFile::Terrain,
         NewFile::WorldGen,
@@ -245,6 +247,7 @@ impl NewFile {
             NewFile::LookShader => "New Look Shader",
             NewFile::Script => "New C# Script",
             NewFile::MotionSet => "New Motion Set",
+            NewFile::AnimationGraph => "New Animation Graph",
             NewFile::GunHandling => "New Gun Handling",
             NewFile::Terrain => "New Terrain",
             NewFile::WorldGen => "New World Generator",
@@ -274,6 +277,7 @@ impl NewFile {
             NewFile::LookShader => ("New Look Shader", ".shader"),
             NewFile::Script => ("NewBehaviour", ".cs"),
             NewFile::MotionSet => ("New Motion Set", ".motionset"),
+            NewFile::AnimationGraph => ("New Animation Graph", ".animgraph"),
             NewFile::GunHandling => ("New Gun Handling", ".gunhandling"),
             NewFile::Terrain => ("New Terrain", ".terrain"),
             NewFile::WorldGen => ("New World Generator", ".worldgen"),
@@ -308,6 +312,7 @@ pub fn create(root: &Path, folder: &str, kind: NewFile, namespace: &str) -> Resu
         NewFile::LookShader => std::fs::write(&file, shader(NEW_LOOK_SHADER, &name[..name.len() - extension.len()])),
         NewFile::Script => std::fs::write(&file, script(namespace, &name[..name.len() - extension.len()])),
         NewFile::MotionSet => std::fs::write(&file, NEW_MOTION_SET),
+        NewFile::AnimationGraph => std::fs::write(&file, NEW_ANIMATION_GRAPH),
         NewFile::GunHandling => std::fs::write(&file, NEW_GUN_HANDLING),
         NewFile::Terrain => std::fs::write(&file, NEW_TERRAIN.to_string() + &TerrainFile::default().to_text()),
         NewFile::WorldGen => std::fs::write(&file, new_world_gen()),
@@ -460,6 +465,10 @@ pub fn block_for(
         .is_some_and(|there| there.looks_like(block));
     if same { Ok(path) } else { create_block(root, folder, name, block) }
 }
+
+/// A new Animation Graph: a speed, and a layer whose state's clip is to be
+/// picked.
+const NEW_ANIMATION_GRAPH: &str = "# Voxear Animation Graph: state machines an Animator plays, their parameters, layers, states and transitions.\n[[parameter]]\nname = \"Speed\"\n\n[[layer]]\nname = \"Base\"\nentry = \"Idle\"\n\n[[layer.state]]\nname = \"Idle\"\n";
 
 /// A new Motion Set: a state to walk about in, its clips to be picked.
 const NEW_MOTION_SET: &str = "# Voxear Motion Set: what a character can do, its states' looping clips and its actions.\n[[state]]\nname = \"Walking\"\nrole = \"grounded\"\n";

@@ -521,6 +521,7 @@ pub struct Content {
     clips_version: u64,
     /// Motion Sets read, by GUID; `None` for one that could not be.
     motion_sets: HashMap<AssetGuid, Option<Arc<crate::animation::MotionSet>>>,
+    animation_graphs: HashMap<AssetGuid, Option<Arc<crate::animation::AnimationGraph>>>,
     /// Gun Handlings read, by GUID; `None` for one that could not be. And
     /// how many times one was saved, for what resolved them to ask again.
     gun_handlings: HashMap<AssetGuid, Option<Arc<crate::guns::handling::GunHandling>>>,
@@ -739,6 +740,7 @@ impl Content {
             clip_settings: HashMap::new(),
             clips_version: 0,
             motion_sets: HashMap::new(),
+            animation_graphs: HashMap::new(),
             gun_handlings: HashMap::new(),
             particle_effects: HashMap::new(),
             terrains: HashMap::new(),
@@ -1426,6 +1428,45 @@ impl Content {
     /// changed.
     pub fn forget_motion_set(&mut self, guid: AssetGuid) {
         self.motion_sets.remove(&guid);
+        self.clips_version += 1;
+    }
+
+    /// The Animation Graph at `guid`, read once.
+    pub fn animation_graph(&mut self, guid: AssetGuid) -> Option<Arc<crate::animation::AnimationGraph>> {
+        if let Some(found) = self.animation_graphs.get(&guid) {
+            return found.clone();
+        }
+        let found = self.read_animation_graph(guid).map(Arc::new).map_err(|error| {
+            tracing::warn!("could not read the Animation Graph {guid}: {error:#}");
+        });
+        self.animation_graphs.insert(guid, found.clone().ok());
+        found.ok()
+    }
+
+    fn read_animation_graph(&mut self, guid: AssetGuid) -> Result<crate::animation::AnimationGraph> {
+        let entry = self.db.get(guid).with_context(|| format!("no asset with GUID {guid}"))?;
+        ensure!(entry.kind == AssetKind::AnimationGraph, "{} is not an Animation Graph", entry.path);
+        let path = entry.path.clone();
+        Ok(toml::from_str(&self.read_text(&path)?).with_context(|| format!("reading {path}"))?)
+    }
+
+    /// The Animation Graph at `guid`, as read already, or else as its file
+    /// in the project's folder has it, without keeping it: for listing its
+    /// parameters and states.
+    pub fn peek_animation_graph(&self, guid: AssetGuid) -> Option<Arc<crate::animation::AnimationGraph>> {
+        if let Some(found) = self.animation_graphs.get(&guid) {
+            return found.clone();
+        }
+        let Source::Folder(_, mounts) = &self.source else { return None };
+        let entry = self.db.get(guid).filter(|entry| entry.kind == AssetKind::AnimationGraph)?;
+        let text = std::fs::read_to_string(mounts.file(&entry.path)).ok()?;
+        toml::from_str(&text).ok().map(Arc::new)
+    }
+
+    /// Forgets an Animation Graph, read again when next asked for, as after
+    /// it changed.
+    pub fn forget_animation_graph(&mut self, guid: AssetGuid) {
+        self.animation_graphs.remove(&guid);
         self.clips_version += 1;
     }
 

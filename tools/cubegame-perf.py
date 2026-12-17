@@ -120,9 +120,10 @@ def render(vox, copy, level, frames, out: Path):
     return [frame for frame in frames if not frame.get("loading")]
 
 
-def editor(vox, copy, level, settle, read, out: Path):
+def editor(vox, copy, level, settle, read, out: Path, after_play=()):
     """The level as the editor plays it, opened and played: the frames from when it starts playing, and the first of
-    those `settle` seconds after it started, from which the Profiler is read for `read` more."""
+    those `settle` seconds after it started, from which the Profiler is read for `read` more. `after_play` are calls
+    made once it plays, each a list of a call's name and arguments."""
     env = environment()
     log = open(out / f"editor-{level}.log", "w")
 
@@ -139,14 +140,15 @@ def editor(vox, copy, level, settle, read, out: Path):
     server = subprocess.Popen(serve, stdout=log, stderr=log, env=env)
     frames = {}
     try:
-        for _ in range(1800):
-            if "error" not in call("profiler.frames", "limit=1") or server.poll() is not None:
-                break
+        # Until the editor answers, however long other GPU work keeps the lock.
+        while "error" in call("profiler.frames", "limit=1") and server.poll() is None:
             time.sleep(1)
         call("level.open", f"level=Levels/{level}.level", "discard=true")
         time.sleep(20)
         after = call("profiler.frames", "limit=1").get("next")
         call("play")
+        for made in after_play:
+            call(*made)
         started, settled = time.time(), None
         while time.time() < started + settle + read:
             answer = call("profiler.frames", "limit=300", *([] if after is None else [f"after={after}"]))
@@ -214,7 +216,8 @@ def hitches(frames, count=3):
         deepest = [name for name in took if not any(other.startswith(name + " / ") and took[other] > 0.5 * took[name]
                                                     for other in took)]
         top = sorted(deepest, key=lambda name: -took[name])[:3]
-        found.append({"frame": frame["frame"], "ms": frame["cpu_ms"], "top": [(name, took[name]) for name in top]})
+        found.append({"frame": frame["frame"], "ms": frame["cpu_ms"], "gpu_ms": frame.get("gpu_ms", 0.0),
+                      "top": [(name, took[name]) for name in top]})
     return found
 
 
@@ -239,7 +242,8 @@ def show(name, now, before):
     print("  Longest frames:" + (f"  (were {', '.join(f'{ms:.0f}' for ms in old)} ms)" if old else ""))
     for hitch in now.get("hitches", []):
         took = "; ".join(f"{name} {ms:.1f}" for name, ms in hitch["top"])
-        print(f"    {hitch['ms']:7.1f} ms  frame {hitch['frame']}: {took}")
+        gpu = f" (GPU {hitch['gpu_ms']:.1f})" if hitch.get("gpu_ms") else ""
+        print(f"    {hitch['ms']:7.1f} ms{gpu}  frame {hitch['frame']}: {took}")
 
 
 def main():

@@ -6,6 +6,7 @@
 // crown over a path or a field under a bridge, are left alone.
 
 #include "common.slang"
+#include "plants.slang"
 
 // How far above or below a pusher plants still feel it, past its radius, in metres.
 static const float PUSH_REACH_UP = 1.5;

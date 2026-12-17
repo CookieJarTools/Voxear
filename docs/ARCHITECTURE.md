@@ -4427,6 +4427,22 @@ each `profiler.frames` frame and by `foliage.stats`; `foliage.set` changes every
 500 m from the next, a camera over each and one that flies) is what plants are timed in: `tools/vegetation-perf.py`
 renders each view at 1080p and takes each pass's least over 60 frames, with the renderer's CPU.
 
+**Plants on the GPU.** A Foliage's plants are not the scene's instances (288 bytes each, 65,536 a view): each view
+keeps every Foliage's plants as 32-byte records (`GpuPlant`: place in its Obj, size, a turn of four 16-bit parts and
+its tint), chunk by chunk, in one pool written only when a Foliage is built again or plants are taken away; a block
+let go is reused, and a pool grown is let go, only once no frame in flight reads it. Each frame the gather lists only
+chunks: a job for each chunk sent (at most 1,024 plants a job), each Foliage's kind (its Obj's matrix, mesh,
+material, fades and impostor), and a header. The **Plants** pass (`shaders/plants.slang`, a workgroup a job) writes
+each plant's instance after the frame's own, an impostor's where the plant is past its impostors' distance, and the
+cull takes them after the opaque Objs (`frame.instanceCount` and on, by the header), up to `MAX_PLANTS` (131,072),
+so visibility, LOD fades and draw lists cover both. A chunk whose plants' place in the list changed is marked new
+for the LOD history. Plants never reach the CPU's per-instance work (glass sort, baked light, motion, shadow
+tracking, meshlet sums by chunk), but a frame that traces them on the CPU (a reflection probe's capture, a bake)
+gathers them as instances, as before, and `ViewOptions::plants_on_gpu` off does so always. A chunk outside the view
+is left out unless it casts shadows and the shadow it throws along the sun, as long as twice its radius over the
+sun's height (200 m at most), reaches into the view; a chunk that starts casting is noted as a change to the sun's
+kept pages, which keep plants.
+
 **Tracks.** Only drawn, so on the GPU: each view keeps a map of the ground round its camera (1024 texels of 6 cm a
 side), holding the world's cells modulo its size so it scrolls without copying; a compute pass clears what came
 into it and presses each Track Maker's path since last frame where it touches the ground (`tracks.rs`,

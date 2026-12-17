@@ -59,7 +59,7 @@ Plants of every [[Foliage]] have rows of their own:
 | Plants by LOD | How many plants were drawn at each level of detail, the full one first |
 | Plant impostors | Plants drawn as pictures of themselves, far off |
 | Plant shadows | Plants drawn into shadows, and how many of those sent cast them |
-| Plant chunks | The chunks of plants within reach, of all, and how many Foliages drew any |
+| Plant chunks | The chunks of plants within reach, of all, how many Foliages drew any, and whether the GPU or the CPU made them |
 | Foliage CPU | How long the renderer took on the processor gathering plants |
 
 A script reads the same through `Foliage.Stats`, and a tool through `vox editor call foliage.stats`.

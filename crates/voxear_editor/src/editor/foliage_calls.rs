@@ -40,6 +40,8 @@ impl Editor {
             "sent_impostors": plants.sent_impostors,
             "casting": plants.casting,
             "capacity": plants.capacity,
+            "on_gpu": plants.on_gpu,
+            "left_out": plants.left_out,
             "instances": stats.instances,
             "drawn": plants.drawn(),
             "lods": plants.lods,

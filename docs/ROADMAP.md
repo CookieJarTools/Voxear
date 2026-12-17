@@ -2120,7 +2120,24 @@ Foliage shading (wrap lighting, light through the leaves, a rim of the sun's col
     0.48, shading 1.04), slabs covered too, against 1.75 ms for Foliage's tufts with slabs bare and their
     instances; three to 90 m 1.86 ms; eight to 90 m 3.78 ms, past what Foliage's 64K instances hold; no renderer
     CPU per plant. Drawing both sides, as terrain grass does, cost 1.98 and 4.80 ms.
-  - [ ] Cheaper instances for placed plants.
+  - [x] Cheaper instances for placed plants. Each view keeps every Foliage's plants on the GPU as 32-byte records
+    (place, size, a turn in four 16-bit parts, tint) in one pool, written only when a Foliage is built again or
+    plants are cut down; each frame the gather sends only chunks, as jobs of at most 1,024 plants with each
+    Foliage's matrix, mesh, material, fades and impostor, and the **Plants** pass writes their instances (and swaps
+    in impostors past their distance) after the Objs', where the cull takes them. Plants have their own cap,
+    131,072 a view besides the 65,536 Objs, and skip the CPU's per-instance work (glass sort, baked light, motion,
+    shadow tracking, upload). A chunk out of view is left out unless its shadow, thrown along the sun, reaches into
+    the view; one that starts casting is a change to the sun's kept pages. Frames that trace plants on the CPU (a
+    reflection probe's capture, a light bake) still make them as instances; `vox render --plants-on-cpu` and
+    `ViewOptions::plants_on_gpu` do so always, to compare, and `foliage.stats`, the Profiler and `vox render` say
+    which. Measured in the stress scene with one build, plants made on the CPU against on the GPU (least of 60
+    frames; median in brackets): the 60,000 crops, 54,665 plants sent, renderer CPU 4.29 ms (4.79) to 0.56 ms
+    (1.02), the gather 1.68 to 0.23 ms; the meadow, 22,080 sent, 1.69 to 1.11 ms; the GPU frame the same (9.1 and
+    5.1 ms; the Plants pass 0.24 ms for the crops). The pictures match but for a few dozen edge pixels in two
+    million, with the same plants drawn at each LOD and as impostors. Tests: a plant's record read back as the
+    shader reads it, the pool's blocks taken and joined, a chunk behind the camera kept only while its shadow falls
+    into view; on the GPU, plants made on the GPU and the CPU look the same in a turned and stretched Foliage, a
+    wall of 102,400 plants drawn past the Objs' cap, and the counts in both ways.
   - [ ] Voxel impostors for bushes and trees.
   - [ ] Plant shadows by tier.
   - [ ] Far grass from the ground's small-cube relief.

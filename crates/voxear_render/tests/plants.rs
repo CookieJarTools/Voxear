@@ -62,6 +62,13 @@ fn the_plants_kept_sent_and_drawn_are_counted() {
     let Ok(mut renderer) = Renderer::new_offscreen(WIDTH, HEIGHT, &RendererSettings::default()) else {
         return eprintln!("skipping: no usable GPU");
     };
+    // Made on the GPU from their records, and on the CPU as instances.
+    for on_gpu in [true, false] {
+        plants_are_counted(&mut renderer, on_gpu);
+    }
+}
+
+fn plants_are_counted(renderer: &mut Renderer, on_gpu: bool) {
     let mut world = World::new();
     let cube = renderer.primitive(Primitive::Cube).unwrap();
     let green =
@@ -85,8 +92,8 @@ fn the_plants_kept_sent_and_drawn_are_counted() {
     let sun = Quat::from_rotation_arc(Vec3::Z, Vec3::new(0.3, -1.0, 0.5).normalize());
     world.spawn((Light::directional(Vec3::ONE, 3.0), Transform::new(Vec3::ZERO, sun, Vec3::ONE)));
     // Cascades draw every caster's shadow every frame, where the sun's kept pages draw a still plant's only once.
-    let cascades = ViewOptions { sun_shadows: Some(voxear_render::SunShadows::Cascades), ..ViewOptions::default() };
-    renderer.set_view_options(cascades);
+    let sun_shadows = Some(voxear_render::SunShadows::Cascades);
+    renderer.set_view_options(ViewOptions { sun_shadows, plants_on_gpu: on_gpu, ..ViewOptions::default() });
     // The GPU's counts are read back a frame or two after it drew them.
     let counted = |renderer: &mut Renderer, world: &World| {
         for frame in 0..4 {
@@ -94,9 +101,9 @@ fn the_plants_kept_sent_and_drawn_are_counted() {
         }
         renderer.stats().plants
     };
-    let plants = counted(&mut renderer, &world);
+    let plants = counted(renderer, &world);
     // The grid straddles the borders of four chunks 16 m across.
-    assert_eq!((plants.foliages, plants.plants, plants.chunks), (1, 100, 4), "{plants:?}");
+    assert_eq!((plants.foliages, plants.plants, plants.chunks, plants.on_gpu), (1, 100, 4, on_gpu), "{plants:?}");
     assert_eq!((plants.sent, plants.casting, plants.sent_impostors), (100, 100, 0), "{plants:?}");
     assert!(plants.drawn() > 50 && plants.drawn() <= 100, "most in view and none twice: {plants:?}");
     assert_eq!(plants.drawn(), plants.lods[0] + plants.lods[1..].iter().sum::<u32>());
@@ -108,11 +115,110 @@ fn the_plants_kept_sent_and_drawn_are_counted() {
         world.get_mut::<Plants>(grove).unwrap().remove(number);
     }
     world.get_mut::<Foliage>(grove).unwrap().shadow_distance = 0.0;
-    let plants = counted(&mut renderer, &world);
+    let plants = counted(renderer, &world);
     assert_eq!((plants.plants, plants.sent, plants.casting, plants.shadow_draws), (90, 90, 0, 0), "{plants:?}");
 
     // Out of reach, nothing is sent or drawn, though the plants are still kept.
     world.get_mut::<Foliage>(grove).unwrap().draw_distance = 5.0;
-    let plants = counted(&mut renderer, &world);
+    let plants = counted(renderer, &world);
     assert_eq!((plants.plants, plants.chunks_sent, plants.sent, plants.drawn()), (90, 0, 0, 0), "{plants:?}");
+}
+
+/// The same leaning, turned, tinted plants, drawn from the records the GPU
+/// keeps and from instances made on the CPU, in a Foliage whose Obj is
+/// turned and stretched.
+#[test]
+fn plants_made_on_the_gpu_look_as_those_made_on_the_cpu() {
+    let Ok(mut renderer) = Renderer::new_offscreen(WIDTH, HEIGHT, &RendererSettings::default()) else {
+        return eprintln!("skipping: no usable GPU");
+    };
+    let mut world = World::new();
+    let cube = renderer.primitive(Primitive::Cube).unwrap();
+    let white =
+        renderer.add_material(&MaterialDesc { base_color: [1.0, 1.0, 1.0, 1.0], ..MaterialDesc::default() }).unwrap();
+    let foliage = Foliage {
+        mesh: cube,
+        material: white,
+        draw_distance: 100.0,
+        fade_distance: 1.0,
+        shadow_distance: 50.0,
+        healthy_color: [0.2, 0.9, 0.3],
+        dry_color: [0.9, 0.7, 0.2],
+        color_spread: 2.0,
+        impostors: Impostors::Off,
+        impostor_distance: 60.0,
+    };
+    let grid = (0..64)
+        .map(|n| {
+            let (x, z) = ((n % 8) as f32 - 3.5, (n / 8) as f32);
+            let mut plant = Plant::new([x * 1.2, 0.0, z * 1.2], n as f32 * 0.7, 0.4 + (n % 5) as f32 * 0.1);
+            plant.lean = [((n % 3) as f32 - 1.0) * 0.3, ((n % 4) as f32 - 1.5) * 0.2];
+            plant
+        })
+        .collect();
+    let placed = Transform::new(Vec3::new(0.5, -1.5, 8.0), Quat::from_rotation_y(0.4), Vec3::new(1.0, 1.5, 1.0));
+    world.spawn((foliage, Plants::new(grid), placed));
+    world.spawn((Camera::default(), Transform::new(Vec3::ZERO, Quat::IDENTITY, Vec3::ONE)));
+    let sun = Quat::from_rotation_arc(Vec3::Z, Vec3::new(0.3, -1.0, 0.5).normalize());
+    world.spawn((Light::directional(Vec3::ONE, 3.0), Transform::new(Vec3::ZERO, sun, Vec3::ONE)));
+    let anti_aliasing = AntiAliasing { mode: AntiAliasingMode::Off, ..AntiAliasing::default() };
+    world.insert_resource(PostProcess { anti_aliasing, ..PostProcess::neutral() });
+    let picture = |renderer: &mut Renderer, on_gpu: bool| {
+        renderer.set_view_options(ViewOptions { plants_on_gpu: on_gpu, ..ViewOptions::default() });
+        for frame in 0..4 {
+            renderer.render(&world, frame as f32 / 60.0).unwrap();
+        }
+        (renderer.read_pixels().unwrap().2, renderer.stats().plants)
+    };
+    let (on_cpu, cpu_counts) = picture(&mut renderer, false);
+    let (on_gpu, gpu_counts) = picture(&mut renderer, true);
+    assert!(!cpu_counts.on_gpu && gpu_counts.on_gpu, "{cpu_counts:?} {gpu_counts:?}");
+    assert_eq!((gpu_counts.sent, gpu_counts.casting, gpu_counts.left_out), (64, 64, 0), "{gpu_counts:?}");
+    assert_eq!(gpu_counts.drawn(), cpu_counts.drawn(), "{cpu_counts:?} {gpu_counts:?}");
+    // The plants cover a good part of the picture, and it is the same but for a rounded pixel here and there.
+    let lit = on_gpu.chunks(4).filter(|p| p[0] as u32 + p[1] as u32 + p[2] as u32 > 120).count();
+    let differ =
+        on_gpu.chunks(4).zip(on_cpu.chunks(4)).filter(|(a, b)| (0..3).any(|c| a[c].abs_diff(b[c]) > 12)).count();
+    let pixels = (WIDTH * HEIGHT) as usize;
+    assert!(lit > pixels / 20, "the plants are drawn: {lit} of {pixels}");
+    assert!(differ < pixels / 500, "{differ} pixels of {pixels} differ");
+}
+
+/// A field of more plants than a view draws Objs, all made and drawn on the
+/// GPU.
+#[test]
+fn more_plants_than_the_objs_cap_are_drawn_on_the_gpu() {
+    let Ok(mut renderer) = Renderer::new_offscreen(WIDTH, HEIGHT, &RendererSettings::default()) else {
+        return eprintln!("skipping: no usable GPU");
+    };
+    let mut world = World::new();
+    let cube = renderer.primitive(Primitive::Cube).unwrap();
+    let green =
+        renderer.add_material(&MaterialDesc { base_color: [0.2, 0.8, 0.2, 1.0], ..MaterialDesc::default() }).unwrap();
+    let foliage = Foliage {
+        mesh: cube,
+        material: green,
+        draw_distance: 100.0,
+        fade_distance: 1.0,
+        shadow_distance: 0.0,
+        healthy_color: [1.0; 3],
+        dry_color: [1.0; 3],
+        color_spread: 8.0,
+        impostors: Impostors::Off,
+        impostor_distance: 60.0,
+    };
+    // A wall of 320 by 320 small cubes 10 cm apart, standing 30 m ahead, facing the camera: none hides another.
+    let side = 320;
+    let wall = (0..side * side)
+        .map(|n| Plant::new([(n % side) as f32 * 0.1 - 16.0, (n / side) as f32 * 0.1 - 16.0, 0.0], 0.0, 0.05))
+        .collect();
+    world.spawn((foliage, Plants::new(wall), Transform::from_position(Vec3::new(0.0, 0.0, 30.0))));
+    world.spawn((Camera::default(), Transform::new(Vec3::ZERO, Quat::IDENTITY, Vec3::ONE)));
+    for frame in 0..4 {
+        renderer.render(&world, frame as f32 / 60.0).unwrap();
+    }
+    let plants = renderer.stats().plants;
+    assert!(plants.on_gpu, "{plants:?}");
+    assert_eq!((plants.plants, plants.sent, plants.left_out), (102_400, 102_400, 0), "{plants:?}");
+    assert!(plants.drawn() > 65_536, "past the 65,536 Objs a view draws: {plants:?}");
 }

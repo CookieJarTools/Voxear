@@ -1965,10 +1965,10 @@ pub const CALLS: &[CallInfo] = &[
     },
     CallInfo {
         name: "foliage.stats",
-        about: "The plants of every Foliage as the renderer drew them last frame: the Foliages in the open scenes and those drawing, the plants in their lists, their chunks and those within reach, the plants sent for the GPU to cull (as impostors, casting shadows) against the most a frame takes, the instances culled in all, what the GPU drew of them (by LOD, as impostors, shadow draws), the renderer's time gathering them on the CPU, the frame's GPU passes, and how plants move.",
+        about: "The plants of every Foliage as the renderer drew them last frame: the Foliages in the open scenes and those drawing, the plants in their lists, their chunks and those within reach, the plants sent for the GPU to cull (as impostors where made on the CPU, casting shadows) against the most a frame takes, whether the GPU made them from its records and how many were left out past the most, the instances culled in all, what the GPU drew of them (by LOD, as impostors, shadow draws), the renderer's time gathering them on the CPU, the frame's GPU passes, and how plants move.",
         args: &[],
         changes: false,
-        returns: "{ foliages, drawing, plants, chunks, chunks_sent, sent, sent_impostors, casting, capacity, instances, drawn, lods: [n], impostors, shadow_draws, gather_ms, gpu_frame_ms, passes: [{ pass, ms }], motion: { wind, bend, interaction, push, spring } }",
+        returns: "{ foliages, drawing, plants, chunks, chunks_sent, sent, sent_impostors, casting, capacity, on_gpu, left_out, instances, drawn, lods: [n], impostors, shadow_draws, gather_ms, gpu_frame_ms, passes: [{ pass, ms }], motion: { wind, bend, interaction, push, spring } }",
     },
     CallInfo {
         name: "foliage.set",

@@ -2387,6 +2387,56 @@ struct GhostFace
     uint colour;
 };
 
+// A plant of a Foliage as the GPU keeps it: where it stands in its Obj, its size, how it is turned (a quaternion of
+// four signed 16-bit parts) and its tint (RGBA8, 0 for none).
+struct Plant
+{
+    float3 position;
+    float scale;
+    uint2 rotation;
+    uint tint;
+    uint pad;
+};
+
+// What every plant of one Foliage shares this frame: where its Obj is, its mesh and material, from how far it fades
+// out and is gone, and its impostor's quad, material and sphere, and from how far it takes over.
+struct PlantKind
+{
+    Mat4 model;
+    uint mesh;
+    uint material;
+    float2 fade;
+    uint impostorMesh;
+    uint impostorMaterial;
+    float impostorFrom;
+    uint pad;
+    float4 impostorSphere;
+};
+
+// A chunk of plants sent this frame: where its plants start in the pool and how many, where their instances start
+// after the first plant's, its Foliage's kind, and the flags its instances take.
+struct PlantJob
+{
+    uint first;
+    uint count;
+    uint instance;
+    uint kind;
+    uint flags;
+    uint pad0;
+    uint pad1;
+    uint pad2;
+};
+
+// This frame's plants: the view's camera, how many chunks, and where their instances start and how many.
+struct PlantHeader
+{
+    float3 camera;
+    uint jobs;
+    uint first;
+    uint count;
+    uint2 pad;
+};
+
 struct Buffers
 {
     Instance* instances;
@@ -2523,6 +2573,11 @@ struct Buffers
     float* shapeWeights;
     // This frame's Distortions in the world, the nearest first (post.slang's distortionFragment).
     Distortion* distortions;
+    // This view's plants of every Foliage, made into instances by plants.slang (src/foliage.rs).
+    PlantHeader* plantHeader;
+    PlantJob* plantJobs;
+    PlantKind* plantKinds;
+    Plant* plantRecords;
 };
 
 static const uint INSTANCE_BONES_WEIGHED = 1;

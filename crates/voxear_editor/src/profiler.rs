@@ -539,7 +539,16 @@ impl Profiler {
             ("Plants by LOD", if plant_lods.is_empty() { "-".into() } else { plant_lods.join(" / ") }),
             ("Plant impostors", plants.impostors.to_string()),
             ("Plant shadows", format!("{} draws · {} casting", plants.shadow_draws, plants.casting)),
-            ("Plant chunks", format!("{} of {} · {} Foliages", plants.chunks_sent, plants.chunks, plants.foliages)),
+            (
+                "Plant chunks",
+                format!(
+                    "{} of {} · {} Foliages · made on the {}",
+                    plants.chunks_sent,
+                    plants.chunks,
+                    plants.foliages,
+                    if plants.on_gpu { "GPU" } else { "CPU" }
+                ),
+            ),
             ("Foliage CPU", format!("{:.2} ms", plants.gather_ms)),
             ("Lights per cluster", stats.cluster_max_lights.to_string()),
             ("Posed parts", format!("{} skinned · {} by bones", stats.posed.skinned, stats.posed.by_bones)),

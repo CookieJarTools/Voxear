@@ -314,12 +314,25 @@ void cullLocalShadow(Frame* frame, uint light, uint instance, Mesh mesh, float3 
 void cullMain(uint3 id : SV_DispatchThreadID)
 {
     Frame* frame = push.frame;
-    if (id.x >= frame->instanceCount)
+    // Past the Objs, a thread to each plant the plants' pass made into an instance after them (plants.slang).
+    uint index = id.x;
+    if (index >= frame->instanceCount)
     {
-        return;
+        uint plant = index - frame->instanceCount;
+        // With no Objs, the one workgroup the cull always runs reaches here with no plants either.
+        PlantHeader* plants = buffers()->plantHeader;
+        if (plants == nullptr)
+        {
+            return;
+        }
+        if (plant >= plants->count)
+        {
+            return;
+        }
+        index = plants->first + plant;
     }
 
-    Instance instance = buffers()->instances[id.x];
+    Instance instance = buffers()->instances[index];
     // A terrain's mesh for rays: the ground is drawn by its own passes (terrain.slang).
     if ((instance.flags & INSTANCE_RAYS_ONLY) != 0)
     {
@@ -347,7 +360,7 @@ void cullMain(uint3 id : SV_DispatchThreadID)
         }
         if (list >= LIST_LOCAL_SHADOW)
         {
-            cullLocalShadow(frame, list - LIST_LOCAL_SHADOW, id.x, mesh, center, radius, scale);
+            cullLocalShadow(frame, list - LIST_LOCAL_SHADOW, index, mesh, center, radius, scale);
             return;
         }
         // A displaced surface's pieces cast its sun shadow, drawn once diced (dice.slang); its virtual shadow pages,
@@ -356,7 +369,7 @@ void cullMain(uint3 id : SV_DispatchThreadID)
         {
             return;
         }
-        cullShadow(frame, list - LIST_SHADOW, id.x, mesh, center, radius, scale);
+        cullShadow(frame, list - LIST_SHADOW, index, mesh, center, radius, scale);
         return;
     }
 
@@ -369,7 +382,7 @@ void cullMain(uint3 id : SV_DispatchThreadID)
             InterlockedAdd(buffers()->diceCounts[0], 1, at);
             if (at < 4096)
             {
-                buffers()->dicedInstances[at] = id.x;
+                buffers()->dicedInstances[at] = index;
             }
         }
         return;
@@ -383,9 +396,9 @@ void cullMain(uint3 id : SV_DispatchThreadID)
 
     if (list == LIST_EARLY)
     {
-        if (inFrustum && buffers()->visibility[id.x] != 0)
+        if (inFrustum && buffers()->visibility[index] != 0)
         {
-            emitFading(frame, twoSided ? LIST_TWO_SIDED : LIST_EARLY, id.x, mesh, lod);
+            emitFading(frame, twoSided ? LIST_TWO_SIDED : LIST_EARLY, index, mesh, lod);
             count(STAT_DRAWN_EARLY);
         }
         return;
@@ -401,17 +414,17 @@ void cullMain(uint3 id : SV_DispatchThreadID)
     {
         count(STAT_OCCLUSION_CULLED);
     }
-    if (visible && buffers()->visibility[id.x] == 0)
+    if (visible && buffers()->visibility[index] == 0)
     {
-        emitFading(frame, twoSided ? LIST_TWO_SIDED + 1 : LIST_LATE, id.x, mesh, lod);
+        emitFading(frame, twoSided ? LIST_TWO_SIDED + 1 : LIST_LATE, index, mesh, lod);
         count(STAT_DRAWN_LATE);
     }
     if (!visible)
     {
         // Hidden instances snap to the right LOD when they reappear.
-        buffers()->lodState[id.x] = 0;
+        buffers()->lodState[index] = 0;
     }
-    buffers()->visibility[id.x] = visible ? 1 : 0;
+    buffers()->visibility[index] = visible ? 1 : 0;
 }
 
 // The meshlet pass: a thread for each meshlet the cull queued, a round of

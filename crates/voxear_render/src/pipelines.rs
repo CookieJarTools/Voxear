@@ -159,6 +159,8 @@ pub struct Pipelines {
     pub sky_light: vk::Pipeline,
     /// Pushes through foliage: springing back, and this frame's stamped.
     pub foliage_push: vk::Pipeline,
+    /// Makes a Foliage's plants into instances from their records (plants.slang, in foliage_push's module).
+    pub plant_expand: vk::Pipeline,
     /// Presses this frame's tracks into the map round the camera (see `tracks`).
     pub tracks: vk::Pipeline,
     /// Steps the simulated particles (see `particle_sim`).
@@ -901,6 +903,7 @@ impl Pipelines {
             glass_copy: maker.compute("Glass copy", glass, c"glassCopyMain")?,
             glass_shadow_mip: maker.compute("Glass shadow mips", glass, c"glassShadowMipMain")?,
             foliage_push: maker.compute("Foliage pushes", foliage_push, c"pushMain")?,
+            plant_expand: maker.compute("Plants", foliage_push, c"expandMain")?,
             tracks: maker.compute("Tracks", tracks, c"tracksMain")?,
             particle_sim: maker.compute("Particle simulation", particle_sim, c"simulateMain")?,
             erosion_flux: maker.compute("Erosion flow", erosion, c"erosionFlux")?,
@@ -1679,6 +1682,7 @@ impl Pipelines {
             self.exposure,
             self.glass_copy,
             self.foliage_push,
+            self.plant_expand,
             self.tracks,
             self.particle_sim,
             self.erosion_flux,

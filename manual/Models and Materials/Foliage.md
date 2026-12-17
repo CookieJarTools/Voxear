@@ -127,7 +127,9 @@ within = 6.0
 
 ## How many
 
-A view draws up to 65,536 meshes, Objs and plants together. Plants are counted only within their draw distance of the camera, so a grass clump to a square metre drawn out to 60 metres is about 11,000 plants however large the field. A plant mesh can be a whole clump of blades: fewer, larger plants draw faster than many small ones.
+A view draws up to 65,536 Objs, and up to 131,072 plants besides. Plants are counted only within their draw distance of the camera, so a grass clump to a square metre drawn out to 60 metres is about 11,000 plants however large the field. A plant mesh can be a whole clump of blades: fewer, larger plants draw faster than many small ones.
+
+The GPU keeps each Foliage's plants, 32 bytes a plant, and makes them into what it draws each frame, so plants cost the CPU only their chunks, squares 16 metres across: a chunk out of view is left out unless its plants' shadows fall into view. `vox render --plants-on-cpu` makes them on the CPU each frame instead, to compare. A frame that takes a reflection probe's picture, or that a light bake traces, makes them on the CPU too, as its rays need them there.
 
 The Profiler's plant rows show how many were drawn and how, and what gathering them took (see [[The Profiler]]); a script reads the same from `Foliage.Stats`:
 

@@ -268,6 +268,13 @@ use crate::{
 };
 
 const MAX_INSTANCES: u64 = 64 * 1024;
+/// The most instances a view draws: its Objs' and its plants', which the GPU
+/// makes after them (see `foliage`).
+const MOST_DRAWN: u64 = MAX_INSTANCES + foliage::MAX_PLANTS as u64;
+/// Where the plants' chunks and kinds start in a frame's tables of them,
+/// after its header.
+const PLANT_JOBS_AT: u64 = 256;
+const PLANT_KINDS_AT: u64 = PLANT_JOBS_AT + (foliage::MAX_PLANT_JOBS * size_of::<gpu::GpuPlantJob>()) as u64;
 const MAX_LIGHTS: u64 = 1024;
 /// The meshlet lists start with room for this many meshlets of each
 /// instance list's draws, and grow with the scene (see `gpu::meshlet_list`).
@@ -620,6 +627,9 @@ struct FrameBuffers {
     /// This view's print ghosts and their faces, made the first time a view
     /// draws one (see `print_ghost`).
     ghosts: Option<Buffer>,
+    /// This frame's plants' header, chunks and kinds, made the first time a
+    /// view draws plants on the GPU (see `foliage`).
+    plants: Option<Buffer>,
     /// What the voxels' depth pass met in each pixel, made for the size the
     /// view draws at.
     voxels_seen: Option<Buffer>,
@@ -761,6 +771,18 @@ impl FrameBuffers {
         Ok(self.pack_frame.as_ref().expect("made above"))
     }
 
+    /// Makes the tables of the plants the GPU makes into instances, the
+    /// first time a view draws them.
+    fn fit_plants(&mut self, gpu: &Gpu, slot: usize) -> Result<&Buffer> {
+        if self.plants.is_none() {
+            let name = format!("{}plant tables {slot}", self.prefix);
+            let size = PLANT_KINDS_AT + (foliage::MAX_PLANT_KINDS * size_of::<gpu::GpuPlantKind>()) as u64;
+            let usage = vk::BufferUsageFlags::STORAGE_BUFFER;
+            self.plants = Some(gpu.create_buffer(&name, size, usage, MemoryLocation::CpuToGpu)?);
+        }
+        Ok(self.plants.as_ref().expect("made above"))
+    }
+
     /// Makes sure the print ghosts have room for as many as can be drawn,
     /// with as many faces as they can have together.
     fn fit_ghosts(&mut self, gpu: &Gpu, slot: usize) -> Result<&Buffer> {
@@ -815,7 +837,7 @@ impl FrameBuffers {
         if needed <= have {
             return Ok(());
         }
-        let capacity = needed.max(have + have / 2).min(MAX_INSTANCES as u32);
+        let capacity = needed.max(have + have / 2).min(MOST_DRAWN as u32);
         let make = |list| create_draw_lists(gpu, &self.prefix, slot, capacity, list);
         let (instances, draws, draw_instances) =
             (make(DrawList::Instances)?, make(DrawList::Draws)?, make(DrawList::DrawInstances)?);
@@ -3743,9 +3765,9 @@ impl View {
             (0..FRAMES_IN_FLIGHT).map(|slot| create_frame_buffers(gpu, &named(""), slot)).collect::<Result<_>>()?;
         let persistent = vk::BufferUsageFlags::STORAGE_BUFFER | vk::BufferUsageFlags::TRANSFER_DST;
         let visibility =
-            gpu.create_buffer(&named("visibility"), MAX_INSTANCES * 4, persistent, MemoryLocation::GpuOnly)?;
+            gpu.create_buffer(&named("visibility"), MOST_DRAWN * 4, persistent, MemoryLocation::GpuOnly)?;
         let lod_state =
-            gpu.create_buffer(&named("lod state"), MAX_INSTANCES * 4, persistent, MemoryLocation::GpuOnly)?;
+            gpu.create_buffer(&named("lod state"), MOST_DRAWN * 4, persistent, MemoryLocation::GpuOnly)?;
         // Each cell's push along x and z, and how high what made it stood and how far up and down it reaches.
         let cells = u64::from(gpu::PUSH_CELLS * gpu::PUSH_CELLS) * 16;
         let foliage_pushes = gpu.create_buffer(&named("foliage pushes"), cells, persistent, MemoryLocation::GpuOnly)?;
@@ -3876,10 +3898,11 @@ impl View {
                 voxels,
                 voxels_seen,
                 ghosts,
+                plants,
                 ..
             } = buffers;
             let made = block_draws.into_iter().chain(pack_frame).chain(voxels.into_iter().flatten()).chain(voxels_seen);
-            for buffer in made.chain(ghosts) {
+            for buffer in made.chain(ghosts).chain(plants) {
                 frames.retire(Retired::Buffer(buffer));
             }
             for buffer in vsm.into_iter().chain(lamp_vsm).flat_map(|vsm| [vsm.table, vsm.gpu_table, vsm.requests, vsm.readback]) {
@@ -3912,6 +3935,9 @@ impl View {
             }
         }
         for buffer in [self.visibility, self.lod_state, self.exposure, self.foliage_pushes, self.tracks] {
+            frames.retire(Retired::Buffer(buffer));
+        }
+        for buffer in self.foliage.into_buffers() {
             frames.retire(Retired::Buffer(buffer));
         }
         for buffer in self.ocean.into_buffers() {
@@ -4366,13 +4392,27 @@ impl View {
             let moved = |[x, y, z, d]: [f32; 4]| [x, y, z, d - voxear_core::math::Vec3::new(x, y, z).dot(offset)];
             let planes = extracted.frame.cull.planes.map(moved);
             let sphere = |mesh| assets.mesh_sphere(mesh);
+            let sun = extracted.has_sun.then(|| voxear_core::math::Vec3::from(extracted.frame.sun_direction));
+            // The GPU makes the plants' instances, but in a frame that traces them on the CPU: one that captures a
+            // reflection probe, or one a bake traces.
+            let capturing = setup
+                .probes
+                .filter(|_| self.number == 0 && portal.is_none())
+                .and_then(|probes| probes.job)
+                .is_some_and(|job| matches!(job.kind, reflection_probes::JobKind::Capture { .. }));
+            let on_gpu = self.options.plants_on_gpu && !capturing && !setup.baked.baking;
             let gathering = profile_marker!("Foliage").scope();
-            self.foliage.gather(world, seen_from, &planes, &mut extracted, &sphere, &assets.impostors);
+            let seen = (seen_from, &planes, sun);
+            self.foliage.gather(world, seen, &mut extracted, &sphere, &assets.impostors, on_gpu);
+            self.foliage.upload(gpu, &self.buffers[slot].prefix)?;
             drop(gathering);
             if portal.is_some() {
                 for plant in &mut extracted.instances[first..] {
                     scene::rebase(&mut plant.model, offset);
                     scene::rebase(&mut plant.prev_model, offset);
+                }
+                for kind in &mut self.foliage.kinds {
+                    scene::rebase(&mut kind.model, offset);
                 }
             }
         } else {
@@ -4411,6 +4451,8 @@ impl View {
         }
         let instance_count = extracted.instances.len().min(MAX_INSTANCES as usize);
         let opaque_count = opaque.min(instance_count);
+        // The plants the GPU makes into instances after the Objs', for the cull to take after the opaque ones.
+        let plants_sent = if self.foliage.on_gpu { self.foliage.counts.sent } else { 0 };
         let moving = profile_marker!("Motion").scope();
         self.track_motion(&mut extracted);
         drop(moving);
@@ -4450,6 +4492,7 @@ impl View {
         let marking = profile_marker!("Mark Still").scope();
         if caching || virtual_sun || virtual_lamps {
             self.shadow_cache.mark_still(&mut extracted, opaque_count, assets);
+            self.shadow_cache.note_plants(&self.foliage.started_casting, offset);
             self.shadow_cache.note_blocks(&seen_blocks);
             self.shadow_cache.note_terrains(&seen_terrains);
         } else {
@@ -4572,7 +4615,10 @@ impl View {
         let ao_reset = self.ao_history != Some(extent);
         self.ao_history = occluded.then_some(extent);
         let light_count = extracted.lights.len().min(MAX_LIGHTS as usize);
-        self.buffers[slot].fit_draws(gpu, slot, instance_count as u32)?;
+        self.buffers[slot].fit_draws(gpu, slot, instance_count as u32 + plants_sent)?;
+        if plants_sent > 0 {
+            self.buffers[slot].fit_plants(gpu, slot)?;
+        }
         drop(shadow_setup);
         drop(extracting);
 
@@ -4584,6 +4630,15 @@ impl View {
             needed += most;
             let casts = instance.flags & gpu::INSTANCE_NO_SHADOW == 0;
             if casts && assets.is_two_sided(MaterialHandle(instance.material)) {
+                two_sided_needed += most;
+                two_sided_casters = true;
+            }
+        }
+        for job in self.foliage.jobs.iter().filter(|_| plants_sent > 0) {
+            let kind = &self.foliage.kinds[job.kind as usize];
+            let most = u64::from(assets.most_meshlets(kind.mesh)) * u64::from(job.count);
+            needed += most;
+            if job.flags & gpu::INSTANCE_NO_SHADOW == 0 && assets.is_two_sided(MaterialHandle(kind.material)) {
                 two_sided_needed += most;
                 two_sided_casters = true;
             }
@@ -5182,6 +5237,26 @@ impl View {
         }
         self.cloud_history = cloudy.then_some(extent);
         frame_data.instance_count = opaque_count as u32;
+        // The plants' header, chunks and kinds, which the plants' pass makes their instances from.
+        let plant_tables = match plants_sent > 0 {
+            true => {
+                let tables = buffers.plants.as_ref().expect("made with the draw lists");
+                let seen_from = voxear_core::math::Vec3::from(extracted.frame.cull.position);
+                let header = gpu::GpuPlantHeader {
+                    camera: seen_from.to_array(),
+                    jobs: self.foliage.jobs.len() as u32,
+                    first: instance_count as u32,
+                    count: plants_sent,
+                    _pad: [0; 2],
+                };
+                tables.write(0, &[header]);
+                tables.write(PLANT_JOBS_AT, &self.foliage.jobs);
+                tables.write(PLANT_KINDS_AT, &self.foliage.kinds);
+                let at = tables.address;
+                [at, at + PLANT_JOBS_AT, at + PLANT_KINDS_AT, self.foliage.records_address()]
+            }
+            false => [0; 4],
+        };
         frame_data.light_count = light_count as u32;
         // Culling from another view's camera, the depth it tests against is that view's; where none drew this frame,
         // there is none, and only the frustum, distances and LODs cull.
@@ -5320,6 +5395,10 @@ impl View {
                     .as_ref()
                     .filter(|_| setup.pack.is_some())
                     .map_or(0, |frame| frame.address),
+                plant_header: plant_tables[0],
+                plant_jobs: plant_tables[1],
+                plant_kinds: plant_tables[2],
+                plant_records: plant_tables[3],
             }],
         );
         buffers.instances.write(0, &extracted.instances[..instance_count]);
@@ -5649,7 +5728,8 @@ impl View {
         let frame_setup = passes::Frame {
             pipelines: *pipelines,
             push,
-            instance_count: opaque_count as u32,
+            instance_count: opaque_count as u32 + plants_sent,
+            plant_jobs: if plants_sent > 0 { self.foliage.jobs.len() as u32 } else { 0 },
             extent,
             wireframe,
             edges,
@@ -6360,6 +6440,7 @@ fn create_frame_buffers(gpu: &Gpu, prefix: &str, slot: usize) -> Result<FrameBuf
         voxels_seen: None,
         block_draws: None,
         ghosts: None,
+        plants: None,
         prefix: prefix.to_string(),
     })
 }

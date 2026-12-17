@@ -49,7 +49,8 @@ def gpu_lock() -> Path:
 def copy_sample(work: Path) -> Path:
     copy = work / "Stress"
     work.mkdir(parents=True, exist_ok=True)
-    left_out = ["--exclude=.voxear/Editor", "--exclude=.voxear/ImportCache", "--exclude=.voxear/Backups"]
+    # The copy's own .voxear, its import cache among it, is kept from run to run and never copied over.
+    left_out = ["--exclude=/.voxear/"]
     subprocess.run(["rsync", "-a", "--delete", *left_out, f"{ROOT / 'samples' / 'Stress'}/", f"{copy}/"], check=True)
     # Calls to the copy must not reach an editor open on the checkout's sample.
     shutil.rmtree(copy / ".voxear" / "Editor", ignore_errors=True)

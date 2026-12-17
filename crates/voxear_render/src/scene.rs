@@ -460,6 +460,10 @@ pub struct ViewOptions {
     /// frame to frame, drawing only what moves each frame (see
     /// `shadow_cache`). On by default; off, to compare.
     pub local_shadow_cache: bool,
+    /// Whether a Foliage's plants are made into instances on the GPU, from
+    /// records of them kept there, rather than each frame on the CPU (see
+    /// `foliage`). On by default; off, to compare.
+    pub plants_on_gpu: bool,
     /// How the sun's shadows are drawn, whatever the scene's lighting says,
     /// as `vox render --sun-shadows` does, to compare.
     pub sun_shadows: Option<crate::SunShadows>,
@@ -493,6 +497,7 @@ impl Default for ViewOptions {
             drawn_size: None,
             upscaler: None,
             local_shadow_cache: true,
+            plants_on_gpu: true,
             sun_shadows: None,
             lamp_shadows: None,
             cull_camera: None,

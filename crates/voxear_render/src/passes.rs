@@ -181,7 +181,10 @@ pub struct Draws {
 pub struct Frame {
     pub pipelines: Pipelines,
     pub push: Push,
+    /// How many instances the cull takes: the opaque Objs', then the plants
+    /// the plants' pass makes, from this many chunks of them.
     pub instance_count: u32,
+    pub plant_jobs: u32,
     pub extent: vk::Extent2D,
     /// Opaque meshes are drawn as their edges.
     pub wireframe: bool,
@@ -366,6 +369,7 @@ pub fn record(
     let instances = frame.instance_count;
     let pipelines = frame.pipelines;
 
+    crate::foliage::record_plants(fg, (pipelines, push), frame.plant_jobs);
     crate::foliage::record(fg, (pipelines, push), draws.foliage_pushes);
     if draws.tracks_change {
         crate::tracks::record(fg, (pipelines, push), draws.tracks);

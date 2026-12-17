@@ -1432,6 +1432,71 @@ pub struct GpuBuffers {
     pub shape_weights: u64,
     /// This frame's Distortions in the world (see `distortion`).
     pub distortions: u64,
+    /// This view's plants of every Foliage, made into instances on the GPU
+    /// (see `foliage`): this frame's header, its chunks of plants and their
+    /// Foliages, and the pool of plants they are kept in.
+    pub plant_header: u64,
+    pub plant_jobs: u64,
+    pub plant_kinds: u64,
+    pub plant_records: u64,
+}
+
+/// A plant of a Foliage as the GPU keeps it, 32 bytes where its instance
+/// takes 288: where it stands in its Obj, its size, how it is turned (a
+/// quaternion of four signed 16-bit parts) and its tint (RGBA8, 0 for none).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct GpuPlant {
+    pub position: [f32; 3],
+    pub scale: f32,
+    pub rotation: [u32; 2],
+    pub tint: u32,
+    pub _pad: u32,
+}
+
+/// What every plant of one Foliage shares, this frame: where its Obj is,
+/// its mesh and material, from how far it fades out and is gone, and its
+/// impostor's quad, material and sphere, and from how far it takes over
+/// (`f32::MAX` for never).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct GpuPlantKind {
+    pub model: Mat4Cols,
+    pub mesh: u32,
+    pub material: u32,
+    pub fade: [f32; 2],
+    pub impostor_mesh: u32,
+    pub impostor_material: u32,
+    pub impostor_from: f32,
+    pub _pad: u32,
+    pub impostor_sphere: [f32; 4],
+}
+
+/// A chunk of plants sent this frame: where its plants start in the pool
+/// and how many, where their instances start after the first plant's, its
+/// Foliage's place among the kinds, and the flags its instances take.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct GpuPlantJob {
+    pub first: u32,
+    pub count: u32,
+    pub instance: u32,
+    pub kind: u32,
+    pub flags: u32,
+    pub _pad: [u32; 3],
+}
+
+/// This frame's plants: where the view's camera is, for their impostors,
+/// how many chunks there are, and where their instances start and how
+/// many there are.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct GpuPlantHeader {
+    pub camera: [f32; 3],
+    pub jobs: u32,
+    pub first: u32,
+    pub count: u32,
+    pub _pad: [u32; 2],
 }
 
 /// A print ghost as `shaders/print_ghost.slang` draws it: from its print's
@@ -1948,7 +2013,11 @@ mod tests {
         assert_eq!(size_of::<GpuDdgi>(), 32 * DDGI_CASCADES + 32 + 48);
         assert_eq!(size_of::<GpuLighting>(), lighting);
         assert_eq!(size_of::<GpuPost>(), post);
-        assert_eq!(size_of::<GpuBuffers>(), 87 * 8);
+        assert_eq!(size_of::<GpuBuffers>(), 91 * 8);
+        assert_eq!(size_of::<GpuPlant>(), 32);
+        assert_eq!(size_of::<GpuPlantKind>(), 64 + 32 + 16);
+        assert_eq!(size_of::<GpuPlantJob>(), 32);
+        assert_eq!(size_of::<GpuPlantHeader>(), 32);
         assert_eq!(size_of::<GpuBakedInstance>(), 32 + 16 * 7);
         assert_eq!(size_of::<GpuBakeJob>(), 6 * 8 + 32);
         assert_eq!(size_of::<GpuReflectionProbe>(), 96);

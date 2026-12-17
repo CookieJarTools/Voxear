@@ -374,6 +374,10 @@ enum Commands {
         /// Draw local lights' shadows whole every frame rather than keeping what stands still, to compare.
         #[arg(long)]
         no_shadow_cache: bool,
+        /// Make a Foliage's plants into instances on the CPU each frame rather than on the GPU from records kept
+        /// there, to compare.
+        #[arg(long)]
+        plants_on_cpu: bool,
         /// Draw the sun's shadows as `virtual` shadow maps or `cascades`, whatever the lighting says, to compare.
         #[arg(long, value_parser = ["virtual", "cascades"])]
         sun_shadows: Option<String>,
@@ -629,6 +633,7 @@ fn main() -> Result<()> {
             ui_scale,
             no_meshlet_culling,
             no_shadow_cache,
+            plants_on_cpu,
             sun_shadows,
             lamp_shadows,
             no_mesh_shaders,
@@ -684,6 +689,7 @@ fn main() -> Result<()> {
                 render_scale: render_scale.or(quality.map(UpscaleQuality::scale)),
                 upscaler,
                 local_shadow_cache,
+                plants_on_gpu: !plants_on_cpu,
                 sun_shadows: sun_shadows.as_deref().and_then(voxear_render::SunShadows::named),
                 lamp_shadows: lamp_shadows.as_deref().and_then(voxear_render::LampShadows::named),
                 ..ViewOptions::default()
@@ -1291,10 +1297,11 @@ fn render(path: &Path, shot: Shot, prepare: Prepare, renderdoc: bool) -> Result<
     let plants = stats.plants;
     if plants.foliages > 0 {
         println!(
-            "plants: {} kept · {} sent of {} · {} drawn ({}) · {} impostors · {} shadow draws · gathered in {:.2} ms",
+            "plants: {} kept · {} sent of {} ({}) · {} drawn ({}) · {} impostors · {} shadow draws · gathered in {:.2} ms",
             plants.plants,
             plants.sent,
             plants.capacity,
+            if plants.on_gpu { "made on the GPU" } else { "made on the CPU" },
             plants.drawn(),
             plants.lods.iter().map(u32::to_string).collect::<Vec<_>>().join(" / "),
             plants.impostors,

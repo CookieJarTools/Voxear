@@ -268,7 +268,7 @@ impl DistortionPreset {
                 ..burst(0.35)
             },
             Self::Ripple => {
-                Distortion { shape: DistortionShape::Ripple, strength: 0.06, split: 0.6, width: 0.2, ..burst(1.4) }
+                Distortion { shape: DistortionShape::Ripple, strength: 0.14, split: 0.6, width: 0.2, ..burst(1.4) }
             }
             Self::HeatHaze => Distortion {
                 shape: DistortionShape::Haze,
@@ -337,17 +337,17 @@ impl ScreenPulse {
         let fade = (1.0 - t) * (1.0 - t) * strength;
         match self {
             Self::Hit => {
-                under.lens += 0.35 * fade;
-                under.fringe += 0.6 * fade;
+                under.lens += 0.08 * fade;
+                under.fringe += 0.8 * fade;
             }
             Self::Damage => {
                 // In quick, then out slowly.
                 let swell = (t / 0.15).min(1.0) * (1.0 - t).powf(1.2) * strength;
-                under.lens += 0.25 * swell;
+                under.lens += 0.06 * swell;
                 under.tint =
                     mix3(under.tint, [1.0, 0.12, 0.08], (swell / (under.tint_amount + swell).max(1e-4)).min(1.0));
                 under.tint_amount += 0.5 * swell;
-                under.fringe += 0.4 * swell;
+                under.fringe += 0.6 * swell;
             }
             Self::Shockwave => {
                 let ring = 0.9 * strength * (1.0 - t).powf(1.5);

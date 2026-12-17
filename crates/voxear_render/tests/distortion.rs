@@ -136,7 +136,9 @@ fn a_distortion_bends_the_picture_behind_it_and_only_there() {
             "{}: {middle} pixels bent in the middle, {corner} in a corner, {parted} with colours parted",
             shape.name()
         );
-        assert!(middle > 1500, "a {} bends the middle: {middle}", shape.name());
+        // A haze is a faint shimmer; the rest bend much more.
+        let least = if shape == DistortionShape::Haze { 600 } else { 2000 };
+        assert!(middle > least, "a {} bends the middle: {middle}", shape.name());
         assert_eq!(corner, 0, "a {} leaves the corners alone", shape.name());
         assert!(parted > 50, "a {} parts colours: {parted}", shape.name());
         world.despawn(source);

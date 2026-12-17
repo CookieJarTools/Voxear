@@ -775,10 +775,11 @@ Bend screenBend(float2 uv, Post post, Frame* frame, float aspect, uint distortio
     float2 fromMiddle = (at - 0.5) * float2(aspect, 1.0);
     if (post.lens != 0.0)
     {
-        // Read nearer the middle the farther out, so the middle swells; below 0 it pinches.
+        // Read nearer the middle the farther out, so the middle swells; below 0 it pinches. Its colours part by a
+        // share of the bend, as a lens's do toward its edges.
         float2 lens = -(at - 0.5) * post.lens * dot(fromMiddle, fromMiddle);
         bend.move += lens;
-        bend.split += lens * post.split;
+        bend.split += lens * post.split * 0.1;
     }
     if (post.pulse != 0.0)
     {
@@ -789,7 +790,7 @@ Bend screenBend(float2 uv, Post post, Frame* frame, float aspect, uint distortio
         float2 way = wayOf(fromMiddle) * float2(1.0 / aspect, 1.0);
         float2 pulse = -way * post.pulse * ring * 0.06;
         bend.move += pulse;
-        bend.split += pulse * post.split;
+        bend.split += pulse * post.split * 0.3;
     }
     if (distortion != NO_TEXTURE && post.localDistortion > 0.0)
     {

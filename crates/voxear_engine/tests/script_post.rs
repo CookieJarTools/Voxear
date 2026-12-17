@@ -33,6 +33,9 @@ public sealed class Looks : SystemBase
 		Log.Info($"quality refused {Post.Current.AmbientOcclusion.Quality}");
 		Screen.SetHdr(HdrMode.On, 250f, 900f);
 		Log.Info($"hdr {Screen.Hdr} showing {Screen.HdrOutput} offered {Screen.HdrAvailable} paper {Screen.PaperWhite}");
+		var wave = Distortion.Play(DistortionPreset.Shockwave, new System.Numerics.Vector3(1f, 2f, 3f), 2f);
+		Log.Info($"played {wave?.Shape} growing {wave?.Grow}");
+		Distortion.Pulse(ScreenPulse.Hit, 0.5f);
 	}
 
 	protected override void Update()
@@ -134,6 +137,17 @@ fn scripts_change_the_post_processing_and_ask_for_hdr() {
     let changes: serde_json::Value = serde_json::from_str(&said("changes ")).unwrap();
     assert_eq!(changes["bloom"], serde_json::json!({ "intensity": 0.3 }));
     assert!(changes.get("tonemap").is_none() && changes.get("fog").is_none(), "{changes}");
+    // A preset plays on an Obj of its own where it was asked, and a pulse is laid over the screen.
+    assert_eq!(said("played "), "Ring growing True");
+    let world = &game.engine.world;
+    let played: Vec<_> = world
+        .query_ref::<(&voxear_render::Distortion, &voxear_scene::Transform)>()
+        .into_iter()
+        .map(|(_, at)| at.position)
+        .collect();
+    assert_eq!(played, [voxear_core::math::Vec3::new(1.0, 2.0, 3.0)]);
+    let pulses = world.resource::<voxear_render::ScreenPulses>().expect("pulses");
+    assert!(matches!(pulses.playing[..], [(voxear_render::ScreenPulse::Hit, _, strength)] if strength == 0.5));
     // A quality there is none of is refused, and what was set stays.
     assert_eq!(said("quality refused "), "Ultra");
     assert_eq!(post_scripts::in_effect(&game.engine.world).bloom.intensity, 0.3);

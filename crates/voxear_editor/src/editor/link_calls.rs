@@ -777,6 +777,8 @@ impl Editor {
                     "cuts": memory.cuts,
                 }))
             }
+            "foliage.stats" => self.foliage_stats(renderer),
+            "foliage.set" => self.foliage_set(args),
             "crowds.get" => {
                 let world = &self.game.engine.world;
                 let settings = world.resource::<voxear_engine::crowds::CrowdSettings>().cloned().unwrap_or_default();

@@ -1475,6 +1475,10 @@ impl Game {
         {
             self.engine.world.insert_resource(renderer.memory_use());
         }
+        // The plants the renderer drew last frame, for scripts to read (`Foliage.Stats`).
+        if let Some(renderer) = renderer.as_deref() {
+            self.engine.world.insert_resource(renderer.stats().plants);
+        }
         // The world's sky and weather are those of the dimension the camera is in, before anything reads them.
         let doomed = crate::dimensions::update(&mut self.engine.world, self.levels.current());
         if !doomed.is_empty() {

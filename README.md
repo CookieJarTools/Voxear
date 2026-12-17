@@ -115,7 +115,8 @@ scene changes it in a `[post]` section; `samples/Lights` has an example, and
 `vox run samples/Hello --bundles` then plays from those bundles as a built game would, logging each one as it opens.
 
 More samples:
-- `samples/Stress` has 1,600 spheres and a wall, for trying culling and LODs.
+- `samples/Stress` has 1,600 spheres and a wall, for trying culling and LODs, and a Vegetation level (a meadow, a field
+  of 60,000 crops and a forest) for timing plants with `tools/vegetation-perf.py`.
 - `samples/Lights` has 256 coloured point lights at night, for clustered lighting.
 - `samples/Effects` has Particle Systems in a wind: a campfire, sparks with tails, dust, a ribbon, tumbling rubble, explosions played from a script, and a million simulated sparks.
 - `samples/Wasteland` has two chibi soldiers built of small cubes, who patrol, run, aim and fire: Mob Motion moves them, and clips in their box models aim.

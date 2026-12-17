@@ -27,6 +27,7 @@ mod models;
 mod grown_plants;
 mod heat_view;
 mod fit_view;
+mod foliage_calls;
 mod place_calls;
 mod prefab_brushes;
 mod nav_view;

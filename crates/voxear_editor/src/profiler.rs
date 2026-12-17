@@ -332,6 +332,7 @@ impl Profiler {
             });
             frame["mesh_pool"] = serde_json::to_value(s.stats.mesh_pool).unwrap_or_default();
             frame["posed"] = serde_json::to_value(s.stats.posed).unwrap_or_default();
+            frame["plants"] = serde_json::to_value(s.stats.plants).unwrap_or_default();
             frame
         });
         read_frames(frames, after, limit, self.frames + 1)
@@ -516,6 +517,8 @@ impl Profiler {
         let lods: Vec<String> = stats.lods.iter().take_while(|&&n| n > 0).map(u32::to_string).collect();
         let pool = stats.mesh_pool;
         let millions = |count: u64| format!("{:.2}M", count as f64 / 1e6);
+        let plants = stats.plants;
+        let plant_lods: Vec<String> = plants.lods.iter().take_while(|&&n| n > 0).map(u32::to_string).collect();
         let counts = [
             ("Objs drawn", format!("{} of {}", stats.drawn_early + stats.drawn_late, stats.instances)),
             ("Frustum culled", stats.frustum_culled.to_string()),
@@ -528,6 +531,12 @@ impl Profiler {
             ("Particle systems", format!("{} of {}", stats.particles.awake, stats.particles.systems)),
             ("By LOD", if lods.is_empty() { "-".into() } else { lods.join(" / ") }),
             ("LOD fades", stats.fade_draws.to_string()),
+            ("Plants drawn", format!("{} of {} sent · {} kept", plants.drawn(), plants.sent, plants.plants)),
+            ("Plants by LOD", if plant_lods.is_empty() { "-".into() } else { plant_lods.join(" / ") }),
+            ("Plant impostors", plants.impostors.to_string()),
+            ("Plant shadows", format!("{} draws · {} casting", plants.shadow_draws, plants.casting)),
+            ("Plant chunks", format!("{} of {} · {} Foliages", plants.chunks_sent, plants.chunks, plants.foliages)),
+            ("Foliage CPU", format!("{:.2} ms", plants.gather_ms)),
             ("Lights per cluster", stats.cluster_max_lights.to_string()),
             ("Posed parts", format!("{} skinned · {} by bones", stats.posed.skinned, stats.posed.by_bones)),
             (

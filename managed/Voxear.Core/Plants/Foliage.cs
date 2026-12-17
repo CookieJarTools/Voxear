@@ -73,6 +73,39 @@ public static class Foliage
 	}
 
 	/// <summary>
+	/// What the renderer drew of every Foliage's plants in the last frame: the plants kept, those within reach, and
+	/// those the GPU drew, by LOD, as impostors and in shadows, with the time gathering them took. All zero without
+	/// the engine.
+	/// </summary>
+	public static FoliageStats Stats
+	{
+		get
+		{
+			if (float.IsNaN(NativeFoliage.Get(NativeFoliage.Plants)))
+			{
+				return new FoliageStats { ByLod = new int[NativeFoliage.Lods] };
+			}
+			var lods = new int[NativeFoliage.Lods];
+			for (var lod = 0; lod < lods.Length; lod++)
+			{
+				lods[lod] = (int)NativeFoliage.Get(NativeFoliage.FirstLod + lod);
+			}
+			return new FoliageStats
+			{
+				Foliages = (int)NativeFoliage.Get(NativeFoliage.Foliages),
+				Plants = (int)NativeFoliage.Get(NativeFoliage.Plants),
+				Sent = (int)NativeFoliage.Get(NativeFoliage.Sent),
+				Drawn = (int)NativeFoliage.Get(NativeFoliage.Drawn),
+				ByLod = lods,
+				Impostors = (int)NativeFoliage.Get(NativeFoliage.Impostors),
+				ShadowDraws = (int)NativeFoliage.Get(NativeFoliage.ShadowDraws),
+				Capacity = (int)NativeFoliage.Get(NativeFoliage.Capacity),
+				GatherMs = NativeFoliage.Get(NativeFoliage.GatherMs),
+			};
+		}
+	}
+
+	/// <summary>
 	/// The wind plants feel this moment, level: which way it blows along X and Z, as long as it is strong, as a Wind
 	/// Zone's strength. From the level's Wind Zone, or the fair day's wind, and the weather where the camera is. Zero
 	/// without the engine or in still air.

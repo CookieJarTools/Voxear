@@ -1242,6 +1242,7 @@ fn render(path: &Path, shot: Shot, prepare: Prepare, renderdoc: bool) -> Result<
                 let timings = renderer.timings();
                 let mut frame = voxear_engine::profile_frames::frame_json(frame, frame_ms, &samples, timings);
                 frame["timed"] = timing.into();
+                frame["plants"] = serde_json::to_value(renderer.stats().plants).unwrap_or_default();
                 saved.push(frame);
             }
         }
@@ -1287,6 +1288,20 @@ fn render(path: &Path, shot: Shot, prepare: Prepare, renderdoc: bool) -> Result<
         stats.drawn_late,
         stats.shadow_draws
     );
+    let plants = stats.plants;
+    if plants.foliages > 0 {
+        println!(
+            "plants: {} kept · {} sent of {} · {} drawn ({}) · {} impostors · {} shadow draws · gathered in {:.2} ms",
+            plants.plants,
+            plants.sent,
+            plants.capacity,
+            plants.drawn(),
+            plants.lods.iter().map(u32::to_string).collect::<Vec<_>>().join(" / "),
+            plants.impostors,
+            plants.shadow_draws,
+            plants.gather_ms
+        );
+    }
     if stats.meshlets > 0 {
         let how = if renderer.uses_mesh_shaders() { "mesh shaders" } else { "compute" };
         println!(

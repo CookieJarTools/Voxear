@@ -129,6 +129,15 @@ within = 6.0
 
 A view draws up to 65,536 meshes, Objs and plants together. Plants are counted only within their draw distance of the camera, so a grass clump to a square metre drawn out to 60 metres is about 11,000 plants however large the field. A plant mesh can be a whole clump of blades: fewer, larger plants draw faster than many small ones.
 
+The Profiler's plant rows show how many were drawn and how, and what gathering them took (see [[The Profiler]]); a script reads the same from `Foliage.Stats`:
+
+```csharp
+var plants = Foliage.Stats;
+Log.Info($"{plants.Drawn} of {plants.Sent} plants drawn, {plants.Impostors} as impostors, in {plants.GatherMs:F2} ms");
+```
+
+To change every Foliage at once while trying how many a level can draw, `vox editor call foliage.set draw_distance=40 shadow_distance=0` sets each one's distances as a step to undo; give `obj` for one alone. `samples/Stress` has a Vegetation level, a meadow, a field of 60,000 crops and a forest with undergrowth, for timing plants: `tools/vegetation-perf.py --vox <a release vox>` draws each and prints what it took.
+
 Clicking a plant in the Scene view selects its Foliage's Obj. Trees that collide, what one becomes when it is cut down, and plants in scripts are in [[Painting and Cutting Plants]]. Something dragged into the Scene view over plants lands on the ground among them, not on top of them.
 
 ## Far trees

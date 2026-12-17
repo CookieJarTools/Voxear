@@ -306,6 +306,49 @@ fn a_tool_reads_the_profilers_frames_with_its_panel_hidden() {
 }
 
 #[test]
+fn a_tool_reads_what_plants_cost_and_sets_every_foliage_at_once() {
+    let dir = hello_copy();
+    let Some((mut renderer, mut editor)) = open(dir.path()) else { return };
+    let made = |editor: &mut Editor, renderer: &mut Renderer, name: &str| {
+        let obj = done(editor, renderer, "obj.create", json!({ "kind": "Empty", "name": name, "position": [0, 0, 0] }));
+        done(editor, renderer, "component.add", json!({ "obj": obj["obj"], "component": "foliage" }));
+        obj["obj"].clone()
+    };
+    let (meadow, wood) = (made(&mut editor, &mut renderer, "Meadow"), made(&mut editor, &mut renderer, "Wood"));
+    frames(&mut editor, &mut renderer, 6);
+    let stats = done(&mut editor, &mut renderer, "foliage.stats", json!({}));
+    assert!(stats["foliages"].as_u64().unwrap() >= 2 && stats["plants"].as_u64().unwrap() > 0, "{stats}");
+    assert!(stats["capacity"].as_u64().unwrap() >= 65_536 && stats["lods"].as_array().unwrap().len() == 6, "{stats}");
+    assert!(stats["gather_ms"].as_f64().is_some() && stats["passes"].is_array(), "{stats}");
+
+    // Every Foliage at once, as one step to undo each.
+    let set = done(&mut editor, &mut renderer, "foliage.set", json!({ "draw_distance": 7.0, "shadow_distance": 0.0 }));
+    assert_eq!(set["changed"].as_array().unwrap().len(), 2, "{set}");
+    let all = set["foliages"].as_array().unwrap();
+    assert!(all.iter().all(|foliage| foliage["draw_distance"] == 7.0 && foliage["shadow_distance"] == 0.0), "{set}");
+    // One Obj's alone, its impostors from a distance; and how every plant moves.
+    let args =
+        json!({ "obj": wood, "impostors": "from", "impostor_distance": 30.0, "wind": 1.5, "interaction": false });
+    let set = done(&mut editor, &mut renderer, "foliage.set", args);
+    assert_eq!(set["changed"], json!([wood]), "{set}");
+    let wood_now = set["foliages"].as_array().unwrap().iter().find(|f| f["obj"] == wood).unwrap().clone();
+    let meadow_now = set["foliages"].as_array().unwrap().iter().find(|f| f["obj"] == meadow).unwrap().clone();
+    assert_eq!((wood_now["impostors"].as_str(), wood_now["impostor_distance"].as_f64()), (Some("from"), Some(30.0)));
+    assert_eq!(meadow_now["impostors"], "auto", "the other Foliage is as it was");
+    assert_eq!((set["motion"]["wind"].as_f64(), set["motion"]["interaction"].as_bool()), (Some(1.5), Some(false)));
+    done(&mut editor, &mut renderer, "undo", json!({}));
+    let back = done(&mut editor, &mut renderer, "foliage.set", json!({}));
+    assert_eq!(back["changed"], json!([]), "nothing given, nothing changed");
+    let wood_back = back["foliages"].as_array().unwrap().iter().find(|f| f["obj"] == wood).unwrap().clone();
+    assert_eq!(wood_back["impostors"], "auto", "undone: {back}");
+
+    let wrong = ask(&mut editor, &mut renderer, "foliage.set", json!({ "draw_distance": -1.0 }));
+    assert_eq!(wrong.unwrap_err().kind, ErrorKind::BadArguments);
+    let none = ask(&mut editor, &mut renderer, "foliage.set", json!({ "impostors": "sometimes" }));
+    assert_eq!(none.unwrap_err().kind, ErrorKind::BadArguments);
+}
+
+#[test]
 fn a_folder_setting_is_set_by_its_path_and_listed_with_it() {
     let dir = hello_copy();
     let Some((mut renderer, mut editor)) = open(dir.path()) else { return };

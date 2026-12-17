@@ -1,3 +1,5 @@
+using System.Linq;
+
 namespace Voxear.Tests;
 
 /// <summary>How plants move, with no engine behind it: numbers read as NaN, the whole as its defaults, and nothing throws.</summary>
@@ -17,5 +19,13 @@ internal static class FoliageTests
 		Check.Near(0.5f, motion.Wind);
 		Check.Near(0.8f, motion.Spring);
 		Check.True(motion.Interaction && Foliage.Blowing == System.Numerics.Vector2.Zero, "still air");
+	}
+
+	[Test]
+	private static void WithoutTheEngineNoPlantIsDrawn()
+	{
+		var stats = Foliage.Stats;
+		Check.True(stats.Plants == 0 && stats.Drawn == 0 && stats.Impostors == 0, "nothing drawn");
+		Check.True(stats.ByLod.Count == 6 && stats.ByLod.All(count => count == 0), "a count for each LOD");
 	}
 }

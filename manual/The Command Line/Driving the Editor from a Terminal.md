@@ -212,6 +212,8 @@ An error has a `kind` a script can test for: `no_such_obj`, `no_such_component`,
 | `navigation.path`, `navigation.nearest` | Find the way from one place to another as a Nav Agent would, and the nearest place to stand to a point |
 | `nav_agent.set_destination` | Send an Obj's Nav Agent somewhere, or stop it |
 | `camera_rig.shake` | Shake a Camera Rig, or every one, while playing |
+| `foliage.stats` | Read what the renderer drew of every Foliage's plants last frame: plants kept, sent and drawn, by LOD, as impostors and in shadows, against the most a frame takes, and the time it took |
+| `foliage.set` | Change every Foliage's distances and impostors at once, or one Obj's, as a step to undo, and how plants move while the editor runs |
 | `crowds.get` | Read the crowd's settings, how many are in each tier and kept as records far off, and how many are posed a frame |
 | `graph.comments`, `graph.comment.add`, `graph.comment.set`, `graph.comment.remove` | Read and change the comments of a generator's graph or a VoxShade shader |
 | `reflection_probe.capture`, `reflection_probes.bake` | Capture a Reflection Probe again, and bake the open level's probes beside it |

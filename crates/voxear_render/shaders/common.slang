@@ -117,6 +117,10 @@ static const uint STAT_MESHLETS_DRAWN = STAT_MESHLETS_OCCLUSION_CULLED + 1;
 static const uint STAT_MESHLETS_SHADOW_DRAWN = STAT_MESHLETS_DRAWN + 1;
 static const uint STAT_DICED_PATCHES = STAT_MESHLETS_SHADOW_DRAWN + 1;
 static const uint STAT_DICE_OVERFLOW = STAT_DICED_PATCHES + 1;
+// A Foliage's plants the main view drew, by LOD, those drawn as impostors, and their shadow draws.
+static const uint STAT_PLANT_LOD = STAT_DICE_OVERFLOW + 1;
+static const uint STAT_PLANT_IMPOSTORS = STAT_PLANT_LOD + MAX_LODS;
+static const uint STAT_PLANT_SHADOW_DRAWS = STAT_PLANT_IMPOSTORS + 1;
 
 static const uint DEBUG_VIEW_NONE = 0;
 static const uint DEBUG_VIEW_LOD = 1;

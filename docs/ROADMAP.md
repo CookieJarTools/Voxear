@@ -48,7 +48,7 @@ Done so far:
   lists, with 3×3 hardware PCF.
 - **Debug views:** LOD colours, shadow cascades, light complexity and normals (`--debug-view`, or F2 to F5 in the
   window).
-- **Samples:** `samples/Stress` (1,600 spheres and a wall) for culling and LOD, `samples/Lights` (256 point lights
+- **Samples:** `samples/Stress` (1,600 spheres and a wall) for culling and LOD, and its Vegetation level for plants, `samples/Lights` (256 point lights
   at night) for clustered lighting, and `samples/Effects` (Particle Systems in a wind, a million sparks among
   them), and `samples/Wasteland` (two chibi soldiers of cubes, walking, running, aiming and firing).
 - **Clustered lighting:** a 16×9×24 froxel grid whose light lists are built on the GPU each frame. 256 lights shade a
@@ -2113,7 +2113,19 @@ Foliage shading (wrap lighting, light through the leaves, a rim of the sun's col
   - [ ] Voxel impostors for bushes and trees.
   - [ ] Plant shadows by tier.
   - [ ] Far grass from the ground's small-cube relief.
-  - [ ] A vegetation stress scene and `foliage.stats`/`foliage.set`.
+  - [x] A vegetation stress scene and `foliage.stats`/`foliage.set`. `samples/Stress`'s Vegetation level: a meadow
+    (tufts 3 a square metre over 160 m, flowers, daisies, tall grass), a field of 60,000 crops in 150 rows, and a
+    forest (trees, pines, bushes, ferns, undergrowth), each 500 m from the next, with a camera over each and one that
+    flies over the meadow at 8 m/s. `tools/vegetation-perf.py --vox <a release vox>` renders each at 1080p and takes
+    each pass's least over 60 frames (depth, shading, shadows) and the renderer's CPU (`Record Passes`, and
+    `Foliage` within it), `--save` and `--compare` for before and after. The gather counts what it kept and sent,
+    the cull what the GPU drew of plants by LOD, as impostors and in shadows (`RenderStats::plants`); the editor
+    shows them as Profiler rows and gives them by `foliage.stats` and with each `profiler.frames` frame, `vox
+    render` prints them, and C# reads `Foliage.Stats`. `foliage.set` changes one or every Foliage's distances and
+    impostors as a step to undo, and how plants move. The meadow before cheaper instances: 9.53 ms GPU (depth 1.40,
+    shading 4.27, shadows 2.00), the gather 0.98 ms of the CPU; 197,930 plants kept, 22,080 sent, 15,798 drawn.
+    Tests: the gather's and the GPU's counts (kept, sent, cut down, out of reach), `foliage.stats` and
+    `foliage.set` over the link, set and undone, the script numbers, C#'s `Foliage.Stats` with no engine.
   - Tests (ground cover): the `.block` rows written and read back and drawn otherwise; a world's kinds and their
     surfaces (shared, held to 8, never stone or sides); the Inspector's rows; a GPU picture of flowers on grass
     and on slabs of grass, none under stone laid over it, none where the block grows nothing.

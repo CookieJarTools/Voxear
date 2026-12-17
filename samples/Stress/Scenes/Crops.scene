@@ -1,0 +1,3307 @@
+# Voxear scene: a field of crops in rows, 60,000 plants each kept on its own
+format = 1
+
+[[obj]]
+id = 200
+name = "Crops"
+position = [500.0, 0.0, 0.0]
+
+[[obj]]
+id = 1000
+name = "Row 1"
+parent = 200
+position = [-74.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 100
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1001
+name = "Row 2"
+parent = 200
+position = [-73.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 101
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1002
+name = "Row 3"
+parent = 200
+position = [-72.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 102
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1003
+name = "Row 4"
+parent = 200
+position = [-71.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 103
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1004
+name = "Row 5"
+parent = 200
+position = [-70.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 104
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1005
+name = "Row 6"
+parent = 200
+position = [-69.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 105
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1006
+name = "Row 7"
+parent = 200
+position = [-68.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 106
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1007
+name = "Row 8"
+parent = 200
+position = [-67.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 107
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1008
+name = "Row 9"
+parent = 200
+position = [-66.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 108
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1009
+name = "Row 10"
+parent = 200
+position = [-65.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 109
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1010
+name = "Row 11"
+parent = 200
+position = [-64.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 110
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1011
+name = "Row 12"
+parent = 200
+position = [-63.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 111
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1012
+name = "Row 13"
+parent = 200
+position = [-62.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 112
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1013
+name = "Row 14"
+parent = 200
+position = [-61.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 113
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1014
+name = "Row 15"
+parent = 200
+position = [-60.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 114
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1015
+name = "Row 16"
+parent = 200
+position = [-59.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 115
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1016
+name = "Row 17"
+parent = 200
+position = [-58.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 116
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1017
+name = "Row 18"
+parent = 200
+position = [-57.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 117
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1018
+name = "Row 19"
+parent = 200
+position = [-56.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 118
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1019
+name = "Row 20"
+parent = 200
+position = [-55.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 119
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1020
+name = "Row 21"
+parent = 200
+position = [-54.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 120
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1021
+name = "Row 22"
+parent = 200
+position = [-53.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 121
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1022
+name = "Row 23"
+parent = 200
+position = [-52.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 122
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1023
+name = "Row 24"
+parent = 200
+position = [-51.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 123
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1024
+name = "Row 25"
+parent = 200
+position = [-50.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 124
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1025
+name = "Row 26"
+parent = 200
+position = [-49.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 125
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1026
+name = "Row 27"
+parent = 200
+position = [-48.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 126
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1027
+name = "Row 28"
+parent = 200
+position = [-47.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 127
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1028
+name = "Row 29"
+parent = 200
+position = [-46.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 128
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1029
+name = "Row 30"
+parent = 200
+position = [-45.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 129
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1030
+name = "Row 31"
+parent = 200
+position = [-44.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 130
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1031
+name = "Row 32"
+parent = 200
+position = [-43.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 131
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1032
+name = "Row 33"
+parent = 200
+position = [-42.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 132
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1033
+name = "Row 34"
+parent = 200
+position = [-41.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 133
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1034
+name = "Row 35"
+parent = 200
+position = [-40.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 134
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1035
+name = "Row 36"
+parent = 200
+position = [-39.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 135
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1036
+name = "Row 37"
+parent = 200
+position = [-38.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 136
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1037
+name = "Row 38"
+parent = 200
+position = [-37.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 137
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1038
+name = "Row 39"
+parent = 200
+position = [-36.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 138
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1039
+name = "Row 40"
+parent = 200
+position = [-35.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 139
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1040
+name = "Row 41"
+parent = 200
+position = [-34.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 140
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1041
+name = "Row 42"
+parent = 200
+position = [-33.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 141
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1042
+name = "Row 43"
+parent = 200
+position = [-32.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 142
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1043
+name = "Row 44"
+parent = 200
+position = [-31.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 143
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1044
+name = "Row 45"
+parent = 200
+position = [-30.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 144
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1045
+name = "Row 46"
+parent = 200
+position = [-29.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 145
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1046
+name = "Row 47"
+parent = 200
+position = [-28.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 146
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1047
+name = "Row 48"
+parent = 200
+position = [-27.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 147
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1048
+name = "Row 49"
+parent = 200
+position = [-26.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 148
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1049
+name = "Row 50"
+parent = 200
+position = [-25.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 149
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1050
+name = "Row 51"
+parent = 200
+position = [-24.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 150
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1051
+name = "Row 52"
+parent = 200
+position = [-23.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 151
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1052
+name = "Row 53"
+parent = 200
+position = [-22.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 152
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1053
+name = "Row 54"
+parent = 200
+position = [-21.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 153
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1054
+name = "Row 55"
+parent = 200
+position = [-20.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 154
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1055
+name = "Row 56"
+parent = 200
+position = [-19.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 155
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1056
+name = "Row 57"
+parent = 200
+position = [-18.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 156
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1057
+name = "Row 58"
+parent = 200
+position = [-17.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 157
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1058
+name = "Row 59"
+parent = 200
+position = [-16.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 158
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1059
+name = "Row 60"
+parent = 200
+position = [-15.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 159
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1060
+name = "Row 61"
+parent = 200
+position = [-14.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 160
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1061
+name = "Row 62"
+parent = 200
+position = [-13.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 161
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1062
+name = "Row 63"
+parent = 200
+position = [-12.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 162
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1063
+name = "Row 64"
+parent = 200
+position = [-11.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 163
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1064
+name = "Row 65"
+parent = 200
+position = [-10.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 164
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1065
+name = "Row 66"
+parent = 200
+position = [-9.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 165
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1066
+name = "Row 67"
+parent = 200
+position = [-8.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 166
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1067
+name = "Row 68"
+parent = 200
+position = [-7.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 167
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1068
+name = "Row 69"
+parent = 200
+position = [-6.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 168
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1069
+name = "Row 70"
+parent = 200
+position = [-5.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 169
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1070
+name = "Row 71"
+parent = 200
+position = [-4.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 170
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1071
+name = "Row 72"
+parent = 200
+position = [-3.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 171
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1072
+name = "Row 73"
+parent = 200
+position = [-2.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 172
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1073
+name = "Row 74"
+parent = 200
+position = [-1.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 173
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1074
+name = "Row 75"
+parent = 200
+position = [-0.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 174
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1075
+name = "Row 76"
+parent = 200
+position = [0.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 175
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1076
+name = "Row 77"
+parent = 200
+position = [1.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 176
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1077
+name = "Row 78"
+parent = 200
+position = [2.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 177
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1078
+name = "Row 79"
+parent = 200
+position = [3.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 178
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1079
+name = "Row 80"
+parent = 200
+position = [4.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 179
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1080
+name = "Row 81"
+parent = 200
+position = [5.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 180
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1081
+name = "Row 82"
+parent = 200
+position = [6.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 181
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1082
+name = "Row 83"
+parent = 200
+position = [7.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 182
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1083
+name = "Row 84"
+parent = 200
+position = [8.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 183
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1084
+name = "Row 85"
+parent = 200
+position = [9.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 184
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1085
+name = "Row 86"
+parent = 200
+position = [10.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 185
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1086
+name = "Row 87"
+parent = 200
+position = [11.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 186
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1087
+name = "Row 88"
+parent = 200
+position = [12.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 187
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1088
+name = "Row 89"
+parent = 200
+position = [13.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 188
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1089
+name = "Row 90"
+parent = 200
+position = [14.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 189
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1090
+name = "Row 91"
+parent = 200
+position = [15.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 190
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1091
+name = "Row 92"
+parent = 200
+position = [16.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 191
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1092
+name = "Row 93"
+parent = 200
+position = [17.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 192
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1093
+name = "Row 94"
+parent = 200
+position = [18.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 193
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1094
+name = "Row 95"
+parent = 200
+position = [19.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 194
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1095
+name = "Row 96"
+parent = 200
+position = [20.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 195
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1096
+name = "Row 97"
+parent = 200
+position = [21.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 196
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1097
+name = "Row 98"
+parent = 200
+position = [22.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 197
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1098
+name = "Row 99"
+parent = 200
+position = [23.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 198
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1099
+name = "Row 100"
+parent = 200
+position = [24.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 199
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1100
+name = "Row 101"
+parent = 200
+position = [25.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 200
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1101
+name = "Row 102"
+parent = 200
+position = [26.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 201
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1102
+name = "Row 103"
+parent = 200
+position = [27.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 202
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1103
+name = "Row 104"
+parent = 200
+position = [28.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 203
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1104
+name = "Row 105"
+parent = 200
+position = [29.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 204
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1105
+name = "Row 106"
+parent = 200
+position = [30.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 205
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1106
+name = "Row 107"
+parent = 200
+position = [31.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 206
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1107
+name = "Row 108"
+parent = 200
+position = [32.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 207
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1108
+name = "Row 109"
+parent = 200
+position = [33.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 208
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1109
+name = "Row 110"
+parent = 200
+position = [34.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 209
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1110
+name = "Row 111"
+parent = 200
+position = [35.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 210
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1111
+name = "Row 112"
+parent = 200
+position = [36.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 211
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1112
+name = "Row 113"
+parent = 200
+position = [37.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 212
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1113
+name = "Row 114"
+parent = 200
+position = [38.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 213
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1114
+name = "Row 115"
+parent = 200
+position = [39.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 214
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1115
+name = "Row 116"
+parent = 200
+position = [40.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 215
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1116
+name = "Row 117"
+parent = 200
+position = [41.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 216
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1117
+name = "Row 118"
+parent = 200
+position = [42.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 217
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1118
+name = "Row 119"
+parent = 200
+position = [43.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 218
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1119
+name = "Row 120"
+parent = 200
+position = [44.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 219
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1120
+name = "Row 121"
+parent = 200
+position = [45.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 220
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1121
+name = "Row 122"
+parent = 200
+position = [46.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 221
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1122
+name = "Row 123"
+parent = 200
+position = [47.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 222
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1123
+name = "Row 124"
+parent = 200
+position = [48.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 223
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1124
+name = "Row 125"
+parent = 200
+position = [49.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 224
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1125
+name = "Row 126"
+parent = 200
+position = [50.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 225
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1126
+name = "Row 127"
+parent = 200
+position = [51.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 226
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1127
+name = "Row 128"
+parent = 200
+position = [52.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 227
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1128
+name = "Row 129"
+parent = 200
+position = [53.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 228
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1129
+name = "Row 130"
+parent = 200
+position = [54.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 229
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1130
+name = "Row 131"
+parent = 200
+position = [55.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 230
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1131
+name = "Row 132"
+parent = 200
+position = [56.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 231
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1132
+name = "Row 133"
+parent = 200
+position = [57.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 232
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1133
+name = "Row 134"
+parent = 200
+position = [58.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 233
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1134
+name = "Row 135"
+parent = 200
+position = [59.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 234
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1135
+name = "Row 136"
+parent = 200
+position = [60.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 235
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1136
+name = "Row 137"
+parent = 200
+position = [61.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 236
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1137
+name = "Row 138"
+parent = 200
+position = [62.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 237
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1138
+name = "Row 139"
+parent = 200
+position = [63.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 238
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1139
+name = "Row 140"
+parent = 200
+position = [64.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 239
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1140
+name = "Row 141"
+parent = 200
+position = [65.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 240
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1141
+name = "Row 142"
+parent = 200
+position = [66.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 241
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1142
+name = "Row 143"
+parent = 200
+position = [67.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 242
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1143
+name = "Row 144"
+parent = 200
+position = [68.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 243
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1144
+name = "Row 145"
+parent = 200
+position = [69.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 244
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1145
+name = "Row 146"
+parent = 200
+position = [70.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 245
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1146
+name = "Row 147"
+parent = 200
+position = [71.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 246
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1147
+name = "Row 148"
+parent = 200
+position = [72.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 247
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1148
+name = "Row 149"
+parent = 200
+position = [73.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 248
+scale = [1.0, 1.3]
+
+[[obj]]
+id = 1149
+name = "Row 150"
+parent = 200
+position = [74.5, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 200.0
+fade_distance = 10.0
+shadow_distance = 40.0
+healthy_color = [1.0, 0.92, 0.55]
+dry_color = [0.95, 0.8, 0.45]
+color_spread = 25.0
+
+[obj.foliage.scatter]
+size = [0.30, 150.0]
+density = 8.889
+seed = 249
+scale = [1.0, 1.3]

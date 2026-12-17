@@ -4326,6 +4326,16 @@ with the surfaces of the tops that grow it, and each view's **Ground cover scatt
 looking up, and its blocks of parts' (slabs' tops), growing plants hashed from each block on those faces, so they
 follow every edit and nothing of them is kept, saved or sent.
 
+**Counting plants.** Each view's Foliage gather counts what it kept and sent (`foliage::PlantCounts`: Foliages,
+plants, chunks, plants sent, as impostors, casting shadows, the gather's own time), and the cull counts what the GPU
+drew of them, by LOD, as impostors and in shadows, among the frame's stats (`stat::PLANT_LOD`; a plant is an
+instance with a fade, which only a Foliage gives). `RenderStats::plants` joins the two for the main view, the game
+puts them in the world each tick for scripts (`Foliage.Stats`), and the editor gives them as Profiler rows, with
+each `profiler.frames` frame and by `foliage.stats`; `foliage.set` changes every Foliage's distances at once.
+`samples/Stress`'s Vegetation level (a meadow, a field of 60,000 crops in rows and a forest with undergrowth, each
+500 m from the next, a camera over each and one that flies) is what plants are timed in: `tools/vegetation-perf.py`
+renders each view at 1080p and takes each pass's least over 60 frames, with the renderer's CPU.
+
 **Tracks.** Only drawn, so on the GPU: each view keeps a map of the ground round its camera (1024 texels of 6 cm a
 side), holding the world's cells modulo its size so it scrolls without copying; a compute pass clears what came
 into it and presses each Track Maker's path since last frame where it touches the ground (`tracks.rs`,

@@ -1,0 +1,51 @@
+# Voxear scene: the vegetation stress test's ground, sun, sky and cameras, one over each area
+format = 1
+
+[sky]
+zenith = [0.42, 0.56, 0.78]
+horizon = [0.82, 0.86, 0.88]
+ground = [0.36, 0.38, 0.30]
+ambient = 0.9
+
+[[obj]]
+id = 1
+name = "Sun"
+rotation = [40.0, -35.0, 0.0]
+light = { type = "directional", color = [1.0, 0.95, 0.86], intensity = 3.2 }
+
+[[obj]]
+id = 2
+name = "Ground"
+position = [500.0, 0.0, 0.0]
+scale = [1500.0, 1.0, 400.0]
+[obj.renderer]
+mesh = "builtin:plane"
+material = { color = [0.30, 0.36, 0.20], roughness = 0.95 }
+
+[[obj]]
+id = 3
+name = "Meadow Camera"
+position = [0.0, 1.7, -70.0]
+rotation = [6.0, 0.0, 0.0]
+camera = { fov = 60.0 }
+
+[[obj]]
+id = 4
+name = "Crops Camera"
+position = [440.0, 2.5, -85.0]
+rotation = [9.0, 20.0, 0.0]
+camera = { fov = 60.0 }
+
+[[obj]]
+id = 5
+name = "Forest Camera"
+position = [1000.0, 1.8, -75.0]
+rotation = [4.0, 0.0, 0.0]
+camera = { fov = 60.0 }
+
+[[obj]]
+id = 6
+name = "Flight Camera"
+position = [0.0, 2.5, -80.0]
+rotation = [8.0, 0.0, 0.0]
+camera = { fov = 60.0 }

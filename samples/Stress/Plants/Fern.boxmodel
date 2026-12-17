@@ -1,0 +1,14 @@
+# Voxear box model: boxes under bones, measured in the pixels of its sheet.
+pixels_per_block = 8.0
+wind_bend = 1.2
+sheet = [16, 16]
+pixels = "BgEAAC8BAAEA62AAAAAAAAA="
+palette = ["347a32", "46903a", "26642a"]
+
+[[bones]]
+name = "Plant"
+
+[[bones.boxes]]
+from = [-5.5, 0.0, -5.5]
+size = [11, 4, 11]
+voxels = "5AEAABAAAQAQAQUADwIAG1ABAAABAQUAADcAEgIRAA8CABFSAQABAQI2AA8CAA0QAmIALwEBLQAHAH8AAIQAAH8AEALEABABCgAGAgAAEwAgAAMQAAFFACABAzEAAKsAABkAADkADwIABAAnAAAfAABOAAFTAAEFAA8CAA4A2wAhAQJrAA8CAA8ALQAPCAEJEAHTAACJAABLAAGJAAAJAAsCAADIAA8CAApgAAAAAAAA"

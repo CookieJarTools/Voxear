@@ -1803,7 +1803,12 @@ pub mod stat {
     /// Pieces of displaced surfaces drawn, and those that did not fit.
     pub const DICED_PATCHES: usize = MESHLETS_SHADOW_DRAWN + 1;
     pub const DICE_OVERFLOW: usize = DICED_PATCHES + 1;
-    pub const COUNT: usize = DICE_OVERFLOW + 1;
+    /// A Foliage's plants the main view drew, one counter per LOD, those
+    /// drawn as impostors, and their shadow draws.
+    pub const PLANT_LOD: usize = DICE_OVERFLOW + 1;
+    pub const PLANT_IMPOSTORS: usize = PLANT_LOD + crate::lod::MAX_LODS;
+    pub const PLANT_SHADOW_DRAWS: usize = PLANT_IMPOSTORS + 1;
+    pub const COUNT: usize = PLANT_SHADOW_DRAWS + 1;
 }
 
 /// The frame and buffer pointers every shader reads, plus per-pass parameters.

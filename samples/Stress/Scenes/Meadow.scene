@@ -1,0 +1,86 @@
+# Voxear scene: a meadow of grass tufts, flowers and daisies, 160 m across
+format = 1
+
+[[obj]]
+id = 100
+name = "Meadow"
+position = [0.0, 0.0, 0.0]
+
+[[obj]]
+id = 101
+name = "Grass Tufts"
+parent = 100
+position = [0.0, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Grass Tuft.boxmodel#mesh0.0"
+material = "Plants/Grass Tuft.boxmodel#material0"
+draw_distance = 60.0
+fade_distance = 10.0
+shadow_distance = 0.0
+healthy_color = [0.85, 1.0, 0.7]
+dry_color = [1.0, 0.92, 0.6]
+color_spread = 18.0
+
+[obj.foliage.scatter]
+size = [160.00, 160.0]
+density = 3.0
+seed = 1
+scale = [0.8, 1.2]
+
+[[obj]]
+id = 102
+name = "Flowers"
+parent = 100
+position = [0.0, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Flower.boxmodel#mesh0.0"
+material = "Plants/Flower.boxmodel#material0"
+draw_distance = 60.0
+fade_distance = 10.0
+shadow_distance = 0.0
+
+[obj.foliage.scatter]
+size = [160.00, 160.0]
+density = 0.3
+seed = 2
+scale = [0.8, 1.2]
+
+[[obj]]
+id = 103
+name = "Daisies"
+parent = 100
+position = [0.0, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Daisy.boxmodel#mesh0.0"
+material = "Plants/Daisy.boxmodel#material0"
+draw_distance = 50.0
+fade_distance = 10.0
+shadow_distance = 0.0
+
+[obj.foliage.scatter]
+size = [160.00, 160.0]
+density = 0.4
+seed = 3
+scale = [0.8, 1.2]
+
+[[obj]]
+id = 104
+name = "Tall Grass"
+parent = 100
+position = [0.0, 0.0, 0.0]
+
+[obj.foliage]
+mesh = "Plants/Tall Grass.boxmodel#mesh0.0"
+material = "Plants/Tall Grass.boxmodel#material0"
+draw_distance = 70.0
+fade_distance = 10.0
+shadow_distance = 20.0
+
+[obj.foliage.scatter]
+size = [160.00, 160.0]
+density = 0.2
+seed = 4
+scale = [0.8, 1.2]

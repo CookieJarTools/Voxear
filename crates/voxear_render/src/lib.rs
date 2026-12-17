@@ -200,7 +200,9 @@ pub use voxel_volume::{
     MOST_POURED, POUR_REACH, VoxelPoured, voxel_water_after_dig, voxel_water_after_edit, voxel_water_fill,
     voxel_placed_water_at, voxel_pour,
 };
-pub use foliage::{Foliage, FoliageInteraction, FoliageMotion, Impostors, Plant, PlantSet, Plants, Walkers, scatter};
+pub use foliage::{
+    Foliage, FoliageInteraction, FoliageMotion, Impostors, Plant, PlantCounts, PlantSet, Plants, Walkers, scatter,
+};
 pub use tracks::TrackMaker;
 pub use water_trails::{Stir, Stirs, TrailFlow, TrailLook, TrailQuality, WaterTrails, WaterWake};
 pub use assets::Glow;
@@ -336,6 +338,9 @@ pub struct RenderStats {
     /// The parts of models a pose moves: skinned into posed vertices, posed
     /// by their bones where they are drawn, and left at rest for want of room.
     pub posed: PosedCounts,
+    /// The main view's plants of every Foliage: those kept, sent and drawn,
+    /// and the time gathering them took.
+    pub plants: PlantCounts,
 }
 
 /// The parts of models a pose moved in a frame (see [`RenderStats::posed`]):
@@ -367,6 +372,12 @@ impl RenderStats {
     fn read(counters: &[u32], exposure: &[f32]) -> Self {
         let mut lods = [0; MAX_LODS];
         lods.copy_from_slice(&counters[stat::LOD..stat::LOD + MAX_LODS]);
+        let mut plants = PlantCounts {
+            impostors: counters[stat::PLANT_IMPOSTORS],
+            shadow_draws: counters[stat::PLANT_SHADOW_DRAWS],
+            ..PlantCounts::default()
+        };
+        plants.lods.copy_from_slice(&counters[stat::PLANT_LOD..stat::PLANT_LOD + MAX_LODS]);
         Self {
             instances: counters[stat::TESTED],
             frustum_culled: counters[stat::FRUSTUM_CULLED],
@@ -398,6 +409,7 @@ impl RenderStats {
             lamp_shadow_drawn: 0,
             mesh_pool: MeshPoolUse::default(),
             posed: PosedCounts::default(),
+            plants,
         }
     }
 }
@@ -1524,6 +1536,13 @@ impl Renderer {
             lamp_shadow_pages,
             lamp_shadow_drawn,
             posed: self.skinning.counts(),
+            // What the view gathered this frame, and what the GPU drew of them in a recent one.
+            plants: PlantCounts {
+                lods: self.stats.plants.lods,
+                impostors: self.stats.plants.impostors,
+                shadow_draws: self.stats.plants.shadow_draws,
+                ..self.views[0].foliage.counts
+            },
             ..self.stats
         }
     }
@@ -4274,6 +4293,8 @@ impl View {
                     scene::rebase(&mut plant.prev_model, offset);
                 }
             }
+        } else {
+            self.foliage.counts = foliage::PlantCounts::default();
         }
         if extracted.instances.len() > MAX_INSTANCES as usize && !std::mem::replace(&mut self.warned_instances, true) {
             let count = extracted.instances.len();

@@ -1,9 +1,10 @@
 //! How plants move, as scripts reach it: `Foliage` in Voxear.Core reads and
 //! sets the game's `voxear_render::FoliageMotion` number by number, and reads
-//! the wind plants feel now, through the one call set here.
+//! the wind plants feel now and what the renderer drew of them last frame
+//! (`voxear_render::PlantCounts`), through the one call set here.
 
 use voxear_ecs::World;
-use voxear_render::{FoliageMotion, weather::Weather};
+use voxear_render::{FoliageMotion, MAX_LODS, PlantCounts, weather::Weather};
 
 /// Sets what answers `Foliage` in scripts.
 pub(crate) fn register() {
@@ -36,6 +37,21 @@ fn call(world: &mut World, which: i32, value: Option<f32>) -> Option<f32> {
         5 => wind().direction[0],
         6 => wind().direction[1],
         7 => wind().strength,
+        8.. => {
+            let counts = world.resource::<PlantCounts>().copied().unwrap_or_default();
+            match which {
+                8 => counts.foliages as f32,
+                9 => counts.plants as f32,
+                10 => counts.sent as f32,
+                11 => counts.drawn() as f32,
+                12 => counts.impostors as f32,
+                13 => counts.shadow_draws as f32,
+                14 => counts.capacity as f32,
+                15 => counts.gather_ms,
+                16.. if ((which - 16) as usize) < MAX_LODS => counts.lods[(which - 16) as usize] as f32,
+                _ => return None,
+            }
+        }
         _ => return None,
     })
 }
@@ -56,5 +72,14 @@ mod tests {
         assert_eq!(call(&mut world, 7, None), Some(0.5), "the fair day's");
         assert_eq!(call(&mut world, 5, None), Some(1.0), "blowing along x");
         assert_eq!(call(&mut world, 99, None), None);
+        // What the renderer drew last frame, read and never set; nothing before it has drawn.
+        assert_eq!(call(&mut world, 11, None), Some(0.0));
+        let lods = [5, 3, 1, 0, 0, 0];
+        world.insert_resource(PlantCounts { plants: 900, sent: 400, lods, impostors: 2, ..PlantCounts::default() });
+        assert_eq!(call(&mut world, 9, Some(1.0)), None, "counts are read, not set");
+        assert_eq!(call(&mut world, 9, None), Some(900.0));
+        assert_eq!((call(&mut world, 10, None), call(&mut world, 11, None)), (Some(400.0), Some(9.0)));
+        assert_eq!((call(&mut world, 17, None), call(&mut world, 12, None)), (Some(3.0), Some(2.0)));
+        assert_eq!(call(&mut world, 16 + MAX_LODS as i32, None), None);
     }
 }

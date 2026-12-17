@@ -51,6 +51,19 @@ The right side lists each drawing pass with how long the graphics card took over
 
 The graphics card's times are from a frame or two earlier than the rest, since the card finishes its work after the processor does.
 
+Plants of every [[Foliage]] have rows of their own:
+
+| Row | What it shows |
+| --- | --- |
+| Plants drawn | Plants drawn, of those within reach and sent to be culled, and of all kept in the Foliages' lists |
+| Plants by LOD | How many plants were drawn at each level of detail, the full one first |
+| Plant impostors | Plants drawn as pictures of themselves, far off |
+| Plant shadows | Plants drawn into shadows, and how many of those sent cast them |
+| Plant chunks | The chunks of plants within reach, of all, and how many Foliages drew any |
+| Foliage CPU | How long the renderer took on the processor gathering plants |
+
+A script reads the same through `Foliage.Stats`, and a tool through `vox editor call foliage.stats`.
+
 ## Timing your own code
 
 Wrap the code you want to time in a sample, and it shows as a row of its own:

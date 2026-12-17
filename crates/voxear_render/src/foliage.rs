@@ -216,6 +216,43 @@ pub(crate) struct FoliageCache {
     built: HashMap<Entity, Built>,
     /// How many gathers there have been.
     gathers: u64,
+    /// What the last gather found and sent.
+    pub counts: PlantCounts,
+}
+
+/// The plants of every Foliage a view drew in a frame: what the renderer
+/// kept and sent to the GPU, what the GPU drew of them, and what it took.
+/// `RenderStats::plants` has the main view's, and `foliage.stats` gives
+/// them to tools.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize)]
+pub struct PlantCounts {
+    /// The Foliages drawing plants, and the plants in their lists.
+    pub foliages: u32,
+    pub plants: u32,
+    /// Their chunks, and those within reach this frame.
+    pub chunks: u32,
+    pub chunks_sent: u32,
+    /// Plants sent for the GPU to cull, of them those drawn as impostors and
+    /// those that cast shadows.
+    pub sent: u32,
+    pub sent_impostors: u32,
+    pub casting: u32,
+    /// The most instances a view draws, Objs and plants together.
+    pub capacity: u32,
+    /// What the GPU drew of them in the main view: plants by LOD, as
+    /// impostors, and their shadow draws.
+    pub lods: [u32; crate::MAX_LODS],
+    pub impostors: u32,
+    pub shadow_draws: u32,
+    /// The renderer's own time on the CPU gathering them, in milliseconds.
+    pub gather_ms: f32,
+}
+
+impl PlantCounts {
+    /// Plants the GPU drew, of every LOD.
+    pub fn drawn(&self) -> u32 {
+        self.lods.iter().sum()
+    }
 }
 
 impl FoliageCache {
@@ -253,6 +290,8 @@ impl FoliageCache {
         sphere: &dyn Fn(MeshHandle) -> Option<(Vec3, f32)>,
         impostors: &crate::impostors::ImpostorTable,
     ) {
+        let started = std::time::Instant::now();
+        let mut counts = PlantCounts { capacity: crate::MAX_INSTANCES as u32, ..PlantCounts::default() };
         let origin = voxear_scene::WorldOrigin::of(world).0;
         self.gathers += 1;
         let gather = self.gathers;
@@ -348,6 +387,9 @@ impl FoliageCache {
                 }
             };
             built.gathered = gather;
+            counts.foliages += 1;
+            counts.plants += (built.instances.len() - plants.removed.len().min(built.instances.len())) as u32;
+            counts.chunks += built.chunks.len() as u32;
             let draw = foliage.draw_distance.max(0.0);
             for chunk in &built.chunks {
                 let near = (chunk.centre.distance(camera) - chunk.radius).max(0.0);
@@ -359,6 +401,7 @@ impl FoliageCache {
                 if shadowless && planes.iter().any(outside) {
                     continue;
                 }
+                counts.chunks_sent += 1;
                 let far = chunk.centre.distance(camera) + chunk.radius;
                 // Where the whole chunk is nearer than impostors start, no plant needs looking at on its own.
                 let mixed = !built.impostors.is_empty() && far > built.impostor_from;
@@ -376,12 +419,17 @@ impl FoliageCache {
                     if shadowless {
                         instance.flags |= INSTANCE_NO_SHADOW;
                     }
+                    counts.sent += 1;
+                    counts.sent_impostors += u32::from(instance.flags & INSTANCE_IMPOSTOR != 0);
+                    counts.casting += u32::from(instance.flags & INSTANCE_NO_SHADOW == 0);
                     extracted.instances.push(instance);
                     extracted.entities.push(Owner { entity, plant: Some(built.numbers[index]), part: None, far_side: false });
                 }
             }
         }
         self.built.retain(|_, built| built.gathered == gather);
+        counts.gather_ms = started.elapsed().as_secs_f32() * 1000.0;
+        self.counts = counts;
     }
 }
 

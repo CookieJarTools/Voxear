@@ -161,12 +161,37 @@ uint advanceLod(Frame* frame, uint instance, uint selected, out uint previous, o
     return current;
 }
 
+// A Foliage's plant drawn in the main view, by its LOD and whether it is an impostor; only plants fade out.
+void countPlant(uint instance, uint lod)
+{
+    Instance drawn = buffers()->instances[instance];
+    if (drawn.fade.y > 0.0)
+    {
+        count(STAT_PLANT_LOD + lod);
+        if ((drawn.flags & INSTANCE_IMPOSTOR) != 0)
+        {
+            count(STAT_PLANT_IMPOSTORS);
+        }
+    }
+}
+
+// A shadow draw, counted as a plant's too where it is one.
+void countShadow(Instance drawn)
+{
+    count(STAT_SHADOW_DRAWS);
+    if (drawn.fade.y > 0.0)
+    {
+        count(STAT_PLANT_SHADOW_DRAWS);
+    }
+}
+
 void emitFading(Frame* frame, uint list, uint instance, Mesh mesh, uint selected)
 {
     uint previous;
     float fade;
     uint lod = advanceLod(frame, instance, selected, previous, fade);
     count(STAT_LOD + lod);
+    countPlant(instance, lod);
     if (fade >= 1.0 || previous == lod)
     {
         emit(list, instance, mesh, lod, 0);
@@ -206,7 +231,7 @@ void cullVirtualShadow(Frame* frame, uint list, uint level, uint instance, Mesh 
     float threshold = frame->lodThreshold * (plant ? PLANT_SHADOW_COARSER : 1.0);
     uint lod = instanceLod(frame, drawn, mesh, center, radius, scale, 1.0 / texel, threshold);
     emit(shadowListFor(drawn, list), instance, mesh, lod, 0);
-    count(STAT_SHADOW_DRAWS);
+    countShadow(drawn);
 }
 
 void cullShadow(Frame* frame, uint cascade, uint instance, Mesh mesh, float3 center, float radius, float scale)
@@ -247,7 +272,7 @@ void cullShadow(Frame* frame, uint cascade, uint instance, Mesh mesh, float3 cen
     float threshold = frame->lodThreshold * (plant ? PLANT_SHADOW_COARSER : 1.0);
     uint lod = instanceLod(frame, drawn, mesh, center, radius, scale, 1.0 / frame->cascadeTexel[cascade], threshold);
     emit(shadowListFor(drawn, LIST_SHADOW + cascade), instance, mesh, lod, 0);
-    count(STAT_SHADOW_DRAWS);
+    countShadow(drawn);
 }
 
 // The local shadow cull that lists only what stands still, for the kept atlas.
@@ -281,7 +306,7 @@ void cullLocalShadow(Frame* frame, uint light, uint instance, Mesh mesh, float3 
     float away = max(distance(center, frame->localShadows.casters[light].xyz) - radius, 0.1);
     uint lod = instanceLod(frame, drawn, mesh, center, radius, scale, float(LOCAL_SHADOW_TILE) * 0.5 / away, threshold);
     emit(shadowListFor(drawn, LIST_LOCAL_SHADOW + light), instance, mesh, lod, 0);
-    count(STAT_SHADOW_DRAWS);
+    countShadow(drawn);
 }
 
 [shader("compute")]

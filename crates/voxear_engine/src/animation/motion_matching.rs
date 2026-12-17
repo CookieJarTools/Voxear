@@ -48,7 +48,7 @@ use super::{
     motion_set::{ActionMovement, MARK_PART, MotionSet, StateRole},
     retarget::fitted,
     settling::Settling,
-    states::{StatePlay, state_play},
+    states::{StatePlay, Unmade, set_states_behind, state_play},
 };
 
 /// How quickly the Obj's seen velocity follows its movement, in seconds to
@@ -495,6 +495,27 @@ fn action_name(world: &World, entity: Entity) -> Option<String> {
     Some(set.actions.get(action.index)?.name.clone())
 }
 
+/// Makes the state each Motion Matcher plays now, rather than behind the
+/// game, as a level loads.
+pub(crate) fn make_states_now(world: &mut World) {
+    let matchers: Vec<(Entity, MotionMatcher, Arc<ModelAnimation>)> = world
+        .query_ref::<(Entity, &MotionMatcher, &ModelRenderer)>()
+        .into_iter()
+        .filter(|(_, matcher, _)| !matcher.motion_set.is_empty())
+        .filter_map(|(entity, matcher, model)| Some((entity, matcher.clone(), model.animation.clone()?)))
+        .collect();
+    let behind = set_states_behind(world, false);
+    for (entity, matcher, animation) in matchers {
+        let Some(set) = world.resource::<Clips>().and_then(|clips| clips.set(&matcher.motion_set)).cloned() else {
+            continue;
+        };
+        let state = world.get::<MotionMatcherState>(entity).cloned().unwrap_or_default();
+        let wanted = chosen(&set, &matcher, &state);
+        let _ = state_play(world, &matcher.motion_set, Some(&set), wanted, &animation);
+    }
+    set_states_behind(world, behind);
+}
+
 /// Moves every Motion Matcher on by `delta` seconds and poses its model,
 /// and with root motion, moves its Obj as its clips carry it.
 pub fn match_motion(world: &mut World, delta: f32) {
@@ -543,9 +564,22 @@ pub fn match_motion(world: &mut World, delta: f32) {
         }
         let mut state = world.get::<MotionMatcherState>(entity).cloned().unwrap_or_default();
         let delta = delta + std::mem::take(&mut state.owed);
-        let wanted = set.as_deref().map_or(0, |set| chosen(set, &matcher, &state));
-        let Some(play) = state_play(world, &matcher.motion_set, set.as_deref(), wanted, &animation) else {
+        let mut wanted = set.as_deref().map_or(0, |set| chosen(set, &matcher, &state));
+        let made = match state_play(world, &matcher.motion_set, set.as_deref(), wanted, &animation) {
+            // Into a state still being made, it plays on in the one it was in.
+            Err(Unmade::Making) => match state.play.clone().filter(|was| same_bones(was, &animation)) {
+                Some(was) => {
+                    wanted = state.state;
+                    Ok(was)
+                }
+                None => Err(Unmade::Making),
+            },
+            made => made,
+        };
+        let making = matches!(made, Err(Unmade::Making));
+        let Ok(play) = made else {
             let why = match set.as_deref().and_then(|set| set.states.get(wanted)) {
+                Some(made) if making => format!("its state {} is still being made", made.name),
                 Some(made) => {
                     let found =
                         |clip: &String| world.resource::<Clips>().is_some_and(|clips| clips.get(clip).is_some());
@@ -595,6 +629,11 @@ pub fn match_motion(world: &mut World, delta: f32) {
         world.insert(entity, Pose { bones });
         world.insert(entity, state);
     }
+}
+
+/// Whether a state made for one model plays on `animation`'s skeleton.
+fn same_bones(play: &StatePlay, animation: &ModelAnimation) -> bool {
+    play.animation.skeleton.bones.len() == animation.skeleton.bones.len()
 }
 
 /// Motion Matchers with nothing to play, and for how many frames.

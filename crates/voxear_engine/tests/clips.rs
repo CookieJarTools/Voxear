@@ -8,7 +8,7 @@ use voxear_engine::{
     Content,
     animation::{
         ActionCommand, Animator, Clips, MotionMarks, MotionMatcher, MotionMatcherState, StateChoice, StateRole,
-        give_clips, match_motion,
+        give_clips, give_clips_behind, match_motion,
     },
 };
 use voxear_render::ModelRenderer;
@@ -195,6 +195,35 @@ fn a_motion_set_plays_its_states_loops_and_backwards_ones_going_back() {
     world.get_mut::<MotionMatcher>(hero).unwrap().state = Some(StateChoice::Role(StateRole::Crouched));
     assert_eq!(walk(&mut world, &mut content, hero, Vec3::Z * 0.5, 1.0), "Sneak");
     assert_eq!(world.get::<MotionMatcherState>(hero).unwrap().state(), 1);
+}
+
+#[test]
+fn as_the_game_plays_a_state_is_made_behind_it_and_the_last_plays_meanwhile() {
+    let dir = project();
+    std::fs::write(dir.path().join("Hero.motionset"), HERO).unwrap();
+    let mut content = Content::open(dir.path()).unwrap();
+    let walks = content.parse("Models/Walks.gltf").unwrap().guid().unwrap();
+    let model = ModelRenderer { animation: content.clip_file(walks), ..ModelRenderer::new(Vec::new()) };
+    let mut world = World::new();
+    let matcher =
+        MotionMatcher { motion_set: "Hero.motionset".into(), turn_to_movement: false, ..MotionMatcher::default() };
+    let hero = world.spawn((Transform::from_position(Vec3::ZERO), model, matcher));
+    // As a level loads, the state it plays is made at once.
+    give_clips(&mut world, &mut content);
+    match_motion(&mut world, 1.0 / 60.0);
+    assert_eq!(world.get::<MotionMatcherState>(hero).unwrap().state(), 0);
+
+    world.get_mut::<MotionMatcher>(hero).unwrap().state = Some(StateChoice::Role(StateRole::Crouched));
+    give_clips_behind(&mut world, &mut content);
+    match_motion(&mut world, 1.0 / 60.0);
+    assert_eq!(world.get::<MotionMatcherState>(hero).unwrap().state(), 0, "walks on while crouching is made");
+    let started = std::time::Instant::now();
+    while world.get::<MotionMatcherState>(hero).unwrap().state() != 1 {
+        assert!(started.elapsed().as_secs() < 30, "made within half a minute");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        give_clips_behind(&mut world, &mut content);
+        match_motion(&mut world, 1.0 / 60.0);
+    }
 }
 
 /// A state of slow clips alone, as crouching: asked to go faster back than

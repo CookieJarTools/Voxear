@@ -28,31 +28,32 @@ use super::rig::Rig;
 /// A clip made to fit a character's skeleton, the clip as it is when the
 /// character is the model it was made for; kept per clip and character.
 pub fn fitted(world: &mut World, source: &ClipSource, target: &Arc<ModelAnimation>) -> Arc<Clip> {
+    if let Some(clip) = fitted_already(world, source, target) {
+        return clip;
+    }
+    let clip = Arc::new(fit(source, target));
+    keep_fitted(world, source, target, clip.clone());
+    clip
+}
+
+/// The clip `source` made to fit `target`, made anew, as on a thread.
+pub fn fit(source: &ClipSource, target: &Arc<ModelAnimation>) -> Clip {
+    match Arc::ptr_eq(&source.animation, target) {
+        true => source.clip().clone(),
+        false => retarget(&source.animation.skeleton, source.clip(), &target.skeleton),
+    }
+}
+
+/// Keeps `clip`, `source` made to fit `target`, for `fitted` to find.
+pub fn keep_fitted(world: &mut World, source: &ClipSource, target: &Arc<ModelAnimation>, clip: Arc<Clip>) {
     if world.resource::<Fitted>().is_none() {
         world.insert_resource(Fitted::default());
     }
     let fitted = world.resource_mut::<Fitted>().expect("just made");
     fitted.made.retain(|made| made.source.strong_count() > 0 && made.target.strong_count() > 0);
-    let found = fitted.made.iter().find(|made| {
-        made.index == source.index
-            && Weak::ptr_eq(&made.source, &Arc::downgrade(&source.animation))
-            && Weak::ptr_eq(&made.target, &Arc::downgrade(target))
-    });
-    if let Some(made) = found {
-        return made.clip.clone();
-    }
-    let clip = Arc::new(match Arc::ptr_eq(&source.animation, target) {
-        true => source.clip().clone(),
-        false => retarget(&source.animation.skeleton, source.clip(), &target.skeleton),
-    });
-    let made = Made {
-        source: Arc::downgrade(&source.animation),
-        index: source.index,
-        target: Arc::downgrade(target),
-        clip: clip.clone(),
-    };
+    let made =
+        Made { source: Arc::downgrade(&source.animation), index: source.index, target: Arc::downgrade(target), clip };
     fitted.made.push(made);
-    clip
 }
 
 /// The clip `source` as made to fit `target`, if `fitted` has made it.

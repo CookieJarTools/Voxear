@@ -116,15 +116,18 @@ pub fn clips_found_for_scripts(world: &mut World) -> bool {
 /// meanwhile.
 pub fn give_clips(world: &mut World, content: &mut Content) {
     give(world, content, true);
+    super::motion_matching::make_states_now(world);
 }
 
 /// As [`give_clips`], without waiting for files as the game plays: those
 /// not read yet are read behind the game, and an Obj made from a prefab
 /// whose clips were never read stands at rest until they are, rather than
 /// the game stopping while dozens of files are read. A Motion Set is given
-/// once all its clips are, so its states are made from every clip of them.
+/// once all its clips are, so its states are made from every clip of them;
+/// from then on, a Motion Matcher's state is made behind the game too.
 pub fn give_clips_behind(world: &mut World, content: &mut Content) {
     give(world, content, false);
+    super::states::set_states_behind(world, true);
 }
 
 fn give(world: &mut World, content: &mut Content, wait: bool) {

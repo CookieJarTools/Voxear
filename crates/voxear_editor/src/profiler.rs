@@ -321,7 +321,11 @@ impl Profiler {
     pub fn read_frames(&mut self, after: Option<u64>, limit: usize) -> serde_json::Value {
         use voxear_engine::profile_frames::{frame_json, read_frames};
         self.watched_until = Some(Instant::now() + WATCHED);
-        let frames = self.samples.iter().map(|s| {
+        // Only the frames asked for are written out: the rest kept would take the editor's frame for nothing.
+        let wanted: Vec<&Sample> =
+            self.samples.iter().filter(|s| after.is_none_or(|after| s.frame >= after)).collect();
+        let skip = wanted.len().saturating_sub(limit.max(1));
+        let frames = wanted[skip..].iter().map(|s| {
             let mut frame = frame_json(s.frame, s.frame_ms, &s.cpu, &s.gpu);
             frame["gpu_frame_ms"] = serde_json::json!(s.gpu_frame_ms);
             let blocks = s.stats.blocks;

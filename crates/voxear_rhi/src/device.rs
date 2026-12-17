@@ -112,6 +112,8 @@ pub struct Gpu {
     /// and whether what does not fit may go to the computer's memory (see
     /// [`Gpu::memory_budget`]).
     pub(crate) memory: crate::memory::MemoryState,
+    /// What a lost device's report is made from (see [`Gpu::check`]).
+    pub(crate) lost: crate::lost::LostDevice,
 }
 
 /// A window to present to.
@@ -192,7 +194,12 @@ impl Gpu {
         let hdr_metadata = color_spaces && info.hdr_metadata;
         let storage_without_format = info.storage_without_format;
         let sparse = supports_sparse(&instance, physical, queue_family) && wanted("VOXEAR_SPARSE", true);
+        let faults = crate::lost::reports_faults(&instance, physical);
+        let checkpoints = crate::lost::wants_checkpoints()
+            && crate::lost::has_extension(&instance, physical, nv::device_diagnostic_checkpoints::NAME);
         let optional = Optional {
+            faults,
+            checkpoints,
             decompression: decompress,
             mesh_shaders,
             ray_tracing,
@@ -237,6 +244,10 @@ impl Gpu {
         let sparse_bound =
             unsafe { device.create_semaphore(&vk::SemaphoreCreateInfo::default().push_next(&mut timeline), None)? };
         let memory = crate::memory::MemoryState::new(&instance, physical);
+        let lost = crate::lost::LostDevice::new(
+            faults.then(|| ext::device_fault::Device::new(&instance, &device)),
+            checkpoints.then(|| nv::device_diagnostic_checkpoints::Device::new(&instance, &device)),
+        );
         let gpu = Self {
             debug_utils: debug_utils.then(|| ext::debug_utils::Device::new(&instance, &device)),
             decompression: decompress.then(|| nv::memory_decompression::Device::new(&instance, &device)),
@@ -265,6 +276,7 @@ impl Gpu {
             sparse_binds: std::sync::atomic::AtomicU64::new(0),
             serial: crate::memory::next_gpu(),
             memory,
+            lost,
         };
         Ok((gpu, surface))
     }
@@ -314,8 +326,10 @@ impl Gpu {
         }
     }
 
-    /// Opens a named region in a command buffer, shown as a group in GPU tools.
+    /// Opens a named region in a command buffer, shown as a group in GPU
+    /// tools, and leaves a checkpoint by its name for a lost device's report.
     pub fn begin_label(&self, cmd: vk::CommandBuffer, name: &str, color: [f32; 4]) {
+        self.checkpoint(cmd, name);
         let Some(debug) = &self.debug_utils else { return };
         let Ok(name) = CString::new(name) else { return };
         let label = vk::DebugUtilsLabelEXT::default().label_name(&name).color(color);
@@ -569,7 +583,10 @@ impl Features<'_> {
                 .synchronization2(true)
                 .shader_demote_to_helper_invocation(true)
                 // Asking whether a pipeline is kept before making it (see `PipelineJob::make_if_kept`).
-                .pipeline_creation_cache_control(true),
+                .pipeline_creation_cache_control(true)
+                // A shader reading or writing an image past its edges reads zeros and writes nothing, rather than
+                // reaching memory the image does not own and stopping the GPU. Every Vulkan 1.3 GPU has it.
+                .robust_image_access(true),
         }
     }
 
@@ -677,6 +694,7 @@ impl Features<'_> {
                 on(r.v13.pipeline_creation_cache_control),
                 on(s.v13.pipeline_creation_cache_control),
             ),
+            ("robust image access", on(r.v13.robust_image_access), on(s.v13.robust_image_access)),
         ]
     }
 }
@@ -789,6 +807,8 @@ fn supports_ray_tracing(instance: &ash::Instance, physical: vk::PhysicalDevice) 
 
 /// The optional device features a GPU has and the user has not turned off.
 struct Optional {
+    faults: bool,
+    checkpoints: bool,
     decompression: bool,
     mesh_shaders: bool,
     ray_tracing: bool,
@@ -804,6 +824,8 @@ fn create_device(
     queue_family: u32,
     beside: Option<u32>,
     Optional {
+        faults,
+        checkpoints,
         decompression,
         mesh_shaders,
         ray_tracing,
@@ -858,6 +880,14 @@ fn create_device(
     }
     if memory_budget {
         extensions.push(ext::memory_budget::NAME.as_ptr());
+    }
+    let mut fault = vk::PhysicalDeviceFaultFeaturesEXT::default().device_fault(true);
+    if faults {
+        extensions.push(ext::device_fault::NAME.as_ptr());
+        chain = chain.push_next(&mut fault);
+    }
+    if checkpoints {
+        extensions.push(nv::device_diagnostic_checkpoints::NAME.as_ptr());
     }
     let info = vk::DeviceCreateInfo::default()
         .queue_create_infos(&queues)

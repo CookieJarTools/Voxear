@@ -2613,7 +2613,8 @@ impl Renderer {
         self.gpu.wait_idle();
         self.frames.free_retired(&self.gpu);
         self.gpu.free_dropped();
-        let cut = match self.voxels.cut_memory(&mut self.frames) {
+        let made = (&self.pipelines, &self.bindless);
+        let cut = match self.voxels.cut_memory(&self.gpu, made, &mut self.frames)? {
             Some(cut) => cut,
             None => match self.memory_fit.next() {
                 Some(next) => self.memory_fit.cut(next),

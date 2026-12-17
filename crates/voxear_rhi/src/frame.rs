@@ -46,6 +46,8 @@ pub struct Frames {
     slots: Vec<Slot>,
     current: usize,
     number: u64,
+    /// Between [`Frames::begin`] and the frame's submit.
+    recording: bool,
 }
 
 impl Frames {
@@ -66,7 +68,7 @@ impl Frames {
                 slots.push(Slot { pool, cmd, image_available, done, retired: Vec::new() });
             }
         }
-        Ok(Self { slots, current: 0, number: 0 })
+        Ok(Self { slots, current: 0, number: 0, recording: false })
     }
 
     /// Waits until this slot's previous frame finished, frees what it retired,
@@ -74,7 +76,7 @@ impl Frames {
     pub fn begin(&mut self, gpu: &Gpu) -> Result<Frame> {
         let slot = &mut self.slots[self.current];
         unsafe {
-            gpu.device.wait_for_fences(&[slot.done], true, u64::MAX)?;
+            gpu.check(gpu.device.wait_for_fences(&[slot.done], true, u64::MAX))?;
             for resource in slot.retired.drain(..) {
                 gpu.destroy(resource);
             }
@@ -83,6 +85,7 @@ impl Frames {
             gpu.device.begin_command_buffer(slot.cmd, &begin)?;
         }
         self.number += 1;
+        self.recording = true;
         Ok(Frame { cmd: slot.cmd, slot: self.current, number: self.number })
     }
 
@@ -109,9 +112,13 @@ impl Frames {
         self.current
     }
 
-    /// Defers destroying a resource until this slot comes round again.
+    /// Defers destroying a resource until no frame submitted so far can
+    /// still use it: while a frame is recorded, until its slot comes round
+    /// again; between frames, until the last submitted frame's slot does,
+    /// as that frame may still be running when the next one begins.
     pub fn retire(&mut self, resource: Retired) {
-        self.slots[self.current].retired.push(resource);
+        let slot = retire_slot(self.current, self.recording, self.slots.len());
+        self.slots[slot].retired.push(resource);
     }
 
     /// Submits the frame, and presents when it rendered to a swapchain image.
@@ -132,6 +139,7 @@ impl Frames {
     ) -> Result<Vec<bool>> {
         let slot = &self.slots[frame.slot];
         self.current = (self.current + 1) % self.slots.len();
+        self.recording = false;
         let stage = vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT;
         let waits: Vec<_> = presents
             .iter()
@@ -153,7 +161,7 @@ impl Frames {
                 .wait_semaphore_infos(&waits)
                 .command_buffer_infos(&commands)
                 .signal_semaphore_infos(&signals);
-            gpu.device.queue_submit2(gpu.queue, &[submit], slot.done)?;
+            gpu.check(gpu.device.queue_submit2(gpu.queue, &[submit], slot.done))?;
         }
         // Each on its own, so one window's swapchain going out of date leaves the others presented.
         let mut recreate = Vec::with_capacity(presents.len());
@@ -161,7 +169,7 @@ impl Frames {
             let (wait, swapchains, indices) = ([ready], [swapchain.handle], [acquired.index]);
             let info =
                 vk::PresentInfoKHR::default().wait_semaphores(&wait).swapchains(&swapchains).image_indices(&indices);
-            recreate.push(match unsafe { gpu.swapchain_loader.queue_present(gpu.queue, &info) } {
+            recreate.push(match gpu.check(unsafe { gpu.swapchain_loader.queue_present(gpu.queue, &info) }) {
                 Ok(suboptimal) => suboptimal || acquired.suboptimal,
                 Err(vk::Result::ERROR_OUT_OF_DATE_KHR) => true,
                 Err(error) => return Err(error.into()),
@@ -257,6 +265,16 @@ impl Frames {
     }
 }
 
+/// The slot whose fence must be waited before a resource retired now is
+/// destroyed: the frame being recorded's, or between frames the last
+/// submitted one's, which [`Frames::begin`] waits for only after the next.
+fn retire_slot(current: usize, recording: bool, slots: usize) -> usize {
+    match recording {
+        true => current,
+        false => (current + slots - 1) % slots,
+    }
+}
+
 fn acquire(gpu: &Gpu, swapchain: &Swapchain, ready: vk::Semaphore, timeout: u64) -> Result<Acquire> {
     let acquired =
         unsafe { gpu.swapchain_loader.acquire_next_image(swapchain.handle, timeout, ready, vk::Fence::null()) };
@@ -271,5 +289,19 @@ fn acquire(gpu: &Gpu, swapchain: &Swapchain, ready: vk::Semaphore, timeout: u64)
         Err(vk::Result::ERROR_OUT_OF_DATE_KHR) => Ok(Acquire::OutOfDate),
         Err(vk::Result::NOT_READY | vk::Result::TIMEOUT) => Ok(Acquire::NotReady),
         Err(error) => Err(error.into()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_is_retired_between_frames_waits_for_the_last_one_submitted() {
+        // Frame 1 records in slot 0 and is submitted; frame 2 will begin in slot 1, waiting only for frame 0's fence.
+        assert_eq!(retire_slot(0, true, 2), 0, "while frame 1 records");
+        assert_eq!(retire_slot(1, false, 2), 0, "after frame 1's submit, before frame 2 begins");
+        assert_eq!(retire_slot(1, true, 2), 1, "while frame 2 records");
+        assert_eq!(retire_slot(0, false, 3), 2);
     }
 }

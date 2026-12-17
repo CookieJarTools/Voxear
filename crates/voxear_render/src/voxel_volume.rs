@@ -1323,7 +1323,19 @@ impl VoxelVolumes {
     /// Makes every endless volume's rings the next smaller way, to free the
     /// GPU's memory something else ran out of: what was cut, for the
     /// Console, or none where every volume's rings are at their least.
-    pub fn cut_memory(&mut self, frames: &mut Frames) -> Option<String> {
+    pub fn cut_memory(
+        &mut self,
+        gpu: &Gpu,
+        made: (&Pipelines, &Bindless),
+        frames: &mut Frames,
+    ) -> Result<Option<String>> {
+        // A batch made beside the frames and not placed yet writes into the rings when it is: placed now, before
+        // the rings it writes into go.
+        if self.ring_fits.values().any(|fit| fit.smaller().is_some())
+            && let Some(beside) = &mut self.beside
+        {
+            beside.finish(gpu, made)?;
+        }
         let mut entities: Vec<Entity> = self.ring_fits.keys().copied().collect();
         entities.sort_by_key(|entity| entity.to_bits());
         let mut cuts = Vec::new();
@@ -1340,7 +1352,7 @@ impl VoxelVolumes {
             self.ring_fits.insert(entity, smaller);
             self.made_over += 1;
         }
-        (!cuts.is_empty()).then(|| cuts.join("; "))
+        Ok((!cuts.is_empty()).then(|| cuts.join("; ")))
     }
 
     pub fn prepare(&mut self, gpu: &Gpu, frames: &mut Frames, world: &World, looking: Option<Entity>, time: f32) -> Result<()> {

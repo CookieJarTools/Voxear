@@ -11,6 +11,7 @@ mod accel;
 mod bindless;
 mod device;
 mod frame;
+mod lost;
 mod memory;
 mod pipeline;
 mod renderdoc;

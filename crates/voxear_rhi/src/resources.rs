@@ -295,6 +295,7 @@ impl Gpu {
         buffer.address =
             unsafe { self.device.get_buffer_device_address(&vk::BufferDeviceAddressInfo::default().buffer(handle)) };
         self.set_name(handle, name);
+        self.lost.add_buffer(buffer.address, size, name);
         Ok(buffer)
     }
 
@@ -318,6 +319,7 @@ impl Gpu {
         let address =
             unsafe { self.device.get_buffer_device_address(&vk::BufferDeviceAddressInfo::default().buffer(handle)) };
         self.set_name(handle, name);
+        self.lost.add_buffer(address, size, name);
         Ok(Buffer { handle, size, address, allocation: None, pieces: Vec::new(), bound: 0, gpu: self.serial })
     }
 
@@ -394,7 +396,7 @@ impl Gpu {
         unsafe {
             let fence = self.device.create_fence(&vk::FenceCreateInfo::default(), None)?;
             let bound = self.device.queue_bind_sparse(self.queue, &[info], fence);
-            let waited = bound.and_then(|()| self.device.wait_for_fences(&[fence], true, u64::MAX));
+            let waited = self.check(bound.and_then(|()| self.device.wait_for_fences(&[fence], true, u64::MAX)));
             self.device.destroy_fence(fence, None);
             if let Err(error) = waited {
                 self.release(&mut self.allocator.lock().expect("allocator poisoned"), piece);
@@ -481,6 +483,7 @@ impl Gpu {
     }
 
     pub fn destroy_buffer(&self, mut buffer: Buffer) {
+        self.lost.remove_buffer(buffer.address);
         unsafe { self.device.destroy_buffer(std::mem::take(&mut buffer.handle), None) };
         let mut allocator = self.allocator.lock().expect("allocator poisoned");
         for allocation in buffer.allocation.take().into_iter().chain(buffer.pieces.drain(..)) {
@@ -618,8 +621,8 @@ impl Gpu {
             let commands = [vk::CommandBufferSubmitInfo::default().command_buffer(cmd)];
             let waits: Vec<_> = self.sparse_waits().into_iter().collect();
             let submit = vk::SubmitInfo2::default().wait_semaphore_infos(&waits).command_buffer_infos(&commands);
-            self.device.queue_submit2(self.queue, &[submit], fence)?;
-            self.device.wait_for_fences(&[fence], true, u64::MAX)?;
+            self.check(self.device.queue_submit2(self.queue, &[submit], fence))?;
+            self.check(self.device.wait_for_fences(&[fence], true, u64::MAX))?;
             self.device.destroy_fence(fence, None);
             self.device.destroy_command_pool(pool, None);
         }

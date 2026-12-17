@@ -377,6 +377,14 @@ Done so far:
   and keeps the run before's as `Editor-prev.log`, so a crash leaves a record when the launcher started it; panics
   are logged with their stack, in the editor, the player and the server, as is the error the editor stops with.
   The Console's **Logs** menu (once Player Log) reads the editor's run before back in.
+- **A GPU that stops says why (2026-12-17):** each render-graph pass leaves a checkpoint as it starts, and every
+  buffer's addresses are kept with its name; a device lost is logged once as an error naming the pass each queue
+  last started and finished and, where the driver reports faults, the address that faulted and the buffer it is in
+  or just past. Images are read and written with robust image access, so a shader past an image's edge reads zeros
+  and writes nothing rather than stopping the GPU. Two ways a buffer the GPU still used could be freed under it are fixed: what is
+  let go between frames (a Scene view or camera closed, the splash's uploads) waited only for the frame before the
+  one just submitted, and now waits for that one; and endless Voxel Volumes' rings cut after the GPU's memory ran
+  out were freed while a batch made beside the frames was still to be placed into them, which is now placed first.
 - **Bundle compression:** LZ4, quick to load, Zstd, smaller, or none, from the project's `[content]` or a build
   profile, chosen in the Build window too, and recorded in the build report. A build log line naming a file shows it
   in the Project panel when picked.

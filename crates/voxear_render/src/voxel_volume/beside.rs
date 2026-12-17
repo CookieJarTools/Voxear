@@ -171,7 +171,7 @@ impl Beside {
                 .wait_semaphore_infos(&waits)
                 .command_buffer_infos(&commands)
                 .signal_semaphore_infos(&signals);
-            gpu.device.queue_submit2(gpu.queue, &[submit], vk::Fence::null())?;
+            gpu.check(gpu.device.queue_submit2(gpu.queue, &[submit], vk::Fence::null()))?;
         }
         Ok(())
     }
@@ -225,7 +225,7 @@ impl Beside {
                 .wait_semaphore_infos(&waits[..usize::from(batch > 1)])
                 .command_buffer_infos(&commands)
                 .signal_semaphore_infos(&signals);
-            gpu.device.queue_submit2(self.queue, &[submit], vk::Fence::null())?;
+            gpu.check(gpu.device.queue_submit2(self.queue, &[submit], vk::Fence::null()))?;
         }
         self.pending = Some((batch, rings));
         self.asked.push_back((frame, batch));
@@ -299,6 +299,6 @@ fn wait(gpu: &Gpu, semaphore: vk::Semaphore, value: u64) -> Result<()> {
     }
     let (semaphores, values) = ([semaphore], [value]);
     let info = vk::SemaphoreWaitInfo::default().semaphores(&semaphores).values(&values);
-    unsafe { gpu.device.wait_semaphores(&info, u64::MAX)? };
+    gpu.check(unsafe { gpu.device.wait_semaphores(&info, u64::MAX) })?;
     Ok(())
 }

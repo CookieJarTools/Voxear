@@ -67,7 +67,7 @@ When you start a build with **Run** in the Build panel, its messages come into t
 
 ## After the editor crashes
 
-The editor writes everything the Console shows to `.voxear/Editor.log` in your project as it goes, and keeps the run before as `.voxear/Editor-prev.log`. If the editor closes without warning, open it again and choose **Logs** > **Editor, the run before**: the last run's messages come back in the Editor Log category, ending with why it stopped. A crash in the engine itself is written there as an error with its stack. If the graphics driver stops the editor, the log ends where it stopped, without an error.
+The editor writes everything the Console shows to `.voxear/Editor.log` in your project as it goes, and keeps the run before as `.voxear/Editor-prev.log`. If the editor closes without warning, open it again and choose **Logs** > **Editor, the run before**: the last run's messages come back in the Editor Log category, ending with why it stopped. A crash in the engine itself is written there as an error with its stack. If the GPU stops, the last line says which pass it was drawing and, where the graphics driver can tell, which buffer a shader read or wrote out of bounds; include that line when you report the crash.
 
 ## The Console's settings
 

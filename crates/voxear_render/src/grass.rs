@@ -84,7 +84,7 @@ const COVER_WORDS: usize = 32 * 1024;
 pub const MAX_GRASS_JOBS: usize = 64;
 
 /// How many levels of detail a kind of grass is drawn with at most.
-const MAX_LODS: usize = 4;
+const MAX_LODS: usize = 6;
 
 /// How many draws a view makes of its grass: a kind's LOD each.
 const MAX_GRASS_DRAWS: usize = MAX_GRASS_JOBS * MAX_LODS;
@@ -114,11 +114,11 @@ pub struct GpuGrassJob {
     pub draws: u32,
     pub springs_back: f32,
     /// How far each LOD reaches from the camera, in metres.
-    pub lod_reach: [f32; 4],
+    pub lod_reach: [f32; MAX_LODS],
     /// Where each LOD's blades start in the view's blades, and how many
     /// there is room for.
-    pub offsets: [u32; 4],
-    pub capacities: [u32; 4],
+    pub offsets: [u32; MAX_LODS],
+    pub capacities: [u32; MAX_LODS],
     /// Where its first cell's corner is in the world. Cells are counted from
     /// the level's middle, so each blade grows in the same place however the
     /// world's middle moves (see `voxear_scene::WorldOrigin`), and stands
@@ -184,9 +184,12 @@ fn ring_cells(near: f32, far: f32, cell: f32) -> u64 {
 }
 
 /// Where each of a kind's rings ends, as a share of its draw distance: each
-/// twice as far as the one before, so the nearest, drawn finest, is small.
-/// The GPU picks each ring's LOD (`grassReset`).
-const RINGS: [f32; MAX_LODS] = [0.125, 0.25, 0.5, 1.0];
+/// √2 times as far as the one before, so the nearest, drawn finest, is
+/// small. The GPU picks each ring's LOD for its near edge (`grassReset`),
+/// so a blade at a ring's far edge is drawn at most √2 times finer than it
+/// needs: with rings twice as far, the outermost, which holds three in four
+/// of the blades, drew them all at the LOD of half the draw distance.
+const RINGS: [f32; MAX_LODS] = [0.176_776_7, 0.25, 0.353_553_4, 0.5, 0.707_106_8, 1.0];
 
 /// Picks each terrain's grass to scatter round `frame`'s camera this
 /// frame, and writes the jobs and draws into `buffer`; `None` when there
@@ -532,9 +535,9 @@ mod tests {
 
     #[test]
     fn a_ring_has_room_for_a_blade_in_every_cell_it_reaches() {
-        const { assert!(size_of::<GpuGrassJob>() == 116 && size_of::<GpuGrassDraw>() == 8) };
-        // The shaders find the ground cover's words past room for 256 draws (`grassCoverWords`).
-        const { assert!(MAX_GRASS_DRAWS == 256 && COVER_AT == JOBS_SIZE + 256 * 8 && COVER_AT % 4 == 0) };
+        const { assert!(size_of::<GpuGrassJob>() == 140 && size_of::<GpuGrassDraw>() == 8) };
+        // The shaders find the ground cover's words past room for 384 draws (`grassCoverWords`).
+        const { assert!(MAX_GRASS_DRAWS == 384 && COVER_AT == JOBS_SIZE + 384 * 8 && COVER_AT % 4 == 0) };
         // A disc 10 m round of half-metre cells: about 1,257 cells, and its edge's.
         let room = ring_cells(0.0, 10.0, 0.5);
         assert!((1257..1600).contains(&room), "{room}");

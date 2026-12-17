@@ -2151,9 +2151,10 @@ struct GrassJob
     uint lodCount;
     uint draws;
     float springsBack;
-    float4 lodReach;
-    uint4 offsets;
-    uint4 capacities;
+    // Six of each, one a ring (src/grass.rs, MAX_LODS).
+    float lodReach[6];
+    uint offsets[6];
+    uint capacities[6];
     // Where its first cell's corner is in the world, cells counted from the level's middle (src/grass.rs).
     float2 corner;
 };

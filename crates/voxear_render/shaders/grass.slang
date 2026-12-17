@@ -106,7 +106,7 @@ static const uint GRASS_COVER_PARTS = 0x80000000u;
 // a fence's post does not.
 static const uint GRASS_PART_LEAST = 64;
 // How many draws a view's grass has room for (src/grass.rs, MAX_GRASS_DRAWS): its ground cover's words follow them.
-static const uint GRASS_MAX_DRAWS = 256;
+static const uint GRASS_MAX_DRAWS = 384;
 
 // The words of a view's ground cover (src/grass.rs, COVER_AT): each job's eight words of the surfaces it grows on,
 // then its chunks' runs of faces looking up, a run's first quad in its world's pool and how many.

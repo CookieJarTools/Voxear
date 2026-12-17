@@ -1328,7 +1328,7 @@ impl Starter {
                     // Dark of their own, so what shows is their glow.
                     color: [0.12, 0.11, 0.1, 1.0],
                     opacity_curve: swell(0.2),
-                    emission: 4.0,
+                    emission: 3.0,
                     light: 6.0,
                     light_range: 8.0,
                     radius: 0.2,

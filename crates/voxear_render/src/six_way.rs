@@ -210,10 +210,10 @@ impl SixWayFlipbook {
 pub fn fire_ramp() -> Gradient {
     Gradient::new(&[
         [0.0, 0.0, 0.0, 0.0],
-        [0.08, 0.025, 0.002, 0.0],
-        [0.3, 0.22, 0.04, 0.004],
-        [0.6, 0.6, 0.22, 0.05],
-        [1.0, 1.0, 0.78, 0.45],
+        [0.08, 0.025, 0.001, 0.0],
+        [0.3, 0.22, 0.02, 0.0],
+        [0.6, 0.6, 0.12, 0.01],
+        [1.0, 1.0, 0.55, 0.2],
     ])
 }
 
@@ -793,7 +793,7 @@ mod tests {
         let ramp = fire_ramp();
         assert_eq!(ramp.at(0.0), Some([0.0, 0.0, 0.0]));
         let (warm, hot) = (ramp.at(0.3).unwrap(), ramp.at(1.0).unwrap());
-        assert!(hot[0] == 1.0 && hot[2] > 0.3, "its hottest is near white: {hot:?}");
+        assert!(hot[0] == 1.0 && hot[1] > 0.5 && hot[2] > 0.15, "its hottest is a yellow-white: {hot:?}");
         assert!(warm[0] < hot[0] * 0.3 && warm[2] < warm[0] * 0.1, "flame is a deep orange, darker: {warm:?}");
     }
 }

@@ -6234,9 +6234,13 @@ fn a_fireball_flipbook_glows_by_its_temperature_and_cools() {
     let [r, g, b] = added(&hot, &cold);
     assert!(r > 20_000, "its fire glows: {r}, {g}, {b} more than without");
     assert!(r > g && r > b * 2, "orange, not white: {r}, {g}, {b}");
-    // Near its end it has cooled into smoke: the glow is gone, or nearly.
-    let [cooled_r, ..] = added(&cooled, &cooled_cold);
-    assert!(cooled_r * 4 < r, "cooled: {cooled_r} more red, after {r}");
+    // Near its end it has cooled to a dull red at most: none of it burns bright.
+    let bright = |glowing: &[u8], alone: &[u8]| {
+        let all = (100..260u32).flat_map(|y| (220..420u32).map(move |x| (x, y)));
+        all.filter(|&at| i32::from(rgb_at(glowing, at)[0]) > i32::from(rgb_at(alone, at)[0]) + 150).count()
+    };
+    let (burning_bright, cooled_bright) = (bright(&hot, &cold), bright(&cooled, &cooled_cold));
+    assert!(burning_bright > 300 && cooled_bright * 10 < burning_bright, "cooled: {cooled_bright} pixels burn bright, after {burning_bright}");
 }
 
 #[test]

@@ -73,6 +73,7 @@ impl GpuBatch<'_> {
 pub struct KeptBatch {
     source: vk::Buffer,
     copies: Vec<(vk::Buffer, vk::BufferCopy)>,
+    recorded: Vec<Recorded>,
     builds: Vec<crate::accel::BottomLevelBuild>,
     buffers: Vec<Buffer>,
 }
@@ -103,9 +104,15 @@ pub(crate) struct Batch {
     pub bytes: Vec<u8>,
     pub copies: Vec<(vk::Buffer, vk::BufferCopy)>,
     pub builds: Vec<crate::accel::BottomLevelBuild>,
-    /// The builds' scratch space.
+    /// The builds' scratch space, and the buffers recorded commands use.
     pub scratches: Vec<Buffer>,
+    /// Commands recorded whole, as an image's upload, after the copies.
+    pub recorded: Vec<Recorded>,
 }
+
+/// Commands a batch records whole into whichever command buffer does it
+/// (see [`Gpu::record`]).
+pub(crate) type Recorded = Box<dyn Fn(&Gpu, vk::CommandBuffer) + Send + Sync>;
 
 impl Buffer {
     /// The CPU-visible mapping, for buffers created in `CpuToGpu` or
@@ -540,7 +547,7 @@ impl Gpu {
             }
             std::mem::take(&mut *batch)
         };
-        if batch.copies.is_empty() && batch.builds.is_empty() {
+        if batch.copies.is_empty() && batch.builds.is_empty() && batch.recorded.is_empty() {
             return Ok(None);
         }
         let mut buffers = batch.scratches;
@@ -561,7 +568,7 @@ impl Gpu {
                 }
             }
         }
-        Ok(Some(KeptBatch { source, copies: batch.copies, builds: batch.builds, buffers }))
+        Ok(Some(KeptBatch { source, copies: batch.copies, recorded: batch.recorded, builds: batch.builds, buffers }))
     }
 
     /// Does a kept batch now, and waits for it: for one no frame records.
@@ -573,15 +580,19 @@ impl Gpu {
         done
     }
 
-    /// Records a kept batch's copies, then its bottom levels' builds, into
-    /// `cmd`, and after them a barrier for every command after to see what
-    /// they wrote. Its buffers must live until the GPU is done with `cmd`.
+    /// Records a kept batch's copies, then the commands it recorded whole,
+    /// then its bottom levels' builds, into `cmd`, and after them a barrier
+    /// for every command after to see what they wrote. Its buffers must live
+    /// until the GPU is done with `cmd`.
     pub fn record_kept(&self, cmd: vk::CommandBuffer, kept: &KeptBatch) {
         unsafe {
             if kept.source != vk::Buffer::null() {
                 for (dst, region) in &kept.copies {
                     self.device.cmd_copy_buffer(cmd, kept.source, *dst, std::slice::from_ref(region));
                 }
+            }
+            for record in &kept.recorded {
+                record(self, cmd);
             }
             if !kept.builds.is_empty() {
                 let written = vk::MemoryBarrier2::default()
@@ -629,6 +640,30 @@ impl Gpu {
         Ok(())
     }
 
+    /// Records commands that use `buffers`, as a copy from a staging buffer:
+    /// while a batch is open, for it to do when it closes (see
+    /// [`Gpu::batch`]), else submitted now and waited for. `buffers` are let
+    /// go once the GPU is done with them.
+    pub fn record(
+        &self,
+        buffers: Vec<Buffer>,
+        record: impl Fn(&Gpu, vk::CommandBuffer) + Send + Sync + 'static,
+    ) -> Result<()> {
+        {
+            let mut batch = self.batch.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            if batch.open > 0 {
+                batch.recorded.push(Box::new(record));
+                batch.scratches.extend(buffers);
+                return Ok(());
+            }
+        }
+        let done = self.immediate(|cmd| record(self, cmd));
+        for buffer in buffers {
+            self.destroy_buffer(buffer);
+        }
+        done
+    }
+
     /// Uploads into a device-local buffer through a temporary staging buffer;
     /// while a batch is open, when it closes (see [`Gpu::batch`]).
     pub fn upload_buffer(&self, dst: &Buffer, offset: u64, data: &[u8]) -> Result<()> {
@@ -660,7 +695,8 @@ impl Gpu {
     }
 
     /// Uploads mip 0 of a colour image, generates the rest of the mip chain
-    /// with blits, and leaves the image ready for sampling.
+    /// with blits, and leaves the image ready for sampling; while a batch is
+    /// open, when it closes (see [`Gpu::batch`]).
     pub fn upload_image(&self, image: &Image, pixels: &[u8]) -> Result<()> {
         let staging = self.create_buffer(
             "staging",
@@ -669,32 +705,31 @@ impl Gpu {
             MemoryLocation::CpuToGpu,
         )?;
         staging.write(0, pixels);
-        let desc = image.desc;
-        self.immediate(|cmd| {
-            mip_barrier(self, cmd, image.handle, 0, desc.mip_levels, Transition::UndefinedToTransferDst);
+        let (source, handle, desc) = (staging.handle, image.handle, image.desc);
+        self.record(vec![staging], move |gpu, cmd| {
+            mip_barrier(gpu, cmd, handle, 0, desc.mip_levels, Transition::UndefinedToTransferDst);
             let region = vk::BufferImageCopy::default().image_subresource(color_layers(0)).image_extent(vk::Extent3D {
                 width: desc.width,
                 height: desc.height,
                 depth: 1,
             });
             unsafe {
-                self.device.cmd_copy_buffer_to_image(
+                gpu.device.cmd_copy_buffer_to_image(
                     cmd,
-                    staging.handle,
-                    image.handle,
+                    source,
+                    handle,
                     vk::ImageLayout::TRANSFER_DST_OPTIMAL,
                     &[region],
                 );
             }
-            generate_mips(self, cmd, image);
-        })?;
-        self.destroy_buffer(staging);
-        Ok(())
+            generate_mips(gpu, cmd, handle, desc);
+        })
     }
 
     /// Uploads every mip of an image whose mips were made ahead of time, such
-    /// as a block-compressed texture, and leaves it ready for sampling.
-    /// `mips` holds level 0 first, in the image's own format.
+    /// as a block-compressed texture, and leaves it ready for sampling;
+    /// while a batch is open, when it closes (see [`Gpu::batch`]). `mips`
+    /// holds level 0 first, in the image's own format.
     pub fn upload_mips(&self, image: &Image, mips: &[Vec<u8>]) -> Result<()> {
         let total: usize = mips.iter().map(Vec::len).sum();
         let staging =
@@ -713,21 +748,20 @@ impl Gpu {
             offset += data.len() as u64;
         }
         let count = mips.len() as u32;
-        self.immediate(|cmd| {
-            mip_barrier(self, cmd, image.handle, 0, count, Transition::UndefinedToTransferDst);
+        let (source, handle) = (staging.handle, image.handle);
+        self.record(vec![staging], move |gpu, cmd| {
+            mip_barrier(gpu, cmd, handle, 0, count, Transition::UndefinedToTransferDst);
             unsafe {
-                self.device.cmd_copy_buffer_to_image(
+                gpu.device.cmd_copy_buffer_to_image(
                     cmd,
-                    staging.handle,
-                    image.handle,
+                    source,
+                    handle,
                     vk::ImageLayout::TRANSFER_DST_OPTIMAL,
                     &regions,
                 );
             }
-            mip_barrier(self, cmd, image.handle, 0, count, Transition::DstToShaderRead);
-        })?;
-        self.destroy_buffer(staging);
-        Ok(())
+            mip_barrier(gpu, cmd, handle, 0, count, Transition::DstToShaderRead);
+        })
     }
 
     /// Copies an image's first mip into a host-visible buffer and returns its
@@ -846,11 +880,10 @@ pub fn mip_barrier(gpu: &Gpu, cmd: vk::CommandBuffer, image: vk::Image, mip: u32
 
 /// Expects every mip in `TRANSFER_DST_OPTIMAL` with mip 0 filled; leaves every
 /// mip in `SHADER_READ_ONLY_OPTIMAL`.
-fn generate_mips(gpu: &Gpu, cmd: vk::CommandBuffer, image: &Image) {
-    let desc = image.desc;
+fn generate_mips(gpu: &Gpu, cmd: vk::CommandBuffer, image: vk::Image, desc: ImageDesc) {
     let (mut width, mut height) = (desc.width as i32, desc.height as i32);
     for mip in 1..desc.mip_levels {
-        mip_barrier(gpu, cmd, image.handle, mip - 1, 1, Transition::TransferDstToSrc);
+        mip_barrier(gpu, cmd, image, mip - 1, 1, Transition::TransferDstToSrc);
         let (next_width, next_height) = ((width / 2).max(1), (height / 2).max(1));
         let blit = vk::ImageBlit::default()
             .src_subresource(color_layers(mip - 1))
@@ -860,18 +893,18 @@ fn generate_mips(gpu: &Gpu, cmd: vk::CommandBuffer, image: &Image) {
         unsafe {
             gpu.device.cmd_blit_image(
                 cmd,
-                image.handle,
+                image,
                 vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
-                image.handle,
+                image,
                 vk::ImageLayout::TRANSFER_DST_OPTIMAL,
                 &[blit],
                 vk::Filter::LINEAR,
             );
         }
-        mip_barrier(gpu, cmd, image.handle, mip - 1, 1, Transition::SrcToShaderRead);
+        mip_barrier(gpu, cmd, image, mip - 1, 1, Transition::SrcToShaderRead);
         (width, height) = (next_width, next_height);
     }
-    mip_barrier(gpu, cmd, image.handle, desc.mip_levels - 1, 1, Transition::DstToShaderRead);
+    mip_barrier(gpu, cmd, image, desc.mip_levels - 1, 1, Transition::DstToShaderRead);
 }
 
 fn color_layers(mip: u32) -> vk::ImageSubresourceLayers {
@@ -942,5 +975,24 @@ mod tests {
         assert_eq!(gpu.read_buffer(&buffer, 8, 8).unwrap(), [6; 8]);
         assert!(gpu.batch().keep().unwrap().is_none(), "nothing gathered, nothing kept");
         gpu.destroy_buffer(buffer);
+    }
+
+    #[test]
+    fn a_picture_uploaded_in_a_kept_batch_lands_with_its_commands() {
+        let Ok(gpu) = Gpu::new_headless() else { return };
+        let usage =
+            vk::ImageUsageFlags::SAMPLED | vk::ImageUsageFlags::TRANSFER_DST | vk::ImageUsageFlags::TRANSFER_SRC;
+        let desc = ImageDesc::new(4, 4, vk::Format::R8G8B8A8_UNORM, usage);
+        let image = gpu.create_image("kept picture", desc).unwrap();
+        let batch = gpu.batch();
+        gpu.upload_mips(&image, &[vec![7; 64]]).unwrap();
+        let mut kept = batch.keep().unwrap().expect("an upload of a picture is kept too");
+        gpu.immediate(|cmd| gpu.record_kept(cmd, &kept)).unwrap();
+        for staging in kept.take_buffers() {
+            gpu.destroy_buffer(staging);
+        }
+        let read = gpu.read_image(image.handle, desc, vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL).unwrap();
+        assert_eq!(read, [7; 64]);
+        gpu.destroy_image(image);
     }
 }

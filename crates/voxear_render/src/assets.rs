@@ -1293,60 +1293,58 @@ impl Assets {
             None => None,
         };
 
-        let recorded = gpu.immediate(|cmd| {
-            let from = match (&tiled, &scratch) {
-                (Some((size, tiles, _, device)), Some(scratch)) => {
-                    decompress_tiles(gpu, cmd, device, (&staging, scratch), *size, tiles);
-                    scratch.handle
-                }
-                _ => staging.handle,
-            };
-            for ((mesh, (handle, ranges)), entry) in model.meshes.iter().zip(&meshes).zip(0u64..) {
-                let (space, vertex, meshlet) =
-                    (ranges.space, size_of::<Vertex>() as u64, size_of::<GpuMeshlet>() as u64);
-                let copies = [
-                    (from, self.vertices.handle, mesh.vertices.0, space.vertices.0 * vertex, space.vertices.1 * vertex),
-                    (from, self.indices.handle, mesh.indices, space.indices.0 * 4, space.indices.1 * 4),
-                    (
-                        from,
-                        self.meshlets.handle,
-                        mesh.meshlets.0,
-                        space.meshlets.0 * meshlet,
-                        space.meshlets.1 * meshlet,
-                    ),
-                    (
-                        from,
-                        self.meshlet_vertices.handle,
-                        mesh.meshlet_vertices.0,
-                        space.meshlet_vertices.0 * 4,
-                        space.meshlet_vertices.1 * 4,
-                    ),
-                    (
-                        from,
-                        self.meshlet_triangles.handle,
-                        mesh.meshlet_triangles.0,
-                        space.meshlet_triangles.0 * 4,
-                        space.meshlet_triangles.1 * 4,
-                    ),
-                    (
-                        from,
-                        self.lightmap_uvs.handle,
-                        mesh.lightmap_uvs.0,
-                        space.vertices.0 * 8,
-                        u64::from(mesh.lightmap_uvs.1) * 8,
-                    ),
-                ];
-                let table_entry = table + entry * size_of::<GpuMesh>() as u64;
-                let slot = u64::from(handle.0) * size_of::<GpuMesh>() as u64;
-                let table_copy = (staging.handle, self.meshes.handle, table_entry, slot, size_of::<GpuMesh>() as u64);
-                let copies = copies.into_iter().chain([table_copy]).filter(|copy| copy.4 > 0);
-                for (src, dst, src_offset, dst_offset, size) in copies {
-                    let region = vk::BufferCopy { src_offset, dst_offset, size };
-                    unsafe { gpu.device.cmd_copy_buffer(cmd, src, dst, &[region]) };
-                }
+        // What goes where, worked out here so the commands can be recorded later, with a frame's own.
+        let tiles = tiled.map(|(size, tiles, _, _)| decompressed_regions(&staging, scratch.as_ref(), size, tiles));
+        let from = scratch.as_ref().map_or(staging.handle, |scratch| scratch.handle);
+        let mut copies: Vec<(vk::Buffer, vk::Buffer, vk::BufferCopy)> = Vec::new();
+        for ((mesh, (handle, ranges)), entry) in model.meshes.iter().zip(&meshes).zip(0u64..) {
+            let (space, vertex, meshlet) = (ranges.space, size_of::<Vertex>() as u64, size_of::<GpuMeshlet>() as u64);
+            let runs = [
+                (from, self.vertices.handle, mesh.vertices.0, space.vertices.0 * vertex, space.vertices.1 * vertex),
+                (from, self.indices.handle, mesh.indices, space.indices.0 * 4, space.indices.1 * 4),
+                (from, self.meshlets.handle, mesh.meshlets.0, space.meshlets.0 * meshlet, space.meshlets.1 * meshlet),
+                (
+                    from,
+                    self.meshlet_vertices.handle,
+                    mesh.meshlet_vertices.0,
+                    space.meshlet_vertices.0 * 4,
+                    space.meshlet_vertices.1 * 4,
+                ),
+                (
+                    from,
+                    self.meshlet_triangles.handle,
+                    mesh.meshlet_triangles.0,
+                    space.meshlet_triangles.0 * 4,
+                    space.meshlet_triangles.1 * 4,
+                ),
+                (
+                    from,
+                    self.lightmap_uvs.handle,
+                    mesh.lightmap_uvs.0,
+                    space.vertices.0 * 8,
+                    u64::from(mesh.lightmap_uvs.1) * 8,
+                ),
+            ];
+            let table_entry = table + entry * size_of::<GpuMesh>() as u64;
+            let slot = u64::from(handle.0) * size_of::<GpuMesh>() as u64;
+            let table_copy = (staging.handle, self.meshes.handle, table_entry, slot, size_of::<GpuMesh>() as u64);
+            let runs = runs.into_iter().chain([table_copy]).filter(|run| run.4 > 0);
+            copies.extend(runs.map(|(src, dst, src_offset, dst_offset, size)| {
+                (src, dst, vk::BufferCopy { src_offset, dst_offset, size })
+            }));
+        }
+        let pictures: Vec<(vk::Image, Vec<vk::BufferImageCopy>)> =
+            model.textures.iter().zip(&images).map(|(texture, image)| (image.handle, mip_regions(texture))).collect();
+        let buffers = std::iter::once(staging).chain(scratch).collect();
+        gpu.record(buffers, move |gpu, cmd| {
+            if let (Some(regions), Some(device)) = (&tiles, gpu.decompression.as_ref()) {
+                decompress_tiles(gpu, cmd, device, regions);
             }
-            for (texture, image) in model.textures.iter().zip(&images) {
-                copy_mips(gpu, cmd, from, texture, image);
+            for (src, dst, region) in &copies {
+                unsafe { gpu.device.cmd_copy_buffer(cmd, *src, *dst, std::slice::from_ref(region)) };
+            }
+            for (image, regions) in &pictures {
+                copy_mips(gpu, cmd, from, *image, regions);
             }
             // Everything later frames read was written by transfers here.
             let barrier = vk::MemoryBarrier2::default()
@@ -1357,12 +1355,7 @@ impl Assets {
             unsafe {
                 gpu.device.cmd_pipeline_barrier2(cmd, &vk::DependencyInfo::default().memory_barriers(&[barrier]))
             };
-        });
-        gpu.destroy_buffer(staging);
-        if let Some(scratch) = scratch {
-            gpu.destroy_buffer(scratch);
-        }
-        recorded?;
+        })?;
         for (mesh, (handle, _)) in model.meshes.iter().zip(&meshes) {
             if mesh.lightmap_uvs.1 > 0 {
                 self.lightmapped.insert(*handle, mesh.lightmap_areas);
@@ -1370,12 +1363,26 @@ impl Assets {
                 self.lightmapped.remove(handle);
             }
         }
-        for (handle, _) in &meshes {
-            self.build_bottom_level(gpu, *handle)?;
+        {
+            voxear_core::profile_scope!("Bottom Levels");
+            for (handle, _) in &meshes {
+                self.build_bottom_level(gpu, *handle)?;
+            }
         }
-        // Skinned meshes' bones, read out of the model's data.
-        if model.meshes.iter().any(|mesh| mesh.skin.1 > 0) {
-            let bytes = model.payload.unpack()?;
+        // Skinned meshes' bones, blend shapes and the meshes' hierarchies are read out of the model's data, unpacked
+        // once for all, as the GPU may have decompressed it itself.
+        let skinned = model.meshes.iter().any(|mesh| mesh.skin.1 > 0);
+        let shaped = model.meshes.iter().any(|mesh| mesh.shapes.1 > 0);
+        let bytes = match &unpacked {
+            Some(bytes) => Some(std::borrow::Cow::Borrowed(bytes.as_ref())),
+            None if skinned || shaped || self.hierarchies.is_some() => {
+                voxear_core::profile_scope!("Unpack Again");
+                Some(std::borrow::Cow::Owned(model.payload.unpack()?.into_owned()))
+            }
+            None => None,
+        };
+        if let Some(bytes) = bytes.as_deref().filter(|_| skinned) {
+            voxear_core::profile_scope!("Skins");
             for (mesh, (handle, _)) in model.meshes.iter().zip(&meshes) {
                 let (offset, count) = (mesh.skin.0 as usize, mesh.skin.1 as usize);
                 let slice = bytes.get(offset..offset + count * size_of::<SkinVertex>()).context("a mesh's skin")?;
@@ -1383,24 +1390,21 @@ impl Assets {
             }
         }
         // And their blend shapes.
-        if model.meshes.iter().any(|mesh| mesh.shapes.1 > 0) {
-            let bytes = model.payload.unpack()?;
+        if let Some(bytes) = bytes.as_deref().filter(|_| shaped) {
+            voxear_core::profile_scope!("Blend Shapes");
             for (mesh, (handle, _)) in model.meshes.iter().zip(&meshes) {
                 let (offset, count) = (mesh.shapes.0 as usize, mesh.shapes.1 as usize);
                 let slice = bytes.get(offset..offset + count * 4).context("a mesh's blend shapes")?;
-                let block: Vec<u32> = slice.chunks_exact(4).map(|word| u32::from_le_bytes(word.try_into().unwrap())).collect();
+                let block: Vec<u32> =
+                    slice.chunks_exact(4).map(|word| u32::from_le_bytes(word.try_into().unwrap())).collect();
                 self.keep_shapes(gpu, *handle, &block, mesh.shape_names.clone())?;
             }
         }
-        if self.hierarchies.is_some() {
-            // Read back out of the model's data, which the GPU may have decompressed itself.
-            let bytes = match &unpacked {
-                Some(bytes) => std::borrow::Cow::Borrowed(bytes.as_ref()),
-                None => std::borrow::Cow::Owned(model.payload.unpack()?.into_owned()),
-            };
+        if let (Some(hierarchies), Some(bytes)) = (self.hierarchies.as_mut(), bytes.as_deref()) {
+            voxear_core::profile_scope!("Hierarchies");
             for (mesh, (handle, _)) in model.meshes.iter().zip(&meshes) {
-                let (points, indices) = crate::cooked::finest_triangles(&bytes, mesh)?;
-                self.hierarchies.as_mut().expect("checked above").add(gpu, handle.0, &points, &indices)?;
+                let (points, indices) = crate::cooked::finest_triangles(bytes, mesh)?;
+                hierarchies.add(gpu, handle.0, &points, &indices)?;
             }
         }
         if tiled.is_some() {
@@ -2042,27 +2046,35 @@ fn mesh_entry(
     entry
 }
 
-/// Unpacks every tile of a payload from `staging` into `scratch`, one region
-/// per tile, all at once, then makes the result readable by copies.
-fn decompress_tiles(
-    gpu: &Gpu,
-    cmd: vk::CommandBuffer,
-    device: &nv::memory_decompression::Device,
-    (staging, scratch): (&Buffer, &Buffer),
+/// Where each tile of a payload in `staging` unpacks to in `scratch`.
+fn decompressed_regions(
+    staging: &Buffer,
+    scratch: Option<&Buffer>,
     size: u64,
     tiles: &[(u32, u32)],
-) {
-    let regions: Vec<vk::DecompressMemoryRegionNV> = tiles
+) -> Vec<vk::DecompressMemoryRegionNV> {
+    let scratch = scratch.map_or(0, |scratch| scratch.address);
+    tiles
         .iter()
         .enumerate()
         .map(|(index, &(offset, len))| vk::DecompressMemoryRegionNV {
             src_address: staging.address + u64::from(offset),
-            dst_address: scratch.address + (index * crate::payload::TILE) as u64,
+            dst_address: scratch + (index * crate::payload::TILE) as u64,
             compressed_size: u64::from(len),
             decompressed_size: tile_len(size, index),
             decompression_method: vk::MemoryDecompressionMethodFlagsNV::GDEFLATE_1_0,
         })
-        .collect();
+        .collect()
+}
+
+/// Unpacks every tile of a payload, one region per tile, all at once, then
+/// makes the result readable by copies.
+fn decompress_tiles(
+    gpu: &Gpu,
+    cmd: vk::CommandBuffer,
+    device: &nv::memory_decompression::Device,
+    regions: &[vk::DecompressMemoryRegionNV],
+) {
     // The NV extension names no stage of its own, so the barrier covers all.
     let barrier = vk::MemoryBarrier2::default()
         .src_stage_mask(vk::PipelineStageFlags2::ALL_COMMANDS)
@@ -2070,15 +2082,14 @@ fn decompress_tiles(
         .dst_stage_mask(vk::PipelineStageFlags2::ALL_TRANSFER)
         .dst_access_mask(vk::AccessFlags2::TRANSFER_READ);
     unsafe {
-        device.cmd_decompress_memory(cmd, &regions);
+        device.cmd_decompress_memory(cmd, regions);
         gpu.device.cmd_pipeline_barrier2(cmd, &vk::DependencyInfo::default().memory_barriers(&[barrier]));
     }
 }
 
-/// Copies a texture's mips out of the payload into its image, leaving it
-/// ready to sample.
-fn copy_mips(gpu: &Gpu, cmd: vk::CommandBuffer, from: vk::Buffer, texture: &CookedTexture, image: &Image) {
-    let regions: Vec<vk::BufferImageCopy> = texture
+/// Where each of a texture's mips is in the payload, and which mip it fills.
+fn mip_regions(texture: &CookedTexture) -> Vec<vk::BufferImageCopy> {
+    texture
         .mips
         .iter()
         .enumerate()
@@ -2094,13 +2105,18 @@ fn copy_mips(gpu: &Gpu, cmd: vk::CommandBuffer, from: vk::Buffer, texture: &Cook
                 depth: 1,
             })
         })
-        .collect();
+        .collect()
+}
+
+/// Copies a texture's mips out of the payload into its image, leaving it
+/// ready to sample.
+fn copy_mips(gpu: &Gpu, cmd: vk::CommandBuffer, from: vk::Buffer, image: vk::Image, regions: &[vk::BufferImageCopy]) {
     let count = regions.len() as u32;
-    mip_barrier(gpu, cmd, image.handle, 0, count, Transition::UndefinedToTransferDst);
+    mip_barrier(gpu, cmd, image, 0, count, Transition::UndefinedToTransferDst);
     unsafe {
-        gpu.device.cmd_copy_buffer_to_image(cmd, from, image.handle, vk::ImageLayout::TRANSFER_DST_OPTIMAL, &regions);
+        gpu.device.cmd_copy_buffer_to_image(cmd, from, image, vk::ImageLayout::TRANSFER_DST_OPTIMAL, regions);
     }
-    mip_barrier(gpu, cmd, image.handle, 0, count, Transition::DstToShaderRead);
+    mip_barrier(gpu, cmd, image, 0, count, Transition::DstToShaderRead);
 }
 
 #[cfg(test)]

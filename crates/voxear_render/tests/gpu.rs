@@ -709,6 +709,20 @@ fn cooked_textures_look_like_their_source() {
 }
 
 #[test]
+fn a_model_uploaded_with_the_next_frame_draws_as_one_uploaded_at_once() {
+    let Some(at_once) = render_quad(true) else { return };
+    let Some(mut renderer) = renderer() else { return };
+    let gltf = textured_quad();
+    let mut model = voxear_render::prepare_model("Quad.gltf", &mut |_| Ok(gltf.clone())).unwrap();
+    let source = renderer.upload_with_frame(|renderer| renderer.upload_model(&model)).unwrap();
+    assert_eq!(centre_and_corner(&mut renderer, &source), render_quad(false).unwrap(), "as its source");
+    model.compress_textures();
+    let cooked = CookedModel::from_bytes("Quad.gltf", &model.cook().unwrap().to_bytes()).unwrap();
+    let cooked = renderer.upload_with_frame(|renderer| renderer.upload_cooked(&cooked)).unwrap();
+    assert_eq!(centre_and_corner(&mut renderer, &cooked), at_once, "cooked");
+}
+
+#[test]
 fn the_ui_draws_over_the_frame() {
     use voxear_ui::{Color, Style, TextStyle, Ui};
 

@@ -982,6 +982,9 @@ pub struct Renderer {
     windowed: bool,
     /// What the window shows until the first frame.
     splash: Option<splash::Splash>,
+    /// Uploads kept for the next frame's commands to do (see
+    /// [`Renderer::upload_with_frame`]).
+    kept_uploads: Vec<voxear_rhi::KeptBatch>,
     /// Says to other Voxear programs that this one has a window on the GPU,
     /// so each leaves the other room (see `MemoryBudget::others`).
     _window_claim: Option<voxear_rhi::WindowClaim>,
@@ -1240,6 +1243,7 @@ impl Renderer {
             let_go: Vec::new(),
             windowed,
             splash: splash.take(),
+            kept_uploads: Vec::new(),
         })
     }
 
@@ -2117,6 +2121,20 @@ impl Renderer {
         gltf_import::reupload(&self.gpu, &mut self.bindless, assets, old, model, frame)
     }
 
+    /// Does `upload` with the next frame's commands rather than submitting
+    /// each upload and waiting, which waits for every frame still being
+    /// drawn too: for models loaded while the game plays. What it uploads
+    /// is ready to draw from the next frame on, and must not be read before.
+    pub fn upload_with_frame<T>(&mut self, upload: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
+        let gpu = self.gpu.clone();
+        let batch = gpu.batch();
+        let made = upload(self);
+        if let Some(kept) = batch.keep()? {
+            self.kept_uploads.push(kept);
+        }
+        made
+    }
+
     /// Uploads a cooked model, as the content build wrote it. All of its
     /// meshes and textures go up in one submission, decompressed by the GPU
     /// where it can.
@@ -2857,6 +2875,11 @@ impl Renderer {
             acquired
         };
         let acquired = &*held;
+        // Uploads kept for this frame go first, so everything after may read what they wrote.
+        for mut kept in std::mem::take(&mut self.kept_uploads) {
+            self.gpu.record_kept(frame.cmd, &kept);
+            kept.take_buffers().into_iter().for_each(|buffer| self.frames.retire(Retired::Buffer(buffer)));
+        }
 
         let delta_time = self.last_time.map_or(0.0, |last| (time - last).clamp(0.0, 0.25));
         self.last_time = Some(time);

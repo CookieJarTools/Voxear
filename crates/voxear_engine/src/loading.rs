@@ -5,10 +5,11 @@
 //! thread, with its own reader, reads and parses every level, scene, prefab
 //! and material file the target needs, decodes its sounds (only reading
 //! those kept to stream), and prepares its models: parsing, decoding images
-//! and building LODs. It reads in waves, one batch
+//! and building LODs, or reads them back cooked from the import cache. It reads in waves, one batch
 //! per step down the dependency graph (the level, then its scenes, then what
 //! they use), so the IO system works on each wave's reads together. The main thread then uploads
-//! the models a few at a time within a per-frame budget, and finishes. A
+//! the models a few at a time within a per-frame budget, with the next frame's
+//! commands rather than waiting for the GPU, and finishes. A
 //! level waits as **ready** until activation is allowed (and, with
 //! [`LevelOptions::least_time`], until enough time has passed), then changes
 //! over at the end of a frame, like `Level.Load`. A level's progress counts
@@ -94,11 +95,12 @@ impl ModelWork {
     }
 }
 
-/// A model ready to upload: prepared from its source in a project, or read
-/// cooked from built content.
+/// A model ready to upload: cooked, as built content holds it or as the
+/// import cache kept it, or prepared from its files, to be kept in the
+/// import cache under its key once uploaded.
 pub(crate) enum ReadyModel {
-    Source(PreparedModel),
     Cooked(CookedModel),
+    Prepared(PreparedModel, Option<String>),
 }
 
 /// What the worker read and prepared.
@@ -188,13 +190,14 @@ impl Loads {
         let loaded = content.loaded();
         let cooked = content.cooked_models();
         let stripped = content.stripped_assets();
+        let cache = content.import_cache();
         let progress = Arc::new(Progress::default());
         let counter = progress.clone();
         let job = std::thread::Builder::new().name(format!("load {reference}")).spawn(move || {
             // The Profiler shows this thread's samples beside the main thread's.
             voxear_core::profiling::register_thread("Loading");
             voxear_core::profile_scope!("Load");
-            let models = Models { work: models, cooked: &cooked, stripped: &stripped };
+            let models = Models { work: models, cooked: &cooked, stripped: &stripped, cache };
             gather(&db, reader.as_mut(), root, &loaded, models, &counter)
         })?;
 
@@ -320,7 +323,8 @@ fn advance_one(
     if let Some(renderer) = renderer.as_deref_mut() {
         let total = load.uploads + prepared.models.len();
         while let Some((guid, model)) = prepared.models.pop() {
-            content.adopt_model(renderer, guid, &model)?;
+            voxear_core::profile_scope!("Upload Model");
+            content.adopt_model(renderer, guid, model)?;
             load.uploads += 1;
             load.uploaded.push(guid);
             load.status.progress = 0.8 + 0.1 * load.uploads as f32 / total as f32;
@@ -335,7 +339,10 @@ fn advance_one(
         LoadTarget::Prefab(path) => {
             content.adopt_texts(std::mem::take(&mut prepared.texts));
             content.adopt_sounds(std::mem::take(&mut prepared.sounds));
-            load.status.prefab = Some(content.prefab(renderer, path)?);
+            load.status.prefab = Some({
+                voxear_core::profile_scope!("Prefab");
+                content.prefab(renderer, path)?
+            });
             load.status.state = LoadState::Done;
             load.status.progress = 1.0;
             Ok(false)
@@ -361,6 +368,8 @@ struct Models<'a> {
     cooked: &'a HashSet<AssetGuid>,
     /// What a server build left out, which is not there to read.
     stripped: &'a HashSet<AssetGuid>,
+    /// Models made from their own files, kept cooked.
+    cache: crate::import_cache::ImportCache,
 }
 
 /// The weight a level file gives each of its scenes.
@@ -466,11 +475,8 @@ fn gather(
             match (entry.kind, data) {
                 (AssetKind::Model, Some(data)) => {
                     voxear_core::profile_scope!("Unpack model");
-                    let mut model = CookedModel::from_bytes(&entry.path, &data)?;
-                    if models.work == (ModelWork::Prepare { decompress: true }) {
-                        model.decompress()?;
-                    }
-                    prepared.models.push((guid, ReadyModel::Cooked(model)));
+                    let model = CookedModel::from_bytes(&entry.path, &data)?;
+                    prepared.models.push((guid, ReadyModel::Cooked(unpacked(model, models.work)?)));
                 }
                 (AssetKind::Sound, Some(data)) => {
                     voxear_core::profile_scope!("Decode sound");
@@ -478,9 +484,20 @@ fn gather(
                     prepared.sounds.push((guid, load_sound(data, &entry.path, settings)?));
                 }
                 (AssetKind::Model, None) if models.work != ModelWork::Skip => {
-                    voxear_core::profile_scope!("Prepare model");
-                    let model = voxear_render::prepare_model(&entry.path, &mut |file| reader.read(file))?;
-                    prepared.models.push((guid, ReadyModel::Source(model)));
+                    // Read back cooked as it was made from the same files before, so the game uploads it as it ships,
+                    // its textures' mips made and its data in one piece; else made from its files, and kept cooked
+                    // once uploaded.
+                    let cache = &models.cache;
+                    let key = cache.key(&entry.path, crate::import_cache::Kept::Whole, &mut |file| reader.read(file));
+                    let model = match key.as_deref().and_then(|key| cache.get(key, &entry.path)) {
+                        Some(model) => ReadyModel::Cooked(unpacked(model, models.work)?),
+                        None => {
+                            voxear_core::profile_scope!("Prepare model");
+                            let model = voxear_render::prepare_model(&entry.path, &mut |file| reader.read(file))?;
+                            ReadyModel::Prepared(model, key)
+                        }
+                    };
+                    prepared.models.push((guid, model));
                 }
                 (_, Some(data)) => {
                     let text = String::from_utf8(data).with_context(|| format!("{} is not UTF-8 text", entry.path))?;
@@ -501,6 +518,17 @@ fn gather(
         }
     }
     Ok(prepared)
+}
+
+/// A cooked model unpacked here, off the game's thread, where the GPU will
+/// not decompress it, or where its skins or blend shapes are read on the
+/// CPU as it is uploaded anyway.
+fn unpacked(mut model: CookedModel, work: ModelWork) -> Result<CookedModel> {
+    voxear_core::profile_scope!("Unpack model");
+    if work == (ModelWork::Prepare { decompress: true }) || model.is_posed() {
+        model.decompress()?;
+    }
+    Ok(model)
 }
 
 #[cfg(test)]

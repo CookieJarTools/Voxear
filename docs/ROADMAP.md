@@ -86,9 +86,12 @@ Done so far:
   Models made from their own files, box models' meshes and meshlets and clip files alike, are kept cooked in
   `.voxear/ImportCache`, keyed by their files, settings and the engine's build, and read back next time; entries
   unused for a month go. The spawn's worst frame, `vox render`: 1113 ms → 107 ms the first time, 71 ms after; what
-  remains is the game loading its zombie prefab with the blocking `Prefab.Load` (uploading its models, 30 ms). As the
-  game plays, a Motion Matcher's state is made on a thread of its own, its clips fitted and its search data built, the
-  Obj playing the state it was in, or standing at rest, meanwhile; as a level loads, at once. Motion matching in the
+  remained was the game loading its zombie prefab with the blocking `Prefab.Load` (uploading its models, 30 ms): it
+  loads them with `Prefab.LoadAsync` now, and a background load's models are uploaded with the next frame's commands
+  rather than each upload waiting for the GPU and the frames it is drawing, textures too, and read back from the
+  import cache. The spawn's worst frame 67 → 31 ms, the zombies walking from the same frame as before. As the game
+  plays, a Motion Matcher's state is made on a thread of its own, its clips fitted and its search data built, the Obj
+  playing the state it was in, or standing at rest, meanwhile; as a level loads, at once. Motion matching in the
   spawn's frames: 17.2 ms at worst, 64 ms in all → 0.5 ms, 3.8 ms in all. The shadow cache keeps its Objs in draw
   order and finds each by its place, by a map only where the order differs: Greywater Basin's Shadow Cache 1.66 → 0.37
   ms a frame (`vox render`), 2.00 → 0.38 ms (editor playing). Tracing the sun's voxel shadows at half size and filling

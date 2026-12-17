@@ -217,6 +217,12 @@ impl CookedModel {
     }
 
     /// Whether the GPU data is still compressed.
+    /// Whether a mesh of it is skinned or has blend shapes, which are read
+    /// on the CPU too as it is uploaded.
+    pub fn is_posed(&self) -> bool {
+        self.meshes.iter().any(|mesh| mesh.skin.1 > 0 || mesh.shapes.1 > 0)
+    }
+
     pub fn is_compressed(&self) -> bool {
         matches!(self.payload, Payload::Tiled { .. })
     }

@@ -908,17 +908,32 @@ impl Content {
         }
     }
 
-    /// Uploads a model a background load prepared, unless it is loaded already.
-    pub(crate) fn adopt_model(&mut self, renderer: &mut Renderer, guid: AssetGuid, model: &ReadyModel) -> Result<()> {
+    /// Where models made from their own files are kept cooked, for a
+    /// background load to read them back from.
+    pub(crate) fn import_cache(&self) -> crate::import_cache::ImportCache {
+        self.import_cache.clone()
+    }
+
+    /// Uploads a model a background load prepared, unless it is loaded
+    /// already, with the next frame's commands, so the game does not wait
+    /// for the GPU to finish the frames it is drawing.
+    pub(crate) fn adopt_model(&mut self, renderer: &mut Renderer, guid: AssetGuid, model: ReadyModel) -> Result<()> {
         if self.models.contains_key(&guid) {
             return Ok(());
         }
-        let model = match model {
-            ReadyModel::Source(model) => renderer.upload_model(model)?,
-            ReadyModel::Cooked(model) => renderer.upload_cooked(model)?,
-        };
-        self.register_model(renderer, guid, model);
-        Ok(())
+        // Registered within the same uploads, so a material it remaps is written after the model's own.
+        renderer.upload_with_frame(|renderer| {
+            let model = match model {
+                ReadyModel::Cooked(model) => renderer.upload_cooked(&model)?,
+                ReadyModel::Prepared(prepared, key) => {
+                    let model = renderer.upload_model(&prepared)?;
+                    self.import_cache.keep(key, Kept::Whole, prepared);
+                    model
+                }
+            };
+            self.register_model(renderer, guid, model);
+            Ok(())
+        })
     }
 
     pub fn db(&self) -> &AssetDb {

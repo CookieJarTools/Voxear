@@ -40,6 +40,11 @@ pub const PROJECT_CHANGE: i32 = 15;
 /// Questions about a world of blocks' layers, through the same call: the
 /// road nearest a place (`Roads.Nearest`).
 pub const WORLD_ASK: i32 = 16;
+/// Chromatic distortion, through the same call: a preset played at a
+/// place (`Distortion.Play`), and a pulse laid over the screen
+/// (`Distortion.Pulse`), each asked as JSON.
+pub const DISTORTION_PLAY: i32 = 17;
+pub const DISTORTION_PULSE: i32 = 18;
 
 /// What answers `Post` for scripts: what `what` asks, given `text`, with
 /// the text of its answer.

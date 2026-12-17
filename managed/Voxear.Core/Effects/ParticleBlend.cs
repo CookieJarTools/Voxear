@@ -8,4 +8,10 @@ public enum ParticleBlend
 
 	/// <summary>Adding their light to it: sparks, fire, magic.</summary>
 	Additive,
+
+	/// <summary>
+	/// Drawing no colour, but bending the picture behind them and splitting its colours, as the system's Distortion
+	/// settings say: shockwaves, heat, warping magic.
+	/// </summary>
+	Distortion,
 }

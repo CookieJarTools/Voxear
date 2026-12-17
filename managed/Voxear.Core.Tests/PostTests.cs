@@ -27,6 +27,31 @@ internal static class PostTests
 	}
 
 	[Test]
+	private static void DistortionGoesToJsonAndBack()
+	{
+		var settings = new PostSettings();
+		settings.Distortion.Lens = 0.3f;
+		settings.Distortion.Colours = ColourSplit.Spectrum;
+		settings.Distortion.GlitchShape = GlitchShape.Blocks;
+		settings.Distortion.Blocks = 12;
+		settings.Distortion.Tint = new Color(1f, 0.2f, 0.1f);
+		var json = settings.ToJson();
+		Check.True(json.Contains("\"colours\":\"spectrum\"") && json.Contains("\"glitch_shape\":\"blocks\""), json);
+		var read = PostSettings.FromJson(json).Distortion;
+		Check.Near(0.3f, read.Lens);
+		Check.True(read.Colours == ColourSplit.Spectrum && read.GlitchShape == GlitchShape.Blocks, "choices");
+		Check.True(read.Blocks == 12 && read.Tint.Equals(new Color(1f, 0.2f, 0.1f)), "blocks and tint");
+		Check.Near(1f, PostSettings.FromJson("{}").Distortion.Split);
+	}
+
+	[Test]
+	private static void DistortionsPlayNothingAwayFromTheEngine()
+	{
+		Check.True(Distortion.Play(DistortionPreset.Shockwave, Vector3.Zero) is null, "no Obj to play on");
+		Distortion.Pulse(ScreenPulse.Hit);
+	}
+
+	[Test]
 	private static void ChangesAreOnlyWhatChanged()
 	{
 		Post.Reset();

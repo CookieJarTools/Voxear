@@ -653,6 +653,16 @@ public readonly partial struct Obj : IEquatable<Obj>
 		return new Route(this);
 	}
 
+	/// <summary>The Obj's Distortion, which bends the picture behind it and splits its colours; null when it has none.</summary>
+	public Distortion? Distortion => Distortion.Of(this);
+
+	/// <summary>Gives the Obj a Distortion, unless it has one, and returns it.</summary>
+	public Distortion AddDistortion()
+	{
+		NativeWhole.AddOrRemoveWhole(NativeWhole.Distortion, this, true);
+		return new Distortion(this);
+	}
+
 	/// <summary>The Obj's Route Stop, a place on a route; null when it has none.</summary>
 	public RouteStop? RouteStop => RouteStop.Of(this);
 

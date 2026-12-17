@@ -12,7 +12,7 @@ use voxear_render::{LampShadows, PostProcess, ScriptPost, ScriptShadows, Shadows
 use voxear_scripting::{
     LEVEL_COMPONENT, POST_IN_EFFECT, POST_OVERRIDES, POST_RESET, POST_SET, PROJECT_CHANGE, PROJECT_SECTION,
     SHADOWS_IN_EFFECT, SHADOWS_RESET, SHADOWS_SET, SKY_IN_EFFECT, SKY_RESET, SKY_SET, SUN_LOOK, SUN_LOOK_RESET,
-    SUN_LOOK_SET, WORLD_ASK,
+    SUN_LOOK_SET, WORLD_ASK, DISTORTION_PLAY, DISTORTION_PULSE,
 };
 
 use crate::{
@@ -99,6 +99,8 @@ fn call(world: &mut World, what: i32, text: &str) -> Result<String> {
             Ok(String::new())
         }
         WORLD_ASK => crate::roads::answer(world, text),
+        DISTORTION_PLAY => crate::distortion::play_json(world, text),
+        DISTORTION_PULSE => crate::distortion::pulse_json(world, text),
         _ => bail!("no such call ({what})"),
     }
 }

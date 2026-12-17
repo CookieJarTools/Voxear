@@ -66,6 +66,7 @@ pub mod package_assets;
 pub mod package_scripts;
 pub mod packages;
 mod mist;
+pub mod distortion;
 pub mod particles;
 pub mod portals;
 pub mod prefab_placing;

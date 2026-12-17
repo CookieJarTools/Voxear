@@ -37,6 +37,7 @@ internal static class NativeWhole
 	public const int AreaDefaults = 18;
 	public const int Route = 19;
 	public const int RouteStop = 20;
+	public const int Distortion = 21;
 
 	private const int ReadAll = 0;
 	private const int ChangeSome = 1;

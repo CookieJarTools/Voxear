@@ -639,6 +639,7 @@ impl Engine {
             crate::particles::start(&mut self.world, self.time.elapsed);
             crate::smoke::fill_smokes(&mut self.world, self.time.elapsed);
             crate::mist::trail_mists(&mut self.world, self.time.elapsed);
+            crate::distortion::start(&mut self.world, self.time.elapsed);
         }
         let year = self.first_seasons().and_then(|entity| self.world.get::<Seasons>(entity)).map(|s| s.time_of_year);
         let features = self.world.query_ref::<&voxear_render::Ocean>().into_iter().next().map(|ocean| ocean.features());

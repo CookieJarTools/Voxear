@@ -63,6 +63,9 @@ public sealed class PostSettings
 	/// <summary>The view slowly breathing and wavering, as through heat or unease.</summary>
 	public readonly WarpSettings Warp = new();
 
+	/// <summary>Chromatic distortion over the whole picture: fringes, a lens's bend, glitches and pulses.</summary>
+	public readonly DistortionSettings Distortion = new();
+
 	/// <summary>The scene drawn at a few pixels to the screen's many and enlarged with hard edges, as pixel art is.</summary>
 	public readonly PixelsSettings Pixels = new();
 
@@ -101,6 +104,7 @@ public sealed class PostSettings
 		PostJson.Read(from, "chromatic_aberration", ref ChromaticAberration);
 		Grain.Read(PostJson.Section(from, "grain"));
 		Warp.Read(PostJson.Section(from, "warp"));
+		Distortion.Read(PostJson.Section(from, "distortion"));
 		Pixels.Read(PostJson.Section(from, "pixels"));
 	}
 
@@ -123,6 +127,7 @@ public sealed class PostSettings
 		to["chromatic_aberration"] = ChromaticAberration;
 		to["grain"] = PostJson.Node(Grain.Write);
 		to["warp"] = PostJson.Node(Warp.Write);
+		to["distortion"] = PostJson.Node(Distortion.Write);
 		to["pixels"] = PostJson.Node(Pixels.Write);
 		return to;
 	}

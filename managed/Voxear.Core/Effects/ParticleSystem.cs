@@ -394,6 +394,34 @@ public readonly struct ParticleSystem : IEquatable<ParticleSystem>, IObjComponen
 		set { Set(NativeParticles.Sheltered, value ? 1f : 0f); }
 	}
 
+	/// <summary>Drawn as Distortion (Blend): the shape each particle bends the picture in.</summary>
+	public DistortionShape DistortionShape
+	{
+		get { return (DistortionShape)(int)Number(NativeParticles.DistortionShape); }
+		set { Set(NativeParticles.DistortionShape, (int)value); }
+	}
+
+	/// <summary>Drawn as Distortion: how far each moves the picture, as a share of its own size.</summary>
+	public float DistortionStrength
+	{
+		get { return Number(NativeParticles.DistortionStrength); }
+		set { Set(NativeParticles.DistortionStrength, value); }
+	}
+
+	/// <summary>Drawn as Distortion: how far colours split apart as each bends them.</summary>
+	public float DistortionSplit
+	{
+		get { return Number(NativeParticles.DistortionSplit); }
+		set { Set(NativeParticles.DistortionSplit, value); }
+	}
+
+	/// <summary>Drawn as Distortion: how wide a Ring's band, or a Ripple's waves, are, as a share of each's radius.</summary>
+	public float DistortionWidth
+	{
+		get { return Number(NativeParticles.DistortionWidth); }
+		set { Set(NativeParticles.DistortionWidth, value); }
+	}
+
 	/// <summary>How wide each is over its life, times how wide it started: with keys, in place of growing or shrinking to SizeEnd.</summary>
 	public Curve SizeCurve
 	{

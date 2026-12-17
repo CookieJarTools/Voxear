@@ -57,6 +57,10 @@ internal static unsafe class NativeParticles
 	public const int TrailWidth = 44;
 	public const int HitEvents = 45;
 	public const int Sheltered = 46;
+	public const int DistortionShape = 47;
+	public const int DistortionStrength = 48;
+	public const int DistortionSplit = 49;
+	public const int DistortionWidth = 50;
 
 	/// <summary>What is asked in words, through NativeComponent's texts: the effect a system plays, read and set.</summary>
 	public const int Effect = 0;

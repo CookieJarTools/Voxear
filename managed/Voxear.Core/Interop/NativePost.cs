@@ -22,6 +22,8 @@ internal static unsafe class NativePost
 	public const int ProjectSection = 14;
 	public const int ProjectChange = 15;
 	public const int WorldAsk = 16;
+	public const int DistortionPlay = 17;
+	public const int DistortionPulse = 18;
 
 	public static bool IsConnected => Native.IsConnected;
 

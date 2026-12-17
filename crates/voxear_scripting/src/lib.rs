@@ -56,7 +56,7 @@ pub use lobby::{LobbyCall, set_lobby_call};
 pub use post::{
     LEVEL_COMPONENT, POST_IN_EFFECT, POST_OVERRIDES, POST_RESET, POST_SET, PROJECT_CHANGE, PROJECT_SECTION, PostCall,
     SHADOWS_IN_EFFECT, SHADOWS_RESET, SHADOWS_SET, SKY_IN_EFFECT, SKY_RESET, SKY_SET, SUN_LOOK, SUN_LOOK_RESET,
-    SUN_LOOK_SET, WORLD_ASK, set_post_call,
+    SUN_LOOK_SET, WORLD_ASK, DISTORTION_PLAY, DISTORTION_PULSE, set_post_call,
 };
 pub use plants::{FoliageCall, set_foliage_call};
 pub use columns::{ColumnEventData, GroundMade, set_ground_made};

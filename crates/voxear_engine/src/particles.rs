@@ -65,6 +65,10 @@ const TRAIL_TIME: i32 = 43;
 const TRAIL_WIDTH: i32 = 44;
 const HIT_EVENTS: i32 = 45;
 const SHELTERED: i32 = 46;
+const DISTORTION_SHAPE: i32 = 47;
+const DISTORTION_STRENGTH: i32 = 48;
+const DISTORTION_SPLIT: i32 = 49;
+const DISTORTION_WIDTH: i32 = 50;
 
 /// The time Particle Systems are played and stopped by, and blasts go off
 /// in: the engine's, but for how the editor's preview holds it back; and
@@ -586,6 +590,10 @@ fn read(system: &ParticleSystem, what: i32) -> Option<[f32; 4]> {
         TRAIL_WIDTH => number(system.trail_width),
         HIT_EVENTS => flag(system.hit_events),
         SHELTERED => flag(system.sheltered),
+        DISTORTION_SHAPE => number(system.distortion.shape.index() as f32),
+        DISTORTION_STRENGTH => number(system.distortion.strength),
+        DISTORTION_SPLIT => number(system.distortion.split),
+        DISTORTION_WIDTH => number(system.distortion.width),
         _ => return None,
     })
 }
@@ -638,6 +646,10 @@ fn write(system: &mut ParticleSystem, what: i32, [x, y, z, w]: [f32; 4]) {
         TRAIL_WIDTH => system.trail_width = x.max(0.0),
         HIT_EVENTS => system.hit_events = x != 0.0,
         SHELTERED => system.sheltered = x != 0.0,
+        DISTORTION_SHAPE => system.distortion.shape = voxear_render::DistortionShape::ALL[pick(voxear_render::DistortionShape::ALL.len())],
+        DISTORTION_STRENGTH => system.distortion.strength = x.clamp(-2.0, 2.0),
+        DISTORTION_SPLIT => system.distortion.split = x.clamp(0.0, 4.0),
+        DISTORTION_WIDTH => system.distortion.width = x.clamp(0.01, 1.0),
         _ => {}
     }
 }

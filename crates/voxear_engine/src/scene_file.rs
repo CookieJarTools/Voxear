@@ -455,6 +455,9 @@ pub struct ObjData {
     /// A trail of mist left behind the Obj as it moves.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mist: Option<voxear_render::Mist>,
+    /// Bends the picture behind the Obj and splits its colours, in a shape.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub distortion: Option<voxear_render::Distortion>,
     /// Shared with a networked game's players.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub net: Option<crate::net::NetObject>,
@@ -677,6 +680,7 @@ impl ObjData {
             smoke: None,
             voxel_volume: None,
             mist: None,
+            distortion: None,
             net: None,
             animator: None,
             mob_motion: None,
@@ -2612,6 +2616,9 @@ fn capture_instance(
     if root.mist.is_some() && root.mist != prefab_root.mist {
         instance.mist = root.mist;
     }
+    if root.distortion.is_some() && root.distortion != prefab_root.distortion {
+        instance.distortion = root.distortion;
+    }
     if root.net.is_some() && root.net != prefab_root.net {
         instance.net = root.net;
     }
@@ -2932,6 +2939,9 @@ pub(crate) fn differences(content: &Content, expected: &ObjData, actual: &ObjDat
     }
     if let Some(mist) = actual.mist.filter(|m| Some(*m) != expected.mist) {
         put("mist", whole(&mist, &voxear_render::Mist::default())?);
+    }
+    if let Some(distortion) = actual.distortion.filter(|d| Some(*d) != expected.distortion) {
+        put("distortion", whole(&distortion, &voxear_render::Distortion::default())?);
     }
     if let Some(net) = actual.net.filter(|n| Some(*n) != expected.net) {
         put("net", whole(&net, &crate::net::NetObject::default())?);
@@ -3332,6 +3342,7 @@ pub(crate) fn capture_obj(world: &World, content: &Content, entity: Entity, ids:
     obj.smoke = world.get::<voxear_render::Smoke>(entity).copied();
     obj.voxel_volume = world.get::<crate::voxel_volumes::VoxelVolumeSource>(entity).map(|source| source.0.clone());
     obj.mist = world.get::<voxear_render::Mist>(entity).copied();
+    obj.distortion = world.get::<voxear_render::Distortion>(entity).copied();
     obj.net = world.get::<crate::net::NetObject>(entity).copied();
     obj.animator = world.get::<crate::animation::Animator>(entity).cloned();
     // As saved: where a game sent it is not part of the scene.

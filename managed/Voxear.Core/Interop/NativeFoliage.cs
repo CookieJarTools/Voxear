@@ -24,6 +24,7 @@ internal static unsafe class NativeFoliage
 	public const int GatherMs = 15;
 	public const int FirstLod = 16;
 	public const int Lods = 6;
+	public const int ShadowBudget = 22;
 
 	public static float Get(int which)
 	{

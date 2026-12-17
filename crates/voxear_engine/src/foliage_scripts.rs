@@ -22,6 +22,7 @@ fn call(world: &mut World, which: i32, value: Option<f32>) -> Option<f32> {
             2 => FoliageMotion { interaction: value >= 0.5, ..now },
             3 => FoliageMotion { push: value, ..now },
             4 => FoliageMotion { spring: value, ..now },
+            22 => FoliageMotion { shadow_budget: value.max(0.0) as u32, ..now },
             _ => return None,
         };
         world.insert_resource(set.bounded());
@@ -37,6 +38,7 @@ fn call(world: &mut World, which: i32, value: Option<f32>) -> Option<f32> {
         5 => wind().direction[0],
         6 => wind().direction[1],
         7 => wind().strength,
+        22 => motion.shadow_budget as f32,
         8.. => {
             let counts = world.resource::<PlantCounts>().copied().unwrap_or_default();
             match which {
@@ -71,6 +73,8 @@ mod tests {
         assert_eq!(call(&mut world, 7, Some(3.0)), None, "the wind now is read, not set");
         assert_eq!(call(&mut world, 7, None), Some(0.5), "the fair day's");
         assert_eq!(call(&mut world, 5, None), Some(1.0), "blowing along x");
+        assert_eq!(call(&mut world, 22, Some(1500.0)), Some(1500.0), "the plants that cast shadows");
+        assert_eq!(FoliageMotion::of(&world).shadow_budget, 1500);
         assert_eq!(call(&mut world, 99, None), None);
         // What the renderer drew last frame, read and never set; nothing before it has drawn.
         assert_eq!(call(&mut world, 11, None), Some(0.0));
@@ -80,6 +84,6 @@ mod tests {
         assert_eq!(call(&mut world, 9, None), Some(900.0));
         assert_eq!((call(&mut world, 10, None), call(&mut world, 11, None)), (Some(400.0), Some(9.0)));
         assert_eq!((call(&mut world, 17, None), call(&mut world, 12, None)), (Some(3.0), Some(2.0)));
-        assert_eq!(call(&mut world, 16 + MAX_LODS as i32, None), None);
+        assert_eq!(call(&mut world, 16 + MAX_LODS as i32 + 1, None), None);
     }
 }

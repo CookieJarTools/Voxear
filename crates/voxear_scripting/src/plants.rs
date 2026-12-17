@@ -124,8 +124,8 @@ pub(crate) unsafe extern "C" fn plants_near(
 /// numbers them: 0 a fair day's wind, 1 how far plants bend, 2 whether what
 /// walks through them pushes them (1 or 0), 3 how hard, 4 how long they
 /// take to spring back; and, read only, the wind plants feel now, 5 and 6
-/// which way it blows along x and z and 7 how hard. None for a number there
-/// is not.
+/// which way it blows along x and z and 7 how hard; 22 the most plants that
+/// cast shadows at once. None for a number there is not.
 pub type FoliageCall = fn(&mut World, i32, Option<f32>) -> Option<f32>;
 
 static FOLIAGE: std::sync::OnceLock<FoliageCall> = std::sync::OnceLock::new();

@@ -43,6 +43,20 @@ public static class Foliage
 		set { NativeFoliage.Set(NativeFoliage.Interaction, value ? 1f : 0f); }
 	}
 
+	/// <summary>
+	/// The most plants that cast shadows at once, the nearest to the camera first: lower it on slower machines, as a
+	/// graphics menu's shadow detail does. 0 without the engine.
+	/// </summary>
+	public static int ShadowBudget
+	{
+		get
+		{
+			var budget = NativeFoliage.Get(NativeFoliage.ShadowBudget);
+			return float.IsNaN(budget) ? 0 : (int)budget;
+		}
+		set { NativeFoliage.Set(NativeFoliage.ShadowBudget, value); }
+	}
+
 	/// <summary>Everything about how plants move, read or set at once; the defaults without the engine.</summary>
 	public static FoliageMotion Motion
 	{
@@ -60,6 +74,7 @@ public static class Foliage
 				Interaction = NativeFoliage.Get(NativeFoliage.Interaction) == 1f,
 				Push = NativeFoliage.Get(NativeFoliage.Push),
 				Spring = NativeFoliage.Get(NativeFoliage.Spring),
+				ShadowBudget = (int)NativeFoliage.Get(NativeFoliage.ShadowBudget),
 			};
 		}
 		set
@@ -69,6 +84,7 @@ public static class Foliage
 			NativeFoliage.Set(NativeFoliage.Interaction, value.Interaction ? 1f : 0f);
 			NativeFoliage.Set(NativeFoliage.Push, value.Push);
 			NativeFoliage.Set(NativeFoliage.Spring, value.Spring);
+			NativeFoliage.Set(NativeFoliage.ShadowBudget, value.ShadowBudget);
 		}
 	}
 

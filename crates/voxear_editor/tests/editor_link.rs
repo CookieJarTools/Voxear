@@ -320,6 +320,7 @@ fn a_tool_reads_what_plants_cost_and_sets_every_foliage_at_once() {
     assert!(stats["foliages"].as_u64().unwrap() >= 2 && stats["plants"].as_u64().unwrap() > 0, "{stats}");
     assert!(stats["capacity"].as_u64().unwrap() >= 65_536 && stats["lods"].as_array().unwrap().len() == 6, "{stats}");
     assert!(stats["gather_ms"].as_f64().is_some() && stats["passes"].is_array(), "{stats}");
+    assert!(stats["voxel_impostors"].is_u64() && stats["motion"]["shadow_budget"] == 4096, "{stats}");
 
     // Every Foliage at once, as one step to undo each.
     let set = done(&mut editor, &mut renderer, "foliage.set", json!({ "draw_distance": 7.0, "shadow_distance": 0.0 }));
@@ -336,6 +337,13 @@ fn a_tool_reads_what_plants_cost_and_sets_every_foliage_at_once() {
     assert_eq!((wood_now["impostors"].as_str(), wood_now["impostor_distance"].as_f64()), (Some("from"), Some(30.0)));
     assert_eq!(meadow_now["impostors"], "auto", "the other Foliage is as it was");
     assert_eq!((set["motion"]["wind"].as_f64(), set["motion"]["interaction"].as_bool()), (Some(1.5), Some(false)));
+    // Plants of cubes as their cubes far off, one step to undo, and how many plants cast shadows.
+    let args = json!({ "obj": wood, "voxel_impostors": false, "shadow_budget": 900 });
+    let set = done(&mut editor, &mut renderer, "foliage.set", args);
+    let wood_now = set["foliages"].as_array().unwrap().iter().find(|f| f["obj"] == wood).unwrap().clone();
+    let (voxels, budget) = (wood_now["voxel_impostors"].as_bool(), set["motion"]["shadow_budget"].as_u64());
+    assert_eq!((voxels, budget), (Some(false), Some(900)), "{set}");
+    done(&mut editor, &mut renderer, "undo", json!({}));
     done(&mut editor, &mut renderer, "undo", json!({}));
     let back = done(&mut editor, &mut renderer, "foliage.set", json!({}));
     assert_eq!(back["changed"], json!([]), "nothing given, nothing changed");

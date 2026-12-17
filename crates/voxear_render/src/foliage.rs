@@ -470,6 +470,9 @@ impl FoliageCache {
         let capacity = if on_gpu { MAX_PLANTS } else { crate::MAX_INSTANCES as u32 };
         let mut counts = PlantCounts { capacity, on_gpu, ..PlantCounts::default() };
         let origin = voxear_scene::WorldOrigin::of(world).0;
+        let first = extracted.instances.len();
+        // How far each job's chunk is, squared, for the shadow budget.
+        let mut jobs_away = Vec::new();
         // Screen pixels a metre wide makes at one metre, to tell where a cube is smaller than a pixel.
         let pixels_a_metre = extracted.frame.cull.lod_scale.max(1e-6);
         self.gathers += 1;
@@ -661,6 +664,7 @@ impl FoliageCache {
                         let (first, instance) = (chunk.records.start + piece, instance + piece);
                         let count = (count - piece).min(PLANTS_A_JOB);
                         self.jobs.push(GpuPlantJob { first, count, instance, kind, flags, _pad: [0; 3] });
+                        jobs_away.push(chunk.centre.distance_squared(camera));
                     }
                     chunk.sent = (gather, instance, !shadowless);
                     counts.sent += count;
@@ -709,6 +713,9 @@ impl FoliageCache {
             }
             kept
         });
+        let budget = FoliageMotion::of(world).bounded().shadow_budget;
+        let jobs = (self.jobs.as_mut_slice(), jobs_away.as_slice());
+        counts.casting -= keep_nearest_casters(&mut extracted.instances[first..], jobs, camera, budget);
         counts.gather_ms = started.elapsed().as_secs_f32() * 1000.0;
         self.counts = counts;
     }
@@ -805,6 +812,50 @@ fn shadow_reach(centre: Vec3, radius: f32, sun: Option<Vec3>) -> ([f32; 4], Vec3
     let length = (2.0 * radius / (-sun.y).max(0.15)).min(MOST_SHADOW_REACH);
     let end = centre + sun * length;
     (((centre + end) * 0.5).extend(radius + length * 0.5).to_array(), end)
+}
+
+/// Leaves only the `budget` plants nearest `camera` of those that would cast
+/// shadows casting them, and says how many it stopped: the frame's own
+/// instances one by one, and the chunks the GPU makes, `jobs`, each whole by
+/// how far its chunk's middle is (squared, beside each).
+fn keep_nearest_casters(
+    plants: &mut [GpuInstance],
+    (jobs, jobs_away): (&mut [GpuPlantJob], &[f32]),
+    camera: Vec3,
+    budget: u32,
+) -> u32 {
+    let casts = |flags: u32| flags & INSTANCE_NO_SHADOW == 0;
+    let own = plants.iter().filter(|plant| casts(plant.flags)).count() as u32;
+    let made: u32 = jobs.iter().filter(|job| casts(job.flags)).map(|job| job.count).sum();
+    if own + made <= budget {
+        return 0;
+    }
+    let away = |plant: &GpuInstance| {
+        Vec3::new(plant.model[3][0], plant.model[3][1], plant.model[3][2]).distance_squared(camera)
+    };
+    // Each that casts, how far, how many plants, and which: a plant of the frame's, or a job.
+    let mut casters: Vec<(f32, u32, usize, bool)> = plants
+        .iter()
+        .enumerate()
+        .filter(|(_, plant)| casts(plant.flags))
+        .map(|(place, plant)| (away(plant), 1, place, false))
+        .collect();
+    let mut chunks = jobs.iter().zip(jobs_away).enumerate().filter(|(_, (job, _))| casts(job.flags));
+    casters.extend(chunks.by_ref().map(|(place, (job, &away))| (away, job.count, place, true)));
+    casters.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+    let (mut kept, mut stopped) = (0, 0);
+    for (_, count, place, job) in casters {
+        if stopped == 0 && kept + count <= budget {
+            kept += count;
+            continue;
+        }
+        stopped += count;
+        match job {
+            true => jobs[place].flags |= INSTANCE_NO_SHADOW,
+            false => plants[place].flags |= INSTANCE_NO_SHADOW,
+        }
+    }
+    stopped
 }
 
 /// A Foliage's instances, sorted into chunks.
@@ -970,11 +1021,15 @@ pub struct FoliageMotion {
     /// How long pushed plants take to spring back, in seconds: a push falls
     /// to a third in this time.
     pub spring: f32,
+    /// The most plants that cast shadows at once, the nearest to the camera
+    /// first: each Foliage's own shadow distance says which may, and this
+    /// how many of them do, so a dense wood costs its shadows no more.
+    pub shadow_budget: u32,
 }
 
 impl Default for FoliageMotion {
     fn default() -> Self {
-        Self { wind: 0.5, bend: 1.0, interaction: true, push: 1.0, spring: 0.8 }
+        Self { wind: 0.5, bend: 1.0, interaction: true, push: 1.0, spring: 0.8, shadow_budget: Self::SHADOW_BUDGET }
     }
 }
 
@@ -984,6 +1039,8 @@ impl FoliageMotion {
     pub const MOST_BEND: f32 = 3.0;
     pub const MOST_PUSH: f32 = 3.0;
     pub const MOST_SPRING: f32 = 10.0;
+    /// How many plants cast shadows at once unless the project says.
+    pub const SHADOW_BUDGET: u32 = 4096;
 
     /// In the world, or what a world with none has: no fair day's wind.
     pub fn of(world: &World) -> Self {
@@ -1001,6 +1058,7 @@ impl FoliageMotion {
             interaction: self.interaction,
             push: within(self.push, Self::MOST_PUSH, fair.push),
             spring: within(self.spring, Self::MOST_SPRING, fair.spring).max(0.05),
+            shadow_budget: self.shadow_budget.min(crate::MAX_INSTANCES as u32),
         }
     }
 }
@@ -1120,6 +1178,39 @@ mod tests {
     }
 
     #[test]
+    fn only_the_nearest_plants_cast_shadows_within_the_budget() {
+        let plant = |x: f32, flags: u32| {
+            let mut model = Mat4::from_translation(Vec3::new(x, 0.0, 0.0)).to_cols_array_2d();
+            model[3][1] = 0.0;
+            GpuInstance { model, flags, ..GpuInstance::default() }
+        };
+        // Six that would cast, at 1 to 6 metres, out of order, and one already without a shadow nearest of all.
+        let mut plants: Vec<GpuInstance> = [5.0, 1.0, 6.0, 3.0, 2.0, 4.0].iter().map(|&x| plant(x, 0)).collect();
+        plants.push(plant(0.5, INSTANCE_NO_SHADOW));
+        // And a chunk of ten the GPU makes, 2.5 metres off, and one of ten 100 metres off.
+        let job = |count: u32| GpuPlantJob { count, ..GpuPlantJob::default() };
+        let mut jobs = [job(10), job(10)];
+        let away = [2.5f32 * 2.5, 100.0 * 100.0];
+        let stopped = keep_nearest_casters(&mut plants, (&mut jobs, &away), Vec3::ZERO, 12);
+        let casting: Vec<f32> =
+            plants.iter().filter(|p| p.flags & INSTANCE_NO_SHADOW == 0).map(|p| p.model[3][0]).collect();
+        assert_eq!(casting, vec![1.0, 2.0], "the nearest two, then the near chunk: {casting:?}");
+        assert_eq!((jobs[0].flags & INSTANCE_NO_SHADOW, jobs[1].flags & INSTANCE_NO_SHADOW), (0, INSTANCE_NO_SHADOW));
+        assert_eq!(stopped, 4 + 10, "the plants from 3 metres on and the far chunk");
+        keep_nearest_casters(&mut plants, (&mut jobs, &away), Vec3::ZERO, 0);
+        assert!(plants.iter().all(|p| p.flags & INSTANCE_NO_SHADOW != 0), "none with no budget");
+        assert!(jobs.iter().all(|job| job.flags & INSTANCE_NO_SHADOW != 0));
+        let motion = FoliageMotion { shadow_budget: u32::MAX, ..FoliageMotion::default() }.bounded();
+        assert_eq!(motion.shadow_budget, crate::MAX_INSTANCES as u32, "never more than a view draws");
+    }
+
+    #[test]
+    fn contact_shadows_are_on_unless_a_scene_says() {
+        // Worlds of blocks are lit with them as everything else: small shadows under grass and at the foot of walls.
+        assert!(crate::PostProcess::default().contact_shadows.enabled);
+    }
+
+    #[test]
     fn scattering_covers_the_area_evenly_and_the_same_way_each_time() {
         let plants = scatter([10.0, 20.0], 2.0, 7, [0.8, 1.2]);
         assert!((plants.len() as f32 - 400.0).abs() < 40.0, "about two to a square metre: {}", plants.len());
@@ -1156,9 +1247,11 @@ mod tests {
 
     #[test]
     fn foliage_motion_is_kept_within_bounds_and_a_world_without_one_has_no_fair_days_wind() {
-        let wild = FoliageMotion { wind: f32::NAN, bend: 9.0, push: -1.0, spring: 0.0, interaction: false };
+        let wild =
+            FoliageMotion { wind: f32::NAN, bend: 9.0, push: -1.0, spring: 0.0, interaction: false, shadow_budget: 7 };
         let kept = wild.bounded();
         assert_eq!((kept.wind, kept.bend, kept.push, kept.spring), (0.5, FoliageMotion::MOST_BEND, 0.0, 0.05));
+        assert_eq!(kept.shadow_budget, 7);
         let mut world = World::new();
         assert_eq!(FoliageMotion::of(&world).wind, 0.0);
         world.insert_resource(FoliageMotion::default());

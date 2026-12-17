@@ -4806,6 +4806,12 @@ plants' colour and that amount where its rule grows them, the share of the point
 colour over them as the plants fade out, as much as they would hide seen from the camera: little from above, most
 along the ground (`blockCovered`).
 
+Plants' shadows go by tier. Mesh plants cast through their LODs, a simpler one for a plant (`cull.slang`); voxel
+impostors walk their grid toward the sun; pictures cast none. Each Foliage's shadow distance says which may, and
+`FoliageMotion::shadow_budget` (`[foliage] shadow_budget`, 4096) how many do: after gathering, the plants past it
+farthest from the camera lose their shadow (`keep_nearest_casters`), the frame's own one by one and those the GPU
+makes a job at a time, by its chunk's middle.
+
 A rule may keep its plants near something (`grow::Near`). Near another Foliage's plants: the engine finds the
 world's other growing Foliages by the model each draws (`GrowData::near_plants` names models) and puts their rules in
 (`Near::plants`, what those keep near to themselves left out); `near_sites` asks each for its tries round the column,

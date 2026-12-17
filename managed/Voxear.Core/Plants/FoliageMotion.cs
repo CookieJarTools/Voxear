@@ -24,4 +24,7 @@ public readonly record struct FoliageMotion()
 
 	/// <summary>How many seconds a pushed plant takes to spring most of the way back.</summary>
 	public float Spring { get; init; } = 0.8f;
+
+	/// <summary>The most plants that cast shadows at once, the nearest to the camera first.</summary>
+	public int ShadowBudget { get; init; } = 4096;
 }

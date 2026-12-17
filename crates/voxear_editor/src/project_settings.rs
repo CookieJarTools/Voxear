@@ -339,6 +339,13 @@ const FIXED: &[Setting] = &[
         "How long a pushed plant takes to spring most of the way back. Longer leaves a longer trail through a field.",
     )
     .advanced(),
+    Setting::new(
+        ("Foliage", "Shadows"),
+        "foliage.shadow_budget",
+        "Plant shadows",
+        whole(0.0, 65536.0, ""),
+        "The most plants that cast shadows at once, the nearest to the camera first. Each Foliage's Shadow distance says which plants may; this caps how many do, so a dense wood costs its shadows no more. Grass a world of blocks grows is not counted.",
+    ),
     // Graphics
     Setting::new(
         ("Graphics", "Display"),

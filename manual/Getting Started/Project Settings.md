@@ -65,14 +65,17 @@ gravity = [0.0, -1.62, 0.0]   # the Moon's
 
 Grass, flowers, bushes and leaves sway in the wind and part round whatever walks through them. **Wind** is how hard the wind blows over a level with no Wind Zone on a fair day, as a Wind Zone's Strength: 0.5, a light breeze, by default. Rain and storms blow harder on top, so plants toss in a storm with nothing set up; at 0 they stand still until the weather turns. **Bend** is how far every plant bends, in the wind and when pushed, times its own **Wind bend**. **Interaction** lets characters, and Objs with a Foliage Interaction, push plants aside; under Advanced, **Push strength** says how hard and **Spring back** how long a pushed plant takes to stand again. See [[Wind]].
 
+**Plant shadows** is the most plants that cast shadows at once, 4096 by default: each Foliage's Shadow distance says which plants may cast one, and of those the nearest to the camera do, up to this many, so a dense wood costs its shadows no more. Grass a world of blocks grows on its blocks is not counted, as it casts none.
+
 ```toml
 [foliage]
 wind = 1.0          # breezy on a fair day
 bend = 1.2
 interaction = true
+shadow_budget = 2000   # fewer plant shadows, for slower machines
 ```
 
-Scripts can change all of it as the game runs, with `Foliage.Wind`, `Foliage.Bend`, `Foliage.Interaction`, or `Foliage.Motion` for everything at once; the project's settings stay as they are.
+Scripts can change all of it as the game runs, with `Foliage.Wind`, `Foliage.Bend`, `Foliage.Interaction`, `Foliage.ShadowBudget`, or `Foliage.Motion` for everything at once; the project's settings stay as they are.
 
 ## Water trails
 

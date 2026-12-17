@@ -25,6 +25,7 @@ public readonly struct ParticleEffect : IEquatable<ParticleEffect>, IAsset<Parti
 	private static readonly string[] starters =
 	[
 		"fire", "smoke", "sparks", "dust", "rain", "snow", "blood", "muzzle_flash", "explosion", "magic", "mud",
+		"clippings", "fireball", "smoke_cloud", "bonfire",
 	];
 
 	/// <summary>The effect's GUID, or a starter's name after "builtin:"; away from the engine, its path.</summary>
@@ -70,6 +71,18 @@ public readonly struct ParticleEffect : IEquatable<ParticleEffect>, IAsset<Parti
 
 	/// <summary>Bits of grass blades tossed up and fluttering down, once: what cut grass throws up.</summary>
 	public static ParticleEffect Clippings => new(Builtin + "clippings");
+
+	/// <summary>
+	/// An explosion lit by the scene: a fireball that rolls up glowing and cools into smoke the sun and lamps light from
+	/// six sides, with its flash, sparks and debris, once.
+	/// </summary>
+	public static ParticleEffect Fireball => new(Builtin + "fireball");
+
+	/// <summary>A column of billowing smoke lit from six sides.</summary>
+	public static ParticleEffect SmokeCloud => new(Builtin + "smoke_cloud");
+
+	/// <summary>A fire of flames lit from six sides and glowing by their temperature, with smoke and embers.</summary>
+	public static ParticleEffect Bonfire => new(Builtin + "bonfire");
 
 	public bool IsValid => !string.IsNullOrEmpty(key);
 

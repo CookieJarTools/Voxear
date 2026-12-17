@@ -44,6 +44,7 @@ internal static class ParticleTests
 	{
 		Check.True(ParticleEffect.Explosion.IsValid && ParticleEffect.Explosion.IsStarter, "a starter");
 		Check.True(ParticleEffect.Load("builtin:muzzle_flash") == ParticleEffect.MuzzleFlash, "a starter by its name");
+		Check.True(ParticleEffect.Load("builtin:smoke_cloud") == ParticleEffect.SmokeCloud && ParticleEffect.Fireball != ParticleEffect.Bonfire, "the six-way lit starters too");
 		Check.True(ParticleEffect.Fire != ParticleEffect.Smoke && ParticleEffect.None != ParticleEffect.Fire, "each its own");
 		Check.True(!ParticleEffect.None.IsValid && !ParticleEffect.Load(string.Empty).IsValid, "none is none");
 		var blast = ParticleEffect.Load("Effects/Blast.particles");

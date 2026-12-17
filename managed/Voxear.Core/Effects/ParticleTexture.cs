@@ -41,6 +41,18 @@ public readonly struct ParticleTexture : IEquatable<ParticleTexture>
 	/// <summary>A hard-edged chip: debris, mud, clots.</summary>
 	public static ParticleTexture Shard => new(Builtin + "shard");
 
+	/// <summary>
+	/// A flipbook of a fireball bursting, rolling up, cooling and leaving smoke, lit from six sides and glowing by its
+	/// temperature: give it Animate and an Emission.
+	/// </summary>
+	public static ParticleTexture Fireball => new(Builtin + "fireball");
+
+	/// <summary>A flipbook of a puff of smoke swelling, billowing and thinning away, lit from six sides.</summary>
+	public static ParticleTexture Billow => new(Builtin + "billow");
+
+	/// <summary>A flipbook of flames licking up, lit from six sides and glowing by their temperature: a loop.</summary>
+	public static ParticleTexture Blaze => new(Builtin + "blaze");
+
 	/// <summary>Whether it is one of the textures every project has, rather than one of the project's pictures.</summary>
 	public bool IsBuiltin => Key.StartsWith(Builtin, StringComparison.Ordinal);
 

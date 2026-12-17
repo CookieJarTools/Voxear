@@ -640,6 +640,9 @@ pub enum Prop {
     /// the system casts, and how far.
     ParticleLightMap,
     ParticleLight,
+    ParticleSixWay,
+    ParticleEmission,
+    ParticleEmissionRamp,
     ParticleLightRange,
     /// A mesh each particle is drawn as in place of a picture; and the
     /// trails they leave, how long a tail is and how wide.
@@ -1378,6 +1381,9 @@ impl Prop {
             | Prop::ParticleDelay
             | Prop::ParticleLightMap
             | Prop::ParticleLight
+            | Prop::ParticleSixWay
+            | Prop::ParticleEmission
+            | Prop::ParticleEmissionRamp
             | Prop::ParticleLightRange
             | Prop::ParticleMesh
             | Prop::ParticleTrails
@@ -1870,6 +1876,9 @@ impl Prop {
             Prop::ParticleDelay => "delay",
             Prop::ParticleLightMap => "light_map",
             Prop::ParticleLight => "light",
+            Prop::ParticleSixWay => "six_way",
+            Prop::ParticleEmission => "emission",
+            Prop::ParticleEmissionRamp => "emission_ramp",
             Prop::ParticleLightRange => "light_range",
             Prop::ParticleMesh => "mesh",
             Prop::ParticleTrails => "trails",
@@ -2880,9 +2889,23 @@ pub fn props(world: &World, entity: Entity, part: &Part, types: &ScriptTypes) ->
                 // How many pictures a project's picture holds; a built-in one knows.
                 if matches!(system.texture, ParticleTexture::Asset(_)) {
                     props.push(Prop::ParticleTiles);
-                    // Lit from six sides, when it is lit, by a second picture.
-                    if system.lit {
+                    // Lit from six sides, when it is lit, or glowing by its temperature, by a second picture.
+                    if system.lit || system.emission > 0.0 {
                         props.push(Prop::ParticleLightMap);
+                    }
+                }
+                // A texture with maps from six sides: whether they light it, and how its temperature glows.
+                let maps = match system.texture {
+                    ParticleTexture::Builtin(builtin) => builtin == BuiltinTexture::Puff || BuiltinTexture::FLIPBOOKS.contains(&builtin),
+                    ParticleTexture::Asset(_) => matches!(system.light_map, ParticleTexture::Asset(_)),
+                };
+                if maps && system.lit {
+                    props.push(Prop::ParticleSixWay);
+                }
+                if maps && system.texture != ParticleTexture::Builtin(BuiltinTexture::Puff) {
+                    props.push(Prop::ParticleEmission);
+                    if system.emission > 0.0 {
+                        props.push(Prop::ParticleEmissionRamp);
                     }
                 }
                 if !system.texture.is_builtin(BuiltinTexture::Dot) {
@@ -3318,6 +3341,9 @@ pub fn label(prop: &Prop) -> String {
         Prop::ParticleDelay => "Delay",
         Prop::ParticleLightMap => "Light Map",
         Prop::ParticleLight => "Light",
+        Prop::ParticleSixWay => "Six-Way Lighting",
+        Prop::ParticleEmission => "Emission",
+        Prop::ParticleEmissionRamp => "Emission Ramp",
         Prop::ParticleLightRange => "Light Range",
         Prop::ParticleMesh => "Mesh",
         Prop::ParticleTrails => "Trails",
@@ -4548,6 +4574,9 @@ pub fn get(game: &Game, types: &ScriptTypes, entity: Entity, prop: &Prop) -> Opt
         | Prop::ParticleStretch
         | Prop::ParticleDelay
         | Prop::ParticleLight
+        | Prop::ParticleSixWay
+        | Prop::ParticleEmission
+        | Prop::ParticleEmissionRamp
         | Prop::ParticleLightRange
         | Prop::ParticleTrails
         | Prop::ParticleTrailTime
@@ -7327,6 +7356,9 @@ fn particle_value(system: &ParticleSystem, prop: &Prop) -> Option<Value> {
         Prop::ParticleStretch => Value::Number(system.stretch),
         Prop::ParticleDelay => Value::Number(system.delay),
         Prop::ParticleLight => Value::Number(system.light),
+        Prop::ParticleSixWay => Value::Toggle(system.six_way),
+        Prop::ParticleEmission => Value::Number(system.emission),
+        Prop::ParticleEmissionRamp => Value::Gradient(system.emission_ramp),
         Prop::ParticleLightRange => Value::Number(system.light_range),
         Prop::ParticleTrails => {
             let index = ParticleTrails::ALL.iter().position(|t| *t == system.trails).unwrap_or(0);
@@ -7416,6 +7448,9 @@ fn set_particle(system: &mut ParticleSystem, prop: &Prop, value: Value) {
         (Prop::ParticleStretch, Value::Number(n)) => system.stretch = n.max(0.0),
         (Prop::ParticleDelay, Value::Number(n)) => system.delay = n.max(0.0),
         (Prop::ParticleLight, Value::Number(n)) => system.light = n.max(0.0),
+        (Prop::ParticleSixWay, Value::Toggle(on)) => system.six_way = on,
+        (Prop::ParticleEmission, Value::Number(n)) => system.emission = n.max(0.0),
+        (Prop::ParticleEmissionRamp, Value::Gradient(gradient)) => system.emission_ramp = gradient,
         (Prop::ParticleLightRange, Value::Number(n)) => system.light_range = n.max(0.0),
         (Prop::ParticleTrails, Value::Choice(index, _)) => {
             system.trails = ParticleTrails::ALL.get(index).copied().unwrap_or_default();
@@ -8006,6 +8041,23 @@ mod tests {
         assert!(shown(&world).contains(&Prop::ParticleLightRange));
         world.get_mut::<ParticleSystem>(entity).unwrap().lit = false;
         assert!(!shown(&world).contains(&Prop::ParticleLightMap), "one that is not lit has no use for it");
+        // A six-way flipbook: whether its maps light it, how bright its fire glows, and then by which ramp.
+        let fireball = ParticleTexture::Builtin(BuiltinTexture::Fireball);
+        world.get_mut::<ParticleSystem>(entity).unwrap().texture = fireball;
+        assert!(shown(&world).contains(&Prop::ParticleEmission) && !shown(&world).contains(&Prop::ParticleSixWay));
+        world.get_mut::<ParticleSystem>(entity).unwrap().lit = true;
+        assert!(shown(&world).contains(&Prop::ParticleSixWay) && !shown(&world).contains(&Prop::ParticleEmissionRamp));
+        assert!(set_component(&mut world, entity, &Prop::ParticleEmission, Value::Number(-2.0)));
+        assert_eq!(world.get::<ParticleSystem>(entity).unwrap().emission, 0.0, "never less than none");
+        assert!(set_component(&mut world, entity, &Prop::ParticleEmission, Value::Number(6.0)));
+        assert!(set_component(&mut world, entity, &Prop::ParticleSixWay, Value::Toggle(false)));
+        assert!(shown(&world).contains(&Prop::ParticleEmissionRamp));
+        let ramp = voxear_core::curve::Gradient::new(&[[0.0, 0.0, 0.0, 0.0], [1.0, 0.2, 0.5, 1.0]]);
+        assert!(set_component(&mut world, entity, &Prop::ParticleEmissionRamp, Value::Gradient(ramp)));
+        let system = *world.get::<ParticleSystem>(entity).unwrap();
+        assert_eq!((system.six_way, system.emission, system.emission_ramp), (false, 6.0, ramp));
+        world.get_mut::<ParticleSystem>(entity).unwrap().texture = puff;
+        world.get_mut::<ParticleSystem>(entity).unwrap().lit = false;
         // Trails bring how wide they are, and a tail how long; a mesh has no use for a picture's rows.
         assert!(!shown(&world).contains(&Prop::ParticleTrailWidth));
         assert!(set_component(&mut world, entity, &Prop::ParticleTrails, Value::Choice(2, Vec::new())));

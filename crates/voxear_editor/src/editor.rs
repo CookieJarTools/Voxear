@@ -16,6 +16,7 @@ mod docs_links;
 mod docs_pictures;
 mod docs_steps;
 mod drawer;
+mod flipbook_calls;
 mod framing;
 mod graph_calls;
 mod gun_handlings;

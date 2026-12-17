@@ -216,6 +216,8 @@ const SIZE_CURVE: i32 = 10;
 const OPACITY_CURVE: i32 = 11;
 const SPEED_CURVE: i32 = 12;
 const COLOR_GRADIENT: i32 = 13;
+/// Six-way lighting's Emission ramp, as the colour gradient is.
+const EMISSION_RAMP: i32 = 14;
 const CHANGE: i32 = 10;
 
 /// A curve's or the gradient's keys as words, a line each.
@@ -240,9 +242,10 @@ fn curve_text(system: &mut ParticleSystem, which: i32, text: Option<&str>) -> Op
         SIZE_CURVE => &mut system.size_curve,
         OPACITY_CURVE => &mut system.opacity_curve,
         SPEED_CURVE => &mut system.speed_curve,
-        COLOR_GRADIENT => {
+        COLOR_GRADIENT | EMISSION_RAMP => {
+            let gradient = if which == COLOR_GRADIENT { &mut system.color_gradient } else { &mut system.emission_ramp };
             let Some(text) = text else {
-                let shown = system.color_gradient.keys().iter().map(|&[t, r, g, b]| {
+                let shown = gradient.keys().iter().map(|&[t, r, g, b]| {
                     let [r, g, b] = srgb([r, g, b]);
                     [t, r, g, b]
                 });
@@ -252,7 +255,7 @@ fn curve_text(system: &mut ParticleSystem, which: i32, text: Option<&str>) -> Op
                 let [r, g, b] = linear([r, g, b].map(|c| c.max(0.0)));
                 [t, r, g, b]
             });
-            system.color_gradient = Gradient::new(&keys.collect::<Vec<_>>());
+            *gradient = Gradient::new(&keys.collect::<Vec<_>>());
             return Some(String::new());
         }
         _ => return None,
@@ -284,10 +287,10 @@ fn texts(world: &mut World, entity: Entity, what: i32, text: &str) -> Option<Str
             world.insert(entity, ParticlePlayback { started, stopped: None });
             Some(String::new())
         }
-        SIZE_CURVE..=COLOR_GRADIENT => {
+        SIZE_CURVE..=EMISSION_RAMP => {
             curve_text(world.is_alive(entity).then(|| world.get_mut::<ParticleSystem>(entity))??, what, None)
         }
-        _ if (SIZE_CURVE + CHANGE..=COLOR_GRADIENT + CHANGE).contains(&what) => {
+        _ if (SIZE_CURVE + CHANGE..=EMISSION_RAMP + CHANGE).contains(&what) => {
             let system = world.is_alive(entity).then(|| world.get_mut::<ParticleSystem>(entity))??;
             curve_text(system, what - CHANGE, Some(text))
         }
@@ -785,6 +788,9 @@ mod tests {
         let gradient = world.get::<ParticleSystem>(obj).unwrap().color_gradient;
         assert!((gradient.keys()[0][2] - 0.214).abs() < 0.01 && gradient.keys()[1] == [1.0, 0.0, 0.0, 1.0], "{gradient:?}");
         let read = texts(&mut world, obj, COLOR_GRADIENT, "").unwrap();
+        assert_eq!(texts(&mut world, obj, EMISSION_RAMP + CHANGE, "0 0 0 0\n1 1 0.5 0"), Some(String::new()));
+        let ramp = world.get::<ParticleSystem>(obj).unwrap().emission_ramp;
+        assert!(ramp.keys().len() == 2 && (ramp.keys()[1][2] - 0.214).abs() < 0.01, "the ramp as the gradient: {ramp:?}");
         let back: Vec<f32> = read.split_whitespace().map(|n| n.parse().unwrap()).collect();
         assert!((back[2] - 0.5).abs() < 1e-4 && back.len() == 8, "read back as it looks: {read}");
         // Clearing takes every key away.

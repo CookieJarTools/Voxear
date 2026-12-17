@@ -74,6 +74,7 @@ internal static unsafe class NativeParticles
 	public const int OpacityCurve = 11;
 	public const int SpeedCurve = 12;
 	public const int ColorGradient = 13;
+	public const int EmissionRamp = 14;
 	public const int Change = 10;
 	private const int PlayEffect = 2;
 	private const int AnswerRoom = 32;

@@ -336,6 +336,45 @@ public readonly struct ParticleSystem : IEquatable<ParticleSystem>, IObjComponen
 		set { ChangeWhole("light_map", value.Key); }
 	}
 
+	/// <summary>
+	/// Six-way lighting: a texture with maps of how it is lit from six sides (the built-in Puff, Fireball, Billow and
+	/// Blaze, or a picture with a LightMap) is lit by them, so the sun, the sky and every lamp light the side of the
+	/// smoke that faces them. Off, it is lit as a ball is. On to begin with; only lit particles use it.
+	/// </summary>
+	public bool SixWay
+	{
+		get { return Whole()?["six_way"]?.GetValue<bool>() ?? true; }
+		set { ChangeWhole("six_way", value); }
+	}
+
+	/// <summary>
+	/// How bright a six-way flipbook's fire glows: the temperature its light map keeps in alpha, through EmissionRamp.
+	/// 0 for none.
+	/// </summary>
+	public float Emission
+	{
+		get { return Whole()?["emission"]?.GetValue<float>() ?? 0f; }
+		set { ChangeWhole("emission", Math.Max(value, 0f)); }
+	}
+
+	/// <summary>
+	/// The colour each temperature glows, from cold at 0 to hot at 1: with keys, in place of the fire ramp's dark red
+	/// embers, orange flame and yellow-white core. Emission says how bright.
+	/// </summary>
+	public Gradient EmissionRamp
+	{
+		get
+		{
+			var keys = Keys(NativeParticles.EmissionRamp, 4);
+			return new Gradient([.. keys.Select(key => (key[0], new Color(key[1], key[2], key[3])))]);
+		}
+		set
+		{
+			var lines = value.Keys.ToArray().Select(key => Words(key.Time, key.Color.R, key.Color.G, key.Color.B));
+			Tell(NativeParticles.EmissionRamp, string.Join('\n', lines));
+		}
+	}
+
 	/// <summary>A mesh each particle is drawn as, in place of a flat picture; None draws them flat.</summary>
 	public ParticleMesh Mesh
 	{

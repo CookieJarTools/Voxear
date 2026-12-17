@@ -1405,7 +1405,7 @@ mod tests {
                 frame(velocity * t, [Vec3::new(0.1, -0.75, 0.0) + stride, Vec3::new(-0.1, -0.75, 0.0) - stride])
             })
             .collect();
-        Clip { name: name.into(), frames, poses, glow: Vec::new() }
+        Clip { name: name.into(), frames, poses, glow: Vec::new(), shapes: Vec::new() }
     }
 
     /// A loop that stays in place while its planted foot slides back at
@@ -1428,7 +1428,7 @@ mod tests {
                 frame(Vec3::ZERO, [foot(t, 1.0), foot(t, -1.0)])
             })
             .collect();
-        Clip { name: name.into(), frames, poses, glow: Vec::new() }
+        Clip { name: name.into(), frames, poses, glow: Vec::new(), shapes: Vec::new() }
     }
 
     fn walker(clips: Vec<Clip>) -> ModelAnimation {

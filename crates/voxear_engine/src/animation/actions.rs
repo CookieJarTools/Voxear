@@ -219,6 +219,7 @@ mod tests {
             frames: frames(1.0),
             poses: vec![BonePose::default(); frames(1.0)],
             glow: Vec::new(),
+            shapes: Vec::new(),
         };
         let action = MotionAction {
             blend_in: 0.2,

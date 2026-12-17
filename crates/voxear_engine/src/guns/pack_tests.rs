@@ -42,7 +42,7 @@ fn gun_clip(name: &str, seconds: f32, posed: impl Fn(f32, &mut [BonePose])) -> C
         posed(frame as f32 / (frames - 1) as f32, &mut pose);
         pose
     });
-    Clip { name: name.into(), frames, poses: poses.collect(), glow: Vec::new() }
+    Clip { name: name.into(), frames, poses: poses.collect(), glow: Vec::new(), shapes: Vec::new() }
 }
 
 /// A bolt-action rifle drawn by one skinned model with the gun's clips in
@@ -254,6 +254,7 @@ fn clip_of_hold(scene: &mut Scene) -> (Arc<ModelAnimation>, [Vec3; 2]) {
         frames,
         poses: (0..frames).flat_map(|_| frame.clone()).collect(),
         glow: Vec::new(),
+        shapes: Vec::new(),
     };
     let palms = [palm_on_gun(scene, 0), palm_on_gun(scene, 1)];
     (Arc::new(ModelAnimation { skeleton, skins: Vec::new(), clips: vec![clip] }), palms)
@@ -458,6 +459,7 @@ fn rolled(arms: &Arc<ModelAnimation>, degrees: f32) -> (Arc<ModelAnimation>, f32
         frames: 61,
         poses: (0..61).flat_map(|_| frame.clone()).collect(),
         glow: Vec::new(),
+        shapes: Vec::new(),
     };
     (Arc::new(ModelAnimation { skeleton: skeleton.clone(), skins: Vec::new(), clips: vec![clip] }), roll)
 }
@@ -686,7 +688,7 @@ fn lifted(arms: &Arc<ModelAnimation>, seconds: f32, up: impl Fn(f32) -> f32) -> 
             pose
         })
         .collect();
-    let clip = Clip { name: "Lifted".into(), frames, poses, glow: Vec::new() };
+    let clip = Clip { name: "Lifted".into(), frames, poses, glow: Vec::new(), shapes: Vec::new() };
     Arc::new(ModelAnimation { skeleton: arms.skeleton.clone(), skins: Vec::new(), clips: vec![clip] })
 }
 

@@ -1814,6 +1814,25 @@ pub const CALLS: &[CallInfo] = &[
         returns: "{ trashed }",
     },
     CallInfo {
+        name: "blend_shapes.get",
+        about: "The blend shapes of an Obj's model, the other shapes its skinned meshes can take, with the weight it \
+                wears each at.",
+        args: &[arg("obj", ArgKind::Obj, "")],
+        changes: false,
+        returns: "{ shapes: [{ name, weight }] }",
+    },
+    CallInfo {
+        name: "blend_shapes.set",
+        about: "Has an Obj wear one of its model's blend shapes, 0 for none of it and 1 for all of it; kept for its scene.",
+        args: &[
+            arg("obj", ArgKind::Obj, ""),
+            arg("shape", ArgKind::Text, "The shape's name, as `blend_shapes.get` lists it."),
+            arg("weight", ArgKind::Number, "From 0 to 1, a little past either to exaggerate it."),
+        ],
+        changes: true,
+        returns: "{ weight, changed }",
+    },
+    CallInfo {
         name: "box_model.sheet_save",
         about: "Writes a box model's sheet beside it as a picture, `Model Sheet.png` for `Model.boxmodel`, to paint in another program.",
         args: &[arg("asset", ArgKind::Asset, "The box model.")],

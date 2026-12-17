@@ -2169,7 +2169,9 @@ struct SkinJob
     uint output;
     uint count;
     uint firstGroup;
-    uint2 pad;
+    // Where its mesh's blend shapes' block starts, plus one, 0 for none worn; where its weights start.
+    uint shapes;
+    uint weights;
 };
 
 // A view's Voxel Volumes, as voxels.slang walks them (src/voxel_volume.rs).
@@ -2458,6 +2460,10 @@ struct Buffers
     // This frame's print ghosts and their faces (print_ghost.slang).
     PrintGhost* printGhosts;
     GhostFace* ghostFaces;
+    // Every mesh's blend shapes, a block of words each, and the weights this frame's skinning jobs wear
+    // (src/blend_shapes.rs, skinning.slang).
+    uint* shapes;
+    float* shapeWeights;
 };
 
 static const uint INSTANCE_BONES_WEIGHED = 1;

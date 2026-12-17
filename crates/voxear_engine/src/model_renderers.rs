@@ -37,6 +37,11 @@ const PART_MATERIAL: i32 = 3;
 const SET_PART_MATERIAL: i32 = 4;
 const SHEET: i32 = 5;
 const SET_SHEET: i32 = 6;
+// The names of the blend shapes its model has, a line each; the weight one is worn at, by its name; and a new weight,
+// as "name\nweight".
+const SHAPES: i32 = 7;
+const SHAPE: i32 = 8;
+const SET_SHAPE: i32 = 9;
 const EVERY_PART: usize = 0xFF_FFFF;
 
 pub(crate) fn register() {
@@ -124,6 +129,49 @@ fn values(world: &mut World, entity: Entity, what: i32, written: Option<[f32; 4]
     }
 }
 
+/// The names of the blend shapes of an Obj's model, in its order, each once;
+/// none for a model without, or not drawn.
+pub fn shape_names(world: &World, entity: Entity) -> Vec<String> {
+    let Some(animation) = world.get::<ModelRenderer>(entity).and_then(|drawn| drawn.animation.clone()) else {
+        return Vec::new();
+    };
+    let mut names: Vec<String> = Vec::new();
+    for name in animation.skins.iter().flat_map(|skin| &skin.shapes) {
+        if !names.contains(name) {
+            names.push(name.clone());
+        }
+    }
+    names
+}
+
+/// How much of the blend shape `name` an Obj wears now.
+pub fn shape_weight(world: &World, entity: Entity, name: &str) -> f32 {
+    match world.get::<voxear_render::BlendShapes>(entity) {
+        Some(worn) => worn.weight(name),
+        None => world.get::<ModelSource>(entity).and_then(|source| source.0.shapes.get(name).copied()).unwrap_or(0.0),
+    }
+}
+
+/// Has an Obj wear `weight` of the blend shape `name`, held between 0 and 1
+/// as a shape is made to be worn (a little past, to exaggerate it), and
+/// returns that. Kept for its scene too.
+pub fn set_shape(world: &mut World, entity: Entity, name: &str, weight: f32) -> f32 {
+    let weight = if weight.is_finite() { weight.clamp(-1.0, 2.0) } else { 0.0 };
+    if !world.has::<voxear_render::BlendShapes>(entity) {
+        world.insert(entity, voxear_render::BlendShapes::default());
+    }
+    if let Some(worn) = world.get_mut::<voxear_render::BlendShapes>(entity) {
+        worn.set(name, weight);
+    }
+    if let Some(source) = world.get_mut::<ModelSource>(entity) {
+        match weight == 0.0 {
+            true => source.0.shapes.remove(name),
+            false => source.0.shapes.insert(name.to_string(), weight),
+        };
+    }
+    weight
+}
+
 /// Has an Obj's Model Renderer glow `glow` times as brightly as made, held
 /// within what it allows, and returns that.
 pub fn set_glow(world: &mut World, entity: Entity, glow: f32) -> f32 {
@@ -181,6 +229,12 @@ fn texts(world: &mut World, entity: Entity, what: i32, text: &str) -> Option<Str
         SET_SHEET => {
             let change = ModelChange::Sheet(given);
             changed(voxear_scripting::change_model(world, entity, change)?, given.unwrap_or("its own sheet"))
+        }
+        SHAPES => Some(shape_names(world, entity).join("\n")),
+        SHAPE => Some(shape_weight(world, entity, text).to_string()),
+        SET_SHAPE => {
+            let (name, weight) = text.split_once('\n')?;
+            Some(set_shape(world, entity, name, weight.trim().parse().ok()?).to_string())
         }
         _ => None,
     }
@@ -270,6 +324,7 @@ fn remove(world: &mut World, entity: Entity) {
     world.remove::<Pose>(entity);
     world.remove::<AnimatorState>(entity);
     world.remove::<voxear_render::BonesOff>(entity);
+    world.remove::<voxear_render::BlendShapes>(entity);
 }
 
 /// Has `entity` draw the model `reference` names, by GUID or project

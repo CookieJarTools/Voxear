@@ -47,6 +47,7 @@ mod lod_group;
 mod ltc;
 #[cfg(test)]
 mod ltc_fit;
+mod blend_shapes;
 mod mesh;
 mod mesh_tools;
 mod meshlets;
@@ -145,12 +146,13 @@ pub use graph::{BufferAccess, FrameGraph, ImageAccess, ImageId, PassContext, Ren
 pub use lod::{LodInfo, MAX_LODS, lod_at, lod_at_share, screen_share};
 pub use lod_group::{LodCamera, LodChoices, LodGroup, LodLevel, LodMeasure, LodView, default_until};
 pub use model_lods::lod_of;
+pub use blend_shapes::{BlendShape, BlendShapes, SHAPE_MOVE_WORDS};
 pub use mesh::{MeshData, MeshTriangles, NO_WIND_MASKS, Primitive, Vertex};
 pub use baked_clips::{BAKE_RATE, PlayedClip};
 pub use skinning::{
     BonesOff, DEFAULT_POSED_VERTICES, HiddenBones, MAX_POSED_VERTICES, MIN_POSED_VERTICES, Pose, PosedVertexRoom,
 };
-pub use skeleton::{Bone, BonePose, CLIP_RATE, Clip, ModelAnimation, Skeleton, Skin, SkinVertex};
+pub use skeleton::{Bone, BonePose, CLIP_RATE, Clip, ModelAnimation, ShapeCurve, Skeleton, Skin, SkinVertex};
 pub use post::{
     AmbientOcclusion, AmbientOcclusionQuality, AntiAliasing, AntiAliasingMode, Bloom, ContactShadows, DepthOfField, Exposure, Fog,
     GiSource, GlobalIllumination, Reflections,
@@ -5181,6 +5183,9 @@ impl View {
                 voxel_water: setup.voxel_water.0,
                 print_ghosts: buffers.ghosts.as_ref().map_or(0, |ghosts| ghosts.address),
                 ghost_faces: buffers.ghosts.as_ref().map_or(0, |ghosts| ghosts.address + print_ghost::FACES_OFFSET),
+                // Only skinning reads them.
+                shapes: 0,
+                shape_weights: 0,
                 ui_panels: buffers.ui_panels.address,
                 terrain_lists: terrain::addresses(&buffers.terrain)[0],
                 terrains: terrain::addresses(&buffers.terrain)[1],

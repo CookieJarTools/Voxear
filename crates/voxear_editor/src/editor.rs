@@ -45,6 +45,7 @@ mod material_drops;
 mod material_shaders;
 mod model_clips;
 mod animation_graph_calls;
+mod blend_shape_calls;
 mod animation_graphs;
 mod motion_sets;
 mod prompt_icon_files;

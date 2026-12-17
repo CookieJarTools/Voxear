@@ -186,6 +186,7 @@ pub fn animate(world: &mut World, delta: f32) {
         if let (true, Some(clip)) = (baked, clip.as_ref()) {
             state.time += delta * animator.speed;
             set_clip_glow(world, entity, clip.glow_at(state.time, true));
+            set_clip_shapes(world, entity, clip.shapes_at(state.time, true));
             let played = voxear_render::PlayedClip { clip: clip.clone(), time: state.time, looping: true };
             world.insert(entity, played);
             world.insert(entity, state);
@@ -225,6 +226,9 @@ pub fn animate(world: &mut World, delta: f32) {
         };
         let glow = clip.as_ref().and_then(|clip| clip.glow_at(state.time, animator.looping));
         set_clip_glow(world, entity, glow);
+        if let Some(clip) = &clip {
+            set_clip_shapes(world, entity, clip.shapes_at(state.time, animator.looping));
+        }
         world.insert(entity, Pose { bones });
         world.insert(entity, state);
     }
@@ -270,6 +274,7 @@ fn play_graph(
     let masks = graph_play::masks(graph, &animation.skeleton);
     let mut pose = rest.clone();
     play.pose(graph, &values, &clips, &masks, 0.0, &mut pose);
+    let shapes = play.shapes(graph, &values, &clips);
     if let Some(blend) = step.changed.or(changed).filter(|blend| *blend > 0.0 && delta > 0.0) {
         let mut pose_before = rest.clone();
         play.pose(graph, &values, &clips, &masks, delta * animator.speed, &mut pose_before);
@@ -302,6 +307,7 @@ fn play_graph(
         }
     }
     state.before = std::mem::replace(&mut state.shown, pose);
+    set_clip_shapes(world, entity, shapes.iter().map(|(name, &weight)| (name.as_str(), weight)));
     let bones = animation.skeleton.model_matrices(&state.shown).into();
     set_clip_glow(world, entity, None);
     world.insert(entity, Pose { bones });
@@ -316,6 +322,22 @@ fn set_clip_glow(world: &mut World, entity: Entity, glow: Option<f32>) {
         && drawn.clip_glow != glow
     {
         drawn.clip_glow = glow;
+    }
+}
+
+/// Has an Obj wear the blend shapes its clips key now, at the weights they
+/// key; the shapes they do not key keep the weights they have.
+fn set_clip_shapes<'a>(world: &mut World, entity: Entity, keyed: impl Iterator<Item = (&'a str, f32)>) {
+    let mut keyed = keyed.peekable();
+    if keyed.peek().is_none() {
+        return;
+    }
+    if !world.has::<voxear_render::BlendShapes>(entity) {
+        world.insert(entity, voxear_render::BlendShapes::default());
+    }
+    let Some(worn) = world.get_mut::<voxear_render::BlendShapes>(entity) else { return };
+    for (name, weight) in keyed {
+        worn.set(name, weight);
     }
 }
 
@@ -433,12 +455,12 @@ mod tests {
         let rest = BonePose::default();
         let skeleton = Skeleton { bones: vec![Bone { name: "root".into(), parent: None, rest }] };
         let frames = 61;
-        let still = Clip { name: "Still".into(), frames, poses: vec![rest; frames], glow: Vec::new() };
+        let still = Clip { name: "Still".into(), frames, poses: vec![rest; frames], glow: Vec::new(), shapes: Vec::new() };
         let poses =
             (0..frames).map(|f| BonePose { translation: Vec3::new(0.0, 0.0, f as f32 / 60.0), ..rest }).collect();
         // Its glow keyed up from 1 to 3 over its second.
         let glow = (0..frames).map(|f| 1.0 + 2.0 * f as f32 / 60.0).collect();
-        let walk = Clip { name: "Walk".into(), frames, poses, glow };
+        let walk = Clip { name: "Walk".into(), frames, poses, glow, shapes: Vec::new() };
         ModelAnimation { skeleton, skins: Vec::new(), clips: vec![still, walk] }
     }
 
@@ -549,6 +571,37 @@ clip = "Walk"
         world.get_mut::<Animator>(walker).unwrap().clip = "Still".into();
         animate(&mut world, 1.0 / 60.0);
         assert_eq!(glow(&world), 1.0, "a clip with no glow keys leaves it as made");
+    }
+
+    /// A clip that keys a blend shape has its Obj wear it as it says, played
+    /// alone or as a graph's state; a shape it does not key keeps its weight.
+    #[test]
+    fn a_clip_keys_the_blend_shapes_its_obj_wears() {
+        let mut animation = walker();
+        let weights = (0..animation.clips[1].frames).map(|f| f as f32 / 60.0).collect();
+        animation.clips[1].shapes = vec![voxear_render::ShapeCurve { name: "Smile".into(), weights }];
+        let model = Arc::new(animation);
+        let mut world = World::new();
+        world.spawn((voxear_render::Camera::default(), Transform::IDENTITY));
+        let mut clips = Clips::default();
+        let graph = "[[layer]]\nentry = \"Walking\"\n[[layer.state]]\nname = \"Walking\"\nclip = \"Walk\"\n";
+        clips.put_graph("Graphs/Smile.animgraph", toml::from_str(graph).unwrap());
+        world.insert_resource(clips);
+        let drawn = || ModelRenderer { animation: Some(model.clone()), ..ModelRenderer::new(Vec::new()) };
+        let mut blinking = voxear_render::BlendShapes::default();
+        blinking.set("Blink", 0.25);
+        let walker = world.spawn((Animator { clip: "Walk".into(), ..Animator::default() }, drawn(), blinking));
+        world.insert(walker, Transform::IDENTITY);
+        let graphed = world.spawn((Animator { graph: "Graphs/Smile.animgraph".into(), ..Animator::default() }, drawn()));
+        world.insert(graphed, Transform::IDENTITY);
+        crate::crowds::update(&mut world);
+        for _ in 0..30 {
+            animate(&mut world, 1.0 / 60.0);
+        }
+        let worn = |entity: Entity, name: &str| world.get::<voxear_render::BlendShapes>(entity).unwrap().weight(name);
+        assert!((worn(walker, "Smile") - 0.5).abs() < 0.05, "half way: {}", worn(walker, "Smile"));
+        assert_eq!(worn(walker, "Blink"), 0.25, "a shape the clip does not key keeps its weight");
+        assert!((worn(graphed, "Smile") - 0.5).abs() < 0.05, "as a graph's state: {}", worn(graphed, "Smile"));
     }
 
     /// Beyond the near tier, Animators playing the same clip at about the

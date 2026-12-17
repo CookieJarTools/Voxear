@@ -7238,6 +7238,103 @@ fn bar_render(cooked: bool, bent: bool) -> Option<Vec<u8>> {
     bar_render_hiding(cooked, bent, false)
 }
 
+/// A glTF of the bent bar with a blend shape, "Lean", moving its top
+/// corners a metre along the file's X, and a second clip, "Leaning", that
+/// wears it from none to all over a second: a second buffer of its own.
+fn with_lean(gltf: &[u8]) -> Vec<u8> {
+    let mut file: serde_json::Value = serde_json::from_slice(gltf).unwrap();
+    let mut bytes = Vec::new();
+    let moves = [0.0f32, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+    moves.iter().chain(&[0.0f32, 1.0]).for_each(|v| bytes.extend_from_slice(&v.to_le_bytes()));
+    let data = format!("data:application/octet-stream;base64,{}", base64::encode(&bytes));
+    let push = |file: &mut serde_json::Value, list: &str, item: serde_json::Value| {
+        let list = file[list].as_array_mut().unwrap();
+        list.push(item);
+        list.len() - 1
+    };
+    let buffer = push(&mut file, "buffers", serde_json::json!({ "uri": data, "byteLength": bytes.len() }));
+    let moved = push(&mut file, "bufferViews", serde_json::json!({ "buffer": buffer, "byteLength": 48 }));
+    let worn = push(&mut file, "bufferViews", serde_json::json!({ "buffer": buffer, "byteOffset": 48, "byteLength": 8 }));
+    let moved = serde_json::json!({ "bufferView": moved, "componentType": 5126, "count": 4, "type": "VEC3",
+        "min": [0, 0, 0], "max": [1, 0, 0] });
+    let moved = push(&mut file, "accessors", moved);
+    let worn = push(&mut file, "accessors", serde_json::json!({ "bufferView": worn, "componentType": 5126, "count": 2,
+        "type": "SCALAR" }));
+    file["meshes"][0]["primitives"][0]["targets"] = serde_json::json!([{ "POSITION": moved }]);
+    file["meshes"][0]["extras"] = serde_json::json!({ "targetNames": ["Lean"] });
+    let times = file["animations"][0]["samplers"][0]["input"].clone();
+    let leaning = serde_json::json!({ "name": "Leaning", "samplers": [{ "input": times, "output": worn }],
+        "channels": [{ "sampler": 0, "target": { "node": 2, "path": "weights" } }] });
+    push(&mut file, "animations", leaning);
+    serde_json::to_vec(&file).unwrap()
+}
+
+/// The bar drawn at rest wearing `lean` of its blend shape, from its glTF or
+/// cooked.
+fn leaning_bar_render(cooked: bool, lean: f32) -> Option<Vec<u8>> {
+    use voxear_render::{ModelPart, ModelRenderer, Pose, Sky};
+    let mut renderer = renderer()?;
+    let gltf = with_lean(&bent_bar());
+    let model = voxear_render::prepare_model("Bar.gltf", &mut |_| Ok(gltf.clone())).unwrap();
+    let imported = match cooked {
+        true => {
+            let bytes = model.cook().unwrap().to_bytes();
+            renderer.upload_cooked(&CookedModel::from_bytes("Bar.gltf", &bytes).unwrap()).unwrap()
+        }
+        false => renderer.upload_model(&model).unwrap(),
+    };
+    let mut world = World::new();
+    let turned = Quat::from_rotation_y(std::f32::consts::PI);
+    world.spawn((Camera::default(), Transform::new(Vec3::new(0.0, 1.0, 4.0), turned, Vec3::ONE)));
+    world.insert_resource(Sky { ambient: 1.0, ..Sky::default() });
+    let bright = renderer.add_material(&MaterialDesc { emissive: [4.0, 4.0, 4.0], ..MaterialDesc::default() }).unwrap();
+    let parts = imported
+        .nodes
+        .iter()
+        .map(|node| ModelPart {
+            mesh: node.mesh,
+            material: bright,
+            transform: voxear_core::math::Mat4::IDENTITY,
+            node: 0,
+            skin: node.skin.map(|s| s as u32),
+        })
+        .collect();
+    let animation = imported.animation.clone().unwrap();
+    let bones = animation.skeleton.model_matrices(&animation.skeleton.rest()).into();
+    let drawn = ModelRenderer { animation: Some(animation), ..ModelRenderer::new(parts) };
+    let bar = world.spawn((drawn, Pose { bones }, Transform::default()));
+    let mut worn = voxear_render::BlendShapes::default();
+    worn.set("Lean", lean);
+    world.insert(bar, worn);
+    let cube = renderer.primitive(Primitive::Cube).unwrap();
+    let dark = renderer.add_material(&MaterialDesc { base_color: [0.02, 0.02, 0.02, 1.0], ..MaterialDesc::default() }).unwrap();
+    world.spawn((MeshRenderer::new(cube, dark), Transform::new(Vec3::new(0.0, 1.0, -3.0), Quat::IDENTITY, Vec3::new(20.0, 20.0, 0.2))));
+    world.insert_resource(steady_post());
+    run(&mut renderer, &world, &mut 0.0, 4);
+    Some(renderer.read_pixels().unwrap().2)
+}
+
+#[test]
+fn a_blend_shape_worn_moves_the_vertices_it_moves_by_its_weight() {
+    let Some(none) = leaning_bar_render(false, 0.0) else { return };
+    let rest = bar_render(false, false).unwrap();
+    let full = leaning_bar_render(false, 1.0).unwrap();
+    let cooked = leaning_bar_render(true, 1.0).unwrap();
+    keep_image("bar leaning.png", &full);
+    assert_eq!(differing_pixels(&none, &rest), 0, "worn at none, as without the shape");
+    let (eye, ahead) = (Vec3::new(0.0, 1.0, 4.0), Quat::from_rotation_y(std::f32::consts::PI));
+    let lit = |pixels: &[u8], at: Vec3| rgb_at(pixels, on_screen(eye, ahead, at))[0] > 150;
+    // Its top corners lean a metre to one side, its foot stays: the bar slants from its foot to there.
+    assert!(lit(&full, Vec3::new(0.0, 0.05, 0.0)), "its foot stays");
+    assert!(!lit(&full, Vec3::new(0.0, 1.9, 0.0)), "its top has moved");
+    let top = [-1.0f32, 1.0].map(|x| lit(&full, Vec3::new(x, 1.9, 0.0)));
+    assert!(top[0] ^ top[1], "its top a metre to one side: {top:?}");
+    let half = leaning_bar_render(false, 0.5).unwrap();
+    let halfway = [-0.5f32, 0.5].map(|x| lit(&half, Vec3::new(x, 1.9, 0.0)));
+    assert_eq!(halfway, top, "half worn, half as far");
+    assert_eq!(differing_pixels(&full, &cooked), 0, "cooked, the same");
+}
+
 /// The bar drawn, and with `hide_tip`, its tip's bone hidden from the camera.
 fn bar_render_hiding(cooked: bool, bent: bool, hide_tip: bool) -> Option<Vec<u8>> {
     bar_render_with(cooked, bent, hide_tip, false)

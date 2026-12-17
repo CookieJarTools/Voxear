@@ -253,7 +253,7 @@ mod tests {
 
         let animation = world.get::<ModelRenderer>(arm).unwrap().animation.clone().unwrap();
         let clip =
-            voxear_render::Clip { name: "Wave".into(), frames: 1, poses: animation.skeleton.rest(), glow: Vec::new() };
+            voxear_render::Clip { name: "Wave".into(), frames: 1, poses: animation.skeleton.rest(), glow: Vec::new(), shapes: Vec::new() };
         let source = Arc::new(ModelAnimation { clips: vec![clip], ..(*animation).clone() });
         let mut clips = super::super::clips::Clips::default();
         clips.put(reference, super::super::clips::ClipSource { animation: source, index: 0, settings: Default::default() });

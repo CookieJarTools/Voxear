@@ -51,6 +51,9 @@ pub struct MeshData {
     /// triangles overlap, for a lightmap (see `lightmap_uvs`); empty for a
     /// mesh that has none.
     pub lightmap_uvs: Vec<[f32; 2]>,
+    /// Its blend shapes, each with a move for each of `vertices`; none for
+    /// most meshes (see `blend_shapes`).
+    pub shapes: Vec<crate::BlendShape>,
 }
 
 /// A mesh's triangles, for physics and the editor's picking: its points,
@@ -214,6 +217,9 @@ impl MeshData {
             v.tangent[0] = -v.tangent[0];
             // Mirroring flips the bitangent's handedness.
             v.tangent[3] = -v.tangent[3];
+        }
+        for shape in &mut self.shapes {
+            shape.positions.iter_mut().chain(&mut shape.normals).for_each(|moved| moved[0] = -moved[0]);
         }
         for tri in self.indices.as_chunks_mut::<3>().0 {
             tri.swap(1, 2);

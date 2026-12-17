@@ -232,6 +232,7 @@ An error has a `kind` a script can test for: `no_such_obj`, `no_such_component`,
 | `assets.list`, `asset.get`, `asset.create`, `asset.rename`, `asset.move`, `asset.duplicate`, `asset.delete` | Work with the project's files, as the Project panel does |
 | `animation_graph.get`, `animation_graph.set` | Read an [[Animation Graphs|Animation Graph]] whole as JSON, with what is wrong with it, and write it whole |
 | `animator.get`, `animator.set`, `animator.trigger`, `animator.go_to` | Read an Animator's graph parameters and each layer's state; set a parameter or trigger, or send a layer to a state |
+| `blend_shapes.get`, `blend_shapes.set` | Read the blend shapes of an Obj's model and the weight it wears each at; set one |
 | `box_model.sheet_save`, `box_model.sheet_load` | Write a box model's sheet beside it as a picture, and paint its sheet from a picture, as the Model window's **Save Sheet** and a picture dropped on its sheet do |
 | `box_model.glow` | Have one colour of a box model glow, steady or moving, or stop glowing, as the Model window's **Glow** does |
 | `play`, `pause`, `step`, `stop`, `game.console` | Run the game, and type into its console |

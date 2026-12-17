@@ -2261,7 +2261,13 @@ The sea, lakes, rivers and lava, built in. Manual: `manual/Water`.
   file read and written, its problems, tree weights, trees in step, triggers used once, exit times, layers by mask
   and weight, additive layers, root travel by weight; an Animator walking and stopping by its parameters without a
   jump; the Inspector's names and renames; a tool making a graph and driving an Animator.
-- [ ] blend shapes
+- [x] blend shapes: glTF morph targets and FBX blend shape channels come in by name, with clips' weight curves,
+  and are cooked as one block of words a mesh that is copied straight to the GPU; skinning adds the shapes an Obj
+  wears before its bones move it. An Obj's weights are set in its Model Renderer's Inspector (kept in the scene), by
+  `ModelRenderer.SetBlendShape` in C#, by the clips an Animator or an Animation Graph plays, and by the
+  `blend_shapes.get`/`set` tools. Tests: the block packed and read back, shapes carried through normals and lightmap
+  UVs made again, a morph target and its clip read and cooked the same, a clip keying the weights alone and as a
+  graph's state, and a bar drawn leaning by its shape, half and whole, cooked the same.
 - [ ] GPU crowd search
 - [x] crowds of box characters posed by their bones where they are drawn, and characters animated less often
   further from the camera (see Crowds under M9)

@@ -30,6 +30,9 @@ public readonly struct ModelRenderer : IEquatable<ModelRenderer>, IObjComponent
 	private const int SetPartMaterialText = 4;
 	private const int SheetText = 5;
 	private const int SetSheetText = 6;
+	private const int ShapesText = 7;
+	private const int ShapeText = 8;
+	private const int SetShapeText = 9;
 	private const int EveryPart = 0xFFFFFF;
 
 	public static readonly ModelRenderer None = default;
@@ -116,6 +119,37 @@ public readonly struct ModelRenderer : IEquatable<ModelRenderer>, IObjComponent
 			return string.IsNullOrEmpty(reference) ? Texture.None : Texture.Load(reference);
 		}
 		set { NativeComponent.Ask(NativeComponent.ModelRenderer, Obj, SetSheetText, value.Reference); }
+	}
+
+	/// <summary>
+	/// The names of the model's blend shapes, the other shapes its skinned meshes can take, as a face's smile or blink;
+	/// empty for a model without.
+	/// </summary>
+	public string[] BlendShapes
+	{
+		get
+		{
+			var names = NativeComponent.Text(NativeComponent.ModelRenderer, Obj, ShapesText);
+			return string.IsNullOrEmpty(names) ? [] : names.Split('\n');
+		}
+	}
+
+	/// <summary>How much of a blend shape the Obj wears, by its name: 0 for none of it, 1 for all of it.</summary>
+	public float GetBlendShape(string name)
+	{
+		var weight = NativeComponent.Ask(NativeComponent.ModelRenderer, Obj, ShapeText, name);
+		return float.TryParse(weight, System.Globalization.CultureInfo.InvariantCulture, out var value) ? value : 0f;
+	}
+
+	/// <summary>
+	/// Has the Obj wear a blend shape, by its name, from this frame: 0 for none of it, 1 for all of it, a little past
+	/// either to exaggerate it. As the Inspector's Blend Shapes, and kept when the scene is saved; a clip an Animator
+	/// plays that keys the shape sets it again as it plays.
+	/// </summary>
+	public void SetBlendShape(string name, float weight)
+	{
+		var text = $"{name}\n{weight.ToString(System.Globalization.CultureInfo.InvariantCulture)}";
+		NativeComponent.Ask(NativeComponent.ModelRenderer, Obj, SetShapeText, text);
 	}
 
 	/// <summary>A part's name in the model, by its place among the parts it draws; empty past the last.</summary>

@@ -3683,7 +3683,15 @@ shape casts and overlaps, and are callable from jobs. Bodies of two dimensions n
 ## Animation
 
 **Skinning.** Skinned meshes are skinned in compute shaders, so the GPU does it once per frame for every consumer.
-Blend shapes are supported. A mesh whose every vertex is bound whole to one bone, as a box model's are, is not
+Blend shapes (`voxear_render::blend_shapes`) are added before the bones move a vertex: a mesh's shapes are one block
+of words in a pool of `Assets`, for each vertex where its moves start and then the moves themselves (the shape, the
+move and the turn of the normal), only for the vertices a shape moves; the cooked file keeps the same block, so it is
+copied up as it is. glTF morph targets (named by `targetNames`) and FBX blend shape channels come in as shapes, and
+their weight curves as a clip's `ShapeCurve`s. An Obj's `BlendShapes` component holds the weights it wears by name;
+its Model Renderer's saved data keeps those the Inspector or a script set, and an Animator sets those its clips key
+(a graph's blended as its poses are). A skinning job carries where its mesh's block is and where its weights start
+among the frame's, so a part wearing shapes is always skinned into posed vertices of its own and never shares
+another Obj's. A mesh whose every vertex is bound whole to one bone, as a box model's are, is not
 skinned at all: its bones' matrices are all it needs, and each pass that draws it moves each vertex by its bone as it
 reads it (`instanceVertex` in `common.slang`), so it keeps no posed vertices and every Obj drawing the model shares
 one mesh. The frame's bone matrices grow to what it needs (`voxear_render::skinning`). Skinning is held to a budget:

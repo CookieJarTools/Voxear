@@ -1403,6 +1403,10 @@ pub struct GpuBuffers {
     /// This frame's print ghosts, and their faces (see `print_ghost`).
     pub print_ghosts: u64,
     pub ghost_faces: u64,
+    /// Every mesh's blend shapes, a block of words each, and the weights
+    /// this frame's skinning jobs wear (see `blend_shapes` and `skinning`).
+    pub shapes: u64,
+    pub shape_weights: u64,
 }
 
 /// A print ghost as `shaders/print_ghost.slang` draws it: from its print's
@@ -1880,7 +1884,7 @@ mod tests {
         assert_eq!(size_of::<GpuDdgi>(), 32 * DDGI_CASCADES + 32 + 48);
         assert_eq!(size_of::<GpuLighting>(), lighting);
         assert_eq!(size_of::<GpuPost>(), post);
-        assert_eq!(size_of::<GpuBuffers>(), 84 * 8);
+        assert_eq!(size_of::<GpuBuffers>(), 86 * 8);
         assert_eq!(size_of::<GpuBakedInstance>(), 32 + 16 * 7);
         assert_eq!(size_of::<GpuBakeJob>(), 6 * 8 + 32);
         assert_eq!(size_of::<GpuReflectionProbe>(), 96);

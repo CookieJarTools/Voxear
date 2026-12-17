@@ -82,6 +82,9 @@ pub const MAX_LIGHTING_SHARE: u32 = 95;
 /// it holds, 16 bytes a vertex: 4 MB at first, 1 GB at the most.
 const FIRST_SKIN_VERTICES: u64 = 256 * 1024;
 const MOST_SKIN_VERTICES: u64 = 64 * 1024 * 1024;
+/// Words the blend shapes' pool holds at first, and the most it grows to.
+const FIRST_SHAPE_WORDS: u64 = 64 * 1024;
+const MOST_SHAPE_WORDS: u64 = 64 * 1024 * 1024;
 const MAX_INDICES: u64 = 16 * 1024 * 1024;
 const MAX_MESHES: u64 = 16 * 1024;
 /// Enough for every index in meshlets of 64 triangles, half the most they hold.
@@ -403,6 +406,14 @@ pub struct Assets {
     /// box model's are: posed by their bones where they are drawn, with no
     /// posed vertices of their own (see `skinning`).
     rigid_skins: std::collections::HashSet<MeshHandle>,
+    /// Each mesh's blend shapes, a block of words each as `blend_shapes`
+    /// packs them, where its block starts (see `shapes_of`); kept here too,
+    /// for a larger pool to be given; and each mesh's block and its shapes'
+    /// names.
+    pub shapes: Buffer,
+    shape_space: RangeAllocator,
+    shapes_kept: Vec<u32>,
+    shape_blocks: HashMap<MeshHandle, (u64, u64, Arc<[String]>)>,
     /// Each vertex's lightmap UVs, at the same place as the vertex is in
     /// `vertices`, for meshes that have them (see `lightmap_uvs`).
     pub lightmap_uvs: Buffer,
@@ -544,6 +555,7 @@ impl Assets {
         let meshes = gpu.create_buffer("meshes", MAX_MESHES * size_of::<GpuMesh>() as u64, storage, device_local)?;
         let skins =
             gpu.create_buffer("skins", FIRST_SKIN_VERTICES * size_of::<SkinVertex>() as u64, storage, device_local)?;
+        let shapes = gpu.create_buffer("blend shapes", FIRST_SHAPE_WORDS * 4, storage, device_local)?;
         // Read back for a lightmap bake.
         let lightmap_uvs = shared("lightmap uvs", MAX_VERTICES * 8, storage | read)?;
         let meshlets = shared("meshlets", MAX_MESHLETS * size_of::<GpuMeshlet>() as u64, storage)?;
@@ -571,6 +583,10 @@ impl Assets {
             skins_kept: Vec::new(),
             skin_ranges: HashMap::new(),
             rigid_skins: std::collections::HashSet::new(),
+            shapes,
+            shape_space: RangeAllocator::new(FIRST_SHAPE_WORDS),
+            shapes_kept: Vec::new(),
+            shape_blocks: HashMap::new(),
             lightmap_uvs,
             lightmapped: Default::default(),
             space: [MAX_VERTICES, MAX_INDICES, MAX_MESHLETS, MAX_MESHLET_VERTICES, MAX_MESHLET_TRIANGLES]
@@ -903,6 +919,8 @@ impl Assets {
         )?;
 
         self.keep_skin(gpu, handle, &mesh.skin)?;
+        let names: Vec<String> = mesh.shapes.iter().map(|shape| shape.name.clone()).collect();
+        self.keep_shapes(gpu, handle, &crate::blend_shapes::pack(&mesh.shapes, mesh.vertices.len()), names)?;
         let has_lightmap_uvs = mesh.lightmap_uvs.len() == mesh.vertices.len() && !mesh.vertices.is_empty();
         if has_lightmap_uvs {
             gpu.upload_buffer(&self.lightmap_uvs, vertex_offset * 8, bytemuck::cast_slice(&mesh.lightmap_uvs))?;
@@ -1349,6 +1367,16 @@ impl Assets {
                 self.keep_skin(gpu, *handle, bytemuck::cast_slice(slice))?;
             }
         }
+        // And their blend shapes.
+        if model.meshes.iter().any(|mesh| mesh.shapes.1 > 0) {
+            let bytes = model.payload.unpack()?;
+            for (mesh, (handle, _)) in model.meshes.iter().zip(&meshes) {
+                let (offset, count) = (mesh.shapes.0 as usize, mesh.shapes.1 as usize);
+                let slice = bytes.get(offset..offset + count * 4).context("a mesh's blend shapes")?;
+                let block: Vec<u32> = slice.chunks_exact(4).map(|word| u32::from_le_bytes(word.try_into().unwrap())).collect();
+                self.keep_shapes(gpu, *handle, &block, mesh.shape_names.clone())?;
+            }
+        }
         if self.hierarchies.is_some() {
             // Read back out of the model's data, which the GPU may have decompressed itself.
             let bytes = match &unpacked {
@@ -1635,6 +1663,62 @@ impl Assets {
         Ok(())
     }
 
+    /// Keeps a mesh's blend shapes' block, in place of any it had; none for a
+    /// mesh without shapes.
+    fn keep_shapes(&mut self, gpu: &Gpu, mesh: MeshHandle, block: &[u32], names: Vec<String>) -> Result<()> {
+        if let Some((offset, count, _)) = self.shape_blocks.remove(&mesh) {
+            self.shape_space.free(offset, count);
+        }
+        if block.is_empty() || names.is_empty() {
+            return Ok(());
+        }
+        let count = block.len() as u64;
+        let offset = match self.shape_space.alloc(count) {
+            Some(offset) => offset,
+            None => {
+                self.grow_shapes(gpu, count)?;
+                self.shape_space.alloc(count).context("out of blend shape space")?
+            }
+        };
+        let end = (offset + count) as usize;
+        if self.shapes_kept.len() < end {
+            self.shapes_kept.resize(end, 0);
+        }
+        self.shapes_kept[offset as usize..end].copy_from_slice(block);
+        gpu.upload_buffer(&self.shapes, offset * 4, bytemuck::cast_slice(block))?;
+        self.shape_blocks.insert(mesh, (offset, count, names.into()));
+        Ok(())
+    }
+
+    /// Gives the blend shapes' pool room for `count` more words in one run,
+    /// as `grow_skins` gives the skins'.
+    fn grow_shapes(&mut self, gpu: &Gpu, count: u64) -> Result<()> {
+        let before = self.shape_space.capacity();
+        let mut capacity = before;
+        while capacity < MOST_SHAPE_WORDS {
+            capacity = (capacity * 2).min(MOST_SHAPE_WORDS);
+            let mut trial = self.shape_space.clone();
+            trial.grow(capacity);
+            if trial.largest() >= count {
+                break;
+            }
+        }
+        anyhow::ensure!(capacity > before, "out of blend shape space: {count} more words than {before} were asked for");
+        let storage = vk::BufferUsageFlags::STORAGE_BUFFER | vk::BufferUsageFlags::TRANSFER_DST;
+        let shapes = gpu.create_buffer("blend shapes", capacity * 4, storage, MemoryLocation::GpuOnly)?;
+        gpu.upload_buffer(&shapes, 0, bytemuck::cast_slice(&self.shapes_kept))?;
+        let old = std::mem::replace(&mut self.shapes, shapes);
+        self.retire(self.frame, Retiring::Buffer(old));
+        self.shape_space.grow(capacity);
+        Ok(())
+    }
+
+    /// Where a mesh's blend shapes' block starts in `shapes`, and its
+    /// shapes' names; `None` for a mesh without shapes.
+    pub(crate) fn shapes_of(&self, mesh: MeshHandle) -> Option<(u32, &Arc<[String]>)> {
+        self.shape_blocks.get(&mesh).map(|(offset, _, names)| (*offset as u32, names))
+    }
+
     /// Gives the skinned vertices' pool room for `count` more in one run: a
     /// buffer twice as large, or more, given every skin there is, the old
     /// one kept until no frame in flight reads it. Skinning reads the pool
@@ -1770,6 +1854,9 @@ impl Assets {
                 self.rigid_skins.remove(&mesh);
                 if let Some((offset, count)) = self.skin_ranges.remove(&mesh) {
                     self.skin_space.free(offset, count);
+                }
+                if let Some((offset, count, _)) = self.shape_blocks.remove(&mesh) {
+                    self.shape_space.free(offset, count);
                 }
                 if let Some(ranges) = self.mesh_ranges.remove(&mesh) {
                     self.free_space(ranges.space);

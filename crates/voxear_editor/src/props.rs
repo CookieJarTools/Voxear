@@ -1032,6 +1032,8 @@ pub enum Prop {
     /// How much brighter or dimmer it glows than made.
     ModelGlow,
     ModelParts,
+    /// How much of one of its model's blend shapes it wears, by the shape's name.
+    ModelShape(String),
     FoliageFade,
     FoliageShadow,
     /// Whether far plants are impostors, and from how far when it says.
@@ -1619,7 +1621,8 @@ impl Prop {
             | Prop::ModelSheet
             | Prop::ModelLodBias
             | Prop::ModelGlow
-            | Prop::ModelParts => Part::Model,
+            | Prop::ModelParts
+            | Prop::ModelShape(_) => Part::Model,
             Prop::Sound
             | Prop::SoundVolume
             | Prop::Pitch
@@ -2117,6 +2120,7 @@ impl Prop {
             Prop::ModelLodBias => "lod_bias",
             Prop::ModelGlow => "glow",
             Prop::ModelParts => "parts",
+            Prop::ModelShape(name) => return format!("shapes.{name}"),
             Prop::FoliageFade => "fade_distance",
             Prop::FoliageShadow => "shadow_distance",
             Prop::FoliageImpostors => "impostors",
@@ -2986,6 +2990,8 @@ pub fn props(world: &World, entity: Entity, part: &Part, types: &ScriptTypes) ->
                 props.push(Prop::ModelSheet);
             }
             props.extend([Prop::ModelGlow, Prop::ModelFollow, Prop::ModelLodBias, Prop::ModelParts]);
+            let shapes = voxear_engine::model_renderers::shape_names(world, entity);
+            props.extend(shapes.into_iter().map(Prop::ModelShape));
             props
         }
         Part::Audio => {
@@ -3552,6 +3558,7 @@ pub fn label(prop: &Prop) -> String {
         Prop::ModelLodBias => "LOD bias",
         Prop::ModelGlow => "Glow",
         Prop::ModelParts => "Parts",
+        Prop::ModelShape(name) => return name.clone(),
         Prop::FoliageFade => "Fade distance",
         Prop::FoliageShadow => "Shadow distance",
         Prop::FoliageImpostors => "Impostors",
@@ -4378,6 +4385,7 @@ pub fn get(game: &Game, types: &ScriptTypes, entity: Entity, prop: &Prop) -> Opt
             None => world.get::<ModelSource>(entity)?.0.glow,
         }),
         Prop::ModelParts => Value::Fixed(world.get::<ModelRenderer>(entity)?.parts.len().to_string()),
+        Prop::ModelShape(name) => Value::Number(voxear_engine::model_renderers::shape_weight(world, entity, name)),
         Prop::LightSoftness => Value::Number(light()?.softness),
         Prop::LightShadows => Value::Toggle(light()?.shadows),
         Prop::LightSoftShadows => Value::Toggle(light()?.soft_shadows),
@@ -6360,6 +6368,10 @@ fn set_component(world: &mut World, entity: Entity, prop: &Prop, value: Value) -
         }
         (Prop::ModelGlow, Value::Number(n)) => {
             voxear_engine::model_renderers::set_glow(world, entity, n);
+            true
+        }
+        (Prop::ModelShape(name), Value::Number(n)) => {
+            voxear_engine::model_renderers::set_shape(world, entity, name, n);
             true
         }
         (Prop::ModelTint, Value::Color(color)) => set_model_tint(world, entity, 0, color),

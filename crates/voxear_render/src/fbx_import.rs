@@ -137,6 +137,9 @@ fn space(axes: &ufbx::CoordinateAxes) -> Mat4 {
 fn into_space(data: &mut MeshData, space: Mat4) {
     let turn = Mat3::from_mat4(space);
     let mirrored = turn.determinant() < 0.0;
+    for shape in &mut data.shapes {
+        shape.positions.iter_mut().chain(&mut shape.normals).for_each(|moved| *moved = (turn * Vec3::from(*moved)).into());
+    }
     for v in &mut data.vertices {
         v.position = (turn * Vec3::from(v.position)).into();
         v.normal = (turn * Vec3::from(v.normal)).into();
@@ -225,24 +228,29 @@ impl Preparer {
         let deformer =
             mesh.skin_deformers.first().filter(|deformer| self.skins.contains_key(&deformer.element.typed_id));
         let mut skin = Vec::new();
+        let channels = blend_channels(mesh);
+        let mut points = Vec::new();
         for &face in part.face_indices.iter() {
             let triangles = ufbx::triangulate_face(&mut corners, mesh, mesh.faces[face as usize]) as usize;
             for &corner in &corners[..triangles * 3] {
                 let vertex = vertex(mesh, corner as usize);
-                // Corners alike but for their bones are vertices of their own.
-                let point = deformer.map_or(u32::MAX, |_| mesh.vertex_indices[corner as usize]);
+                // Corners alike but for their bones or their shapes are vertices of their own.
+                let own = deformer.is_some() || !channels.is_empty();
+                let point = if own { mesh.vertex_indices[corner as usize] } else { u32::MAX };
                 let key = (bytemuck::cast::<Vertex, [u32; size_of::<Vertex>() / 4]>(vertex), point);
                 let index = *seen.entry(key).or_insert_with(|| {
                     vertices.push(vertex);
                     if let Some(deformer) = deformer {
                         skin.push(skin_vertex(deformer, point as usize));
                     }
+                    points.push(point);
                     vertices.len() as u32 - 1
                 });
                 indices.push(index);
             }
         }
-        let mut data = MeshData { vertices, indices, skin, lightmap_uvs: Vec::new() };
+        let shapes = channels.iter().map(|(name, shape)| blend_shape(name, shape, &points)).collect();
+        let mut data = MeshData { vertices, indices, skin, lightmap_uvs: Vec::new(), shapes };
         into_space(&mut data, self.space);
         let file = FromFile {
             normals: mesh.vertex_normal.exists,
@@ -395,7 +403,7 @@ fn read_animation(scene: &ufbx::Scene, space: Mat4, size: f32) -> (Option<ModelA
         let joints = deformer.clusters.iter().map(|cluster| bone(cluster).copied().unwrap_or(0)).collect();
         let inverse_binds = deformer.clusters.iter().map(|cluster| into * matrix(&cluster.geometry_to_bone) * back);
         skin_of.insert(deformer.element.typed_id, skins.len());
-        skins.push(Skin { joints, inverse_binds: inverse_binds.collect(), bounds: Vec::new() });
+        skins.push(Skin { joints, inverse_binds: inverse_binds.collect(), bounds: Vec::new(), shapes: Vec::new() });
     }
     let rest = skeleton.rest();
     let clips = scene.anim_stacks.iter().map(|stack| {
@@ -414,10 +422,55 @@ fn read_animation(scene: &ufbx::Scene, space: Mat4, size: f32) -> (Option<ModelA
                 posed
             }));
         }
-        Clip { name: clip_name(&stack.element.name), frames, poses, glow: Vec::new() }
+        let shapes = shape_curves(scene, &stack.anim, stack.time_begin, frames);
+        Clip { name: clip_name(&stack.element.name), frames, poses, glow: Vec::new(), shapes }
     });
     let clips = clips.collect();
     (Some(ModelAnimation { skeleton, skins, clips }), skin_of)
+}
+
+/// A mesh's blend shapes, by their channels' names: each channel's shape at
+/// full weight, the last of its in-between shapes.
+fn blend_channels(mesh: &ufbx::Mesh) -> Vec<(String, &ufbx::BlendShape)> {
+    let channels = mesh.blend_deformers.iter().flat_map(|deformer| deformer.channels.iter());
+    fn shape(channel: &ufbx::BlendChannel) -> Option<&ufbx::BlendShape> {
+        let last = channel.keyframes.last().map(|key| &*key.shape);
+        channel.target_shape.as_deref().or(last)
+    }
+    channels.filter_map(|channel| Some((channel.element.name.to_string(), shape(channel)?))).collect()
+}
+
+/// A blend shape's moves for a mesh's vertices, each from the point of the
+/// FBX's mesh `points` names, in the file's space.
+fn blend_shape(name: &str, shape: &ufbx::BlendShape, points: &[u32]) -> crate::BlendShape {
+    let mut moves: HashMap<u32, ([f32; 3], [f32; 3])> = HashMap::with_capacity(shape.num_offsets);
+    for (i, &point) in shape.offset_vertices.iter().enumerate() {
+        let vector = |v: Option<&ufbx::Vec3>| v.map_or([0.0; 3], |v| [v.x as f32, v.y as f32, v.z as f32]);
+        moves.insert(point, (vector(shape.position_offsets.get(i)), vector(shape.normal_offsets.get(i))));
+    }
+    let moved = |point: &u32| moves.get(point).copied().unwrap_or_default();
+    crate::BlendShape {
+        name: name.to_string(),
+        positions: points.iter().map(|point| moved(point).0).collect(),
+        normals: points.iter().map(|point| moved(point).1).collect(),
+    }
+}
+
+/// The weights a take gives the scene's blend shapes a frame, for those it
+/// changes; one it holds still is left be.
+fn shape_curves(scene: &ufbx::Scene, anim: &ufbx::Anim, begin: f64, frames: usize) -> Vec<crate::ShapeCurve> {
+    let mut curves: Vec<crate::ShapeCurve> = Vec::new();
+    for channel in scene.blend_channels.iter() {
+        let name = channel.element.name.to_string();
+        let at = |frame: usize| ufbx::evaluate_blend_weight(anim, channel, begin + frame as f64 / f64::from(CLIP_RATE));
+        let weights: Vec<f32> = (0..frames).map(|frame| at(frame) as f32).collect();
+        let still = weights.iter().all(|&weight| (weight - weights[0]).abs() < 1e-5);
+        if still || curves.iter().any(|curve| curve.name == name) {
+            continue;
+        }
+        curves.push(crate::ShapeCurve { name, weights });
+    }
+    curves
 }
 
 /// The spans between two keys of a node's turn over which one of its angles

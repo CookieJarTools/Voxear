@@ -950,6 +950,9 @@ impl Template {
                 if let Some(drawn) = &model.0 {
                     world.insert(entity, drawn.clone());
                 }
+                if !model.1.0.shapes.is_empty() {
+                    world.insert(entity, voxear_render::BlendShapes { weights: model.1.0.shapes.clone() });
+                }
                 world.insert(entity, model.1.clone());
             }
             if let Some(parts) = &obj.terrain {

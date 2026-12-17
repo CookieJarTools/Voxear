@@ -13,3 +13,4 @@ Animation brings models made to animate to life: a character walking, a door swi
 7. [[Bone Attachments]]: an Obj kept on a bone, as eyes on a head or a gun in a hand
 8. [[First-Person View]]: a camera in a character's own head
 9. [[Bones in Scripts]]: reading a model's bones, and bending them after animation
+10. [[Blend Shapes]]: a face's smile or blink, worn at a weight, keyed by clips and set from scripts

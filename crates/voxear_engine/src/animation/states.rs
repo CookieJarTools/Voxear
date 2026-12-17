@@ -253,5 +253,10 @@ fn reversed(clip: &Clip) -> Clip {
     let poses = (0..clip.frames).rev().flat_map(|frame| clip.frame(frame).iter().copied()).collect();
     debug_assert_eq!(bones * clip.frames, clip.poses.len());
     let glow = clip.glow.iter().rev().copied().collect();
-    Clip { name: format!("{} (backwards)", clip.name), frames: clip.frames, poses, glow }
+    let backwards = |curve: &voxear_render::ShapeCurve| voxear_render::ShapeCurve {
+        name: curve.name.clone(),
+        weights: curve.weights.iter().rev().copied().collect(),
+    };
+    let shapes = clip.shapes.iter().map(backwards).collect();
+    Clip { name: format!("{} (backwards)", clip.name), frames: clip.frames, poses, glow, shapes }
 }

@@ -718,6 +718,8 @@ impl Editor {
             "animation_graph.get" => self.graph_get(args),
             "animation_graph.set" => self.graph_set(args),
             "animator.get" => self.animator_get(args),
+            "blend_shapes.get" => self.blend_shapes_get(args),
+            "blend_shapes.set" => self.blend_shapes_set(args),
             "animator.set" | "animator.trigger" | "animator.go_to" => self.animator_call(call, args),
             "asset.create" => self.asset_create(args, renderer),
             "asset.rename" | "asset.move" | "asset.duplicate" | "asset.delete" => self.asset_file(call, args, renderer),

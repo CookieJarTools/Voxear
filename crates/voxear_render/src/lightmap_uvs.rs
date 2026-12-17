@@ -85,6 +85,7 @@ pub fn generate(data: &mut MeshData) {
     let mut vertices = Vec::with_capacity(data.vertices.len());
     let mut skin = Vec::with_capacity(data.skin.len());
     let mut uvs = Vec::with_capacity(data.vertices.len());
+    let mut from = Vec::with_capacity(data.vertices.len());
     let mut indices = Vec::with_capacity(data.indices.len());
     for t in 0..triangles {
         let chart = &charts[chart_of[t]];
@@ -93,6 +94,7 @@ pub fn generate(data: &mut MeshData) {
             let index = *made.entry((old, chart_of[t])).or_insert_with(|| {
                 vertices.push(data.vertices[old as usize]);
                 skin.extend(data.skin.get(old as usize).copied());
+                from.push(old);
                 uvs.push(place(chart, positions[old as usize], side));
                 vertices.len() as u32 - 1
             });
@@ -101,6 +103,7 @@ pub fn generate(data: &mut MeshData) {
     }
     data.vertices = vertices;
     data.skin = skin;
+    data.shapes = crate::blend_shapes::carried(&data.shapes, &from);
     data.indices = indices;
     data.lightmap_uvs = uvs;
 }

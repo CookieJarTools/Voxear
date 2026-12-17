@@ -31,6 +31,9 @@ pub(crate) fn finish(mut data: MeshData, settings: &ModelImport, size: f32, file
         for vertex in &mut data.vertices {
             vertex.position = (Vec3::from(vertex.position) * size).into();
         }
+        for shape in &mut data.shapes {
+            shape.positions.iter_mut().for_each(|moved| *moved = (Vec3::from(*moved) * size).into());
+        }
     }
     let normals = settings.normals == Normals::Calculate || !file.normals;
     if normals {
@@ -155,6 +158,7 @@ pub(crate) fn calculate_normals(data: &mut MeshData, smoothing_angle: f32) {
     let mut vertices = Vec::with_capacity(data.vertices.len());
     let mut skin = Vec::with_capacity(data.skin.len());
     let mut lightmap_uvs = Vec::with_capacity(data.lightmap_uvs.len());
+    let mut from = Vec::with_capacity(data.vertices.len());
     let mut made: HashMap<(u32, [u32; 3]), u32> = HashMap::new();
     let mut indices = Vec::with_capacity(data.indices.len());
     for (face, corners) in triangles.iter().enumerate() {
@@ -168,12 +172,14 @@ pub(crate) fn calculate_normals(data: &mut MeshData, smoothing_angle: f32) {
                 vertices.push(vertex);
                 skin.extend(data.skin.get(corner as usize).copied());
                 lightmap_uvs.extend(data.lightmap_uvs.get(corner as usize).copied());
+                from.push(corner);
                 vertices.len() as u32 - 1
             });
             indices.push(index);
         }
     }
-    *data = MeshData { vertices, indices, skin, lightmap_uvs };
+    let shapes = crate::blend_shapes::carried(&data.shapes, &from);
+    *data = MeshData { vertices, indices, skin, lightmap_uvs, shapes };
 }
 
 /// Makes tangents from the normals and UVs: each along the direction U

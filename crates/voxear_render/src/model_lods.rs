@@ -116,6 +116,11 @@ fn take_lods(model: &mut PreparedModel, first: usize, pieces: &[usize]) {
             let held = (0..mesh.vertices.len()).map(|i| mesh.skin.get(i).copied().unwrap_or_default());
             data.skin.extend(held);
         }
+        // A LOD of its own moves with none of the full mesh's shapes.
+        for shape in &mut data.shapes {
+            let count = data.vertices.len();
+            (shape.positions.resize(count, [0.0; 3]), shape.normals.resize(count, [0.0; 3]));
+        }
         let indices: Vec<u32> = mesh.indices.iter().map(|&index| index + offset).collect();
         // Never smaller than the last, so a farther LOD is never picked before a nearer one.
         let error = lod::error_at(full, indices.len() / 3).max(lods.last().map_or(0.0, |lod: &Lod| lod.error * 1.01));

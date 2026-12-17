@@ -2269,3 +2269,69 @@ fn a_tool_makes_an_animation_graph_and_drives_an_animators_parameters_and_states
     let refused = ask(&mut editor, &mut renderer, "animator.go_to", json!({ "obj": obj, "state": "Flying" }));
     assert!(refused.is_err(), "no such state");
 }
+
+/// A skinned triangle bound to one bone, "Root", with a blend shape, "Lean",
+/// that moves its top corner a metre along X: `Lean.gltf` and its `Lean.bin`.
+fn leaning_triangle(folder: &Path) {
+    let mut bin = Vec::new();
+    let mut floats = |values: &[f32]| values.iter().for_each(|v| bin.extend_from_slice(&v.to_le_bytes()));
+    floats(&[0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0]);
+    floats(&[0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0]);
+    floats(&[1.0, 0.0, 0.0, 0.0].repeat(3));
+    floats(&[1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0]);
+    bin.extend(std::iter::repeat_n(0u8, 24));
+    let view = |offset: usize, length: usize| json!({ "buffer": 0, "byteOffset": offset, "byteLength": length });
+    let gltf = json!({
+        "asset": { "version": "2.0" },
+        "buffers": [{ "uri": "Lean.bin", "byteLength": bin.len() }],
+        "bufferViews": [view(0, 36), view(36, 36), view(72, 48), view(120, 64), view(184, 24)],
+        "accessors": [
+            { "bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3", "min": [0, 0, 0], "max": [1, 1, 0] },
+            { "bufferView": 1, "componentType": 5126, "count": 3, "type": "VEC3", "min": [0, 0, 0], "max": [1, 0, 0] },
+            { "bufferView": 2, "componentType": 5126, "count": 3, "type": "VEC4" },
+            { "bufferView": 3, "componentType": 5126, "count": 1, "type": "MAT4" },
+            { "bufferView": 4, "componentType": 5123, "count": 3, "type": "VEC4" }
+        ],
+        "meshes": [{
+            "primitives": [{ "attributes": { "POSITION": 0, "JOINTS_0": 4, "WEIGHTS_0": 2 }, "targets": [{ "POSITION": 1 }] }],
+            "extras": { "targetNames": ["Lean"] }
+        }],
+        "skins": [{ "joints": [0], "inverseBindMatrices": 3 }],
+        "nodes": [{ "name": "Root" }, { "name": "Triangle", "mesh": 0, "skin": 0 }],
+        "scenes": [{ "nodes": [0, 1] }]
+    });
+    std::fs::create_dir_all(folder).unwrap();
+    std::fs::write(folder.join("Lean.bin"), bin).unwrap();
+    std::fs::write(folder.join("Lean.gltf"), serde_json::to_vec(&gltf).unwrap()).unwrap();
+}
+
+#[test]
+fn a_tool_reads_and_sets_the_blend_shapes_an_obj_wears_one_step_to_undo() {
+    let dir = hello_copy();
+    leaning_triangle(&dir.path().join("Models"));
+    let Some((mut renderer, mut editor)) = open(dir.path()) else { return };
+    // A model made to animate is placed with a Model Renderer.
+    let obj = done(&mut editor, &mut renderer, "obj.create", json!({ "model": "Models/Lean.gltf" }))["obj"].clone();
+    frames(&mut editor, &mut renderer, 3);
+    let got = done(&mut editor, &mut renderer, "blend_shapes.get", json!({ "obj": obj }));
+    assert_eq!(got["shapes"], json!([{ "name": "Lean", "weight": 0.0 }]), "{got}");
+
+    let set = done(&mut editor, &mut renderer, "blend_shapes.set", json!({ "obj": obj, "shape": "Lean", "weight": 0.5 }));
+    assert_eq!((set["weight"].as_f64(), set["changed"].as_bool()), (Some(0.5), Some(true)), "{set}");
+    let shown = done(&mut editor, &mut renderer, "obj.get", json!({ "obj": obj }));
+    assert_eq!(field(&shown, "model", "shapes.Lean")["value"], 0.5, "the Inspector shows it");
+    let entity = link::resolve_obj(&editor.game, &obj).unwrap();
+    let worn = |editor: &Editor| editor.game.engine.world.get::<voxear_render::BlendShapes>(entity).map(|w| w.weight("Lean"));
+    assert_eq!(worn(&editor), Some(0.5), "worn");
+    frames(&mut editor, &mut renderer, 2);
+    let refused = ask(&mut editor, &mut renderer, "blend_shapes.set", json!({ "obj": obj, "shape": "Frown", "weight": 1 }));
+    assert!(refused.is_err(), "no such shape");
+
+    done(&mut editor, &mut renderer, "undo", json!({}));
+    assert_eq!(worn(&editor).unwrap_or(0.0), 0.0, "taken back");
+    done(&mut editor, &mut renderer, "redo", json!({}));
+    assert_eq!(worn(&editor), Some(0.5), "and again");
+    let args = json!({ "obj": obj, "component": "model", "field": "shapes.Lean", "value": 1.0 });
+    done(&mut editor, &mut renderer, "field.set", args);
+    assert_eq!(worn(&editor), Some(1.0), "set as a field too");
+}

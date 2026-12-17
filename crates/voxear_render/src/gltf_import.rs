@@ -389,15 +389,22 @@ pub(crate) fn prepare_with(path: &str, read: &mut ReadFile, settings: &ModelImpo
 }
 
 /// Bounds each skin's joints by the vertices each moves most, at full
-/// detail (see [`Skin::bounds`](crate::Skin::bounds)).
+/// detail (see [`Skin::bounds`](crate::Skin::bounds)), and names the blend
+/// shapes of the meshes it moves.
 fn bound_skins(model: &mut PreparedModel) {
     let PreparedModel { animation: Some(animation), nodes, meshes, .. } = model else { return };
     for skin in &mut animation.skins {
         skin.bounds = vec![(Vec3::INFINITY, Vec3::NEG_INFINITY); skin.joints.len()];
+        skin.shapes.clear();
     }
     for node in nodes.iter() {
         let (Some(skin), Some((data, _))) = (node.skin, meshes.get(node.mesh)) else { continue };
         let Some(skin) = animation.skins.get_mut(skin) else { continue };
+        for shape in &data.shapes {
+            if !skin.shapes.contains(&shape.name) {
+                skin.shapes.push(shape.name.clone());
+            }
+        }
         for (vertex, weights) in data.vertices.iter().zip(&data.skin) {
             let heaviest = (0..4).max_by_key(|&i| weights.weights[i]).unwrap_or(0);
             let joint = usize::from(weights.joints[heaviest]);
@@ -712,6 +719,18 @@ impl Preparer {
             true => joints.iter().zip(&weights).map(|(&j, &w)| SkinVertex::new(j, w)).collect(),
             false => Vec::new(),
         };
+        let names = target_names(mesh);
+        let mut shapes = Vec::new();
+        for (index, (moves, turns, _)) in reader.read_morph_targets().enumerate() {
+            let none = || vec![[0.0; 3]; positions.len()];
+            let moves: Vec<[f32; 3]> = moves.map_or_else(none, |moves| moves.collect());
+            let turns: Vec<[f32; 3]> = turns.map_or_else(none, |turns| turns.collect());
+            if moves.len() != positions.len() || turns.len() != positions.len() {
+                continue;
+            }
+            let name = names.get(index).cloned().unwrap_or_else(|| format!("shape{index}"));
+            shapes.push(crate::BlendShape { name, positions: moves, normals: turns });
+        }
 
         let vertices = positions
             .iter()
@@ -724,7 +743,7 @@ impl Preparer {
                 wind: colors.get(i).copied().unwrap_or(crate::mesh::NO_WIND_MASKS),
             })
             .collect();
-        let mut data = MeshData { vertices, indices, skin, lightmap_uvs };
+        let mut data = MeshData { vertices, indices, skin, lightmap_uvs, shapes };
         data.mirror_x();
         let file = FromFile { normals: !normals.is_empty(), tangents: !tangents.is_empty(), colors: !colors.is_empty() };
         self.model.meshes.push(mesh_tools::finish(data, &self.settings, self.size, file));
@@ -1013,7 +1032,7 @@ fn read_animation(
             None => vec![Mat4::IDENTITY; joints.len()],
         };
         ensure!(binds.len() == joints.len(), "a skin has {} joints but {} bind matrices", joints.len(), binds.len());
-        skins.push(Skin { joints, inverse_binds: binds, bounds: Vec::new() });
+        skins.push(Skin { joints, inverse_binds: binds, bounds: Vec::new(), shapes: Vec::new() });
     }
     let skeleton = Skeleton { bones };
     let mut clips = Vec::new();
@@ -1036,7 +1055,20 @@ fn read_clip(
     let name = animation.name().map_or_else(|| format!("clip{}", animation.index()), str::to_string);
     let mut end = 0.0f32;
     let mut tracks = Vec::new();
+    let mut shape_tracks = Vec::new();
     for channel in animation.channels() {
+        if channel.target().property() == gltf::animation::Property::MorphTargetWeights {
+            let Some(mesh) = channel.target().node().mesh() else { continue };
+            let reader = channel.reader(|buffer| Some(&buffers[buffer.index()]));
+            let times: Vec<f32> = reader.read_inputs().context("a channel has no times")?.collect();
+            let Some(ReadOutputs::MorphTargetWeights(weights)) = reader.read_outputs() else { continue };
+            let weights: Vec<f32> = weights.into_f32().collect();
+            let cubic = channel.sampler().interpolation() == Interpolation::CubicSpline;
+            let step = channel.sampler().interpolation() == Interpolation::Step;
+            end = end.max(times.last().copied().unwrap_or(0.0));
+            shape_tracks.push((target_names(&mesh), times, weights, cubic, step));
+            continue;
+        }
         let Some(&bone) = bone_of.get(&channel.target().node().index()) else { continue };
         let reader = channel.reader(|buffer| Some(&buffers[buffer.index()]));
         let times: Vec<f32> = reader.read_inputs().context("a channel has no times")?.collect();
@@ -1075,7 +1107,45 @@ fn read_clip(
             }
         }
     }
-    Ok(Clip { name, frames, poses, glow: Vec::new() })
+    let shapes = shape_curves(shape_tracks, frames);
+    Ok(Clip { name, frames, poses, glow: Vec::new(), shapes })
+}
+
+/// The names a mesh gives its morph targets, in their order, as glTF
+/// writers put them in its extras' `targetNames`; none where it gives none.
+fn target_names(mesh: &gltf::Mesh) -> Vec<String> {
+    let Some(extras) = mesh.extras() else { return Vec::new() };
+    let Ok(extras) = serde_json::from_str::<serde_json::Value>(extras.get()) else { return Vec::new() };
+    let names = extras.get("targetNames").and_then(serde_json::Value::as_array);
+    names.into_iter().flatten().map(|name| name.as_str().unwrap_or_default().to_string()).collect()
+}
+
+/// A clip's morph target weights a frame, by the targets' names: from each
+/// channel's names, times, weights (as many a key as it has targets, or
+/// three times as many for a cubic spline's, the value between its
+/// tangents), and whether each key holds until the next. Where two meshes
+/// key a target of the same name, the first is taken.
+fn shape_curves(tracks: Vec<(Vec<String>, Vec<f32>, Vec<f32>, bool, bool)>, frames: usize) -> Vec<crate::ShapeCurve> {
+    let mut curves: Vec<crate::ShapeCurve> = Vec::new();
+    for (names, times, weights, cubic, step) in tracks {
+        let keys = times.len().max(1);
+        let each = weights.len() / keys / if cubic { 3 } else { 1 };
+        for target in 0..each {
+            let name = names.get(target).cloned().unwrap_or_else(|| format!("shape{target}"));
+            if curves.iter().any(|curve| curve.name == name) {
+                continue;
+            }
+            let key = |k: usize| match cubic {
+                true => weights[(k * 3 + 1) * each + target],
+                false => weights[k * each + target],
+            };
+            let values: Vec<[f32; 4]> = (0..times.len()).map(|k| [key(k), 0.0, 0.0, 0.0]).collect();
+            let property = gltf::animation::Property::MorphTargetWeights;
+            let at = |frame: usize| key_at(&times, &values, frame as f32 / CLIP_RATE, step, property)[0];
+            curves.push(crate::ShapeCurve { name, weights: (0..frames).map(at).collect() });
+        }
+    }
+    curves
 }
 
 /// A track's value at `time`: between the keys either side, or the earlier

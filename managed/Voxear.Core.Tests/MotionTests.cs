@@ -38,4 +38,14 @@ internal static class MotionTests
 		Check.True(Obj.None.Animator == null, "no Animator");
 		Check.True(!AnimatorState.None.IsValid && new AnimatorState("Walking", 0.5f, 1f).IsValid, "a state by its name");
 	}
+
+	[Test]
+	private static void AnObjWithoutAModelWearsNoBlendShapes()
+	{
+		var model = Obj.None.Model;
+		Check.True(model.BlendShapes.Length == 0, "no shapes");
+		Check.True(model.GetBlendShape("Smile") == 0f, "none worn");
+		model.SetBlendShape("Smile", 1f);
+		Check.True(model.GetBlendShape("Smile") == 0f, "nothing to wear it");
+	}
 }

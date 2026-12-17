@@ -7,7 +7,10 @@
 //! put their feet down together. The settling from one state's pose into
 //! another's is the Animator's own (see [`super::settling`]).
 
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    collections::{BTreeMap, HashMap},
+    sync::Arc,
+};
 
 use voxear_core::math::{Quat, Vec2, Vec3};
 use voxear_render::{BonePose, Clip, Skeleton};
@@ -188,6 +191,59 @@ impl GraphPlay {
             }
         }
     }
+}
+
+impl GraphPlay {
+    /// The blend shapes its states' clips key now, by name, as their poses
+    /// are blended: a tree's children's by their weights, a layer over the
+    /// ones under it by its weight, an additive layer's added. A shape no
+    /// state keys is not among them.
+    pub fn shapes(&self, graph: &AnimationGraph, values: &[f32], clips: &GraphClips) -> BTreeMap<String, f32> {
+        let mut shapes: BTreeMap<String, f32> = BTreeMap::new();
+        for (index, (layer, play)) in graph.layers.iter().zip(&self.layers).enumerate() {
+            let Some(state) = layer.states.get(play.state) else { continue };
+            let weight = match graph.parameter(&layer.weight_parameter) {
+                Some(parameter) => values.get(parameter).copied().unwrap_or(0.0),
+                None => layer.weight,
+            }
+            .clamp(0.0, 1.0);
+            let weight = if index == 0 { 1.0 } else { weight };
+            for (name, value) in state_shapes(state, values, graph, clips, play.through) {
+                let now = shapes.entry(name).or_insert(0.0);
+                *now = match layer.blending {
+                    LayerBlending::Additive if index > 0 => *now + value * weight,
+                    _ => *now + (value - *now) * weight,
+                };
+            }
+        }
+        shapes
+    }
+}
+
+/// The blend shapes a state's clips key `through` its length, by name: a
+/// tree's children's by their weights.
+fn state_shapes(
+    state: &GraphState,
+    values: &[f32],
+    graph: &AnimationGraph,
+    clips: &GraphClips,
+    through: f32,
+) -> BTreeMap<String, f32> {
+    let mut shapes = BTreeMap::new();
+    let mut add = |clip: &Clip, weight: f32| {
+        for (name, value) in clip.shapes_at(through * clip.duration(), state.looping) {
+            *shapes.entry(name.to_string()).or_insert(0.0) += value * weight;
+        }
+    };
+    match &state.tree {
+        None => clips.get(&state.clip).into_iter().for_each(|clip| add(clip, 1.0)),
+        Some(tree) => {
+            for (child, weight) in tree.children.iter().zip(tree_weights(tree, values, graph)) {
+                clips.get(&child.clip).filter(|_| weight > 0.0).into_iter().for_each(|clip| add(clip, weight));
+            }
+        }
+    }
+    shapes
 }
 
 /// What a layer's mask over a skeleton is: how much of each bone it poses.
@@ -419,7 +475,7 @@ mod tests {
                 [pose, pose]
             })
             .collect();
-        Arc::new(Clip { name: format!("slide {to}"), frames, poses, glow: Vec::new() })
+        Arc::new(Clip { name: format!("slide {to}"), frames, poses, glow: Vec::new(), shapes: Vec::new() })
     }
 
     fn clips() -> GraphClips {

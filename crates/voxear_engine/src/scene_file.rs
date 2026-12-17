@@ -1890,6 +1890,10 @@ pub struct ModelData {
     /// The parts this Obj changes from the model, each by its node.
     #[serde(default, rename = "part", skip_serializing_if = "Vec::is_empty")]
     pub parts: Vec<PartData>,
+    /// How much of each of the model's blend shapes the Obj wears, by name,
+    /// 0 to 1; a shape not named is not worn (see `voxear_render::BlendShapes`).
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub shapes: std::collections::BTreeMap<String, f32>,
 }
 
 /// What an Obj changes of one part of the model it draws: where the part
@@ -1926,6 +1930,7 @@ impl Default for ModelData {
             follow_parent: false,
             sheet: None,
             parts: Vec::new(),
+            shapes: Default::default(),
         }
     }
 }

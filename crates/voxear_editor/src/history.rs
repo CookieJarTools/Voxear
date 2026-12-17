@@ -388,6 +388,9 @@ impl ObjState {
         put(world, entity, self.foliage.as_deref().map(|(.., source)| source.clone()));
         put(world, entity, self.model.as_deref().map(|(drawn, _)| drawn.clone()));
         put(world, entity, self.model.as_deref().map(|(_, source)| source.clone()));
+        // The blend shapes it wears are those its scene keeps.
+        let shapes = self.model.as_deref().map(|(_, source)| source.0.shapes.clone()).filter(|shapes| !shapes.is_empty());
+        put(world, entity, shapes.map(|weights| voxear_render::BlendShapes { weights }));
         let terrain = self.terrain.as_deref();
         put(world, entity, terrain.map(|state| state.terrain.clone()));
         put(world, entity, terrain.and_then(|state| state.look.clone()));

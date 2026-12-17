@@ -39,7 +39,7 @@ use crate::{
 /// vertex is of, and a plant's coarser LODs made of its cubes halved. 21:
 /// an FBX clip's turns keyed across a half turn taken the short way, so
 /// clips cooked before are cooked again.
-pub const COOKED_VERSION: u32 = 21;
+pub const COOKED_VERSION: u32 = 22;
 const MAGIC: &[u8; 8] = b"VXMODEL\0";
 const NONE: u32 = u32::MAX;
 /// Where each part of the payload starts, a multiple of a compressed
@@ -85,6 +85,11 @@ pub(crate) struct CookedMesh {
     /// mesh's surface's area.
     pub lightmap_uvs: (u64, u32),
     pub lightmap_areas: (f32, f32),
+    /// Where its blend shapes' block of words starts in the payload, as
+    /// `blend_shapes` packs it, and how many words; and the shapes' names.
+    /// None for a mesh without.
+    pub shapes: (u64, u32),
+    pub shape_names: Vec<String>,
 }
 
 pub(crate) struct CookedTexture {
@@ -124,7 +129,12 @@ impl PreparedModel {
             let skin = (place(bytemuck::cast_slice(&mesh.skin)), mesh.skin.len() as u32);
             let lightmap_uvs = (place(bytemuck::cast_slice(&mesh.lightmap_uvs)), mesh.lightmap_uvs.len() as u32);
             let lightmap_areas = crate::lightmap_uvs::areas(mesh);
+            let block = crate::blend_shapes::pack(&mesh.shapes, mesh.vertices.len());
+            let shapes = (place(bytemuck::cast_slice(&block)), block.len() as u32);
+            let shape_names = mesh.shapes.iter().map(|shape| shape.name.clone()).collect();
             meshes.push(CookedMesh {
+                shapes,
+                shape_names,
                 skin,
                 lightmap_uvs,
                 lightmap_areas,
@@ -240,6 +250,10 @@ impl CookedModel {
             }
             w.f32(mesh.lightmap_areas.0);
             w.f32(mesh.lightmap_areas.1);
+            w.u64(mesh.shapes.0);
+            w.u32(mesh.shapes.1);
+            w.u32(mesh.shape_names.len() as u32);
+            mesh.shape_names.iter().for_each(|name| w.str(name));
         }
         w.u32(self.textures.len() as u32);
         for texture in &self.textures {
@@ -354,7 +368,11 @@ fn read(path: &str, bytes: &[u8]) -> Result<CookedModel> {
         let skin = (r.u64()?, r.u32()?);
         let lightmap_uvs = (r.u64()?, r.u32()?);
         let lightmap_areas = (r.f32()?, r.f32()?);
+        let shapes = (r.u64()?, r.u32()?);
+        let shape_names = (0..r.u32()?).map(|_| r.str()).collect::<Result<_>>()?;
         meshes.push(CookedMesh {
+            shapes,
+            shape_names,
             skin,
             lightmap_uvs,
             lightmap_areas,
@@ -489,6 +507,12 @@ fn read(path: &str, bytes: &[u8]) -> Result<CookedModel> {
             "a mesh's lightmap UVs are not one for each vertex"
         );
         ensure!(fits((mesh.lightmap_uvs.0, u64::from(mesh.lightmap_uvs.1) * 8)), "a mesh's lightmap UVs lie outside the payload");
+        ensure!(
+            (mesh.shapes.1 == 0) == mesh.shape_names.is_empty()
+                && (mesh.shapes.1 == 0 || mesh.shapes.1 > mesh.vertices.1)
+                && fits((mesh.shapes.0, u64::from(mesh.shapes.1) * 4)),
+            "a mesh's blend shapes lie outside the payload"
+        );
     }
     for texture in &textures {
         ensure!(
@@ -560,6 +584,8 @@ impl Writer {
                 self.f32s(&least.to_array());
                 self.f32s(&most.to_array());
             }
+            self.u32(skin.shapes.len() as u32);
+            skin.shapes.iter().for_each(|name| self.str(name));
         }
         self.u32(animation.clips.len() as u32);
         for clip in &animation.clips {
@@ -568,6 +594,12 @@ impl Writer {
             clip.poses.iter().for_each(|pose| self.pose(pose));
             self.u32(clip.glow.len() as u32);
             clip.glow.iter().for_each(|&glow| self.f32(glow));
+            self.u32(clip.shapes.len() as u32);
+            for curve in &clip.shapes {
+                self.str(&curve.name);
+                self.u32(curve.weights.len() as u32);
+                curve.weights.iter().for_each(|&weight| self.f32(weight));
+            }
         }
     }
 }
@@ -643,6 +675,7 @@ impl Reader<'_> {
                 skin.inverse_binds.push(Mat4::from_cols_array(&self.f32s()?));
                 skin.bounds.push((Vec3::from_array(self.f32s()?), Vec3::from_array(self.f32s()?)));
             }
+            skin.shapes = (0..self.u32()?).map(|_| self.str()).collect::<Result<_>>()?;
             skins.push(skin);
         }
         let mut clips = Vec::new();
@@ -655,7 +688,15 @@ impl Reader<'_> {
             let glows = self.u32()? as usize;
             ensure!(glows * 4 <= self.bytes.len() - self.at, "clip {name}'s glow runs past the file's end");
             let glow = (0..glows).map(|_| self.f32()).collect::<Result<_>>()?;
-            clips.push(Clip { name, frames, poses, glow });
+            let mut shapes = Vec::new();
+            for _ in 0..self.u32()? {
+                let name = self.str()?;
+                let count = self.u32()? as usize;
+                ensure!(count * 4 <= self.bytes.len() - self.at, "clip {name}'s shapes run past the file's end");
+                let weights = (0..count).map(|_| self.f32()).collect::<Result<_>>()?;
+                shapes.push(crate::ShapeCurve { name, weights });
+            }
+            clips.push(Clip { name, frames, poses, glow, shapes });
         }
         Ok(Some(ModelAnimation { skeleton: Skeleton { bones }, skins, clips }))
     }
@@ -817,6 +858,70 @@ pub(crate) mod tests {
         let payload = back.payload.unpack().unwrap();
         let (offset, count) = (back.meshes[0].skin.0 as usize, back.meshes[0].skin.1 as usize);
         assert_eq!(&payload[offset..offset + count * 16], bytemuck::cast_slice::<_, u8>(&mesh.skin));
+        assert_eq!(back.to_bytes(), bytes);
+    }
+
+    /// A glTF of the bent bar with a blend shape, "Lean", moving its top
+    /// corners a metre along the file's X, and a second clip, "Leaning", that
+    /// wears it from none to all over a second: a second buffer of its own.
+    fn with_lean(gltf: &[u8]) -> Vec<u8> {
+        let mut file: serde_json::Value = serde_json::from_slice(gltf).unwrap();
+        let mut bytes = Vec::new();
+        let moves = [0.0f32, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+        moves.iter().chain(&[0.0f32, 1.0]).for_each(|v| bytes.extend_from_slice(&v.to_le_bytes()));
+        let data = format!("data:application/octet-stream;base64,{}", base64::encode(&bytes));
+        let push = |file: &mut serde_json::Value, list: &str, item: serde_json::Value| {
+            let list = file[list].as_array_mut().unwrap();
+            list.push(item);
+            list.len() - 1
+        };
+        let buffer = push(&mut file, "buffers", serde_json::json!({ "uri": data, "byteLength": bytes.len() }));
+        let moved = push(&mut file, "bufferViews", serde_json::json!({ "buffer": buffer, "byteLength": 48 }));
+        let worn = push(&mut file, "bufferViews", serde_json::json!({ "buffer": buffer, "byteOffset": 48, "byteLength": 8 }));
+        let moved = serde_json::json!({ "bufferView": moved, "componentType": 5126, "count": 4, "type": "VEC3",
+            "min": [0, 0, 0], "max": [1, 0, 0] });
+        let moved = push(&mut file, "accessors", moved);
+        let worn = push(&mut file, "accessors", serde_json::json!({ "bufferView": worn, "componentType": 5126, "count": 2,
+            "type": "SCALAR" }));
+        file["meshes"][0]["primitives"][0]["targets"] = serde_json::json!([{ "POSITION": moved }]);
+        file["meshes"][0]["extras"] = serde_json::json!({ "targetNames": ["Lean"] });
+        let times = file["animations"][0]["samplers"][0]["input"].clone();
+        let leaning = serde_json::json!({ "name": "Leaning", "samplers": [{ "input": times, "output": worn }],
+            "channels": [{ "sampler": 0, "target": { "node": 2, "path": "weights" } }] });
+        push(&mut file, "animations", leaning);
+        serde_json::to_vec(&file).unwrap()
+    }
+
+    #[test]
+    fn a_morph_target_comes_in_as_a_named_blend_shape_its_clip_keys_and_cooks_the_same() {
+        let gltf = with_lean(&bent_bar());
+        let model = crate::gltf_import::prepare("Models/Bar.gltf", &mut |_| Ok(gltf.clone())).unwrap();
+        let (mesh, _) = &model.meshes[model.nodes[0].mesh];
+        assert_eq!(mesh.shapes.len(), 1);
+        let lean = &mesh.shapes[0];
+        assert_eq!((lean.name.as_str(), lean.positions.len()), ("Lean", mesh.vertices.len()));
+        // Mirrored on X with the bar: its top corners lean a metre the other way, its foot stays.
+        for (vertex, moved) in mesh.vertices.iter().zip(&lean.positions) {
+            let top = vertex.position[1] > 1.0;
+            assert_eq!(*moved, if top { [-1.0, 0.0, 0.0] } else { [0.0; 3] }, "{vertex:?}");
+        }
+        let animation = model.animation.as_ref().unwrap();
+        assert_eq!(animation.skins[0].shapes, ["Lean"]);
+        let leaning = animation.clips.iter().find(|clip| clip.name == "Leaning").expect("the clip that wears it");
+        assert_eq!((leaning.shapes.len(), leaning.shapes[0].name.as_str()), (1, "Lean"));
+        let halfway = leaning.shapes_at(0.5, false).next().unwrap();
+        assert!((halfway.1 - 0.5).abs() < 1e-3, "{halfway:?}");
+        assert!(animation.clips.iter().find(|clip| clip.name == "Bend").unwrap().shapes.is_empty());
+
+        let bytes = model.cook().unwrap().to_bytes();
+        let back = CookedModel::from_bytes("Models/Bar.gltf", &bytes).unwrap();
+        assert_eq!(back.animation.as_ref(), Some(animation));
+        assert_eq!(back.meshes[0].shape_names, ["Lean"]);
+        let payload = back.payload.unpack().unwrap();
+        let (offset, count) = (back.meshes[0].shapes.0 as usize, back.meshes[0].shapes.1 as usize);
+        let block: Vec<u32> = bytemuck::cast_slice(&payload[offset..offset + count * 4]).to_vec();
+        let shapes = crate::blend_shapes::unpack(&block, &back.meshes[0].shape_names, mesh.vertices.len());
+        assert_eq!(shapes.as_ref(), Some(&mesh.shapes));
         assert_eq!(back.to_bytes(), bytes);
     }
 

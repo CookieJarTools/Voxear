@@ -447,7 +447,7 @@ mod tests {
         let mut poses = animation.skeleton.rest();
         poses[0].translation.y += 0.1;
         poses[hand].rotation = Quat::from_rotation_x(std::f32::consts::FRAC_PI_2);
-        let clip = Clip { name: "Hold".into(), frames: 1, poses, glow: Vec::new() };
+        let clip = Clip { name: "Hold".into(), frames: 1, poses, glow: Vec::new(), shapes: Vec::new() };
         let source = Arc::new(ModelAnimation { clips: vec![clip], ..(*animation).clone() });
         let mut clips = Clips::default();
         clips.put(reference, ClipSource { animation: source, index: 0, settings: Default::default() });
@@ -497,7 +497,7 @@ mod tests {
         let mut poses = animation.skeleton.rest();
         poses[0].translation.y += 0.1;
         let bones = poses.len();
-        let clip = Clip { name: "Wave".into(), frames: 1, poses, glow: Vec::new() };
+        let clip = Clip { name: "Wave".into(), frames: 1, poses, glow: Vec::new(), shapes: Vec::new() };
         assert_eq!(bones, animation.skeleton.bones.len());
         let source = Arc::new(ModelAnimation { clips: vec![clip], ..(*animation).clone() });
         let mut clips = Clips::default();

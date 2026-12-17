@@ -43,7 +43,7 @@ gpu-allocator = { version = "0.28", default-features = false, features = ["std",
 glam = { version = "0.34", features = ["bytemuck"] }
 bytemuck = { version = "1", features = ["derive"] }
 libloading = "0.9"
-gltf = { version = "1.4", features = ["KHR_materials_emissive_strength"] }
+gltf = { version = "1.4", features = ["KHR_materials_emissive_strength", "extras"] }
 png = "0.18"
 # Already in the build through gltf; used directly to load glTF files from memory.
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "hdr", "exr"] }

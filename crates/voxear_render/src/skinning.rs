@@ -182,7 +182,9 @@ struct Slot {
 
 /// One part's skinning this frame: its mesh's vertices, its skin, its
 /// bones' matrices among the frame's, where its posed vertices go, how
-/// many, and the first of the dispatch's thread groups that are its.
+/// many, and the first of the dispatch's thread groups that are its; and
+/// where its mesh's blend shapes' block starts, plus one (0 for none worn),
+/// and where its shapes' weights start among the frame's.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, bytemuck::Pod, bytemuck::Zeroable)]
 struct Job {
@@ -192,7 +194,8 @@ struct Job {
     output: u32,
     count: u32,
     first_group: u32,
-    _pad: [u32; 2],
+    shapes: u32,
+    weights: u32,
 }
 
 /// Vertices a thread group of the skinning shader poses.
@@ -211,6 +214,9 @@ struct FrameMatrices {
     job_capacity: usize,
     groups: Buffer,
     group_capacity: usize,
+    /// The blend shapes' weights the jobs wear, and how many it holds.
+    weights: Buffer,
+    weight_capacity: usize,
     pointers: Buffer,
 }
 
@@ -293,6 +299,8 @@ pub(crate) struct Skinning {
     last_rows: usize,
     jobs: Vec<Job>,
     groups: Vec<u32>,
+    /// The blend shapes' weights this frame's jobs wear.
+    weights: Vec<f32>,
     /// This frame's posed parts, for each view to mark its instances.
     pub posed: Arc<HashMap<Owner, Posed>>,
     matrices: Vec<FrameMatrices>,
@@ -326,6 +334,7 @@ impl Skinning {
     ) -> Result<()> {
         self.jobs.clear();
         self.groups.clear();
+        self.weights.clear();
         self.make_pool(gpu, world, frame)?;
         self.last_slot = (self.slot != slot && self.matrices.len() > self.slot).then_some(self.slot);
         self.slot = slot;
@@ -346,8 +355,9 @@ impl Skinning {
             Option<&HiddenBones>,
             Option<&BonesOff>,
             Option<&WorldTransform>,
+            Option<&crate::BlendShapes>,
         )>();
-        for (entity, model, pose, played, hidden, off, placed) in query.without::<Destroying>() {
+        for (entity, model, pose, played, hidden, off, placed, worn) in query.without::<Destroying>() {
             let Some(animation) = &model.animation else { continue };
             // Playing a baked clip, each skinned part reads its matrices from the clip's frame.
             if let Some(played) = played
@@ -364,7 +374,8 @@ impl Skinning {
                     let mesh = *meshes.entry(part.mesh).or_insert_with(|| {
                         let ((skin, count), source) = (assets.skin_of(part.mesh)?, assets.vertices_of(part.mesh)?);
                         let (centre, radius) = assets.mesh_sphere(part.mesh).unwrap_or((Vec3::ZERO, 0.0));
-                        Some(MeshSkin { skin, count, source, rigid: assets.is_rigid_skin(part.mesh), centre, radius })
+                        let rigid = assets.is_rigid_skin(part.mesh) && assets.shapes_of(part.mesh).is_none();
+                        Some(MeshSkin { skin, count, source, rigid, centre, radius })
                     });
                     let Some(mesh) = mesh else { continue };
                     let owner = Owner { entity, plant: None, part: Some(index as u32), far_side: false };
@@ -380,8 +391,9 @@ impl Skinning {
                 continue;
             }
             let Some(pose) = pose else { continue };
-            // Hidden or switched-off bones make its pose its own.
-            let alone = hidden.is_some() || off.is_some();
+            // Hidden or switched-off bones, or blend shapes worn, make its pose its own.
+            let worn = worn.filter(|worn| worn.any());
+            let alone = hidden.is_some() || off.is_some() || worn.is_some();
             let hidden = |joint: usize| hidden.is_some_and(|hidden| hidden.bones.get(joint).copied().unwrap_or(false));
             // The bone each switched-off bone's skin is drawn in to, its own or the one above it switched off.
             let gone = off.map(|off| off.reach(&animation.skeleton)).unwrap_or_default();
@@ -392,7 +404,8 @@ impl Skinning {
                 let mesh = *meshes.entry(part.mesh).or_insert_with(|| {
                     let ((skin, count), source) = (assets.skin_of(part.mesh)?, assets.vertices_of(part.mesh)?);
                     let (centre, radius) = assets.mesh_sphere(part.mesh).unwrap_or((Vec3::ZERO, 0.0));
-                    Some(MeshSkin { skin, count, source, rigid: assets.is_rigid_skin(part.mesh), centre, radius })
+                    let rigid = assets.is_rigid_skin(part.mesh) && assets.shapes_of(part.mesh).is_none();
+                        Some(MeshSkin { skin, count, source, rigid, centre, radius })
                 });
                 let Some(mesh) = mesh else { continue };
                 let owner = Owner { entity, plant: None, part: Some(index as u32), far_side: false };
@@ -455,7 +468,9 @@ impl Skinning {
                                 let first_group = self.groups.len() as u32;
                                 let job = self.jobs.len() as u32;
                                 self.groups.extend(std::iter::repeat_n(job, count.div_ceil(GROUP) as usize));
-                                self.jobs.push(Job { source, skin, matrices, output: now, count, first_group, _pad: [0; 2] });
+                                let (shapes, weights) = self.wear(assets, part.mesh, worn);
+                                let output = now;
+                                self.jobs.push(Job { source, skin, matrices, output, count, first_group, shapes, weights });
                                 counts.skinned += 1;
                             } else {
                                 rows.truncate(matrices as usize * 4);
@@ -490,6 +505,7 @@ impl Skinning {
         kept.matrices.write(0, &rows);
         kept.jobs.write(0, &self.jobs);
         kept.groups.write(0, &self.groups);
+        kept.weights.write(0, &self.weights);
         let table = GpuBuffers {
             vertices: assets.vertices.address,
             skins: assets.skins.address,
@@ -497,6 +513,8 @@ impl Skinning {
             posed_vertices: self.pool.as_ref().map_or(0, |pool| pool.vertices.address),
             skin_jobs: kept.jobs.address,
             skin_groups: kept.groups.address,
+            shapes: assets.shapes.address,
+            shape_weights: kept.weights.address,
             ..bytemuck::Zeroable::zeroed()
         };
         kept.pointers.write(0, &[table]);
@@ -507,6 +525,20 @@ impl Skinning {
             tracing::warn!("{} posed parts are drawn at rest: no room for their bones", counts.at_rest);
         }
         Ok(())
+    }
+
+    /// Where a part's blend shapes' block starts, plus one, and where the
+    /// weights it wears start among this frame's, which this adds; none
+    /// for a mesh without shapes, or wearing none of them.
+    fn wear(&mut self, assets: &Assets, mesh: MeshHandle, worn: Option<&crate::BlendShapes>) -> (u32, u32) {
+        let (Some(worn), Some((block, names))) = (worn, assets.shapes_of(mesh)) else { return (0, 0) };
+        let weights: Vec<f32> = names.iter().map(|name| worn.weight(name)).collect();
+        if weights.iter().all(|&weight| weight == 0.0) {
+            return (0, 0);
+        }
+        let at = self.weights.len() as u32;
+        self.weights.extend(weights);
+        (block + 1, at)
     }
 
     /// A skinned part's runs of posed vertices this frame: where it is
@@ -597,6 +629,8 @@ impl Skinning {
                 job_capacity: 1024,
                 groups: make(&format!("skinning groups {at}"), 16 * 1024 * 4)?,
                 group_capacity: 16 * 1024,
+                weights: make(&format!("blend shape weights {at}"), 1024 * 4)?,
+                weight_capacity: 1024,
                 pointers: make(&format!("skinning pointers {at}"), size_of::<GpuBuffers>() as u64)?,
             });
         }
@@ -613,6 +647,7 @@ impl Skinning {
         grow(&mut kept.matrices, &mut kept.capacity, needed.min(MOST_SKIN_MATRICES), 64, "bone matrices")?;
         grow(&mut kept.jobs, &mut kept.job_capacity, self.jobs.len(), size_of::<Job>(), "skinning jobs")?;
         grow(&mut kept.groups, &mut kept.group_capacity, self.groups.len(), 4, "skinning groups")?;
+        grow(&mut kept.weights, &mut kept.weight_capacity, self.weights.len(), 4, "blend shape weights")?;
         Ok(())
     }
 
@@ -667,7 +702,7 @@ impl Skinning {
     /// Frees the matrices' buffers and the pool.
     pub fn destroy(&mut self, gpu: &Gpu) {
         for kept in self.matrices.drain(..) {
-            for buffer in [kept.matrices, kept.jobs, kept.groups, kept.pointers] {
+            for buffer in [kept.matrices, kept.jobs, kept.groups, kept.weights, kept.pointers] {
                 gpu.destroy_buffer(buffer);
             }
         }

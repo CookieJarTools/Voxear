@@ -401,7 +401,7 @@ impl BoxModel {
             poses.extend(self.clip_pose(clip, time.min(clip.length)));
             glow.extend(clip.glow_at(time.min(clip.length)));
         }
-        Clip { name: clip.name.clone(), frames, poses, glow }
+        Clip { name: clip.name.clone(), frames, poses, glow, shapes: Vec::new() }
     }
 }
 

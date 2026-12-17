@@ -313,7 +313,7 @@ impl Simulation {
                             grows: 0.0,
                             born: (i as f32 + random(i, 5)) / count as f32,
                             heat: heat * (0.8 + 0.2 * random(i, 7)),
-                            cools: 0.9 + random(i, 8) * 0.6,
+                            cools: 0.6 + random(i, 8) * 0.4,
                         }
                     }
                 }

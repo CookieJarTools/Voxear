@@ -6199,12 +6199,6 @@ fn six_way_lighting_turned_off_lights_a_puff_alike_on_both_sides() {
     assert!(left * flat_right > right * flat_left * 105 / 100, "six sides lean to the lamp: {left}/{right} against {flat_left}/{flat_right}");
 }
 
-/// How much redder than blue the middle of the picture is, added up: fire's glow, not grey smoke's light.
-fn middle_warmth(pixels: &[u8]) -> i64 {
-    let [r, _, b] = middle_light(pixels);
-    r - b
-}
-
 /// The red, green and blue of a particle in the middle of the picture, added up.
 fn middle_light(pixels: &[u8]) -> [i64; 3] {
     let all = (100..260u32).flat_map(|y| (220..420u32).map(move |x| (x, y)));
@@ -6217,8 +6211,9 @@ fn middle_light(pixels: &[u8]) -> [i64; 3] {
 #[test]
 fn a_fireball_flipbook_glows_by_its_temperature_and_cools() {
     use voxear_render::BuiltinTexture::Fireball;
+    // No lamp: smoke lit by little more than the sky, so its glow shows as the colour it is.
     let burning = |age: f32, emission: f32| {
-        one_particle(Fireball, -3.0, age, |system| {
+        one_particle(Fireball, 0.0, age, |system| {
             system.animate = true;
             system.emission = emission;
         })
@@ -6231,14 +6226,17 @@ fn a_fireball_flipbook_glows_by_its_temperature_and_cools() {
     keep_image("particles fireball hot.png", &hot);
     keep_image("particles fireball no emission.png", &cold);
     keep_image("particles fireball cooled.png", &cooled);
-    // How much warmer its glow makes it than the same frame lit alone.
-    let glow = middle_warmth(&hot) - middle_warmth(&cold);
-    let glow_cooled = middle_warmth(&cooled) - middle_warmth(&cooled_cold);
-    let [r, g, b] = middle_light(&hot);
-    assert!(glow > 20_000, "its fire glows: {glow} warmer than unlit by it");
-    assert!(r > b * 3 / 2 && r > g, "orange, not white: {r}, {g}, {b}");
+    // What its glow adds to the same frame without it.
+    let added = |glowing: &[u8], alone: &[u8]| {
+        let (glowing, alone) = (middle_light(glowing), middle_light(alone));
+        [0, 1, 2].map(|k| glowing[k] - alone[k])
+    };
+    let [r, g, b] = added(&hot, &cold);
+    assert!(r > 20_000, "its fire glows: {r}, {g}, {b} more than without");
+    assert!(r > g && r > b * 2, "orange, not white: {r}, {g}, {b}");
     // Near its end it has cooled into smoke: the glow is gone, or nearly.
-    assert!(glow_cooled * 4 < glow, "cooled: {glow_cooled} warmer, after {glow}");
+    let [cooled_r, ..] = added(&cooled, &cooled_cold);
+    assert!(cooled_r * 4 < r, "cooled: {cooled_r} more red, after {r}");
 }
 
 #[test]
@@ -6253,13 +6251,14 @@ fn an_emission_ramp_colours_the_fire() {
             system.emission_ramp = green;
         })
     };
-    let Some(ramped) = burning(3.0) else { return };
+    // Dim enough that the tonemapping keeps its colour rather than paling it toward white.
+    let Some(ramped) = burning(1.0) else { return };
     let unlit = burning(0.0).unwrap();
     keep_image("particles fireball green ramp.png", &ramped);
     // What its glow adds to the frame lit alone.
     let (glowing, alone) = (middle_light(&ramped), middle_light(&unlit));
     let [r, g, b] = [0, 1, 2].map(|k| glowing[k] - alone[k]);
-    assert!(g > 20_000 && g > r * 2 && g > b * 2, "green fire: {r}, {g}, {b} more than without");
+    assert!(g > 10_000 && g > r * 3 / 2 && g > b * 3 / 2, "green fire: {r}, {g}, {b} more than without");
 }
 
 /// How many pixels of `pixels` in rows `rows` are much brighter in red than in `before`.

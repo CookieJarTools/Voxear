@@ -1,0 +1,5 @@
+# Voxear level
+format = 1
+
+[[scene]]
+scene = "d5a85c8f1a1641f2a17c4d54d6562324"  # Scenes/Six-Way Lighting.scene

@@ -547,6 +547,31 @@ impl Editor {
                 let size = voxear_engine::camera_rigs::size_of(world, entity);
                 done(json!({ "shaken": 1, "shaking": shaking, "size": size }))
             }
+            "distortion.play" => {
+                let preset: voxear_render::DistortionPreset = serde_json::from_value(need(args, "preset")?.clone())
+                    .map_err(|_| bad("`preset` is one of the presets `describe` lists"))?;
+                let at = opt_vector(args, "at")?.map_or(Vec3::ZERO, Vec3::from_array);
+                let size = args.get("size").and_then(Json::as_f64).map_or(1.0, |n| n as f32).max(0.01);
+                let parent = if args.get("parent").is_some_and(|p| !p.is_null()) {
+                    Some(self.obj_arg(&json!({ "obj": args["parent"].clone() }))?)
+                } else {
+                    None
+                };
+                let playing = self.is_playing();
+                let world = &mut self.game.engine.world;
+                let made = voxear_engine::distortion::play(world, preset, at, size, parent);
+                if !playing {
+                    world.insert(made, EditorOnly);
+                }
+                done(json!({ "obj": obj_ref(&self.game, made) }))
+            }
+            "distortion.pulse" => {
+                let pulse: voxear_render::ScreenPulse = serde_json::from_value(need(args, "pulse")?.clone())
+                    .map_err(|_| bad("`pulse` is hit, damage, shockwave or glitch"))?;
+                let strength = args.get("strength").and_then(Json::as_f64).map_or(1.0, |n| n as f32);
+                voxear_engine::distortion::pulse(&mut self.game.engine.world, pulse, strength);
+                done(json!({}))
+            }
             "reflection_probe.capture" => {
                 let entity = self.obj_arg(args)?;
                 let probe = self.game.engine.world.get_mut::<voxear_render::ReflectionProbe>(entity);

@@ -133,6 +133,7 @@ mod road_props;
 mod camera_props;
 mod nav_props;
 mod rig_props;
+mod distortion_props;
 mod plants_props;
 mod plants_tools;
 mod terrain_panel;

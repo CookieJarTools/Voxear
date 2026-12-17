@@ -45,6 +45,7 @@ pub(super) enum Copied {
     ForceField(ForceField),
     Smoke(voxear_render::Smoke),
     Mist(voxear_render::Mist),
+    Distortion(voxear_render::Distortion),
     VoxelVolume(Box<(voxear_render::VoxelVolume, voxear_engine::voxel_volumes::VoxelVolumeSource)>),
     UiPanel(voxear_render::UiPanel),
     ScreenUi(voxear_engine::screen_ui::ScreenUi),
@@ -132,6 +133,7 @@ impl Copied {
             Part::ForceField => Self::ForceField(*world.get::<ForceField>(entity)?),
             Part::Smoke => Self::Smoke(*world.get::<voxear_render::Smoke>(entity)?),
             Part::Mist => Self::Mist(*world.get::<voxear_render::Mist>(entity)?),
+            Part::Distortion => Self::Distortion(*world.get::<voxear_render::Distortion>(entity)?),
             Part::VoxelVolume => Self::VoxelVolume(Box::new((
                 world.get::<voxear_render::VoxelVolume>(entity)?.clone(),
                 world.get::<voxear_engine::voxel_volumes::VoxelVolumeSource>(entity)?.clone(),
@@ -227,6 +229,7 @@ impl Copied {
             Self::ForceField(field) => drop(world.insert(entity, *field)),
             Self::Smoke(smoke) => drop(world.insert(entity, *smoke)),
             Self::Mist(mist) => drop(world.insert(entity, *mist)),
+            Self::Distortion(distortion) => drop(world.insert(entity, *distortion)),
             Self::VoxelVolume(parts) => {
                 world.insert(entity, parts.0.clone());
                 world.insert(entity, parts.1.clone());

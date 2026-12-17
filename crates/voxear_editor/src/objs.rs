@@ -28,7 +28,7 @@ use crate::project_view::AssetPart;
 /// What the Hierarchy's + makes: the submenu it is in (none when empty),
 /// what the menu says, the new Obj's name, the rest of its scene file entry,
 /// and the module it needs, without which the menus leave it out.
-pub const NEW_OBJS: [(&str, &str, &str, &str, Option<Module>); 27] = [
+pub const NEW_OBJS: [(&str, &str, &str, &str, Option<Module>); 28] = [
     ("", "Empty", "Obj", "", None),
     ("3D Object", "Cube", "Cube", "[obj.renderer]\nmesh = \"builtin:cube\"", None),
     ("3D Object", "Sphere", "Sphere", "[obj.renderer]\nmesh = \"builtin:sphere\"", None),
@@ -67,6 +67,7 @@ pub const NEW_OBJS: [(&str, &str, &str, &str, Option<Module>); 27] = [
     ("Effects", "Force Field", "Force Field", "[obj.force_field]", None),
     ("Effects", "Smoke", "Smoke", "[obj.smoke]", None),
     ("Effects", "Mist", "Mist", "[obj.mist]", None),
+    ("Effects", "Distortion", "Distortion", "[obj.distortion]", None),
     ("World", "Voxel Volume", "Voxel Volume", "[obj.voxel_volume]", None),
     ("UI", "UI Panel", "UI Panel", "position = [0.0, 1.5, 0.0]\n[obj.ui_panel]", None),
     ("UI", "Screen UI", "Screen UI", "[obj.screen_ui]", None),

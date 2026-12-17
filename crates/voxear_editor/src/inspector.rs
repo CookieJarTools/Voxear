@@ -1481,6 +1481,9 @@ impl Inspector {
                 if let Prop::Rig(field) = value {
                     meta.tooltip = Some(crate::rig_props::tooltip(*field).to_string());
                 }
+                if let Prop::Distortion(field) = value {
+                    meta.tooltip = Some(crate::distortion_props::tooltip(*field).to_string());
+                }
                 if let Prop::CrowdMember(field) = value {
                     meta.tooltip = Some(crate::nav_props::crowd_tooltip(*field).to_string());
                 }
@@ -2536,6 +2539,7 @@ pub(crate) fn built_in_parts() -> Vec<(Part, &'static str)> {
         (Part::ForceField, "Effects"),
         (Part::Smoke, "Effects"),
         (Part::Mist, "Effects"),
+        (Part::Distortion, "Effects"),
         (Part::VoxelVolume, "Rendering"),
         (Part::UiPanel, "UI"),
         (Part::ScreenUi, "UI"),
@@ -3387,6 +3391,7 @@ fn part_paths(part: Option<&Part>) -> Vec<ValuePath> {
         Some(Part::Walkable) => "walkable",
         Some(Part::NavObstacle) => "nav_obstacle",
         Some(Part::CameraRig) => "camera_rig",
+        Some(Part::Distortion) => "distortion",
         Some(Part::CrowdMember) => "crowd_member",
         Some(Part::MotionMatcher) => "motion_matcher",
         Some(Part::BoneAttachment) => "bone_attachment",
@@ -3485,6 +3490,7 @@ pub(crate) fn field_tooltip(types: &ScriptTypes, prop: &Prop) -> Option<String> 
         Prop::NavLink(field) => crate::nav_props::link_tooltip(*field),
         Prop::NavObstacle(field) => crate::nav_props::obstacle_tooltip(*field),
         Prop::Rig(field) => crate::rig_props::tooltip(*field),
+        Prop::Distortion(field) => crate::distortion_props::tooltip(*field),
         Prop::CrowdMember(field) => crate::nav_props::crowd_tooltip(*field),
         Prop::NavArea(field) => crate::nav_props::area_tooltip(*field),
         Prop::Nav(field) => crate::nav_props::tooltip(*field),

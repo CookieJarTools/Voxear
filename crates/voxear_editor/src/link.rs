@@ -1396,6 +1396,28 @@ pub const CALLS: &[CallInfo] = &[
         returns: "{ shaken, shaking, size }",
     },
     CallInfo {
+        name: "distortion.play",
+        about: "Plays a chromatic distortion preset at a place, as `Distortion.Play` does from a script: an Obj of its own with a Distortion, which one that plays once takes away when it is done. Made while not playing, it is kept out of the scene's file. Answers the Obj made.",
+        args: &[
+            arg("preset", ArgKind::Choice(DISTORTION_PRESETS), "Which preset."),
+            maybe("at", ArgKind::Vector, "Where, in the world, or from `parent`; the world's middle when left out."),
+            maybe("size", ArgKind::Number, "How many times as large as the preset is made; 1 when left out."),
+            maybe("parent", ArgKind::Obj, "An Obj it goes with, placed `at` from it."),
+        ],
+        changes: true,
+        returns: "{ obj }",
+    },
+    CallInfo {
+        name: "distortion.pulse",
+        about: "Lays a quick chromatic distortion over the whole screen, as `Distortion.Pulse` does from a script: a hit's jolt, a bad wound's red split, a ring from the middle, or a glitch. It shows in the views as they are drawn and ends by itself.",
+        args: &[
+            arg("pulse", ArgKind::Choice(SCREEN_PULSES), "Which pulse."),
+            maybe("strength", ArgKind::Number, "How many times as strong as it is made; 1 when left out."),
+        ],
+        changes: false,
+        returns: "{}",
+    },
+    CallInfo {
         name: "reflection_probe.capture",
         about: "Captures a Reflection Probe again, as its Capture button does: what it shows then stays until it is captured again or baked.",
         args: &[arg("obj", ArgKind::Obj, "An Obj with a Reflection Probe.")],
@@ -2158,6 +2180,12 @@ pub fn describe_calls() -> Json {
     json!({ "calls": calls })
 }
 
+/// The chromatic distortion presets and screen pulses, as files and calls
+/// name them (`voxear_render::DistortionPreset`, `ScreenPulse`).
+const DISTORTION_PRESETS: &[&str] =
+    &["shockwave", "ground_shockwave", "blast", "ripple", "heat_haze", "portal", "lens", "block_shockwave"];
+const SCREEN_PULSES: &[&str] = &["hit", "damage", "shockwave", "glitch"];
+
 /// A call refused: shorthand.
 pub fn refuse(kind: ErrorKind, message: impl Into<String>) -> LinkError {
     LinkError::new(kind, message)
@@ -2317,6 +2345,7 @@ pub fn every_part() -> Vec<(Part, &'static str)> {
             | Part::ForceField
             | Part::Smoke
             | Part::Mist
+            | Part::Distortion
             | Part::VoxelVolume
             | Part::UiPanel
             | Part::ScreenUi

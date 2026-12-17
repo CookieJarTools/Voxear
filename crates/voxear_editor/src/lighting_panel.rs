@@ -96,6 +96,8 @@ const REFLECT: When = &[(&["post", "reflections", "enabled"], "true")];
 const TAA: When = &[(&["post", "anti_aliasing", "mode"], "taa")];
 const BLUR: When = &[(&["post", "motion_blur", "enabled"], "true")];
 const PIXELS: When = &[(&["post", "pixels", "enabled"], "true")];
+const GLITCH_SHAPES: &[(&str, &str)] = &[("Bands", "bands"), ("Blocks", "blocks")];
+const COLOUR_SPLITS: &[(&str, &str)] = &[("RGB", "rgb"), ("Spectrum", "spectrum")];
 
 const fn number(min: f32, max: f32, unit: &'static str) -> Kind {
     Kind::Number { min, max, unit }
@@ -378,6 +380,38 @@ const SETTINGS: &[Info] = &[
         help: "How far the picture wavers, as though seen through heat, more towards its edges, as a share of its height." },
     Info { path: &["post", "warp", "speed"], title: "Breaths a second", group: "Lens", kind: number(0.0, 4.0, ""), when: ALWAYS,
         help: "How fast the picture breathes; it wavers four times as fast." },
+    Info { path: &["post", "distortion", "fringe"], title: "Fringe", group: "Distortion", kind: number(-4.0, 4.0, ""), when: ALWAYS,
+        help: "Splits colours one way across the whole picture, in hundredths of its height. 1 is a clear fringe." },
+    Info { path: &["post", "distortion", "angle"], title: "Fringe angle", group: "Distortion", kind: number(-180.0, 180.0, "°"), when: ALWAYS,
+        help: "Which way the fringe splits: 0 puts red to the right, 90 above." },
+    Info { path: &["post", "distortion", "lens"], title: "Lens bend", group: "Distortion", kind: number(-1.0, 1.0, ""), when: ALWAYS,
+        help: "Bends the picture toward its edges, as a wide lens. Above 0 swells the middle, below 0 pinches it." },
+    Info { path: &["post", "distortion", "split"], title: "Colour split", group: "Distortion", kind: number(0.0, 4.0, ""), when: ALWAYS,
+        help: "How far colours split wherever the picture bends: the lens, the pulse, glitches and Distortions in the world. 0 bends them together." },
+    Info { path: &["post", "distortion", "colours"], title: "Split colours", group: "Distortion", kind: Kind::Choice(COLOUR_SPLITS), when: ALWAYS,
+        help: "Red, green and blue apart in three hard fringes, or a soft spectrum of hues." },
+    Info { path: &["post", "distortion", "glitch"], title: "Glitch", group: "Distortion", kind: number(0.0, 1.0, ""), when: ALWAYS,
+        help: "Tears the picture into pieces shifted sideways, colours split, changing many times a second." },
+    Info { path: &["post", "distortion", "glitch_speed"], title: "Glitch speed", group: "Distortion", kind: number(0.0, 60.0, "/s"), when: ALWAYS,
+        help: "How many times a second the glitch changes." },
+    Info { path: &["post", "distortion", "glitch_size"], title: "Glitch size", group: "Distortion", kind: number(0.002, 0.5, ""), when: ALWAYS,
+        help: "How tall each torn piece is, as a share of the screen's height." },
+    Info { path: &["post", "distortion", "glitch_shape"], title: "Glitch shape", group: "Distortion", kind: Kind::Choice(GLITCH_SHAPES), when: ALWAYS,
+        help: "Bands across the screen, or square blocks, for a blocky look." },
+    Info { path: &["post", "distortion", "pulse"], title: "Pulse", group: "Distortion", kind: number(-2.0, 2.0, ""), when: ALWAYS,
+        help: "A ring that bends the picture, out from its middle: how strong. Scripts move it out, or play a Screen Pulse." },
+    Info { path: &["post", "distortion", "pulse_radius"], title: "Pulse radius", group: "Distortion", kind: number(0.0, 2.0, ""), when: ALWAYS,
+        help: "How far out the ring is, as a share of half the screen's diagonal." },
+    Info { path: &["post", "distortion", "pulse_width"], title: "Pulse width", group: "Distortion", kind: number(0.01, 1.0, ""), when: ALWAYS,
+        help: "How wide the ring is, as a share of half the screen's diagonal." },
+    Info { path: &["post", "distortion", "blocks"], title: "Blocks", group: "Distortion", kind: Kind::Whole { max: 64 }, when: ALWAYS,
+        help: "Moves every bend in steps of this many pixels, for a blocky look. 0 is smooth." },
+    Info { path: &["post", "distortion", "local"], title: "World distortion", group: "Distortion", kind: number(0.0, 2.0, ""), when: ALWAYS,
+        help: "How much Distortions in the world and distortion particles show: 1 as they are, 0 not at all." },
+    Info { path: &["post", "distortion", "tint"], title: "Tint", group: "Distortion", kind: Kind::Color, when: ALWAYS,
+        help: "A colour laid over the picture where it bends, as much as it bends." },
+    Info { path: &["post", "distortion", "tint_amount"], title: "Tint amount", group: "Distortion", kind: number(0.0, 2.0, ""), when: ALWAYS,
+        help: "How much of the tint shows where the picture bends most. 0 keeps its colours." },
     Info { path: &["post", "anti_aliasing", "mode"], title: "Anti-aliasing", group: "Quality", kind: Kind::Choice(AA_MODES), when: ALWAYS,
         help: "How edges are smoothed. TAA is smooth and steady, and reflections and render scale need it; FXAA is cheap and a little soft." },
     Info { path: &["post", "anti_aliasing", "upscaler"], title: "Upscaler", group: "Quality", kind: Kind::Choice(UPSCALERS), when: TAA,
@@ -1252,6 +1286,7 @@ fn group_help(group: &str) -> &'static str {
         "Baked" => "Baked lighting: lightmaps on the Objs with a Lightmap, light probes for the rest, traced once by Bake Lighting and saved beside the level.",
         "Lens" => "Camera effects: focus blur, motion blur, grain, and the view breathing and wavering.",
         "Quality" => "How edges are smoothed and sharpened, and the scale the scene is drawn at.",
+        "Distortion" => "Chromatic distortion: colour fringes, a lens's bend, glitches and a ring pulse over the whole picture, and how much the world's Distortions show.",
         "Pixels" => "The scene drawn in big square pixels and enlarged with hard edges, as pixel art is.",
         "Pack" => "What the pack says of itself. In the other tabs, an empty row is the level's own setting.",
         "Blocks" => "How every Block World's faces are drawn under the pack.",

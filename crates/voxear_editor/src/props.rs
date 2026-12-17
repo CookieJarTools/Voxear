@@ -43,7 +43,7 @@ use voxear_engine::{
 use voxear_render::{
     Camera, Foliage, FoliageInteraction, Impostors, Light, LightKind, LodGroup, LodLevel, LodMeasure, MAX_TRANSITIONS, MeshRenderer, Portal, PostVolume, ProbeResolution, ProbeUpdate, ReflectionProbe, Renderer,
     ModelRenderer, Ocean, Season, Seasons, SkyBody, VolumeShape, Weather, WindShape, WindSource, WindZone, DryArea, DryShape, Liquid, Pool, Stream,
-    BuiltinMesh, BuiltinTexture, EffectRef, EmitShape, ForceField, ForceKind, ParticleBlend, ParticleMesh, ParticleTexture, ParticleTrails, Starter, ParticleCollision, ParticleSpace, ParticleSystem,
+    BuiltinMesh, BuiltinTexture, EffectRef, EmitShape, ForceField, ForceKind, ParticleBlend, ParticleMesh, DistortionShape, ParticleTexture, ParticleTrails, Starter, ParticleCollision, ParticleSpace, ParticleSystem,
 };
 use voxear_scene::{BehaviourSpec, Behaviours, Name, Parent, SceneComponents, Switch};
 use voxear_terrain::generate::{CaveExit, CaveMode, CaveShape, RoomForm};
@@ -170,6 +170,8 @@ pub enum Part {
     NavObstacle,
     /// A camera that keeps a group of Objs in view, and shakes (see `rig_props`).
     CameraRig,
+    /// Bends the picture behind its Obj and splits its colours (see `distortion_props`).
+    Distortion,
     /// An Obj's own place in a crowd: its tier, or how much it matters (see `nav_props`).
     CrowdMember,
     HeatSource,
@@ -270,6 +272,7 @@ impl Part {
             Part::Walkable => "walkable".into(),
             Part::NavObstacle => "nav_obstacle".into(),
             Part::CameraRig => "camera_rig".into(),
+            Part::Distortion => "distortion".into(),
             Part::CrowdMember => "crowd_member".into(),
             Part::HeatSource => "heat_source".into(),
             Part::HeatZone => "heat_zone".into(),
@@ -371,6 +374,7 @@ impl Part {
             Part::Walkable => "Walkable",
             Part::NavObstacle => "Nav Obstacle",
             Part::CameraRig => "Camera Rig",
+            Part::Distortion => "Distortion",
             Part::CrowdMember => "Crowd Member",
             Part::HeatSource => "Heat Source",
             Part::HeatZone => "Heat Zone",
@@ -487,6 +491,7 @@ impl Part {
             Part::Walkable => "map-player",
             Part::NavObstacle => "box",
             Part::CameraRig => "camera",
+            Part::Distortion => "particles",
             Part::CrowdMember => "map-player",
             Part::HeatSource | Part::HeatBody => "sun",
             Part::HeatZone => "box",
@@ -645,6 +650,11 @@ pub enum Prop {
     /// Whether scripts hear of its particles' strikes.
     ParticleHitEvents,
     ParticleSheltered,
+    /// A distorting system's shape, how far it bends the picture, how far its colours part and how wide a ring is.
+    ParticleDistortionShape,
+    ParticleDistortionStrength,
+    ParticleDistortionSplit,
+    ParticleDistortionWidth,
     /// A VoxShade particle graph that moves and draws its particles.
     ParticleGraph,
     /// A Force Field's kind, how hard it moves particles and how far it reaches.
@@ -1076,6 +1086,8 @@ pub enum Prop {
     NavObstacle(crate::nav_props::NavObstacleField),
     /// A value of an Obj's Camera Rig (see `rig_props`).
     Rig(crate::rig_props::RigField),
+    /// A value of an Obj's Distortion (see `distortion_props`).
+    Distortion(crate::distortion_props::DistortionField),
     /// A value of an Obj's Crowd Member (see `nav_props`).
     CrowdMember(crate::nav_props::CrowdMemberField),
     /// A Camera's projection: perspective or orthographic.
@@ -1262,6 +1274,7 @@ impl Prop {
             Prop::WalkableDoor => Part::Walkable,
             Prop::NavObstacle(_) => Part::NavObstacle,
             Prop::Rig(_) => Part::CameraRig,
+            Prop::Distortion(_) => Part::Distortion,
             Prop::CrowdMember(_) => Part::CrowdMember,
             Prop::LightKind
             | Prop::LightAppearance
@@ -1371,6 +1384,10 @@ impl Prop {
             | Prop::ParticleTrailWidth
             | Prop::ParticleHitEvents
             | Prop::ParticleSheltered
+            | Prop::ParticleDistortionShape
+            | Prop::ParticleDistortionStrength
+            | Prop::ParticleDistortionSplit
+            | Prop::ParticleDistortionWidth
             | Prop::ParticleGraph => Part::ParticleSystem,
             Prop::ForceKind | Prop::ForceStrength | Prop::ForceRadius => Part::ForceField,
             Prop::SmokeSize
@@ -1749,6 +1766,7 @@ impl Prop {
             Prop::WalkableDoor => "door",
             Prop::NavObstacle(field) => crate::nav_props::obstacle_key(*field),
             Prop::Rig(field) => crate::rig_props::key(*field),
+            Prop::Distortion(field) => crate::distortion_props::key(*field),
             Prop::CrowdMember(field) => crate::nav_props::crowd_key(*field),
             Prop::Mesh => "mesh",
             Prop::Material => "material",
@@ -1857,6 +1875,10 @@ impl Prop {
             Prop::ParticleTrailWidth => "trail_width",
             Prop::ParticleHitEvents => "hit_events",
             Prop::ParticleSheltered => "sheltered",
+            Prop::ParticleDistortionShape => "distortion_shape",
+            Prop::ParticleDistortionStrength => "distortion_strength",
+            Prop::ParticleDistortionSplit => "distortion_split",
+            Prop::ParticleDistortionWidth => "distortion_width",
             Prop::ParticleGraph => "graph",
             Prop::ForceKind => "kind",
             Prop::ForceStrength => "strength",
@@ -2345,6 +2367,7 @@ pub fn parts(world: &World, entity: Entity) -> Vec<Part> {
     }
     crate::nav_props::obstacle_parts(world, entity, &mut parts);
     crate::rig_props::parts(world, entity, &mut parts);
+    crate::distortion_props::parts(world, entity, &mut parts);
     crate::nav_props::crowd_parts(world, entity, &mut parts);
     if world.has::<voxear_engine::net::NetObject>(entity) {
         parts.push(Part::NetObject);
@@ -2717,6 +2740,7 @@ pub fn props(world: &World, entity: Entity, part: &Part, types: &ScriptTypes) ->
         Part::Walkable => vec![Prop::WalkableDoor],
         Part::NavObstacle => crate::nav_props::obstacle_props(),
         Part::CameraRig => crate::rig_props::props(world, entity),
+        Part::Distortion => crate::distortion_props::props(world, entity),
         Part::CrowdMember => crate::nav_props::crowd_props(),
         Part::NetObject => vec![Prop::NetPriority, Prop::NetRange],
         // With a graph, its parameters in place of the clip and its looping.
@@ -2838,6 +2862,13 @@ pub fn props(world: &World, entity: Entity, part: &Part, types: &ScriptTypes) ->
                 Prop::ParticleLit,
                 Prop::ParticleMesh,
             ];
+            // A distorting system bends the picture behind it in place of drawing colour.
+            if system.blend == ParticleBlend::Distortion {
+                props.extend([Prop::ParticleDistortionShape, Prop::ParticleDistortionStrength, Prop::ParticleDistortionSplit]);
+                if matches!(system.distortion.shape, DistortionShape::Ring | DistortionShape::Ripple) {
+                    props.push(Prop::ParticleDistortionWidth);
+                }
+            }
             // A mesh is drawn with its own material, whole: only a flat particle has a picture, soft edges and a
             // stretch along its way.
             if system.mesh.is_none() {
@@ -3176,6 +3207,7 @@ pub fn label(prop: &Prop) -> String {
         Prop::WalkableDoor => return "Door".into(),
         Prop::NavObstacle(field) => return crate::nav_props::obstacle_label(*field),
         Prop::Rig(field) => return crate::rig_props::label(*field),
+        Prop::Distortion(field) => return crate::distortion_props::label(*field),
         Prop::CrowdMember(field) => return crate::nav_props::crowd_label(*field),
         Prop::Terrain(field) => crate::terrain_props::label(*field),
         Prop::BlockWorld(field) => crate::block_props::label(*field),
@@ -3289,6 +3321,10 @@ pub fn label(prop: &Prop) -> String {
         Prop::ParticleTrailWidth => "Trail Width",
         Prop::ParticleHitEvents => "Hit Events",
         Prop::ParticleSheltered => "Sheltered",
+        Prop::ParticleDistortionShape => "Distortion",
+        Prop::ParticleDistortionStrength => "Strength",
+        Prop::ParticleDistortionSplit => "Colour Split",
+        Prop::ParticleDistortionWidth => "Ring Width",
         Prop::ParticleGraph => "Graph",
         Prop::ForceKind => "Kind",
         Prop::ForceStrength => "Strength",
@@ -3716,6 +3752,7 @@ pub fn unit_on(world: &World, entity: Entity, prop: &Prop) -> Option<&'static st
         ) => Some("m"),
         (Prop::NavObstacle(crate::nav_props::NavObstacleField::StillTime), _) => Some("s"),
         (Prop::Rig(field), _) => crate::rig_props::unit(*field),
+        (Prop::Distortion(field), _) => crate::distortion_props::unit(*field),
         (Prop::Camera(field), _) => crate::camera_props::unit(*field),
         (Prop::JointMin | Prop::JointMax, _) => match world.get::<Joint>(entity)?.kind {
             JointType::Hinge => Some("°"),
@@ -3902,6 +3939,7 @@ pub fn add(
         Part::Walkable => drop(world.insert(entity, voxear_engine::walkable_models::Walkable::default())),
         Part::NavObstacle => crate::nav_props::obstacle_add(world, entity),
         Part::CameraRig => crate::rig_props::add(world, entity),
+        Part::Distortion => crate::distortion_props::add(world, entity),
         Part::CrowdMember => crate::nav_props::crowd_add(world, entity),
         Part::NetObject => {
             world.insert(entity, voxear_engine::net::NetObject::default());
@@ -4066,6 +4104,7 @@ pub fn remove(world: &mut World, entity: Entity, part: &Part) {
         Part::Walkable => drop(world.remove::<voxear_engine::walkable_models::Walkable>(entity)),
         Part::NavObstacle => crate::nav_props::obstacle_remove(world, entity),
         Part::CameraRig => crate::rig_props::remove(world, entity),
+        Part::Distortion => crate::distortion_props::remove(world, entity),
         Part::CrowdMember => crate::nav_props::crowd_remove(world, entity),
         Part::NetObject => {
             world.remove::<voxear_engine::net::NetObject>(entity);
@@ -4196,6 +4235,7 @@ pub fn get(game: &Game, types: &ScriptTypes, entity: Entity, prop: &Prop) -> Opt
         }
         Prop::NavObstacle(field) => return crate::nav_props::obstacle_get(game, entity, *field),
         Prop::Rig(field) => return crate::rig_props::get(game, entity, *field),
+        Prop::Distortion(field) => return crate::distortion_props::get(game, entity, *field),
         Prop::CrowdMember(field) => return crate::nav_props::crowd_get(game, entity, *field),
         Prop::Shape2D => {
             let shape = collider2d()?.shape;
@@ -4508,7 +4548,11 @@ pub fn get(game: &Game, types: &ScriptTypes, entity: Entity, prop: &Prop) -> Opt
         | Prop::ParticleTrailTime
         | Prop::ParticleTrailWidth
         | Prop::ParticleHitEvents
-        | Prop::ParticleSheltered => particle_value(world.get::<ParticleSystem>(entity)?, prop)?,
+        | Prop::ParticleSheltered
+        | Prop::ParticleDistortionShape
+        | Prop::ParticleDistortionStrength
+        | Prop::ParticleDistortionSplit
+        | Prop::ParticleDistortionWidth => particle_value(world.get::<ParticleSystem>(entity)?, prop)?,
         Prop::ParticleMesh => Value::Asset(match world.get::<ParticleSystem>(entity)?.mesh {
             None => "None".into(),
             Some(ParticleMesh::Builtin(mesh)) => mesh.name().into(),
@@ -5172,6 +5216,7 @@ pub fn set(
         (Prop::NavLink(field), value) => crate::nav_props::link_set(game, entity, *field, value),
         (Prop::NavObstacle(field), value) => crate::nav_props::obstacle_set(game, entity, *field, value),
         (Prop::Rig(field), value) => crate::rig_props::set(game, entity, *field, value),
+        (Prop::Distortion(field), value) => crate::distortion_props::set(game, entity, *field, value),
         (Prop::CrowdMember(field), value) => crate::nav_props::crowd_set(game, entity, *field, value),
         (prop, value) => set_component(&mut game.engine.world, entity, prop, value),
     };
@@ -7277,6 +7322,13 @@ fn particle_value(system: &ParticleSystem, prop: &Prop) -> Option<Value> {
         Prop::ParticleTrailWidth => Value::Number(system.trail_width),
         Prop::ParticleHitEvents => Value::Toggle(system.hit_events),
         Prop::ParticleSheltered => Value::Toggle(system.sheltered),
+        Prop::ParticleDistortionShape => {
+            let index = DistortionShape::ALL.iter().position(|s| *s == system.distortion.shape).unwrap_or(0);
+            choice(index, DistortionShape::ALL.iter().map(|s| s.name()).collect())
+        }
+        Prop::ParticleDistortionStrength => Value::Number(system.distortion.strength),
+        Prop::ParticleDistortionSplit => Value::Number(system.distortion.split),
+        Prop::ParticleDistortionWidth => Value::Number(system.distortion.width),
         // Which settings have its particles kept and stepped on the GPU, rather than worked out from their age.
         Prop::ParticleSimulated => Value::Fixed(match system.simulated_for() {
             needs if needs.is_empty() => "No".into(),
@@ -7358,6 +7410,12 @@ fn set_particle(system: &mut ParticleSystem, prop: &Prop, value: Value) {
         (Prop::ParticleTrailWidth, Value::Number(n)) => system.trail_width = n.max(0.0),
         (Prop::ParticleHitEvents, Value::Toggle(on)) => system.hit_events = on,
         (Prop::ParticleSheltered, Value::Toggle(on)) => system.sheltered = on,
+        (Prop::ParticleDistortionShape, Value::Choice(index, _)) => {
+            system.distortion.shape = DistortionShape::ALL.get(index).copied().unwrap_or_default();
+        }
+        (Prop::ParticleDistortionStrength, Value::Number(n)) => system.distortion.strength = n.clamp(-2.0, 2.0),
+        (Prop::ParticleDistortionSplit, Value::Number(n)) => system.distortion.split = n.clamp(0.0, 4.0),
+        (Prop::ParticleDistortionWidth, Value::Number(n)) => system.distortion.width = n.clamp(0.01, 1.0),
         _ => {}
     }
 }

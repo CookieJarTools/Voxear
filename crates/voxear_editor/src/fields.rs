@@ -858,6 +858,7 @@ fn component_check(name: &str) -> Option<fn(&World, Entity) -> bool> {
         "Map" => |world, entity| world.has::<map::Map>(entity),
         "MapMarker" => |world, entity| world.has::<map::MapMarker>(entity),
         "Mist" => |world, entity| world.has::<voxear_render::Mist>(entity),
+        "Distortion" => |world, entity| world.has::<voxear_render::Distortion>(entity),
         "MobMotion" => |world, entity| world.has::<animation::MobMotion>(entity),
         "ModelRenderer" => |world, entity| world.has::<voxear_render::ModelRenderer>(entity),
         "MotionMatcher" => |world, entity| world.has::<animation::MotionMatcher>(entity),

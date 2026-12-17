@@ -1861,6 +1861,12 @@ struct ParticleSystem
     // Drawn as Distortion (PARTICLES_DISTORTS): how far each particle moves the picture, as a share of its size; how
     // far it splits colours; its shape (DISTORT_RING and on); and the width of a ring's band or a ripple's waves.
     float4 distortion;
+    // Six-way lighting's heat (PARTICLES_HEAT): how bright its temperature glows, how many keys its Emission ramp
+    // has, and the ramp, a key to a row, from cold to hot.
+    float heat;
+    uint heatKeys;
+    uint2 heatPad;
+    float4 heatRamp[8];
 };
 
 // A simulated particle, kept from frame to frame (GpuParticle in src/gpu.rs): where it is and how fast it goes, in

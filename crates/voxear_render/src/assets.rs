@@ -473,6 +473,12 @@ pub struct Assets {
     /// The Puff's two maps for being lit from six sides (see
     /// `effects::BuiltinTexture::light_maps`).
     pub puff_light_maps: [TextureId; 2],
+    /// The six-way flipbooks' textures once baked, in
+    /// `effects::BuiltinTexture::FLIPBOOKS`' order: a picture to draw
+    /// without its maps, then its two maps.
+    pub particle_flipbooks: [Option<[TextureId; 3]>; 3],
+    /// Their bake, on a thread of its own while the renderer starts and runs.
+    flipbook_bake: Option<std::thread::JoinHandle<()>>,
     /// The built-in meshes particles can be drawn as, in
     /// `BuiltinMesh::ALL`'s order.
     pub particle_meshes: [MeshHandle; 4],
@@ -623,6 +629,15 @@ impl Assets {
             canopy: TextureId(0),
             particle_textures: [TextureId(0); 5],
             puff_light_maps: [TextureId(0); 2],
+            particle_flipbooks: [None; 3],
+            flipbook_bake: std::thread::Builder::new()
+                .name("flipbook bake".into())
+                .spawn(|| {
+                    for book in crate::effects::BuiltinTexture::FLIPBOOKS {
+                        let _ = book.flipbook();
+                    }
+                })
+                .ok(),
             particle_meshes: [MeshHandle(0); 4],
             lighting: HashMap::new(),
             lighting_room: [0; 2],
@@ -1823,7 +1838,40 @@ impl Assets {
 
     /// Gives back everything whose frames in flight have finished. Call at
     /// the start of a frame, once its slot's fence has been waited on.
+    /// Whether the six-way flipbooks are still being baked.
+    pub fn flipbooks_baking(&self) -> bool {
+        self.flipbook_bake.is_some()
+    }
+
+    /// Uploads the six-way flipbooks once their bake is done, or with
+    /// `wait`, once it is, waiting for it.
+    pub fn take_flipbooks(&mut self, gpu: &Gpu, bindless: &mut Bindless, wait: bool) -> Result<()> {
+        if !self.flipbook_bake.as_ref().is_some_and(|bake| wait || bake.is_finished()) {
+            return Ok(());
+        }
+        if let Some(bake) = self.flipbook_bake.take() {
+            let _ = bake.join();
+        }
+        for (slot, texture) in crate::effects::BuiltinTexture::FLIPBOOKS.into_iter().enumerate() {
+            let Some(book) = texture.flipbook() else { continue };
+            let name = texture.name().to_lowercase();
+            let picture = book.picture();
+            let layers = [(format!("particle {name}"), &picture), (format!("particle {name} lit a"), &book.maps[0]), (format!("particle {name} lit b"), &book.maps[1])];
+            let mut made = [TextureId(0); 3];
+            for (into, (name, rgba)) in made.iter_mut().zip(layers) {
+                // Light from each side is kept as colours are, in sRGB (see `six_way`).
+                let source = TextureSource { name: &name, width: book.width, height: book.height, rgba, srgb: true };
+                *into = self.add_texture(gpu, bindless, &source)?;
+            }
+            self.particle_flipbooks[slot] = Some(made);
+        }
+        Ok(())
+    }
+
     pub fn collect(&mut self, gpu: &Gpu, bindless: &mut Bindless, frame: u64) {
+        if let Err(error) = self.take_flipbooks(gpu, bindless, false) {
+            tracing::warn!("the built-in particle flipbooks could not be uploaded: {error:#}");
+        }
         self.frame = frame;
         self.retire_levels(frame);
         let (ready, waiting): (Vec<_>, Vec<_>) = self.retiring.drain(..).partition(|(at, _)| *at <= frame);

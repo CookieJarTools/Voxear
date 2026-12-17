@@ -25,16 +25,22 @@ struct ParticleOut
     // Playing through its pictures: the next one, and how far toward it, from 0 to 1.
     nointerpolation float4 tileNext : TILENEXT;
     nointerpolation float blend : BLEND;
-    // Lit from six sides: its second map, or NO_TEXTURE when it is not; the light that falls on it from its right,
-    // its left, above, below, in front and behind; and the fog's light over it, which its colour then leaves out.
+    // Lit from six sides: its second map, or NO_TEXTURE when it is not; whether the maps light it, 1, or it only
+    // glows by the second map's temperature, 0; the light that falls on it from its right, its left, above, below,
+    // in front and behind, worked out at each corner, so a lamp beside a large puff lights its near side the more;
+    // and the fog's light over it, which its colour then leaves out.
     nointerpolation uint lightMap : LIGHTMAP;
-    nointerpolation float3 lightRight : LIGHTRIGHT;
-    nointerpolation float3 lightLeft : LIGHTLEFT;
-    nointerpolation float3 lightTop : LIGHTTOP;
-    nointerpolation float3 lightBottom : LIGHTBOTTOM;
-    nointerpolation float3 lightFront : LIGHTFRONT;
-    nointerpolation float3 lightBack : LIGHTBACK;
+    nointerpolation uint sixLit : SIXLIT;
+    float3 lightRight : LIGHTRIGHT;
+    float3 lightLeft : LIGHTLEFT;
+    float3 lightTop : LIGHTTOP;
+    float3 lightBottom : LIGHTBOTTOM;
+    float3 lightFront : LIGHTFRONT;
+    float3 lightBack : LIGHTBACK;
     nointerpolation float3 haze : HAZE;
+    // How bright its temperature glows through its system's Emission ramp (PARTICLES_HEAT), dimmed by the air
+    // before it; 0 for none.
+    nointerpolation float heat : HEAT;
     // How much of its opacity shows here, from 0 to 1: all of it but along a trail, which fades from point to point.
     float fade : FADE;
 };
@@ -131,7 +137,8 @@ void particleLightSix(Frame* frame, float3 world, float4 clip, float3 right, flo
     {
         six[side] += sun * saturate(dot(toSun, sides[side]));
     }
-    float2 pixel = (clip.xy / clip.w * 0.5 + 0.5) * float2(frame->viewport);
+    // A corner may lie off the screen: its lamps are those of the nearest cluster on it.
+    float2 pixel = clamp((clip.xy / clip.w * 0.5 + 0.5) * float2(frame->viewport), 0.0, float2(frame->viewport) - 1.0);
     uint base = clusterAt(frame, pixel, max(clipViewDepth(frame, clip), frame->near)) * (frame->clusterMaxLights + 1);
     for (uint i = 0; i < buffers()->clusters[base]; i++)
     {
@@ -162,6 +169,7 @@ ParticleOut particleNone(ParticleSystem system, float2 corner)
     output.tileNext = float4(0.0, 0.0, 1.0, 1.0);
     output.blend = 0.0;
     output.lightMap = NO_TEXTURE;
+    output.sixLit = 0;
     output.lightRight = 0.0;
     output.lightLeft = 0.0;
     output.lightTop = 0.0;
@@ -169,6 +177,7 @@ ParticleOut particleNone(ParticleSystem system, float2 corner)
     output.lightFront = 0.0;
     output.lightBack = 0.0;
     output.haze = 0.0;
+    output.heat = 0.0;
     output.fade = 1.0;
     output.position = float4(0.0, 0.0, -1.0, 1.0);
     return output;
@@ -308,6 +317,7 @@ ParticleOut particlePlaceGoing(Frame* frame, ParticleSystem system, float3 world
     float4 air = particleFog(frame, world, centre);
     float3 hazed = output.additive != 0 ? 0.0 : air.rgb;
     output.lightMap = NO_TEXTURE;
+    output.sixLit = 0;
     output.lightRight = 0.0;
     output.lightLeft = 0.0;
     output.lightTop = 0.0;
@@ -315,13 +325,22 @@ ParticleOut particlePlaceGoing(Frame* frame, ParticleSystem system, float3 world
     output.lightFront = 0.0;
     output.lightBack = 0.0;
     output.haze = 0.0;
+    // Glowing by its temperature: its second map's alpha, through its Emission ramp, as the fog lets it through.
+    bool hot = (system.flags & PARTICLES_HEAT) != 0 && system.lightMap != NO_TEXTURE;
+    output.heat = hot ? system.heat * air.a : 0.0;
+    if (hot)
+    {
+        output.lightMap = system.lightMap;
+    }
     float3 shown;
     if (sixWay)
     {
-        // Lit a pixel at a time from its maps: the light from each side goes with it, and its colour without any.
+        // Lit a pixel at a time from its maps: the light from each side goes with it, worked out at this corner,
+        // and its colour without any.
         float3 six[6];
-        particleLightSix(frame, world, centre, pictureRight, pictureUp, -forward, six);
+        particleLightSix(frame, at, clip, pictureRight, pictureUp, -forward, six);
         output.lightMap = system.lightMap;
+        output.sixLit = 1;
         output.lightRight = six[0];
         output.lightLeft = six[1];
         output.lightTop = six[2];
@@ -350,6 +369,13 @@ ParticleOut particlePlace(Frame* frame, ParticleSystem system, float3 world, flo
     return particlePlaceGoing(frame, system, world, 0.0, age, aged, corner, h, fade);
 }
 
+// The light a temperature from 0 to 1 glows with, by the Emission ramp of the system being drawn (push.source).
+float3 particleHeat(float temperature)
+{
+    ParticleSystem* system = buffers()->particleSystems + push.source;
+    return max(gradientAt(system->heatRamp, system->heatKeys, temperature), 0.0);
+}
+
 // A particle's pixel: its texture's picture, or without one a soft round
 // dot; faded before what it meets, and hidden behind it (the scene's depth,
 // push.textures.x). Drawn at half size, push.textures.z is 2: how many of the
@@ -362,6 +388,7 @@ float4 particleFragment(ParticleOut input) : SV_Target0
     float3 tint = 1.0;
     float shape = (1.0 - edge) * (1.0 - edge);
     float3 haze = 0.0;
+    float3 glow = 0.0;
     if (input.texture != NO_TEXTURE)
     {
         float2 within = float2(input.corner.x, -input.corner.y) * 0.5 + 0.5;
@@ -381,9 +408,17 @@ float4 particleFragment(ParticleOut input) : SV_Target0
             {
                 other = lerp(other, sampleTexture(input.lightMap, input.tileNext.xy + within * input.tileNext.zw), input.blend);
             }
-            tint = picture.r * input.lightRight + other.r * input.lightLeft + picture.g * input.lightTop
-                + other.g * input.lightBottom + other.b * input.lightFront + picture.b * input.lightBack;
-            haze = input.haze;
+            if (input.sixLit != 0)
+            {
+                tint = picture.r * input.lightRight + other.r * input.lightLeft + picture.g * input.lightTop
+                    + other.g * input.lightBottom + other.b * input.lightFront + picture.b * input.lightBack;
+                haze = input.haze;
+            }
+            if (input.heat > 0.0)
+            {
+                // Its system's Emission ramp: the colour and brightness each temperature glows.
+                glow = particleHeat(other.a) * input.heat;
+            }
         }
     }
     else if (edge >= 1.0)
@@ -399,5 +434,5 @@ float4 particleFragment(ParticleOut input) : SV_Target0
     }
     float soft = input.softness > 0.0 ? saturate(gap / input.softness) : 1.0;
     float alpha = input.color.a * input.fade * shape * soft;
-    return float4((input.color.rgb * tint + haze) * alpha, input.additive != 0 ? 0.0 : alpha);
+    return float4((input.color.rgb * tint + glow + haze) * alpha, input.additive != 0 ? 0.0 : alpha);
 }

@@ -2790,6 +2790,10 @@ impl Renderer {
         let share = world.resource::<BlockLightingShare>().map_or(DEFAULT_LIGHTING_SHARE, |share| share.0);
         assets.set_lighting_share(share);
         assets.collect(&self.gpu, &mut self.bindless, self.frame_index);
+        // A world that draws a built-in flipbook waits for its bake, the first time, rather than drawing it plain.
+        if assets.flipbooks_baking() && particles::uses_flipbooks(world) {
+            assets.take_flipbooks(&self.gpu, &mut self.bindless, true)?;
+        }
         // A lighting bake reads its sums back once traced, and finishes on a thread of its own; while it traces, as
         // many dispatches a frame as take about a frame's share of the GPU, by how long the last ones took.
         if let Some(baking) = &mut self.baking {
@@ -5323,14 +5327,22 @@ impl View {
         let camera = voxear_core::math::Vec3::from(extracted.frame.camera_position);
         // The texture each system draws with: a built-in one of the renderer's, or a picture the engine has loaded.
         let pictures = world.resource::<ParticlePictures>();
+        let flipbook = |builtin: BuiltinTexture| {
+            let slot = BuiltinTexture::FLIPBOOKS.iter().position(|book| *book == builtin)?;
+            assets.particle_flipbooks[slot]
+        };
         let particle_texture = |texture: ParticleTexture| match texture {
-            ParticleTexture::Builtin(builtin) => {
-                let slot = BuiltinTexture::PICTURES.iter().position(|picture| *picture == builtin)?;
-                Some(assets.particle_textures[slot].0)
-            }
+            ParticleTexture::Builtin(builtin) => match BuiltinTexture::PICTURES.iter().position(|picture| *picture == builtin) {
+                Some(slot) => Some(assets.particle_textures[slot].0),
+                None => flipbook(builtin).map(|made| made[0].0),
+            },
             ParticleTexture::Asset(guid) => pictures.and_then(|pictures| pictures.0.get(&guid)).map(|id| id.0),
         };
-        let puff_lit = Some(assets.puff_light_maps.map(|map| map.0));
+        // The maps of a built-in texture lit from six sides: the Puff's, or a flipbook's.
+        let six_way = |builtin: BuiltinTexture| match builtin {
+            BuiltinTexture::Puff => Some(assets.puff_light_maps.map(|map| map.0)),
+            _ => flipbook(builtin).map(|made| [made[1].0, made[2].0]),
+        };
         // The mesh a system's particles are drawn as: a built-in one, or a model's the engine has loaded.
         let models = world.resource::<ParticleMeshes>();
         let particle_mesh = |mesh: ParticleMesh| {
@@ -5345,7 +5357,7 @@ impl View {
             Some(particle_meshes::MeshDraw { mesh: handle.0, material: material.0, first_index, index_count })
         };
         let drawing =
-            (&*setup.simulated.0, particles::Looks { find: &particle_texture, puff_lit, mesh: &particle_mesh });
+            (&*setup.simulated.0, particles::Looks { find: &particle_texture, six_way: &six_way, mesh: &particle_mesh });
         // Particles, smoke and mist are not drawn through a Portal.
         let (particle_systems, particles, spray, rapids) = match portal {
             Some(_) => Default::default(),

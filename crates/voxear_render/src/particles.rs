@@ -335,6 +335,20 @@ pub struct ParticleSystem {
     /// behind. The built-in Puff has its own.
     #[serde(skip_serializing_if = "ParticleTexture::is_dot")]
     pub light_map: ParticleTexture,
+    /// Six-way lighting: a texture with maps of how it is lit from six
+    /// sides, lit by them, so the sun, the sky and every lamp light the
+    /// side of the smoke that faces them. Off, it is lit as a ball is.
+    #[serde(skip_serializing_if = "is_true")]
+    pub six_way: bool,
+    /// How bright a six-way flipbook's fire glows: the temperature its
+    /// light map keeps in alpha, through the Emission ramp. 0 none.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub emission: f32,
+    /// The colour and brightness each temperature glows, from cold to hot,
+    /// linear: with keys, in place of the fire ramp's dark red embers,
+    /// orange flame and yellow-white core ([`crate::six_way::fire_ramp`]).
+    #[serde(skip_serializing_if = "Gradient::is_empty")]
+    pub emission_ramp: Gradient,
     /// How bright a light it casts on what is round it, as a Point Light's
     /// intensity: 0 none. A stream's flickers; a burst's flashes and fades.
     #[serde(skip_serializing_if = "is_zero")]
@@ -460,6 +474,10 @@ fn is_false(value: &bool) -> bool {
     !*value
 }
 
+fn is_true(value: &bool) -> bool {
+    *value
+}
+
 /// The bounce and friction a system starts with.
 const BOUNCE: f32 = 0.4;
 const FRICTION: f32 = 0.2;
@@ -528,6 +546,9 @@ impl Default for ParticleSystem {
             stretch: 0.0,
             delay: 0.0,
             light_map: ParticleTexture::default(),
+            six_way: true,
+            emission: 0.0,
+            emission_ramp: Gradient::default(),
             light: 0.0,
             light_range: LIGHT_RANGE,
             trails: ParticleTrails::Off,
@@ -642,13 +663,13 @@ pub(crate) type PlacedSystems = std::collections::HashMap<(Entity, u32), Placed>
 /// Dot, or for a picture not loaded yet, which draws as the Dot.
 pub(crate) type FindTexture<'a> = &'a dyn Fn(ParticleTexture) -> Option<u32>;
 
-/// What finds what a system is drawn with: any texture, the built-in Puff's
-/// two maps for being lit from six sides, and a mesh, none for a model not
-/// loaded yet.
+/// What finds what a system is drawn with: any texture, the two maps of a
+/// built-in texture lit from six sides (the Puff and the flipbooks), and a
+/// mesh, none for a model not loaded or a flipbook not baked yet.
 #[derive(Clone, Copy)]
 pub(crate) struct Looks<'a> {
     pub find: FindTexture<'a>,
-    pub puff_lit: Option<[u32; 2]>,
+    pub six_way: &'a dyn Fn(crate::effects::BuiltinTexture) -> Option<[u32; 2]>,
     pub mesh: &'a dyn Fn(ParticleMesh) -> Option<MeshDraw>,
 }
 
@@ -696,6 +717,18 @@ impl Component for ParticlePlayback {}
 /// frame is rendered at.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ParticleTime(pub f32);
+
+/// Whether any of `world`'s Particle Systems, or their effects' emitters,
+/// draw with one of the built-in six-way flipbooks.
+pub(crate) fn uses_flipbooks(world: &World) -> bool {
+    let effects = world.resource::<ParticleEffects>();
+    let flipbook = |system: &ParticleSystem| match system.texture {
+        ParticleTexture::Builtin(builtin) => crate::effects::BuiltinTexture::FLIPBOOKS.contains(&builtin),
+        ParticleTexture::Asset(_) => false,
+    };
+    let mut query = world.query_ref::<&ParticleSystem>();
+    query.iter().any(|system| crate::effects::emitters(effects, system).any(flipbook))
+}
 
 /// The time particles run by this frame, rendered at `time`.
 pub(crate) fn time_of(world: &World, time: f32) -> f32 {
@@ -1208,6 +1241,9 @@ pub(crate) const HITS: u32 = 8192;
 const SHELTERED: u32 = 16384;
 /// Its particles bend the picture, drawn into the frame's distortion image.
 const DISTORTS: u32 = 65536;
+/// Its light map's alpha is a temperature, glowing through its Emission
+/// ramp.
+const HEAT: u32 = 131072;
 /// Its room in the pool holds none of its own particles yet: only for the
 /// pass that steps them.
 pub(crate) const FRESH: u32 = 32;
@@ -1334,15 +1370,27 @@ pub(crate) fn textured(drawn: GpuParticleSystem, system: &ParticleSystem, textur
         ParticleTexture::Builtin(texture) => texture.tiles(),
         ParticleTexture::Asset(_) => system.tiles.map(|n| n.clamp(1, 64)),
     };
-    // Lit from six sides: the built-in Puff by its own maps, a project's picture by the light map it names.
-    let puff = system.texture == ParticleTexture::Builtin(crate::effects::BuiltinTexture::Puff);
-    let six = match (system.lit, puff, system.light_map) {
-        (true, true, _) => textures.puff_lit,
-        (true, false, map @ ParticleTexture::Asset(_)) => (textures.find)(system.texture).zip((textures.find)(map)).map(<[u32; 2]>::from),
+    // Lit from six sides: a built-in texture by its own maps, a project's picture by the light map it names.
+    let maps = match (system.texture, system.light_map) {
+        (ParticleTexture::Builtin(builtin), _) => (textures.six_way)(builtin),
+        (texture, map @ ParticleTexture::Asset(_)) => (textures.find)(texture).zip((textures.find)(map)).map(<[u32; 2]>::from),
         _ => None,
     };
-    if let Some([texture, light_map]) = six {
-        return GpuParticleSystem { texture, light_map, tiles, flags: drawn.flags | SIX_WAY, ..drawn };
+    let lit = system.lit && system.six_way;
+    let hot = system.emission > 0.0;
+    if let Some([texture, light_map]) = maps.filter(|_| lit || hot) {
+        let flags = drawn.flags | if lit { SIX_WAY } else { 0 } | if hot { HEAT } else { 0 };
+        let ramp = if system.emission_ramp.is_empty() { crate::six_way::fire_ramp() } else { system.emission_ramp };
+        return GpuParticleSystem {
+            texture,
+            light_map,
+            tiles,
+            flags,
+            heat: if hot { system.emission } else { 0.0 },
+            heat_keys: ramp.keys().len() as u32,
+            heat_ramp: gradient_keys(&ramp),
+            ..drawn
+        };
     }
     match (textures.find)(system.texture) {
         Some(texture) => GpuParticleSystem { texture, tiles, ..drawn },
@@ -1458,7 +1506,7 @@ pub(crate) fn lights(
 
 /// Textures for tests that draw none.
 #[cfg(test)]
-const NO_TEXTURES: Looks<'static> = Looks { find: &|_| None, puff_lit: None, mesh: &|_| None };
+const NO_TEXTURES: Looks<'static> = Looks { find: &|_| None, six_way: &|_| None, mesh: &|_| None };
 
 #[cfg(test)]
 mod tests {

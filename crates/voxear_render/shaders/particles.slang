@@ -126,7 +126,7 @@ ParticleOut trailPlace(Frame* frame, ParticleSystem system, float3 here, float3 
     ParticleSystem plain = system;
     plain.texture = NO_TEXTURE;
     plain.stretch = 0.0;
-    plain.flags &= ~PARTICLES_SIX_WAY;
+    plain.flags &= ~(PARTICLES_SIX_WAY | PARTICLES_HEAT);
     uint h = point.h;
     ParticleOut output = particlePlaceGoing(frame, plain, here, 0.0, point.age, point.aged, float2(side, 0.0), h, 1.0);
     float3 across = normalizeOr(cross(way, isOrthographic(frame) ? -frame->cameraForward : frame->cameraPosition - here), 0.0);

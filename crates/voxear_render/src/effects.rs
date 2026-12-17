@@ -42,12 +42,36 @@ pub enum BuiltinTexture {
     Flare,
     /// A hard-edged chip: debris, mud, clots.
     Shard,
+    /// A flipbook of a fireball bursting, rolling up, cooling and leaving
+    /// smoke, lit from six sides and glowing by its temperature: played over
+    /// each particle's life.
+    Fireball,
+    /// A flipbook of a puff of smoke swelling, billowing and thinning away,
+    /// lit from six sides.
+    Billow,
+    /// A flipbook of flames licking up, lit from six sides and glowing by
+    /// their temperature: a loop.
+    Blaze,
 }
 
 impl BuiltinTexture {
-    pub const ALL: [Self; 6] = [Self::Dot, Self::Puff, Self::Flame, Self::Ring, Self::Flare, Self::Shard];
-    /// Those that are pictures, in the order the renderer keeps them.
+    pub const ALL: [Self; 9] = [
+        Self::Dot,
+        Self::Puff,
+        Self::Flame,
+        Self::Ring,
+        Self::Flare,
+        Self::Shard,
+        Self::Fireball,
+        Self::Billow,
+        Self::Blaze,
+    ];
+    /// Those that are pictures made as the renderer starts, in the order it
+    /// keeps them.
     pub const PICTURES: [Self; 5] = [Self::Puff, Self::Flame, Self::Ring, Self::Flare, Self::Shard];
+    /// The six-way flipbooks, baked behind the renderer as it starts
+    /// (`six_way`), in the order it keeps them.
+    pub const FLIPBOOKS: [Self; 3] = [Self::Fireball, Self::Billow, Self::Blaze];
 
     /// As the editor shows it.
     pub fn name(self) -> &'static str {
@@ -58,7 +82,30 @@ impl BuiltinTexture {
             Self::Ring => "Ring",
             Self::Flare => "Flare",
             Self::Shard => "Shard",
+            Self::Fireball => "Fireball",
+            Self::Billow => "Billow",
+            Self::Blaze => "Blaze",
         }
+    }
+
+    /// How a six-way flipbook is baked; none for the others.
+    pub fn bake(self) -> Option<crate::six_way::SixWayBake> {
+        use crate::six_way::{SixWayBake, SixWayKind};
+        let kind = match self {
+            Self::Fireball => SixWayKind::Explosion,
+            Self::Billow => SixWayKind::Smoke,
+            Self::Blaze => SixWayKind::Fire,
+            _ => return None,
+        };
+        Some(SixWayBake::small(kind))
+    }
+
+    /// A six-way flipbook, baked the first time it is asked for.
+    pub fn flipbook(self) -> Option<&'static crate::six_way::SixWayFlipbook> {
+        static BAKED: [OnceLock<crate::six_way::SixWayFlipbook>; 3] = [OnceLock::new(), OnceLock::new(), OnceLock::new()];
+        let slot = Self::FLIPBOOKS.iter().position(|book| *book == self)?;
+        // A few threads: it is baked behind whatever else is starting.
+        Some(BAKED[slot].get_or_init(|| self.bake().expect("a flipbook has a bake").bake_on(4)))
     }
 
     /// As a file names it: `builtin:puff`.
@@ -76,6 +123,7 @@ impl BuiltinTexture {
         match self {
             Self::Dot | Self::Ring => [1, 1],
             Self::Puff | Self::Flame | Self::Flare | Self::Shard => [2, 2],
+            Self::Fireball | Self::Billow | Self::Blaze => self.bake().map_or([1, 1], |bake| bake.tiles),
         }
     }
 
@@ -83,6 +131,9 @@ impl BuiltinTexture {
     /// it with the shape in their alpha. None for the Dot, which has no
     /// picture.
     pub fn picture(self) -> Option<(u32, Vec<u8>)> {
+        if let Some(book) = self.flipbook() {
+            return Some((book.width, book.picture()));
+        }
         let [across, down] = self.tiles();
         let tile = PICTURE_SIDE / across.max(down);
         let mut pixels = vec![0u8; (PICTURE_SIDE * PICTURE_SIDE * 4) as usize];
@@ -103,7 +154,7 @@ impl BuiltinTexture {
                     Self::Ring => ring(at),
                     Self::Flare => flare(at, which),
                     Self::Shard => shard(at, which),
-                    Self::Dot => [0.0, 0.0],
+                    Self::Dot | Self::Fireball | Self::Billow | Self::Blaze => [0.0, 0.0],
                 };
                 // Nothing at a tile's edge, so one tile never shows in the next.
                 let edge = (1.0 - at[0].abs().max(at[1].abs())) * tile as f32 * 0.5;
@@ -367,10 +418,19 @@ pub enum Starter {
     Magic,
     Mud,
     Clippings,
+    /// An explosion of flipbooks lit from six sides: a fireball that rolls
+    /// up glowing and cools into smoke the sun and lamps light, with its
+    /// flash, sparks, debris and light.
+    Fireball,
+    /// A column of billowing smoke lit from six sides.
+    SmokeCloud,
+    /// A fire of flipbooks lit from six sides, glowing by their
+    /// temperature, with smoke and embers.
+    Bonfire,
 }
 
 impl Starter {
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 15] = [
         Self::Fire,
         Self::Smoke,
         Self::Sparks,
@@ -383,6 +443,9 @@ impl Starter {
         Self::Magic,
         Self::Mud,
         Self::Clippings,
+        Self::Fireball,
+        Self::SmokeCloud,
+        Self::Bonfire,
     ];
 
     /// As the editor shows it.
@@ -400,6 +463,9 @@ impl Starter {
             Self::Magic => "Magic",
             Self::Mud => "Mud",
             Self::Clippings => "Clippings",
+            Self::Fireball => "Fireball",
+            Self::SmokeCloud => "Smoke Cloud",
+            Self::Bonfire => "Bonfire",
         }
     }
 
@@ -1168,6 +1234,133 @@ impl Starter {
                     },
                 ),
             ],
+            Self::Fireball => {
+                // The Explosion's flash, sparks and debris round a fireball and smoke lit from six sides.
+                let blast = Self::Explosion.make();
+                let of = |name: &str| blast.emitters.iter().find(|emitter| emitter.name == name).cloned();
+                let fireball = ParticleSystem {
+                    texture: ParticleTexture::Builtin(BuiltinTexture::Fireball),
+                    animate: true,
+                    rate: 0.0,
+                    burst: 9,
+                    looping: false,
+                    duration: 3.0,
+                    lifetime: [2.4, 3.0],
+                    speed: [0.6, 2.2],
+                    size: [3.4, 4.2],
+                    size_end: 1.6,
+                    color: [0.42, 0.4, 0.38, 1.0],
+                    color_end: [0.3, 0.29, 0.28, 1.0],
+                    opacity_curve: Curve::new(&[[0.0, 1.0], [0.7, 0.9], [1.0, 0.0]]),
+                    emission: 3.0,
+                    light: 60.0,
+                    light_range: 18.0,
+                    shape: EmitShape::Sphere,
+                    radius: 0.5,
+                    gravity: -0.12,
+                    drag: 2.2,
+                    spin: 14.0,
+                    softness: 0.9,
+                    ..haze
+                };
+                let smoke = ParticleSystem {
+                    texture: ParticleTexture::Builtin(BuiltinTexture::Billow),
+                    animate: true,
+                    burst: 10,
+                    rate: 0.0,
+                    looping: false,
+                    duration: 3.0,
+                    delay: 0.5,
+                    lifetime: [4.5, 6.5],
+                    speed: [0.8, 2.0],
+                    size: [3.0, 4.0],
+                    size_end: 1.8,
+                    color: [0.34, 0.33, 0.32, 0.9],
+                    opacity_curve: swell(0.15),
+                    shape: EmitShape::Sphere,
+                    radius: 0.8,
+                    gravity: -0.06,
+                    drag: 1.6,
+                    spin: 10.0,
+                    softness: 0.9,
+                    wind: 0.6,
+                    ..haze
+                };
+                let mut emitters: Vec<Emitter> = ["Flash"].into_iter().filter_map(of).collect();
+                emitters.push(named("Fireball", fireball));
+                emitters.push(named("Smoke", smoke));
+                emitters.extend(["Sparks", "Debris"].into_iter().filter_map(of));
+                emitters
+            }
+            Self::SmokeCloud => vec![named(
+                "Smoke",
+                ParticleSystem {
+                    texture: ParticleTexture::Builtin(BuiltinTexture::Billow),
+                    animate: true,
+                    rate: 2.5,
+                    lifetime: [5.0, 7.0],
+                    speed: [0.5, 0.9],
+                    size: [1.6, 2.2],
+                    size_end: 2.6,
+                    color: [0.55, 0.55, 0.56, 0.9],
+                    opacity_curve: swell(0.12),
+                    radius: 0.4,
+                    angle: 12.0,
+                    gravity: -0.05,
+                    drag: 0.25,
+                    spin: 8.0,
+                    softness: 0.9,
+                    wind: 0.8,
+                    ..haze
+                },
+            )],
+            Self::Bonfire => {
+                let fire = Self::Fire.make();
+                let of = |name: &str| fire.emitters.iter().find(|emitter| emitter.name == name).cloned();
+                let flames = ParticleSystem {
+                    texture: ParticleTexture::Builtin(BuiltinTexture::Blaze),
+                    animate: true,
+                    rate: 5.0,
+                    lifetime: [1.4, 1.8],
+                    speed: [0.15, 0.3],
+                    size: [1.6, 2.0],
+                    size_end: 1.1,
+                    color: [0.3, 0.28, 0.26, 1.0],
+                    opacity_curve: swell(0.2),
+                    emission: 3.0,
+                    light: 6.0,
+                    light_range: 8.0,
+                    radius: 0.2,
+                    angle: 5.0,
+                    gravity: -0.03,
+                    spin: 6.0,
+                    softness: 0.4,
+                    ..ParticleSystem::default()
+                };
+                let smoke = ParticleSystem {
+                    texture: ParticleTexture::Builtin(BuiltinTexture::Billow),
+                    animate: true,
+                    delay: 0.4,
+                    rate: 1.5,
+                    lifetime: [4.0, 5.5],
+                    speed: [0.9, 1.3],
+                    size: [1.0, 1.4],
+                    size_end: 3.0,
+                    color: [0.3, 0.3, 0.31, 0.7],
+                    opacity_curve: swell(0.2),
+                    radius: 0.25,
+                    angle: 8.0,
+                    gravity: -0.06,
+                    drag: 0.3,
+                    spin: 10.0,
+                    softness: 0.8,
+                    wind: 1.0,
+                    ..haze
+                };
+                let mut emitters = vec![named("Flames", flames), named("Smoke", smoke)];
+                emitters.extend(of("Embers"));
+                emitters
+            }
         };
         ParticleEffect { emitters }
     }

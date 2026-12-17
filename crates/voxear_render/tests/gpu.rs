@@ -5981,6 +5981,7 @@ fn every_starter_plays_its_emitters_and_shows() {
             Starter::Rain | Starter::Snow => (4.0, 2.5),
             Starter::MuzzleFlash => (1.2, 0.0),
             Starter::Explosion => (0.3, 0.3),
+            Starter::Fireball => (0.3, 0.8),
             Starter::Blood | Starter::Mud => (0.6, 0.35),
             Starter::Clippings => (0.4, 0.15),
             Starter::Magic => (1.2, 2.0),
@@ -6123,6 +6124,142 @@ fn a_particle_systems_light_lights_the_floor_round_it() {
     // The floor in front of the column, which no particle covers.
     let floor = |pixels: &[u8]| (300..340u32).flat_map(|x| (300..330u32).map(move |y| rgb_at(pixels, (x, y))[0])).sum::<i32>();
     assert!(floor(&casting) > floor(&unlit) + 4000, "lit by it: {} against {}", floor(&casting), floor(&unlit));
+}
+
+/// The floor scene at night with a lamp `lamp_x` metres to one side (none at 0), and one particle two metres across
+/// drawn with `texture`, `age` seconds into a life of three, as `change` makes it.
+fn one_particle(
+    texture: voxear_render::BuiltinTexture,
+    lamp_x: f32,
+    age: f32,
+    change: impl FnOnce(&mut voxear_render::ParticleSystem),
+) -> Option<Vec<u8>> {
+    use voxear_render::{ParticlePlayback, ParticleSystem, ParticleTexture, Sky};
+    let mut renderer = renderer()?;
+    let mut world = World::new();
+    world.spawn((Camera::default(), Transform::from_position(Vec3::new(0.0, 1.5, -6.0))));
+    world.insert_resource(Sky { ambient: 0.02, ..Sky::default() });
+    let cube = renderer.primitive(Primitive::Cube).unwrap();
+    // A dark wall far behind, out of the lamp's reach, so what is measured is the particle and not the lamp's
+    // light on the wall through it.
+    let dark = MaterialDesc { base_color: [0.02, 0.02, 0.02, 1.0], ..MaterialDesc::default() };
+    let dark = renderer.add_material(&dark).unwrap();
+    let wall = Transform::new(Vec3::new(0.0, 2.0, 30.0), Quat::IDENTITY, Vec3::new(90.0, 50.0, 0.2));
+    world.spawn((MeshRenderer::new(cube, dark), wall));
+    let sun = Quat::from_rotation_arc(Vec3::Z, Vec3::new(0.3, -0.6, 1.0).normalize());
+    world.spawn((Light::directional(Vec3::ONE, 0.02), Transform::new(Vec3::ZERO, sun, Vec3::ONE)));
+    if lamp_x != 0.0 {
+        let lamp = Light::point(Vec3::new(1.0, 0.85, 0.6), 30.0, 12.0);
+        world.spawn((lamp, Transform::from_position(Vec3::new(lamp_x, 1.6, -0.5))));
+    }
+    let mut system = ParticleSystem {
+        texture: ParticleTexture::Builtin(texture),
+        rate: 0.0,
+        burst: 1,
+        looping: false,
+        duration: 1.0,
+        lifetime: [3.0, 3.0],
+        speed: [0.0, 0.0],
+        size: [2.0, 2.0],
+        size_end: 1.0,
+        color: [0.8, 0.8, 0.8, 1.0],
+        color_end: [0.8, 0.8, 0.8, 1.0],
+        softness: 0.4,
+        ..ParticleSystem::default()
+    };
+    change(&mut system);
+    let mut time = 10.0;
+    let playback = ParticlePlayback { started: time - age, stopped: None };
+    world.spawn((system, playback, Transform::from_position(Vec3::new(0.0, 1.3, 0.0))));
+    world.insert_resource(steady_post());
+    run(&mut renderer, &world, &mut time, 4);
+    Some(renderer.read_pixels().unwrap().2)
+}
+
+#[test]
+fn six_way_lighting_turned_off_lights_a_puff_alike_on_both_sides() {
+    use voxear_render::BuiltinTexture::Puff;
+    let Some(six) = one_particle(Puff, -3.0, 0.5, |_| ()) else { return };
+    let flat = one_particle(Puff, -3.0, 0.5, |system| system.six_way = false).unwrap();
+    keep_image("particles six way on.png", &six);
+    keep_image("particles six way off.png", &flat);
+    // The red of its left and right halves, the puff standing over the middle of the picture.
+    let sides = |pixels: &[u8]| {
+        let lit = |columns: std::ops::Range<u32>| {
+            let all = (95..175u32).flat_map(|y| columns.clone().map(move |x| (x, y)));
+            all.map(|at| i64::from(rgb_at(pixels, at)[0])).sum::<i64>()
+        };
+        (lit(280..315), lit(315..350))
+    };
+    let ((left, right), (flat_left, flat_right)) = (sides(&six), sides(&flat));
+    assert!(left * 10 > right * 11, "lit from six sides, the lamp's side is the brighter: {left} against {right}");
+    // Lit as a ball it leans toward the lamp only as its picture does: much less than from six sides.
+    let (most, least) = (flat_left.max(flat_right), flat_left.min(flat_right));
+    assert!(most * 100 < least * 110, "lit as a ball, nearly alike: {flat_left} against {flat_right}");
+    assert!(left * flat_right > right * flat_left * 105 / 100, "six sides lean to the lamp: {left}/{right} against {flat_left}/{flat_right}");
+}
+
+/// How much redder than blue the middle of the picture is, added up: fire's glow, not grey smoke's light.
+fn middle_warmth(pixels: &[u8]) -> i64 {
+    let [r, _, b] = middle_light(pixels);
+    r - b
+}
+
+/// The red, green and blue of a particle in the middle of the picture, added up.
+fn middle_light(pixels: &[u8]) -> [i64; 3] {
+    let all = (100..260u32).flat_map(|y| (220..420u32).map(move |x| (x, y)));
+    all.fold([0; 3], |sum, at| {
+        let [r, g, b] = rgb_at(pixels, at);
+        [sum[0] + i64::from(r), sum[1] + i64::from(g), sum[2] + i64::from(b)]
+    })
+}
+
+#[test]
+fn a_fireball_flipbook_glows_by_its_temperature_and_cools() {
+    use voxear_render::BuiltinTexture::Fireball;
+    let burning = |age: f32, emission: f32| {
+        one_particle(Fireball, -3.0, age, |system| {
+            system.animate = true;
+            system.emission = emission;
+        })
+    };
+    // A tenth of the way through its life the fireball is grown and still burning; near its end it is smoke.
+    let Some(hot) = burning(0.3, 3.0) else { return };
+    let cold = burning(0.3, 0.0).unwrap();
+    let cooled = burning(2.8, 3.0).unwrap();
+    let cooled_cold = burning(2.8, 0.0).unwrap();
+    keep_image("particles fireball hot.png", &hot);
+    keep_image("particles fireball no emission.png", &cold);
+    keep_image("particles fireball cooled.png", &cooled);
+    // How much warmer its glow makes it than the same frame lit alone.
+    let glow = middle_warmth(&hot) - middle_warmth(&cold);
+    let glow_cooled = middle_warmth(&cooled) - middle_warmth(&cooled_cold);
+    let [r, g, b] = middle_light(&hot);
+    assert!(glow > 20_000, "its fire glows: {glow} warmer than unlit by it");
+    assert!(r > b * 3 / 2 && r > g, "orange, not white: {r}, {g}, {b}");
+    // Near its end it has cooled into smoke: the glow is gone, or nearly.
+    assert!(glow_cooled * 4 < glow, "cooled: {glow_cooled} warmer, after {glow}");
+}
+
+#[test]
+fn an_emission_ramp_colours_the_fire() {
+    use voxear_core::curve::Gradient;
+    use voxear_render::BuiltinTexture::Fireball;
+    let green = Gradient::new(&[[0.0, 0.0, 0.0, 0.0], [1.0, 0.1, 1.0, 0.2]]);
+    let burning = |emission: f32| {
+        one_particle(Fireball, 0.0, 0.3, |system| {
+            system.animate = true;
+            system.emission = emission;
+            system.emission_ramp = green;
+        })
+    };
+    let Some(ramped) = burning(3.0) else { return };
+    let unlit = burning(0.0).unwrap();
+    keep_image("particles fireball green ramp.png", &ramped);
+    // What its glow adds to the frame lit alone.
+    let (glowing, alone) = (middle_light(&ramped), middle_light(&unlit));
+    let [r, g, b] = [0, 1, 2].map(|k| glowing[k] - alone[k]);
+    assert!(g > 20_000 && g > r * 2 && g > b * 2, "green fire: {r}, {g}, {b} more than without");
 }
 
 /// How many pixels of `pixels` in rows `rows` are much brighter in red than in `before`.

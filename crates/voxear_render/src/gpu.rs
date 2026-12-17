@@ -1662,6 +1662,13 @@ pub struct GpuParticleSystem {
     /// share of its size, how far it splits colours, its shape's number and
     /// the width of a ring's band or a ripple's waves.
     pub distortion: [f32; 4],
+    /// Six-way lighting's heat: how bright the temperature in its light
+    /// map's alpha glows, how many keys its Emission ramp has, and the
+    /// ramp, a key to a row, `[where, red, green, blue]`.
+    pub heat: f32,
+    pub heat_keys: u32,
+    pub _heat_pad: [u32; 2],
+    pub heat_ramp: [[f32; 4]; 8],
 }
 
 /// A particle striking what the main view sees, as the step writes it for a
@@ -1956,7 +1963,7 @@ mod tests {
         assert_eq!(size_of::<GpuUiPanel>(), 48);
         assert_eq!(size_of::<GpuSmoke>(), 96);
         assert_eq!(size_of::<GpuMist>(), 64);
-        assert_eq!(size_of::<GpuParticleSystem>(), 64 + 16 * 9 + 64 * 3 + 128 + 16 + 64 + 16 * 10);
+        assert_eq!(size_of::<GpuParticleSystem>(), 64 + 16 * 9 + 64 * 3 + 128 + 16 + 64 + 16 * 10 + 16 + 128);
         assert_eq!(size_of::<GpuParticle>(), 36);
         assert_eq!(size_of::<GpuParticleSim>(), 16 + 32 + 16 + 48 * crate::forces::MAX_FORCES);
         assert_eq!(size_of::<GpuDebugLine>(), 48);

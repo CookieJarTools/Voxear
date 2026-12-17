@@ -2813,6 +2813,7 @@ impl Content {
             return Ok(template.clone());
         }
         let objs = prefab::expand_prefab(self, guid)?;
+        crate::animation::read_ahead(self, &objs);
         let template = Arc::new(Template::resolve(self, renderer, &objs)?);
         self.prefabs.templates[index] = Some(template.clone());
         Ok(template)

@@ -36,7 +36,7 @@ use voxear_scene::{Destroying, Transform};
 pub use actions::{ActionCommand, MotionMarks, take_marks};
 pub use bone_attachment::{BoneAttachment, attach_to_bones, register as register_bone_attachments};
 pub(crate) use bone_attachment::{hide, hide_only, show_all};
-pub use clips::{CLIP_PART, ClipSource, Clips, clips_found_for_scripts, give_clips};
+pub use clips::{CLIP_PART, ClipSource, Clips, clips_found_for_scripts, give_clips, read_ahead};
 pub use follow::{FollowSkeleton, follow_skeletons, followed};
 pub use mob_motion::{
     MobBones, MobMotion, MobMotionState, MobPoser, MotionInput, animate_mobs, attack as mob_attack, give_mob_bones,

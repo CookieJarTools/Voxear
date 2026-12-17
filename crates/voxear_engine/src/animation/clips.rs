@@ -153,3 +153,29 @@ pub fn give_clips(world: &mut World, content: &mut Content) {
         }
     }
 }
+
+/// Starts reading, behind the game, the clip files that `objs`' Animators and
+/// Motion Matchers play, as a prefab loads: an Obj made from it later finds
+/// them read, or being read, rather than stopping the game while dozens of
+/// files are read at once.
+pub fn read_ahead(content: &mut Content, objs: &[crate::prefab::FlatObj]) {
+    let mut wanted: Vec<String> = Vec::new();
+    for obj in objs {
+        if let Some(animator) = obj.data.animator.as_ref().filter(|animator| !animator.clip.is_empty()) {
+            wanted.push(animator.clip.clone());
+        }
+        let Some(matcher) = obj.data.motion_matcher.as_ref().filter(|matcher| !matcher.motion_set.is_empty()) else {
+            continue;
+        };
+        let guid = content.parse(&matcher.motion_set).ok().and_then(|parsed| parsed.guid());
+        let set = guid.and_then(|guid| content.motion_set(guid));
+        wanted.extend(set.iter().flat_map(|set| set.clips()).map(str::to_string));
+    }
+    let mut files: Vec<_> =
+        wanted.iter().filter_map(|reference| content.parse(reference).ok().and_then(|parsed| parsed.guid())).collect();
+    files.sort_unstable();
+    files.dedup();
+    for guid in files {
+        content.ask_clip_file(guid);
+    }
+}

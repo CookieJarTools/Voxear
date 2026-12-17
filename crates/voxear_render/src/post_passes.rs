@@ -72,6 +72,9 @@ pub struct PostInput {
     /// The smokes, laid over the scene after the fog and before the
     /// particles.
     pub smoke: Option<crate::smoke::Draw>,
+    /// How many Distortions there are in the world, drawn with the
+    /// distortion particles into an image the Composite reads.
+    pub distortions: u32,
     /// Each pixel's normal and roughness, when the depth passes wrote them,
     /// which TAA reads to tell mirrors by (`post.surface_texture`).
     pub surface: Option<ImageId>,
@@ -173,6 +176,7 @@ pub fn record(
     if let Some(particles) = input.particles.clone() {
         crate::particles::record(fg, (gpu, bindless), (pipelines, push), particles, input.fog_volume)?;
     }
+    let distortion = record_distortion(fg, (gpu, bindless), (pipelines, push), input, drawn(HDR_FORMAT))?;
     if let Some(under) = input.under_water.clone() {
         crate::water::record_under(fg, (pipelines, push), under);
     }
@@ -272,8 +276,11 @@ pub fn record(
     let finish = sharpened || input.keep_ldr || pack_final.is_some() || tonemapped;
     let composited = if finish { fg.create_image(gpu, bindless, "ldr", full(LDR_FORMAT))? } else { input.output };
     let bloom_texture = if bloom { fg.texture(levels[0].0).0 } else { NO_TEXTURE };
-    let push = Push { textures: [fg.texture(scene).0, bloom_texture, 0, 0], output: u32::from(!finish), ..push };
+    let distortion_texture = distortion.map_or(NO_TEXTURE, |image| fg.texture(image).0);
+    let textures = [fg.texture(scene).0, bloom_texture, distortion_texture, 0];
+    let push = Push { textures, output: u32::from(!finish), ..push };
     let mut images = vec![(scene, ImageAccess::Sampled), (composited, ImageAccess::ColorAttachment)];
+    images.extend(distortion.map(|image| (image, ImageAccess::Sampled)));
     if bloom {
         images.push((levels[0].0, ImageAccess::Sampled));
     }
@@ -312,6 +319,47 @@ pub fn record(
         fg.add_pass("Finish", &images, &[], move |ctx| draw_into(ctx, pipelines.finish, &push, output, rect));
     }
     Ok(finish.then_some(finished))
+}
+
+/// The frame's distortion image, `desc` at the size the scene is drawn: the
+/// world's Distortions, then the particles drawn as Distortion, each adding
+/// how far it moves the picture and splits its colours (see `distortion`).
+/// None when the frame has neither.
+fn record_distortion(
+    fg: &mut FrameGraph<'_>,
+    (gpu, bindless): (&Gpu, &mut Bindless),
+    (pipelines, push): (Pipelines, Push),
+    input: &PostInput,
+    desc: ImageDesc,
+) -> Result<Option<ImageId>> {
+    let particles = input.particles.as_ref().filter(|particles| particles.distorts());
+    if input.distortions == 0 && particles.is_none() {
+        return Ok(None);
+    }
+    let image = fg.create_image(gpu, bindless, "distortion", desc)?;
+    let depth = input.depth;
+    let push = Push { textures: [fg.texture(depth).0, 0, 0, 0], ..push };
+    let count = input.distortions;
+    let images = [(depth, ImageAccess::Sampled), (image, ImageAccess::ColorAttachment)];
+    fg.add_pass("Distortion", &images, &[], move |ctx| {
+        let nothing = vk::ClearValue { color: vk::ClearColorValue { float32: [0.0; 4] } };
+        let color = [vk::RenderingAttachmentInfo::default()
+            .image_view(ctx.view(image))
+            .image_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
+            .load_op(vk::AttachmentLoadOp::CLEAR)
+            .clear_value(nothing)
+            .store_op(vk::AttachmentStoreOp::STORE)];
+        begin_rendering(ctx, ctx.extent(image), &color, None);
+        if count > 0 {
+            bind(ctx, pipelines.distortion, vk::PipelineBindPoint::GRAPHICS, &push);
+            unsafe { ctx.gpu.device.cmd_draw(ctx.cmd, count * 6, 1, 0, 0) };
+        }
+        unsafe { ctx.gpu.device.cmd_end_rendering(ctx.cmd) };
+    });
+    if let Some(particles) = particles {
+        crate::particles::record_distortion(fg, (pipelines, push), particles, image);
+    }
+    Ok(Some(image))
 }
 
 /// The picture drawn in pixels, `small`, enlarged into `output`, or into

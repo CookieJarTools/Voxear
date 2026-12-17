@@ -646,6 +646,27 @@ struct Post
     float warpPad0;
     float warpPad1;
     float warpPad2;
+    // Chromatic distortion (src/post.rs's ScreenDistortion): the fringe and its angle; the lens's bend; how far bends split colours, and whether into a spectrum; the glitch, its speed, size
+    // and shape (1 for blocks); the steps bends move in, in pixels; how much the world's show; the ring pulse, its
+    // radius and width; and the tint, linear, and how much of it.
+    uint distortionPad0;
+    float fringe;
+    float fringeAngle;
+    float lens;
+    float split;
+    uint spectrum;
+    float glitch;
+    float glitchSpeed;
+    float glitchSize;
+    uint glitchBlocks;
+    float distortionBlocks;
+    float localDistortion;
+    float pulse;
+    float pulseRadius;
+    float pulseWidth;
+    float distortionTintAmount;
+    float3 distortionTint;
+    float distortionPad;
     float4 lookValues[LOOK_VALUES];
 };
 
@@ -1717,6 +1738,28 @@ struct Smoke
 };
 
 // A mist's trail, as smoke.slang draws it; mirrors GpuMist in src/gpu.rs.
+// A Distortion in the world (src/distortion.rs's GpuDistortion): its middle and radius now; for one lying flat,
+// which ways its quad runs, zero for one facing the camera; how strong it is now, how wide its band, its shape
+// (DISTORT_RING and on in post.slang), how far it splits colours, how far it twists in radians, its steps (0 for
+// smooth), and how far its waves have moved.
+struct Distortion
+{
+    float3 center;
+    float radius;
+    float3 across;
+    float strength;
+    float3 up;
+    float width;
+    uint shape;
+    float split;
+    float twist;
+    float blocks;
+    float phase;
+    float pad0;
+    float pad1;
+    float pad2;
+};
+
 struct Mist
 {
     float3 low;
@@ -1815,6 +1858,9 @@ struct ParticleSystem
     // pictures it reads, NO_TEXTURE for one it has none for.
     uint graph;
     uint3 graphPictures;
+    // Drawn as Distortion (PARTICLES_DISTORTS): how far each particle moves the picture, as a share of its size; how
+    // far it splits colours; its shape (DISTORT_RING and on); and the width of a ring's band or a ripple's waves.
+    float4 distortion;
 };
 
 // A simulated particle, kept from frame to frame (GpuParticle in src/gpu.rs): where it is and how fast it goes, in
@@ -2468,6 +2514,8 @@ struct Buffers
     // (src/blend_shapes.rs, skinning.slang).
     uint* shapes;
     float* shapeWeights;
+    // This frame's Distortions in the world, the nearest first (post.slang's distortionFragment).
+    Distortion* distortions;
 };
 
 static const uint INSTANCE_BONES_WEIGHED = 1;

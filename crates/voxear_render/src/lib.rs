@@ -62,6 +62,7 @@ mod particles;
 mod passes;
 pub mod pixels;
 mod dice;
+pub mod distortion;
 mod mist;
 mod skeleton;
 mod baked_clips;
@@ -156,7 +157,11 @@ pub use skeleton::{Bone, BonePose, CLIP_RATE, Clip, ModelAnimation, ShapeCurve, 
 pub use post::{
     AmbientOcclusion, AmbientOcclusionQuality, AntiAliasing, AntiAliasingMode, Bloom, ContactShadows, DepthOfField, Exposure, Fog,
     GiSource, GlobalIllumination, Reflections,
-    Grading, MotionBlur, Pixels, PostProcess, ScriptPost, Tonemap, Tonemapper, UpscaleQuality, Upscaler, Vignette,
+    ColourSplit, GlitchShape, Grading, MotionBlur, Pixels, PostProcess, ScreenDistortion, ScriptPost, Tonemap, Tonemapper,
+    UpscaleQuality, Upscaler, Vignette,
+};
+pub use distortion::{
+    Distortion, DistortionFacing, DistortionPlayback, DistortionPreset, DistortionShape, ScreenPulse, ScreenPulses,
 };
 pub use previews::{
     MAX_PREVIEW_SIZE, MAX_VIEW_SIZE, PREVIEW_ATLAS_SIZE, PreviewCamera, PreviewId, PreviewImage, PreviewOptions,
@@ -217,7 +222,7 @@ pub use particle_meshes::{BuiltinMesh, ParticleMesh, ParticleMeshes};
 pub use particle_sim::{DEFAULT_PARTICLE_BUDGET, MAX_HITS as MAX_PARTICLE_HITS, MAX_PARTICLE_BUDGET, ParticleBudget, ParticleCounts, ParticleHit};
 pub use particles::{
     MAX_PARTICLE_LIGHTS, EmitShape, ParticleBlend, ParticleCollision, ParticleGraphInfo, ParticleGraphs, ParticlePlayback, ParticleSpace, ParticleSystem, ParticleTime,
-    ParticleHalfSize, ParticleTrails,
+    ParticleDistortion, ParticleHalfSize, ParticleTrails,
 };
 pub use mist::{MAX_MIST_POINTS, MIST_RISE, Mist, MistTrail};
 pub use print_ghost::{GHOST_GREEN, GHOST_RED, MAX_PRINT_GHOSTS, PrintGhost, PrintGhostLook, PrintGhosts};
@@ -595,6 +600,8 @@ struct FrameBuffers {
     smoke_holes: Buffer,
     mists: Buffer,
     mist_points: Buffer,
+    /// This frame's Distortions in the world (see `distortion`).
+    distortions: Buffer,
     /// This view's UI panels (see `ui_panels`).
     ui_panels: Buffer,
     /// This view's terrains and the patches it draws of them (see `terrain`).
@@ -3770,6 +3777,7 @@ impl View {
                 smoke_holes,
                 mists,
                 mist_points,
+                distortions,
                 ui_panels,
                 terrain,
                 blocks,
@@ -3816,6 +3824,7 @@ impl View {
                 smoke_holes,
                 mists,
                 mist_points,
+                distortions,
                 ui_panels,
                 terrain,
                 blocks,
@@ -5182,6 +5191,7 @@ impl View {
                 smoke_holes: buffers.smoke_holes.address,
                 mists: buffers.mists.address,
                 mist_points: buffers.mist_points.address,
+                distortions: buffers.distortions.address,
                 diced_instances: buffers.diced_instances.address,
                 dice_counts: buffers.dice_counts.address,
                 dice_splits: buffers.dice_splits.address,
@@ -5295,6 +5305,12 @@ impl View {
         };
         buffers.mists.write(0, &mists);
         buffers.mist_points.write(0, &mist_points);
+        // Distortions bend the view's own picture; none are drawn through a Portal.
+        let distortions = match portal {
+            Some(_) => Vec::new(),
+            None => distortion::gather(world, (camera, &|entity| extracted.sees(entity)), setup.time),
+        };
+        buffers.distortions.write(0, &distortions);
         // The weather's grids, none through a Portal: what lies on the far side is the level's weather alone.
         let none = || vec![0u32; weather_maps::HEADER];
         let maps = match portal {
@@ -5575,6 +5591,7 @@ impl View {
             smokes: smokes.len() as u32,
             smoke_noise: assets.smoke_noise.0,
             mists: mists.len() as u32,
+            distortions: distortions.len() as u32,
             probes,
             terrain: view_terrains,
             blocks: view_blocks,
@@ -5681,6 +5698,7 @@ impl View {
             under_water,
             particles,
             smoke,
+            distortions: frame_setup.distortions,
             surface,
             pack,
             fsr3: pipelines.fsr3.map(|fsr3| post_passes::Fsr3Input {
@@ -6175,6 +6193,12 @@ fn create_frame_buffers(gpu: &Gpu, prefix: &str, slot: usize) -> Result<FrameBuf
         mist_points: gpu.create_buffer(
             &format!("{prefix}mist points {slot}"),
             (mist::MAX_MISTS * mist::MAX_MIST_POINTS * 16) as u64,
+            storage,
+            host,
+        )?,
+        distortions: gpu.create_buffer(
+            &format!("{prefix}distortions {slot}"),
+            (distortion::MAX_DISTORTIONS * size_of::<gpu::GpuDistortion>()) as u64,
             storage,
             host,
         )?,

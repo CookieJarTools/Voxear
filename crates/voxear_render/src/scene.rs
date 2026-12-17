@@ -869,6 +869,12 @@ pub fn extract(
         _ => None,
     };
     let mut post = post;
+    // The screen pulses playing now, over the view's own distortion: not through a Portal, nor in a debug view.
+    if let (None, DEBUG_VIEW_NONE, Some(pulses)) =
+        (through, options.debug_view, world.resource::<crate::distortion::ScreenPulses>())
+    {
+        post.distortion = pulses.over(post.distortion, time);
+    }
     if grid.is_some() {
         post.anti_aliasing.mode = AntiAliasingMode::Off;
         post.anti_aliasing.sharpness = 0.0;

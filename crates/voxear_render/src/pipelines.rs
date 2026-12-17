@@ -208,6 +208,10 @@ pub struct Pipelines {
     pub particle_meshes: vk::Pipeline,
     /// Lays the particles drawn at half size over the scene.
     pub particle_composite: vk::Pipeline,
+    /// Particles drawn as Distortion, and the world's Distortions, each
+    /// adding to the frame's distortion image (see `distortion`).
+    pub particle_distortion: vk::Pipeline,
+    pub distortion: vk::Pipeline,
     pub sea_spray: vk::Pipeline,
     /// The spray over Streams' rapids.
     pub stream_spray: vk::Pipeline,
@@ -1094,6 +1098,19 @@ impl Pipelines {
             })?,
             // Meshes hide one another and what is behind them, so they test against the depth and draw into it; and
             // they say how far they moved, as the scene's surfaces do.
+            // Bending the picture rather than drawing over it: each adds how far it moves it and splits its colours.
+            particle_distortion: graphics(&GraphicsPipelineDesc {
+                color_formats: hdr,
+                cull: vk::CullModeFlags::NONE,
+                blend: Blend::Additive,
+                ..GraphicsPipelineDesc::new("Particles (distortion)", particles, c"particleVertex", c"particleDistortionFragment")
+            })?,
+            distortion: graphics(&GraphicsPipelineDesc {
+                color_formats: hdr,
+                cull: vk::CullModeFlags::NONE,
+                blend: Blend::Additive,
+                ..GraphicsPipelineDesc::new("Distortion", post, c"distortionVertex", c"distortionFragment")
+            })?,
             particle_meshes: graphics(&GraphicsPipelineDesc {
                 color_formats: scene_formats,
                 depth_format: Some(DEPTH_FORMAT),
@@ -1693,6 +1710,8 @@ impl Pipelines {
             self.particle_ribbon,
             self.particle_meshes,
             self.particle_composite,
+            self.particle_distortion,
+            self.distortion,
             self.sea_spray,
             self.stream_spray,
             self.smoke_march,

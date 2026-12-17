@@ -231,6 +231,9 @@ pub struct Frame {
     /// How many smokes and mists there are, drawn after the fog too.
     pub smokes: u32,
     pub mists: u32,
+    /// How many Distortions there are in the world, drawn into the frame's
+    /// distortion image before the Composite reads it (post_passes).
+    pub distortions: u32,
     /// The smoke's and mist's baked noise.
     pub smoke_noise: u32,
     /// The GI's probes, whose rays are traced once the opaque passes are

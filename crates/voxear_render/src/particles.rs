@@ -181,16 +181,21 @@ pub enum ParticleBlend {
     Alpha,
     /// Adding their light to it: sparks, fire, magic.
     Additive,
+    /// Drawing no colour, but bending the picture behind them and splitting
+    /// its colours, as their Distortion settings say: shockwaves, heat,
+    /// warping magic.
+    Distortion,
 }
 
 impl ParticleBlend {
-    pub const ALL: [Self; 2] = [Self::Alpha, Self::Additive];
+    pub const ALL: [Self; 3] = [Self::Alpha, Self::Additive, Self::Distortion];
 
     /// As the editor shows it.
     pub fn name(self) -> &'static str {
         match self {
             Self::Alpha => "Alpha",
             Self::Additive => "Additive",
+            Self::Distortion => "Distortion",
         }
     }
 }
@@ -362,6 +367,37 @@ pub struct ParticleSystem {
     /// Look where each is drawn.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub graph: Option<voxear_assets::AssetGuid>,
+    /// How its particles bend the picture when it is drawn as Distortion.
+    #[serde(skip_serializing_if = "ParticleDistortion::is_default")]
+    pub distortion: ParticleDistortion,
+}
+
+/// How a Particle System drawn as Distortion bends the picture behind each
+/// particle, as much as the particle is opaque there: its colour's alpha
+/// over its life and its picture's (see `distortion`).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ParticleDistortion {
+    pub shape: crate::distortion::DistortionShape,
+    /// How far each moves the picture, as a share of its own size.
+    pub strength: f32,
+    /// How far colours split apart as it bends them.
+    pub split: f32,
+    /// How wide a Ring's band, or a Ripple's waves, are, as a share of its
+    /// radius.
+    pub width: f32,
+}
+
+impl Default for ParticleDistortion {
+    fn default() -> Self {
+        Self { shape: crate::distortion::DistortionShape::Disk, strength: 0.15, split: 0.5, width: 0.3 }
+    }
+}
+
+impl ParticleDistortion {
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
 }
 
 /// The project's particle graphs as the renderer calls them: each by its
@@ -500,6 +536,7 @@ impl Default for ParticleSystem {
             mesh: None,
             effect: None,
             graph: None,
+            distortion: ParticleDistortion::default(),
         }
     }
 }
@@ -627,6 +664,9 @@ pub struct Drawn {
     /// large on screen, which cover many pixels many times over and show no
     /// less for it.
     pub half: bool,
+    /// Drawn as Distortion: into the frame's distortion image, not the
+    /// scene (see `record_distortion`).
+    pub distorts: bool,
 }
 
 /// Whether soft particles large on screen are drawn at half size: a
@@ -712,19 +752,21 @@ pub(crate) fn gather(
                 (drawn.mesh, drawn.mesh_material, drawn.flags) = (mesh.mesh, mesh.material, drawn.flags | MESH);
             }
             let mesh = mesh.flatten().map(|mesh| (mesh.first_index, mesh.index_count));
-            // Soft, flat and large on screen: at half size.
+            // Soft, flat and large on screen: at half size. Distortion is drawn flat, into an image of its own.
+            let distorts = system.blend == ParticleBlend::Distortion && mesh.is_none();
             let flat = mesh.is_none() && system.trails == ParticleTrails::Off && system.softness > 0.0;
-            let half = halving && flat && system.largest() > HALF_SIZE_FROM * distance.sqrt().max(1.0);
+            let half = halving && flat && !distorts && system.largest() > HALF_SIZE_FROM * distance.sqrt().max(1.0);
             if !simulated {
                 if system.slots() > 0 {
-                    let how = Drawn { count: system.slots(), trails: ParticleTrails::Off, mesh, half };
+                    let how = Drawn { count: system.slots(), trails: ParticleTrails::Off, mesh, half, distorts };
                     systems.push((distance, drawn, how));
                 }
                 continue;
             }
             let Some(at) = placed.get(&(entity, emitter)) else { continue };
             let drawn = GpuParticleSystem { pool_first: at.first, capacity: at.capacity, head: at.oldest, ..drawn };
-            systems.push((distance, drawn, Drawn { count: at.capacity, trails: system.trails, mesh, half }));
+            let how = Drawn { count: at.capacity, trails: system.trails, mesh, half, distorts };
+            systems.push((distance, drawn, how));
         }
     }
     // The splash where falling water of a world of blocks lands: mist hanging over its foot, and spray thrown up.
@@ -734,7 +776,7 @@ pub(crate) fn gather(
             // Worked out from their age alone: they have no particles kept for them.
             debug_assert!(!system.is_simulated(), "a fall's splash is not simulated");
             let half = halving && system.largest() > HALF_SIZE_FROM * distance.sqrt().max(1.0);
-            let how = Drawn { count: system.slots(), trails: ParticleTrails::Off, mesh: None, half };
+            let how = Drawn { count: system.slots(), trails: ParticleTrails::Off, mesh: None, half, distorts: false };
             let drawn = gpu(&system, Mat4::from_translation(foot.at), time, None);
             systems.push((distance, GpuParticleSystem { flags: drawn.flags & !SIMULATED, ..drawn }, how));
         }
@@ -952,6 +994,7 @@ pub(crate) fn record(
     let read: Vec<_> = sampled.iter().chain(&fog_volume).map(|&image| (image, ImageAccess::Sampled)).collect();
     let buffers: Vec<_> = [Some(clusters), pool].into_iter().flatten().map(|b| (b, BufferAccess::ShaderRead)).collect();
     let meshes: Vec<(u32, Drawn)> = (0..).zip(counts.iter().copied()).filter(|(_, drawn)| drawn.mesh.is_some()).collect();
+    // Those drawn as Distortion go into the frame's distortion image, after (`record_distortion`).
     if !meshes.is_empty() {
         let drawn = ImageAccess::ColorAttachment;
         let mut images = vec![(hdr, drawn), (velocity, drawn), (depth, ImageAccess::DepthAttachment)];
@@ -975,7 +1018,7 @@ pub(crate) fn record(
     // The flat ones in three goes. Those big enough on screen are drawn at half size and laid over the scene;
     // the systems further off than any of them are drawn before that, so the big ones cover them, and the rest
     // after, over them.
-    let listed: Vec<(u32, Drawn)> = (0..).zip(counts.iter().copied()).collect();
+    let listed: Vec<(u32, Drawn)> = (0..).zip(counts.iter().copied()).filter(|(_, drawn)| !drawn.distorts).collect();
     let (behind, rest) = listed.split_at(listed.iter().position(|(_, drawn)| drawn.half).unwrap_or(0));
     let halved: Vec<(u32, Drawn)> = rest.iter().filter(|(_, drawn)| drawn.half).copied().collect();
     let front: Vec<(u32, Drawn)> = rest.iter().filter(|(_, drawn)| !drawn.half).copied().collect();
@@ -1033,6 +1076,38 @@ pub(crate) fn record(
         unsafe { ctx.gpu.device.cmd_end_rendering(ctx.cmd) };
     });
     Ok(())
+}
+
+impl Draw {
+    /// Whether any of its systems is drawn as Distortion.
+    pub(crate) fn distorts(&self) -> bool {
+        self.counts.iter().any(|drawn| drawn.distorts)
+    }
+}
+
+/// Records the systems drawn as Distortion into `image`, the frame's
+/// distortion image, after the rest are drawn and stepped: each particle
+/// adds how far it moves the picture and splits its colours, nothing where
+/// the scene stands in front of it.
+pub(crate) fn record_distortion(fg: &mut FrameGraph<'_>, (pipelines, push): (Pipelines, Push), draw: &Draw, image: ImageId) {
+    let Targets { depth, sampled, clusters, pool, extent, .. } = draw.targets.clone();
+    let systems: Vec<(u32, u32)> =
+        (0..).zip(draw.counts.iter()).filter(|(_, drawn)| drawn.distorts).map(|(at, drawn)| (at, drawn.count)).collect();
+    let mut images = vec![(image, ImageAccess::ColorAttachment), (depth, ImageAccess::Sampled)];
+    images.extend(sampled.iter().map(|&image| (image, ImageAccess::Sampled)));
+    let buffers: Vec<_> = [Some(clusters), pool].into_iter().flatten().map(|b| (b, BufferAccess::ShaderRead)).collect();
+    // Tested against the scene's depth, as the rest are (`push.textures.x`), at full size.
+    let push = Push { textures: [fg.texture(depth).0, crate::gpu::NO_TEXTURE, 1, 0], ..push };
+    fg.add_pass("Particles (distortion)", &images, &buffers, move |ctx| {
+        let color = [attachment(ctx.view(image), vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL, None)];
+        begin_rendering(ctx, extent, &color, None);
+        bind(ctx, pipelines.particle_distortion, vk::PipelineBindPoint::GRAPHICS, &push);
+        for &(system, count) in &systems {
+            ctx.bindless.push(ctx.gpu, ctx.cmd, &Push { source: system, ..push });
+            unsafe { ctx.gpu.device.cmd_draw(ctx.cmd, count * 6, 1, 0, 0) };
+        }
+        unsafe { ctx.gpu.device.cmd_end_rendering(ctx.cmd) };
+    });
 }
 
 /// Draws the flat particles of `systems`, each its place among the frame's and how it is drawn: its tail or
@@ -1131,6 +1206,8 @@ const MESH: u32 = 4096;
 pub(crate) const HITS: u32 = 8192;
 /// Its particles are not drawn under anything that stops rain.
 const SHELTERED: u32 = 16384;
+/// Its particles bend the picture, drawn into the frame's distortion image.
+const DISTORTS: u32 = 65536;
 /// Its room in the pool holds none of its own particles yet: only for the
 /// pass that steps them.
 pub(crate) const FRESH: u32 = 32;
@@ -1156,6 +1233,7 @@ pub(crate) fn gpu(
         (system.mesh.is_some(), MESH),
         (system.hit_events && system.collision != ParticleCollision::Off, HITS),
         (system.sheltered, SHELTERED),
+        (system.blend == ParticleBlend::Distortion, DISTORTS),
         (system.trails == ParticleTrails::Particles, TRAILS),
         (system.trails == ParticleTrails::Ribbon, RIBBON),
         (system.trails == ParticleTrails::Ribbon && sending(system, time - started, playback.stopped.map(|s| s - started)), RIBBON_FED),
@@ -1217,6 +1295,12 @@ pub(crate) fn gpu(
         trail_part: (time.max(0.0) / interval).fract(),
         trail_width: system.trail_width.max(0.0),
         trail_interval: interval,
+        distortion: [
+            system.distortion.strength.clamp(-2.0, 2.0),
+            system.distortion.split.clamp(0.0, 4.0),
+            system.distortion.shape.index() as f32,
+            system.distortion.width.clamp(0.01, 1.0),
+        ],
         ..GpuParticleSystem::default()
     }
 }

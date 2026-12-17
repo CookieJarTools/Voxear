@@ -1247,6 +1247,29 @@ pub struct GpuPost {
     pub warp_waver: f32,
     pub warp_speed: f32,
     pub _warp_pad: [f32; 3],
+    /// Chromatic distortion (`post::ScreenDistortion`): the fringe and its
+    /// angle in radians, the lens's bend, how far bends split colours and
+    /// whether into a spectrum; the glitch, its speed, size and shape; the
+    /// steps bends move in, in pixels, and how much the world's show; the
+    /// ring pulse, its radius and width; and the tint.
+    pub _distortion_pad0: u32,
+    pub fringe: f32,
+    pub fringe_angle: f32,
+    pub lens: f32,
+    pub split: f32,
+    pub spectrum: u32,
+    pub glitch: f32,
+    pub glitch_speed: f32,
+    pub glitch_size: f32,
+    pub glitch_blocks: u32,
+    pub distortion_blocks: f32,
+    pub local_distortion: f32,
+    pub pulse: f32,
+    pub pulse_radius: f32,
+    pub pulse_width: f32,
+    pub distortion_tint_amount: f32,
+    pub distortion_tint: [f32; 3],
+    pub _distortion_pad: f32,
     pub look_values: [[f32; 4]; crate::looks::LOOK_VALUES],
 }
 
@@ -1407,6 +1430,8 @@ pub struct GpuBuffers {
     /// this frame's skinning jobs wear (see `blend_shapes` and `skinning`).
     pub shapes: u64,
     pub shape_weights: u64,
+    /// This frame's Distortions in the world (see `distortion`).
+    pub distortions: u64,
 }
 
 /// A print ghost as `shaders/print_ghost.slang` draws it: from its print's
@@ -1471,6 +1496,28 @@ pub struct GpuMist {
     pub count: u32,
     pub seed: f32,
     pub _pad: f32,
+}
+
+/// A Distortion as `shaders/post.slang` draws it into the frame's
+/// distortion image: its middle and radius now; for one lying flat, which
+/// ways its quad runs, zero for one facing the camera; its strength now,
+/// band width, shape, colour split, twist in radians, steps, and how far
+/// its waves have moved. Mirrors `Distortion` in `common.slang`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct GpuDistortion {
+    pub center: [f32; 3],
+    pub radius: f32,
+    pub across: [f32; 3],
+    pub strength: f32,
+    pub up: [f32; 3],
+    pub width: f32,
+    pub shape: u32,
+    pub split: f32,
+    pub twist: f32,
+    pub blocks: f32,
+    pub phase: f32,
+    pub _pad: [f32; 3],
 }
 
 /// A smoke as `shaders/smoke.slang` marches through it: its grid's first
@@ -1611,6 +1658,10 @@ pub struct GpuParticleSystem {
     /// and the pictures it reads, by their textures, `NO_TEXTURE` for none.
     pub graph: u32,
     pub graph_pictures: [u32; 3],
+    /// Drawn as Distortion: how far each particle moves the picture, as a
+    /// share of its size, how far it splits colours, its shape's number and
+    /// the width of a ring's band or a ripple's waves.
+    pub distortion: [f32; 4],
 }
 
 /// A particle striking what the main view sees, as the step writes it for a
@@ -1839,6 +1890,7 @@ mod tests {
     #[test]
     fn layouts_match_the_shaders() {
         assert_eq!(size_of::<GpuMesh>(), 32 + 24 * MAX_LODS);
+        assert_eq!(size_of::<GpuDistortion>(), 80);
         assert_eq!(size_of::<GpuMeshlet>(), 48);
         assert_eq!(size_of::<GpuMaterial>(), 112);
         // Three matrices, ids and flags, then where its LODs end.
@@ -1848,7 +1900,7 @@ mod tests {
         // view matrix and three rows of clustering and timing.
         let cascades = CASCADES * (64 + 96 + 8);
         let motion = 64 * 2 + 16;
-        let post = 16 * 23 + 16 * crate::looks::LOOK_VALUES;
+        let post = 16 * 28 + 16 * crate::looks::LOOK_VALUES;
         // The meshlet capacities and flags, the glass shadow's two words, and the two-sided capacity padded out.
         let meshlets = 16 + 16;
         let lighting = 16 * 4 + 16 * 6 + 16 + size_of::<GpuClouds>() + 16;
@@ -1889,7 +1941,7 @@ mod tests {
         assert_eq!(size_of::<GpuDdgi>(), 32 * DDGI_CASCADES + 32 + 48);
         assert_eq!(size_of::<GpuLighting>(), lighting);
         assert_eq!(size_of::<GpuPost>(), post);
-        assert_eq!(size_of::<GpuBuffers>(), 86 * 8);
+        assert_eq!(size_of::<GpuBuffers>(), 87 * 8);
         assert_eq!(size_of::<GpuBakedInstance>(), 32 + 16 * 7);
         assert_eq!(size_of::<GpuBakeJob>(), 6 * 8 + 32);
         assert_eq!(size_of::<GpuReflectionProbe>(), 96);
@@ -1904,7 +1956,7 @@ mod tests {
         assert_eq!(size_of::<GpuUiPanel>(), 48);
         assert_eq!(size_of::<GpuSmoke>(), 96);
         assert_eq!(size_of::<GpuMist>(), 64);
-        assert_eq!(size_of::<GpuParticleSystem>(), 64 + 16 * 9 + 64 * 3 + 128 + 16 + 64 + 16 * 9);
+        assert_eq!(size_of::<GpuParticleSystem>(), 64 + 16 * 9 + 64 * 3 + 128 + 16 + 64 + 16 * 10);
         assert_eq!(size_of::<GpuParticle>(), 36);
         assert_eq!(size_of::<GpuParticleSim>(), 16 + 32 + 16 + 48 * crate::forces::MAX_FORCES);
         assert_eq!(size_of::<GpuDebugLine>(), 48);

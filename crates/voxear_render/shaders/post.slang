@@ -6,6 +6,7 @@
 
 #include "atmosphere.slang"
 #include "common.slang"
+#include "distortion_shapes.slang"
 #include "ddgi_sample.slang"
 #include "look_custom.slang"
 #include "volume.slang"
@@ -741,7 +742,195 @@ float highlightGain(float exposed, float ratio)
     return 1.0 + max(ratio - 1.0, 0.0) * over / (over + max(ratio, 1.0));
 }
 
-// textures: x HDR colour, y bloom (or NO_TEXTURE). push.output is 1 when
+// Chromatic distortion (src/post.rs's ScreenDistortion, src/distortion.rs): how far a pixel's picture is moved and
+// how far apart its colours are read, both in uv.
+struct Bend
+{
+    float2 move;
+    float2 split;
+};
+
+// A number from 0 to 1 for a piece of the screen at a tick of the glitch.
+float glitchRandom(uint2 piece, uint tick, uint salt)
+{
+    return float(grainHash(uint3(piece.x + salt * 7919u, piece.y, tick)).x) / 4294967295.0;
+}
+
+// Everything that bends the picture at `uv`: the lens toward the edges, the ring pulse out from the middle, the
+// world's Distortions as the frame's distortion image has them, the glitch's torn pieces and the fringe. In blocks,
+// each is read at the middle of its block of pixels, so the bend moves in steps.
+// `distortion` is the frame's distortion image, or NO_TEXTURE: its rg how far each pixel's picture moves, its ba how
+// far its colours split, both in uv.
+Bend screenBend(float2 uv, Post post, Frame* frame, float aspect, uint distortion)
+{
+    Bend bend;
+    bend.move = 0.0;
+    bend.split = 0.0;
+    float2 at = uv;
+    if (post.distortionBlocks > 0.0)
+    {
+        float2 step = post.distortionBlocks / float2(frame->viewport);
+        at = (floor(uv / step) + 0.5) * step;
+    }
+    float2 fromMiddle = (at - 0.5) * float2(aspect, 1.0);
+    if (post.lens != 0.0)
+    {
+        // Read nearer the middle the farther out, so the middle swells; below 0 it pinches.
+        float2 lens = -(at - 0.5) * post.lens * dot(fromMiddle, fromMiddle);
+        bend.move += lens;
+        bend.split += lens * post.split;
+    }
+    if (post.pulse != 0.0)
+    {
+        float halfDiagonal = 0.5 * length(float2(aspect, 1.0));
+        float out = length(fromMiddle) / halfDiagonal;
+        float x = saturate(1.0 - abs(out - post.pulseRadius) / max(post.pulseWidth, 1e-3));
+        float ring = x * x * (3.0 - 2.0 * x);
+        float2 way = wayOf(fromMiddle) * float2(1.0 / aspect, 1.0);
+        float2 pulse = -way * post.pulse * ring * 0.06;
+        bend.move += pulse;
+        bend.split += pulse * post.split;
+    }
+    if (distortion != NO_TEXTURE && post.localDistortion > 0.0)
+    {
+        float4 local = sampleLinear(distortion, at) * post.localDistortion;
+        bend.move += local.xy;
+        bend.split += local.zw * post.split;
+    }
+    if (post.glitch > 0.0)
+    {
+        float size = max(post.glitchSize, 0.002);
+        uint tick = uint(max(frame->time, 0.0) * post.glitchSpeed);
+        float2 cell = post.glitchBlocks != 0 ? floor(fromMiddle / size + 1000.0) : float2(0.0, floor(at.y / size));
+        uint2 piece = uint2(cell);
+        if (glitchRandom(piece, tick, 0) < post.glitch * 0.5)
+        {
+            float shove = glitchRandom(piece, tick, 1) * 2.0 - 1.0;
+            float2 torn = float2(shove * 0.06 * post.glitch, 0.0);
+            bend.move += torn;
+            bend.split += float2(0.004 + abs(shove) * 0.012, 0.0) * post.split;
+        }
+    }
+    if (post.fringe != 0.0)
+    {
+        // Red toward the angle, blue away from it.
+        bend.split -= float2(cos(post.fringeAngle) / aspect, -sin(post.fringeAngle)) * post.fringe * 0.01;
+    }
+    return bend;
+}
+
+// The picture at `uv` with its colours read `split` apart: red one way, blue the other; or a spectrum of seven hues
+// along it, each channel weighted back to white, so where nothing differs it is as it was.
+float3 splitRead(uint texture, float2 uv, float2 split, bool spectrum)
+{
+    if (!spectrum)
+    {
+        return float3(sampleLinear(texture, uv - split).r, sampleLinear(texture, uv).g, sampleLinear(texture, uv + split).b);
+    }
+    float3 total = 0.0;
+    float3 weights = 0.0;
+    for (int i = 0; i < 7; i++)
+    {
+        float t = float(i) / 3.0 - 1.0;
+        float3 hue = saturate(1.0 - abs(t - float3(-0.667, 0.0, 0.667)));
+        total += sampleLinear(texture, uv + split * t).rgb * hue;
+        weights += hue;
+    }
+    return total / weights;
+}
+
+// A world Distortion (src/distortion.rs), as the frame's distortion image takes it.
+struct DistortionOut
+{
+    float4 position : SV_Position;
+    // Where in its quad, from -1 to 1 each way.
+    float2 corner : CORNER;
+    // Where its middle is on screen, in uv, and how far from the camera along its view.
+    nointerpolation float2 middle : MIDDLE;
+    nointerpolation float depth : DEPTH;
+    // How far its radius reaches on screen, in uv up the screen.
+    nointerpolation float reach : REACH;
+    nointerpolation uint index : INDEX;
+};
+
+static const float2 DISTORTION_CORNERS[6] = { float2(-1.0, -1.0), float2(1.0, -1.0), float2(1.0, 1.0), float2(-1.0, -1.0), float2(1.0, 1.0), float2(-1.0, 1.0) };
+
+// A corner of Distortion `vertexId / 6`'s quad: square to the camera, or lying on its Obj's plane.
+[shader("vertex")]
+DistortionOut distortionVertex(uint vertexId : SV_VertexID)
+{
+    Frame* frame = push.frame;
+    Distortion d = buffers()->distortions[vertexId / 6];
+    float2 corner = DISTORTION_CORNERS[vertexId % 6];
+    float3 across = d.across;
+    float3 up = d.up;
+    float3 toEye = isOrthographic(frame) ? -frame->cameraForward : normalizeOr(frame->cameraPosition - d.center, -frame->cameraForward);
+    float3 right = normalizeOr(cross(float3(0.0, 1.0, 0.0), -toEye), float3(1.0, 0.0, 0.0));
+    float3 eyeUp = cross(-toEye, right);
+    if (dot(across, across) == 0.0)
+    {
+        across = right;
+        up = eyeUp;
+    }
+    float3 world = d.center + (across * corner.x + up * corner.y) * d.radius;
+    DistortionOut o;
+    o.position = transform(frame->viewProj, float4(world, 1.0));
+    o.corner = corner;
+    float4 middle = transform(frame->viewProj, float4(d.center, 1.0));
+    float4 top = transform(frame->viewProj, float4(d.center + eyeUp * d.radius, 1.0));
+    float w = max(middle.w, 1e-4);
+    o.middle = middle.xy / w * 0.5 + 0.5;
+    o.reach = max(abs(top.y / max(top.w, 1e-4) - middle.y / w) * 0.5, 1e-5);
+    o.depth = clipViewDepth(frame, middle);
+    o.index = vertexId / 6;
+    if (clipViewDepth(frame, middle) <= frame->near * 0.5)
+    {
+        o.position = float4(2.0, 2.0, 2.0, 1.0);
+    }
+    return o;
+}
+
+// A Distortion's pixel of the frame's distortion image (added to what is there): rg how far the picture is moved,
+// ba how far its colours split, both in uv. Nothing where the scene stands in front of it. push.textures.x is the
+// scene's depth.
+[shader("fragment")]
+float4 distortionFragment(DistortionOut input) : SV_Target0
+{
+    Frame* frame = push.frame;
+    Distortion d = buffers()->distortions[input.index];
+    float2 corner = input.corner;
+    if (d.blocks > 0.0)
+    {
+        corner = (floor(corner * d.blocks) + 0.5) / d.blocks;
+    }
+    float out = length(corner);
+    if (out >= 1.0)
+    {
+        discard;
+    }
+    float behind = textures[NonUniformResourceIndex(push.textures.x)].Load(int3(int2(input.position.xy), 0)).r;
+    float gap = viewDepthOr(frame, behind, 1e4) - (input.depth - d.radius * 0.5);
+    if (gap <= 0.0)
+    {
+        discard;
+    }
+    float soft = saturate(gap / max(d.radius * 0.25, 0.05));
+    // Where the pixel is from its middle on screen, in shares of its radius, y down the screen as uv's runs: from its
+    // quad when it faces the camera, so its blocks stay square; from the screen when it lies flat.
+    float aspect = float(frame->viewport.x) / float(frame->viewport.y);
+    float2 uv = input.position.xy / float2(frame->viewport);
+    float2 from = float2(corner.x, -corner.y);
+    if (dot(d.across, d.across) > 0.0)
+    {
+        from = (uv - input.middle) * float2(aspect, 1.0) / max(input.reach, 1e-5);
+    }
+    float2 move = distortionMove(d.shape, d.width, d.twist, d.phase, from, out, wayOf(from));
+    move *= d.strength * input.reach * soft;
+    move.x /= aspect;
+    return float4(move, move * d.split);
+}
+
+// textures: x HDR colour, y bloom (or NO_TEXTURE), z the frame's distortion image (or NO_TEXTURE). push.output is 1 when
 // this is the last pass, which then dithers.
 [shader("fragment")]
 float4 compositeFragment(PostOut input) : SV_Target
@@ -756,19 +945,33 @@ float4 compositeFragment(PostOut input) : SV_Target
         uv = warped(uv, post, frame->time, aspect);
     }
 
+    // Chromatic distortion: how far the picture is moved here, and how far its colours split apart.
+    Bend bend = screenBend(uv, post, frame, aspect, push.textures.z);
+    if (post.chromaticAberration > 0.0)
+    {
+        bend.split += (uv - 0.5) * post.chromaticAberration * 0.02;
+    }
+    bool bent = any(bend.move != 0.0) || any(bend.split != 0.0);
     float3 color;
-    if (warping && post.chromaticAberration <= 0.0)
+    if (bent)
+    {
+        uv += bend.move;
+        color = splitRead(push.textures.x, uv, bend.split, post.spectrum != 0);
+    }
+    else if (warping)
     {
         color = sampleLinear(push.textures.x, uv).rgb;
-    }
-    else if (post.chromaticAberration > 0.0)
-    {
-        float2 shift = (uv - 0.5) * post.chromaticAberration * 0.02;
-        color = float3(sampleLinear(push.textures.x, uv + shift).r, sampleLinear(push.textures.x, uv).g, sampleLinear(push.textures.x, uv - shift).b);
     }
     else
     {
         color = load(push.textures.x, viewPixel(input)).rgb;
+    }
+    if (post.distortionTintAmount > 0.0)
+    {
+        // Recoloured as much as it is bent, as bright as it was and a little brighter.
+        float bentBy = saturate(length(bend.move * float2(aspect, 1.0)) * 25.0) * min(post.distortionTintAmount, 1.0);
+        float3 tinted = luminance(color) * post.distortionTint / max(luminance(post.distortionTint), 1e-3);
+        color = lerp(color, tinted * (1.0 + 0.5 * post.distortionTintAmount), bentBy);
     }
 
     if (post.bloomIntensity > 0.0 && push.textures.y != NO_TEXTURE)

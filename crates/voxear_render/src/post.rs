@@ -45,6 +45,9 @@ pub struct PostProcess {
     pub grain: Grain,
     /// The view slowly breathing and wavering, as through heat or unease.
     pub warp: Warp,
+    /// Bends in the picture: a lens, fringes, a ring, glitches, and how much
+    /// Distortions in the world bend it (see `distortion`).
+    pub distortion: ScreenDistortion,
     /// The scene drawn at a few pixels to the screen's many and enlarged
     /// with hard edges, as pixel art is (see `pixels`).
     pub pixels: Pixels,
@@ -513,6 +516,104 @@ impl Default for Warp {
     }
 }
 
+/// How a bend splits the picture's colours.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ColourSplit {
+    /// Red, green and blue apart: three hard fringes.
+    #[default]
+    Rgb,
+    /// A rainbow of hues spread along the split, soft and many-coloured.
+    Spectrum,
+}
+
+/// The shape a glitch tears the picture in.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum GlitchShape {
+    /// Bands across the screen, each shifted sideways.
+    #[default]
+    Bands,
+    /// Square blocks, each shifted: a blocky, voxel look.
+    Blocks,
+}
+
+/// Chromatic distortion over the whole picture, after TAA: colours split
+/// one way across it, a lens's bend toward its edges, glitches, a ring
+/// pulse from its middle, and the world's own Distortions read from the
+/// frame's distortion image. Every bend splits the colours it moves by
+/// `split`. All off by default but the world's.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ScreenDistortion {
+    /// Colours split one way across the whole picture, as a share of a
+    /// hundredth of its height: 1 is a clear fringe.
+    pub fringe: f32,
+    /// Which way the fringe splits, in degrees: 0 is red to the right.
+    pub angle: f32,
+    /// Bends the picture toward its edges, as a wide lens: above 0 swells
+    /// the middle, below 0 pinches it. 0.2 is plain to see.
+    pub lens: f32,
+    /// How far colours split as anything bends them: 0 bends them together.
+    pub split: f32,
+    pub colours: ColourSplit,
+    /// How much the picture tears into shifted pieces, from 0 to 1.
+    pub glitch: f32,
+    /// Advanced: how many times a second the glitch changes.
+    pub glitch_speed: f32,
+    /// Advanced: how tall each glitch piece is, as a share of the height.
+    pub glitch_size: f32,
+    pub glitch_shape: GlitchShape,
+    /// A ring that bends the picture, out from its middle: how strong.
+    /// Scripts move it out with `pulse_radius`, or play a Screen Pulse.
+    pub pulse: f32,
+    /// How far out the ring is, as a share of half the screen's diagonal.
+    pub pulse_radius: f32,
+    /// How wide the ring is, as the same share.
+    pub pulse_width: f32,
+    /// Moves the bend in steps of this many pixels, for a blocky look, as
+    /// of voxels: 0 for smooth.
+    pub blocks: u32,
+    /// How much the world's Distortions and distortion particles show: 1
+    /// as they are, 0 not at all.
+    pub local: f32,
+    /// sRGB: a colour laid over what is bent, as much as it is bent.
+    pub tint: [f32; 3],
+    /// How much of the tint shows where the picture bends most.
+    pub tint_amount: f32,
+}
+
+impl Default for ScreenDistortion {
+    fn default() -> Self {
+        Self {
+            fringe: 0.0,
+            angle: 0.0,
+            lens: 0.0,
+            split: 1.0,
+            colours: ColourSplit::Rgb,
+            glitch: 0.0,
+            glitch_speed: 12.0,
+            glitch_size: 0.04,
+            glitch_shape: GlitchShape::Bands,
+            pulse: 0.0,
+            pulse_radius: 0.5,
+            pulse_width: 0.15,
+            blocks: 0,
+            local: 1.0,
+            tint: [0.6, 0.85, 1.0],
+            tint_amount: 0.0,
+        }
+    }
+}
+
+impl ScreenDistortion {
+    /// Whether it bends or splits the picture over the whole screen, beside
+    /// what the world's Distortions do.
+    pub fn bends(&self) -> bool {
+        self.fringe != 0.0 || self.lens != 0.0 || self.glitch > 0.0 || self.pulse != 0.0
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Fog {
@@ -695,6 +796,7 @@ impl PostProcess {
             chromatic_aberration: 0.0,
             grain: Grain::default(),
             warp: Warp::default(),
+            distortion: ScreenDistortion::default(),
             pixels: Pixels::default(),
         }
     }
@@ -892,6 +994,24 @@ impl PostProcess {
             warp_waver: self.warp.waver.clamp(0.0, 0.05),
             warp_speed: self.warp.speed.clamp(0.0, 4.0),
             _warp_pad: [0.0; 3],
+            _distortion_pad0: 0,
+            fringe: self.distortion.fringe.clamp(-10.0, 10.0),
+            fringe_angle: self.distortion.angle.to_radians(),
+            lens: self.distortion.lens.clamp(-2.0, 2.0),
+            split: self.distortion.split.clamp(0.0, 4.0),
+            spectrum: u32::from(self.distortion.colours == ColourSplit::Spectrum),
+            glitch: self.distortion.glitch.clamp(0.0, 1.0),
+            glitch_speed: self.distortion.glitch_speed.clamp(0.0, 120.0),
+            glitch_size: self.distortion.glitch_size.clamp(0.002, 1.0),
+            glitch_blocks: u32::from(self.distortion.glitch_shape == GlitchShape::Blocks),
+            distortion_blocks: self.distortion.blocks.min(256) as f32,
+            local_distortion: self.distortion.local.clamp(0.0, 4.0),
+            pulse: self.distortion.pulse.clamp(-2.0, 2.0),
+            pulse_radius: self.distortion.pulse_radius.clamp(0.0, 3.0),
+            pulse_width: self.distortion.pulse_width.clamp(0.005, 2.0),
+            distortion_tint_amount: self.distortion.tint_amount.clamp(0.0, 4.0),
+            distortion_tint: linear(self.distortion.tint),
+            _distortion_pad: 0.0,
             look_values: [[0.0; 4]; crate::looks::LOOK_VALUES],
         }
     }

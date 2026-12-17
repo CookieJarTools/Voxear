@@ -15,6 +15,7 @@
 // behind it (particleMeshVertex, particleMeshFragment).
 
 #include "particle_shared.slang"
+#include "distortion_shapes.slang"
 
 // A particle as it is now: where in the world and how fast it goes, how old
 // it is in seconds and as a share of its life, and its random numbers.
@@ -436,4 +437,50 @@ float4 particleCompositeFragment(ParticleScreenOut input) : SV_Target0
         weights += weight;
     }
     return total / max(weights, 1e-6);
+}
+
+// A particle of a system drawn as Distortion (src/particles.rs's record_distortion): its pixel of the frame's
+// distortion image, added to what is there, how far it moves the picture (rg) and splits its colours (ba), in uv, by
+// its system's distortion settings, as much as it is opaque here: its colour's alpha over its life, its picture's
+// and its softness before what it meets. Nothing where the scene stands in front of it (push.textures.x).
+[shader("fragment")]
+float4 particleDistortionFragment(ParticleOut input) : SV_Target0
+{
+    Frame* frame = push.frame;
+    ParticleSystem system = buffers()->particleSystems[push.source];
+    float out = length(input.corner);
+    float shape = 1.0;
+    if (input.texture != NO_TEXTURE)
+    {
+        float2 within = float2(input.corner.x, -input.corner.y) * 0.5 + 0.5;
+        shape = sampleTexture(input.texture, input.tile.xy + within * input.tile.zw).a;
+    }
+    if (out >= 1.0)
+    {
+        discard;
+    }
+    float behind = textures[NonUniformResourceIndex(push.textures.x)].Load(int3(int2(input.position.xy), 0)).r;
+    float gap = viewDepthOr(frame, behind, 1e4) - input.depth;
+    if (gap <= 0.0)
+    {
+        discard;
+    }
+    float soft = input.softness > 0.0 ? saturate(gap / input.softness) : 1.0;
+    float amount = input.color.a * input.fade * shape * soft;
+    // Where this pixel is from the particle's middle on screen, in pixels: the quad's corner taken back through how
+    // it changes from pixel to pixel, so a turned or stretched particle bends the picture the way it lies.
+    float2 dx = ddx(input.corner);
+    float2 dy = ddy(input.corner);
+    float det = dx.x * dy.y - dy.x * dx.y;
+    if (abs(det) < 1e-12)
+    {
+        discard;
+    }
+    float2 pixels = float2(dy.y * input.corner.x - dy.x * input.corner.y, -dx.y * input.corner.x + dx.x * input.corner.y) / det;
+    float radius = length(pixels) / max(out, 1e-3);
+    float2 from = pixels / max(radius, 1e-3);
+    float4 d = system.distortion;
+    float2 move = distortionMove(uint(d.z), d.w, 0.0, frame->time, from, out, wayOf(from));
+    move *= d.x * amount * radius / float2(frame->viewport);
+    return float4(move, move * d.y);
 }

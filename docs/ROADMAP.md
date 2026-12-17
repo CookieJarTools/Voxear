@@ -94,6 +94,17 @@ Done so far:
   ms a frame (`vox render`), 2.00 → 0.38 ms (editor playing). Tracing the sun's voxel shadows at half size and filling
   in was tried and left out: it kept 0.75 ms only by losing the one-pixel shadows ribs cast on walls, and 0.2 ms
   keeping them. `tools/cubegame-perf.py` lists each run's longest frames and takes `--cold`.
+- **Natural World's stalls and grass (2026-12-17).** The island demo stopped for a second twice as play began. A
+  script's first ray made physics take the 4 km terrain's 256 height fields one after another (840 ms): they are now
+  made on every core at once (64 ms). Then the weather's first rays down met the terrain's tiles and every plant's body
+  unsorted, as no physics step had sorted them in yet (1,000 ms): many bodies added before a step are now sorted in at
+  once (1 ms). The two frames: 1,180–1,320 ms → 400–420 ms and 1,110–1,190 ms → 120–130 ms. A tool reading the
+  Profiler's frames stalled the editor 80–220 ms a read, writing out all 300 frames kept: it now writes those asked
+  for. Grass is drawn in six rings, each √2 times as far as the last, in place of four twice as far: far blades take
+  coarser LODs sooner. Opaque (grass) at 1080p 17.4–18.7 → 15.4 ms, Depth (grass) 2.5 → 1.9 ms. The rest of the grass's
+  cost is shading blades of tiny triangles: a scanned clump of 11,800 triangles at 1.6 a square metre is 7 ms of it,
+  its 1,900-triangle LOD1 half that. `tools/natural-world-perf.py` measures the demo in `vox render` and in the editor
+  with the explorer walking.
 
 Moved to M5 (Lighting), where they belong with the rest of the shadow and geometry work:
 - Shadows for point and spot lights.

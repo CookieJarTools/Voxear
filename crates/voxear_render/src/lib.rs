@@ -68,6 +68,7 @@ mod mist;
 mod skeleton;
 mod baked_clips;
 mod skinning;
+pub mod six_way;
 mod smoke;
 mod grass;
 mod blocks;

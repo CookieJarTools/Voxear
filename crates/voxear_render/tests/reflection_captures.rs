@@ -215,6 +215,7 @@ fn water_and_plants_round_a_probe_show_in_its_capture() {
         color_spread: 2.0,
         impostors: Impostors::Off,
         impostor_distance: 60.0,
+        voxel_impostors: true,
     };
     world.spawn((foliage, Plants::new(hedge), Transform::from_position(Vec3::new(0.0, 0.0, 3.0))));
     capture_again(&mut world, probe);

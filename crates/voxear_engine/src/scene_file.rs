@@ -1569,6 +1569,11 @@ pub struct FoliageData {
     pub impostors: voxear_render::Impostors,
     #[serde(default = "default_impostor_distance", skip_serializing_if = "is_default_impostor_distance")]
     pub impostor_distance: f32,
+    /// Whether plants made of cubes are drawn as their cubes, walked by a
+    /// ray, from where impostors start, and as pictures only from where a
+    /// cube is smaller than a pixel.
+    #[serde(default = "yes", skip_serializing_if = "is_true")]
+    pub voxel_impostors: bool,
     /// Plants placed one by one, or painted: x, y and z in the Obj's space,
     /// a turn in degrees, a size, and for a leaning plant the x and z of
     /// its up.
@@ -3420,6 +3425,7 @@ pub(crate) fn capture_obj(world: &World, content: &Content, entity: Entity, ids:
             (data.healthy_color, data.dry_color, data.color_spread) =
                 (foliage.healthy_color, foliage.dry_color, foliage.color_spread);
             (data.impostors, data.impostor_distance) = (foliage.impostors, foliage.impostor_distance);
+            data.voxel_impostors = foliage.voxel_impostors;
         }
         data
     });

@@ -1324,6 +1324,9 @@ fn render(path: &Path, shot: Shot, prepare: Prepare, renderdoc: bool) -> Result<
     if stats.fade_draws > 0 {
         println!("LOD fades in progress: {}", stats.fade_draws);
     }
+    if stats.voxel_impostors > 0 {
+        println!("voxel impostors: {} · {} casting shadows", stats.voxel_impostors, stats.voxel_impostor_casters);
+    }
     println!(
         "lights: up to {} per cluster · {} light-cluster links",
         stats.cluster_max_lights, stats.cluster_light_links

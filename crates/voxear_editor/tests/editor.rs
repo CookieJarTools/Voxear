@@ -8406,6 +8406,7 @@ fn a_plant_picks_its_foliage_and_things_dropped_land_among_plants() {
         color_spread: 8.0,
         impostors: voxear_render::Impostors::Auto,
         impostor_distance: 60.0,
+        voxel_impostors: true,
     };
     let grown = voxear_scene::Plants::new(plants);
     let field = editor.game.engine.world.spawn((Name("Field".into()), foliage, grown, Transform::from_position(base)));

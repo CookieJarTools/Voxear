@@ -286,6 +286,12 @@ pub struct FoliageLook {
     pub color_spread: f32,
     pub impostors: Impostors,
     pub impostor_distance: f32,
+    #[serde(default = "yes")]
+    pub voxel_impostors: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 impl AsData for Foliage {
@@ -300,6 +306,7 @@ impl AsData for Foliage {
             color_spread: self.color_spread,
             impostors: self.impostors,
             impostor_distance: self.impostor_distance,
+            voxel_impostors: self.voxel_impostors,
         }
     }
     fn from_data(look: FoliageLook, before: &Self) -> Result<Self> {
@@ -313,6 +320,7 @@ impl AsData for Foliage {
             color_spread: look.color_spread.max(0.01),
             impostors: look.impostors,
             impostor_distance: look.impostor_distance.max(0.0),
+            voxel_impostors: look.voxel_impostors,
             ..before.clone()
         })
     }

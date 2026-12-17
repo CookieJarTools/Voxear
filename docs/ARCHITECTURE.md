@@ -3840,6 +3840,26 @@ poses, previews, reimports or cooks a model does a box model with no path of its
   One that bends in the wind leans as a sheared solid and each of its parts, a run of cubes joined face to face,
   sways sheared about its own foot (`voxels::parts`, which the vertices' wind word names; `wholeOffset` in
   `shaders/wind.slang`): every move is linear in place, so faces are merged at any height and nothing parts.
+- **Voxel impostors** (`box_model/plant_cubes.rs`, `plant_voxels.rs`, `shaders/plant_voxels.slang`) draw a plant
+  of cubes in the middle distance as its cubes walked by a ray. Cooking keeps a one-bone model's cubes as one grid
+  in model space (`PlantCubes`: a cell a byte, naming its palette pixel; `COOKED_VERSION` 22), and uploading puts
+  it in one storage buffer with a header, a bit for each 4³ block that holds a cube, and the uvs. A Foliage whose
+  mesh has a grid, past where its impostors start (Auto: 30 m, or a quarter of the draw distance), adds each plant
+  as the same instance marked `INSTANCE_VOXEL_IMPOSTOR`, its grid's place in `lod_screen[0][0]`: culling passes it
+  over, and a list of them by place, casters first, is written for the view. Where the GPU makes the plants'
+  instances, a chunk reaching between where voxel impostors start and pictures take over is made on the CPU plant by
+  plant instead (`PlantCounts::made_on_cpu`), and its Foliage's kind takes pictures only from there. Each is drawn as the faces of its box
+  that look at the eye (18 vertices, three hidden), and the fragment walks the grid by blocks, then cubes, from
+  where the ray enters the box, leant by the wind as the mesh is (`wholeOffset`, the ray unleant into the rest
+  pose), and writes the depth of the cube it meets with conservative depth, so early depth testing still holds.
+  The ray is the pixel's middle through the frame's matrices (`eyeRays`), never the box face as drawn, so the
+  depth and opaque passes meet the same cube at every pixel; they read the base colour at its sharpest
+  (`sampleSharpest`), as a pixel beside one that met nothing gives no gradient.
+  The hit becomes a `VertexOut` for the depth pass's and the opaque pass's own surface functions (`depthSurface`,
+  `shadeSurface`), so it is lit, tinted and faded as the mesh; its motion is from the last frame's model and
+  lean. Shadows walk the same grid toward the sun into the cascades and, at rest, into the sun's virtual pages.
+  Picture impostors take over only where a cube is smaller than a pixel (`cube × lod_scale`). The instances stay
+  meshes to rays, so bounced light and reflections see the plant. `RenderStats::voxel_impostors` counts them.
 - **Clips** (`box_model/clips.rs`) are the made path to animation, for what Mob Motion does not do. They are
   kept sparse, as they are made: keys only for bones that move, only at the moments that matter, each saying how
   far the bone is from rest. What plays clips wants every bone at every frame, so `prepared` bakes each one

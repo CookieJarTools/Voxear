@@ -64,6 +64,7 @@ pub(crate) fn prepare(path: &str, read: &mut ReadFile, settings: &ModelImport) -
             animation: None,
             roles: Vec::new(),
             source: None,
+            plant_cubes: None,
             path: path.to_string(),
             meshes: Vec::new(),
             textures: Vec::new(),

@@ -96,6 +96,11 @@ pub struct Foliage {
     /// metres, when it says so.
     pub impostors: Impostors,
     pub impostor_distance: f32,
+    /// Whether plants made of cubes are drawn, from where impostors start,
+    /// as their cubes walked by a ray in a box round each (see
+    /// `plant_voxels`), and as pictures only from where a cube is smaller
+    /// than a pixel. Off, they are pictures from where impostors start.
+    pub voxel_impostors: bool,
 }
 
 impl Component for Foliage {}
@@ -131,6 +136,11 @@ impl Impostors {
 const AUTO_IMPOSTOR_SIZE: f32 = 2.0;
 const AUTO_IMPOSTOR_DISTANCE: f32 = 40.0;
 
+/// The nearest the engine draws a plant of cubes as its voxel impostor of
+/// its own accord, whatever its size: as solid as its mesh, so it can take
+/// over nearer than a picture.
+const AUTO_VOXEL_DISTANCE: f32 = 30.0;
+
 impl Foliage {
     /// From how far its plants are impostors, if at all: as it says, or
     /// where the engine chooses, plants `AUTO_IMPOSTOR_SIZE` across or more
@@ -142,6 +152,20 @@ impl Foliage {
             Impostors::From => Some(self.impostor_distance.max(0.0)),
             Impostors::Auto => (mesh_radius * 2.0 * typical >= AUTO_IMPOSTOR_SIZE)
                 .then(|| AUTO_IMPOSTOR_DISTANCE.max(self.draw_distance / 3.0)),
+        }
+    }
+
+    /// From how far its plants are voxel impostors, if they are made of
+    /// cubes and it draws them so: where impostors start, or for the engine
+    /// to choose, from `AUTO_VOXEL_DISTANCE` or a quarter of the draw
+    /// distance, plants of any size.
+    fn voxels_from(&self, typical: f32, mesh_radius: f32, cubes: bool) -> Option<f32> {
+        if !cubes || !self.voxel_impostors {
+            return None;
+        }
+        match self.impostors {
+            Impostors::Auto => Some(AUTO_VOXEL_DISTANCE.max(self.draw_distance / 4.0)),
+            _ => self.impostors_from(typical, mesh_radius),
         }
     }
 
@@ -233,6 +257,12 @@ struct Built {
     impostor_from: f32,
     /// The impostor it was built with, to build again once one is baked.
     impostor: Option<crate::Impostor>,
+    /// Each plant as its voxel impostor, in the same order, when it is made
+    /// of cubes; from how far it takes over; and how wide a cube of the
+    /// usual plant is in the world, past which it is smaller than a pixel.
+    voxels: Vec<GpuInstance>,
+    voxel_from: f32,
+    cube: f32,
     /// Its plants as the GPU keeps them, chunk by chunk, but for those taken
     /// away, which are `removed`; made the first time it is drawn on the GPU
     /// and again as plants are taken away. Where they are in the view's pool,
@@ -383,6 +413,9 @@ pub struct PlantCounts {
     /// plants left out as more than it makes at once.
     pub on_gpu: bool,
     pub left_out: u32,
+    /// Plants made into instances on the CPU while the GPU makes the rest:
+    /// those of chunks reaching where plants of cubes are voxel impostors.
+    pub made_on_cpu: u32,
 }
 
 impl PlantCounts {
@@ -403,7 +436,7 @@ impl FoliageCache {
             for chunk in &mut built.chunks {
                 chunk.centre += by;
             }
-            for instance in built.instances.iter_mut().chain(&mut built.impostors) {
+            for instance in built.instances.iter_mut().chain(&mut built.impostors).chain(&mut built.voxels) {
                 for model in [&mut instance.model, &mut instance.prev_model] {
                     model[3] = (Vec4::from(model[3]) + moved).to_array();
                 }
@@ -431,11 +464,14 @@ impl FoliageCache {
         sphere: &dyn Fn(MeshHandle) -> Option<(Vec3, f32)>,
         impostors: &crate::impostors::ImpostorTable,
         on_gpu: bool,
+        plant_voxels: &crate::plant_voxels::PlantVoxels,
     ) {
         let started = std::time::Instant::now();
         let capacity = if on_gpu { MAX_PLANTS } else { crate::MAX_INSTANCES as u32 };
         let mut counts = PlantCounts { capacity, on_gpu, ..PlantCounts::default() };
         let origin = voxear_scene::WorldOrigin::of(world).0;
+        // Screen pixels a metre wide makes at one metre, to tell where a cube is smaller than a pixel.
+        let pixels_a_metre = extracted.frame.cull.lod_scale.max(1e-6);
         self.gathers += 1;
         let gather = self.gathers;
         self.on_gpu = on_gpu;
@@ -498,7 +534,14 @@ impl FoliageCache {
             };
             let same_plants = kept.filter(|built| Arc::ptr_eq(&built.plants, &plants.plants));
             let typical = same_plants.map_or_else(|| typical_scale(&plants.plants), |built| built.typical);
-            let impostor_from = foliage.impostors_from(typical, bounds.1);
+            let grid = plant_voxels.grid(foliage.mesh);
+            let voxel_from = foliage.voxels_from(typical, bounds.1, grid.is_some());
+            let voxels = voxel_from.zip(grid).map(|(from, (grid, cubes))| (grid, cubes.cube, from));
+            // Pictures take over from voxels only where a cube is smaller than a pixel, but as far as it says.
+            let impostor_from = match voxel_from {
+                Some(from) => Some(foliage.impostors_from(typical, bounds.1).unwrap_or(from).max(from)),
+                None => foliage.impostors_from(typical, bounds.1),
+            };
             let impostor = match (impostor_from, impostors.quad) {
                 (Some(_), quad) => {
                     let key = (foliage.mesh, foliage.material);
@@ -519,12 +562,14 @@ impl FoliageCache {
                     && built.look == look
                     && built.impostor == impostor.map(|(i, _)| i)
                     && built.impostor_from == impostor_from.unwrap_or(f32::MAX)
+                    && built.voxel_from == voxel_from.unwrap_or(f32::MAX)
+                    && built.voxels.first().map(|v| v.lod_screen[0][0].to_bits()) == voxels.map(|(grid, ..)| grid)
             });
             let built = match entry {
                 Entry::Occupied(kept) if fresh => kept.into_mut(),
                 entry => {
                     let from = impostor_from.unwrap_or(f32::MAX);
-                    let made = build(foliage, &plants.plants, model, look, bounds, impostor, from, origin);
+                    let made = build(foliage, &plants.plants, model, look, bounds, (impostor, from), voxels, origin);
                     match entry {
                         Entry::Occupied(mut kept) => {
                             if let Some(block) = kept.insert(made).block {
@@ -552,6 +597,11 @@ impl FoliageCache {
             counts.plants += (built.instances.len() - plants.removed.len().min(built.instances.len())) as u32;
             counts.chunks += built.chunks.len() as u32;
             let draw = foliage.draw_distance.max(0.0);
+            // Pictures start no nearer than a cube of the plants' shrinks under a pixel.
+            let picture_from = match built.voxels.is_empty() {
+                true => built.impostor_from,
+                false => built.impostor_from.max(built.cube * pixels_a_metre),
+            };
             // Its place among this frame's kinds, once a chunk of it is sent.
             let mut kind = None;
             for chunk in &mut built.chunks {
@@ -559,6 +609,9 @@ impl FoliageCache {
                 if near > draw {
                     continue;
                 }
+                let far = chunk.centre.distance(camera) + chunk.radius;
+                // A chunk reaching where its plants may be voxel impostors is made on the CPU, plant by plant.
+                let voxels = !built.voxels.is_empty() && far > built.voxel_from && near < picture_from;
                 let shadowless = near > foliage.shadow_distance;
                 let shadow = (!shadowless).then(|| shadow_reach(chunk.centre, chunk.radius, sun));
                 let in_view = !outside_planes(planes, chunk.centre, chunk.radius);
@@ -571,7 +624,7 @@ impl FoliageCache {
                     self.started_casting.push(sphere);
                 }
                 counts.chunks_sent += 1;
-                if on_gpu {
+                if on_gpu && !voxels {
                     let count = chunk.records.len() as u32;
                     let pieces = count.div_ceil(PLANTS_A_JOB) as usize;
                     let full = counts.sent + count > MAX_PLANTS || self.jobs.len() + pieces > MAX_PLANT_JOBS;
@@ -591,7 +644,7 @@ impl FoliageCache {
                             fade: [(draw - foliage.fade_distance).max(0.0), draw],
                             impostor_mesh: quad,
                             impostor_material: impostor.map_or(0, |(impostor, _)| impostor.material.0),
-                            impostor_from: if quad == 0 { f32::MAX } else { built.impostor_from },
+                            impostor_from: if quad == 0 { f32::MAX } else { picture_from },
                             _pad: 0,
                             impostor_sphere: sphere,
                         });
@@ -615,9 +668,9 @@ impl FoliageCache {
                     continue;
                 }
                 chunk.sent = (gather, u32::MAX, !shadowless);
-                let far = chunk.centre.distance(camera) + chunk.radius;
+                let pictures = !built.impostors.is_empty() && far > picture_from;
                 // Where the whole chunk is nearer than impostors start, no plant needs looking at on its own.
-                let mixed = !built.impostors.is_empty() && far > built.impostor_from;
+                let mixed = pictures || voxels;
                 for index in chunk.plants.clone() {
                     if plants.removed.contains(built.numbers[index]) {
                         continue;
@@ -625,14 +678,21 @@ impl FoliageCache {
                     let mut instance = built.instances[index];
                     if mixed {
                         let at = Vec3::new(instance.model[3][0], instance.model[3][1], instance.model[3][2]);
-                        if at.distance(camera) > built.impostor_from {
+                        let distance = at.distance(camera);
+                        if pictures && distance > picture_from {
                             instance = built.impostors[index];
+                        } else if voxels && distance > built.voxel_from {
+                            instance = built.voxels[index];
                         }
                     }
                     if shadowless {
                         instance.flags |= INSTANCE_NO_SHADOW;
                     }
-                    counts.sent += 1;
+                    // Among the plants the GPU makes, their count places them; these are the frame's own.
+                    match on_gpu {
+                        true => counts.made_on_cpu += 1,
+                        false => counts.sent += 1,
+                    }
                     counts.sent_impostors += u32::from(instance.flags & INSTANCE_IMPOSTOR != 0);
                     counts.casting += u32::from(instance.flags & INSTANCE_NO_SHADOW == 0);
                     extracted.instances.push(instance);
@@ -754,8 +814,8 @@ fn build(
     model: Mat4,
     look: (MeshHandle, MaterialHandle, [u32; 10]),
     bounds: (Vec3, f32),
-    impostor: Option<(crate::Impostor, MeshHandle)>,
-    impostor_from: f32,
+    (impostor, impostor_from): (Option<(crate::Impostor, MeshHandle)>, f32),
+    voxels: Option<(u32, f32, f32)>,
     origin: I64Vec3,
 ) -> Built {
     let (mesh_centre, mesh_radius) = bounds;
@@ -804,6 +864,9 @@ fn build(
         impostor: impostor.map(|(i, _)| i),
         records: None,
         block: None,
+        voxels: Vec::new(),
+        voxel_from: voxels.map_or(f32::MAX, |(.., from)| from),
+        cube: voxels.map_or(0.0, |(_, cube, _)| cube * typical_scale(plants) * scale),
     };
     for group in keyed.chunk_by(|a, b| a.0 == b.0) {
         let start = built.instances.len();
@@ -819,6 +882,9 @@ fn build(
             high = high.max(centre);
             if let Some((impostor, quad)) = impostor {
                 built.impostors.push(impostor_instance(&instance, impostor, quad));
+            }
+            if let Some((grid, ..)) = voxels {
+                built.voxels.push(crate::plant_voxels::impostor_instance(&instance, grid));
             }
             built.instances.push(instance);
             built.numbers.push(number as u32);

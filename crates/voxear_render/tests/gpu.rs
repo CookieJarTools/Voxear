@@ -4666,6 +4666,7 @@ fn foliage_tinted(draw: f32, color: [f32; 3], (healthy, dry): ([f32; 3], [f32; 3
         color_spread: 2.0,
         impostors: voxear_render::Impostors::Auto,
         impostor_distance: 60.0,
+        voxel_impostors: true,
     };
     world.spawn((foliage, Plants::new(plants), Transform::from_position(Vec3::new(0.0, 0.1, 40.0))));
     let sun = Quat::from_rotation_arc(Vec3::Z, Vec3::new(0.3, -0.8, 0.4).normalize());
@@ -4757,6 +4758,7 @@ fn spire_render(impostors: voxear_render::Impostors) -> Option<Vec<u8>> {
         color_spread: 8.0,
         impostors,
         impostor_distance: 5.0,
+        voxel_impostors: true,
     };
     // The Obj turned too, so the impostor follows the plant's turn and its Obj's together.
     world.spawn((foliage, Plants::new(plants), Transform::new(Vec3::ZERO, Quat::from_rotation_y(0.6), Vec3::ONE)));
@@ -4795,6 +4797,121 @@ fn far_plants_are_drawn_as_impostors_that_look_like_them() {
     };
     let (lit, pictured_lit) = (average(&mesh, &seen), average(&impostor, &pictured));
     assert!((lit - pictured_lit).abs() < 30.0, "lit alike: {lit:.0} and {pictured_lit:.0}");
+}
+
+/// A starter tree as a Foliage's one plant at the level's middle, seen
+/// from `eye` looking at a point three metres up it, drawn as its mesh or
+/// from five metres on as its voxel impostor, or nothing but the sky,
+/// casting shadows or not; and how many plants were drawn as voxel
+/// impostors.
+fn tree_seen(
+    renderer: &mut Renderer,
+    eye: Vec3,
+    tree: Option<(voxear_render::MeshHandle, voxear_render::MaterialHandle, bool)>,
+    shadows: bool,
+) -> (Vec<u8>, u32) {
+    use voxear_render::{Foliage, Impostors, Plant, Plants, Sky};
+    let mut world = World::new();
+    let looking = Quat::from_rotation_arc(Vec3::Z, (Vec3::new(0.0, 3.0, 0.0) - eye).normalize());
+    world.spawn((Camera::default(), Transform::new(eye, looking, Vec3::ONE)));
+    if let Some((mesh, material, voxels)) = tree {
+        let foliage = Foliage {
+            mesh,
+            material,
+            draw_distance: 200.0,
+            fade_distance: 1.0,
+            shadow_distance: if shadows { 50.0 } else { 0.0 },
+            healthy_color: [1.0; 3],
+            dry_color: [1.0; 3],
+            color_spread: 8.0,
+            impostors: if voxels { Impostors::From } else { Impostors::Off },
+            impostor_distance: 5.0,
+            voxel_impostors: true,
+        };
+        world.spawn((foliage, Plants::new(vec![Plant::new([0.0, 0.0, 0.0], 30.0, 1.0)]), Transform::default()));
+    }
+    let sun = Quat::from_rotation_arc(Vec3::Z, Vec3::new(0.3, -0.8, 0.4).normalize());
+    world.spawn((Light::directional(Vec3::ONE, 3.0), Transform::new(Vec3::ZERO, sun, Vec3::ONE)));
+    world.insert_resource(Sky::default());
+    world.insert_resource(steady_post());
+    let stats = run(renderer, &world, &mut 0.0, 3);
+    (renderer.read_pixels().unwrap().2, stats.voxel_impostors)
+}
+
+#[test]
+fn a_voxel_impostor_covers_the_pixels_its_plant_does_from_every_side() {
+    let Some(mut renderer) = renderer() else { return };
+    let text = voxear_render::StarterPlant::Tree.model().to_text();
+    let model = voxear_render::prepare_model("Tree.boxmodel", &mut |file| match file {
+        "Tree.boxmodel" => Ok(text.clone().into_bytes()),
+        other => anyhow::bail!("no {other}"),
+    })
+    .unwrap();
+    let imported = renderer.upload_model(&model).unwrap();
+    let (mesh, material) = (imported.nodes[0].mesh, imported.nodes[0].material);
+    // Round it, from four sides a little above, and from high over it.
+    let eyes = [
+        Vec3::new(0.0, 5.0, -16.0),
+        Vec3::new(16.0, 5.0, 0.0),
+        Vec3::new(0.0, 5.0, 16.0),
+        Vec3::new(-16.0, 5.0, 0.0),
+        Vec3::new(3.0, 18.0, -6.0),
+    ];
+    // Without shadows: a plant's mesh casts through a coarser LOD than it is drawn with, its impostor its very cubes.
+    // Every side first, as the sun's pages keep what was cast till something there changes.
+    let mut walked_from = Vec::new();
+    for (side, eye) in eyes.into_iter().enumerate() {
+        let (sky, _) = tree_seen(&mut renderer, eye, None, false);
+        let (seen, none) = tree_seen(&mut renderer, eye, Some((mesh, material, false)), false);
+        let (walked, drawn) = tree_seen(&mut renderer, eye, Some((mesh, material, true)), false);
+        keep_image(&format!("voxel impostor mesh {side}.png"), &seen);
+        keep_image(&format!("voxel impostor walked {side}.png"), &walked);
+        assert_eq!(none, 0, "the mesh is drawn as itself");
+        assert_eq!(drawn, 1, "and from five metres on as its voxel impostor");
+        // Where each covers the sky.
+        let over = |pixels: &[u8]| -> Vec<bool> {
+            pixels
+                .chunks(4)
+                .zip(sky.chunks(4))
+                .map(|(p, s)| p.iter().zip(s).take(3).any(|(a, b)| a.abs_diff(*b) > 6))
+                .collect()
+        };
+        let (mesh_mask, walked_mask) = (over(&seen), over(&walked));
+        let both = mesh_mask.iter().zip(&walked_mask).filter(|(a, b)| **a && **b).count();
+        let either = mesh_mask.iter().zip(&walked_mask).filter(|(a, b)| **a || **b).count();
+        let covered = mesh_mask.iter().filter(|a| **a).count();
+        assert!(covered > 2000, "the tree is in view from side {side}: {covered} pixels");
+        let overlap = both as f32 / either.max(1) as f32;
+        assert!(overlap > 0.97, "the impostor covers what the tree does from side {side}: {overlap:.3} of {covered}");
+        // No pixel the depth pass took and the shading left black, where a ray grazes a cube's side.
+        let dark = |p: &[u8]| p.iter().take(3).map(|&c| u32::from(c)).sum::<u32>() < 6;
+        let holes = seen.chunks(4).zip(walked.chunks(4)).filter(|(m, w)| !dark(m) && dark(w)).count();
+        assert_eq!(holes, 0, "black pixels in the impostor from side {side}");
+        // And coloured and lit alike where both are.
+        let (mut sum, mut n) = (0i64, 0i64);
+        for ((a, b), (m, w)) in seen.chunks(4).zip(walked.chunks(4)).zip(mesh_mask.iter().zip(&walked_mask)) {
+            if *m && *w {
+                sum += (0..3).map(|c| i64::from(a[c].abs_diff(b[c]))).sum::<i64>();
+                n += 3;
+            }
+        }
+        let average = sum as f32 / n.max(1) as f32;
+        assert!(average < 12.0, "and looks as it does from side {side}: {average:.1} apart on average");
+        walked_from.push((walked, walked_mask));
+    }
+    // Its cubes shade those under them, from the sunlit sides: the first and the fourth, and from above.
+    for side in [0, 3, 4] {
+        let (shaded, _) = tree_seen(&mut renderer, eyes[side], Some((mesh, material, true)), true);
+        keep_image(&format!("voxel impostor shaded {side}.png"), &shaded);
+        let (walked, mask) = &walked_from[side];
+        let light = |pixels: &[u8]| -> f32 {
+            let covered = pixels.chunks(4).zip(mask).filter(|(_, w)| **w);
+            let (sum, n) = covered.fold((0u32, 0u32), |(sum, n), (p, _)| (sum + u32::from(p[1]), n + 1));
+            sum as f32 / n.max(1) as f32
+        };
+        let (lit, dark) = (light(walked), light(&shaded));
+        assert!(dark < lit * 0.985, "the impostor shades itself from side {side}: {dark:.1} against {lit:.1}");
+    }
 }
 
 /// The pole of `wind_render` in a steady wind, its top's vertices given wind

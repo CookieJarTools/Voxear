@@ -67,6 +67,7 @@ mod edit;
 mod glow;
 mod layer;
 mod paint;
+mod plant_cubes;
 mod plants;
 mod rig;
 mod voxels;
@@ -75,6 +76,7 @@ pub use clips::{BoxClip, BoxKey, BoxTrack, Ease, GlowKey, KEY_STEP, LONGEST_CLIP
 pub use edit::BoxHit;
 pub use glow::{BoxGlow, GlowLook, MOST_GLOW};
 
+pub use plant_cubes::PlantCubes;
 pub use plants::StarterPlant;
 pub use voxels::{LARGEST_GRID, MOST_COLORS, Voxels};
 
@@ -947,6 +949,7 @@ impl BoxModel {
             }),
             roles: self.bones.iter().map(|bone| bone.role).collect(),
             source: None,
+            plant_cubes: None,
         };
         let rest = self.rest_matrices();
         let (mut data, far) = self.build(&rest);
@@ -977,6 +980,8 @@ impl BoxModel {
         // as a still model's is. Its bone stays, for what is held at it, and its vertices keep their weights.
         let still = self.bones.len() == 1 && self.clips.is_empty();
         model.meshes.push((data, lods));
+        // A plant's cubes, for its voxel impostor far off.
+        model.plant_cubes = self.plant_cubes();
         self.add_look(&mut model);
         let name = std::path::Path::new(path).file_stem().map(|stem| stem.to_string_lossy().into_owned());
         model.nodes.push(PreparedNode {
@@ -1006,6 +1011,7 @@ impl BoxModel {
             animation: None,
             roles: Vec::new(),
             source: None,
+            plant_cubes: None,
         };
         self.add_look(&mut model);
         model

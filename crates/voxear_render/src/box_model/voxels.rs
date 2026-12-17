@@ -397,7 +397,7 @@ impl BoxModel {
     }
 
     /// The pixel of the texture a cube's colour is at.
-    fn palette_pixel(&self, cell: u8) -> [u32; 2] {
+    pub(super) fn palette_pixel(&self, cell: u8) -> [u32; 2] {
         let at = u32::from(cell).saturating_sub(1);
         let width = self.sheet.width.max(1);
         [at % width, self.sheet.height + at / width]

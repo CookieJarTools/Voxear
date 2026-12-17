@@ -550,6 +550,7 @@ impl Profiler {
                 ),
             ),
             ("Foliage CPU", format!("{:.2} ms", plants.gather_ms)),
+            ("Voxel impostors", format!("{} · {} casting", stats.voxel_impostors, stats.voxel_impostor_casters)),
             ("Lights per cluster", stats.cluster_max_lights.to_string()),
             ("Posed parts", format!("{} skinned · {} by bones", stats.posed.skinned, stats.posed.by_bones)),
             (

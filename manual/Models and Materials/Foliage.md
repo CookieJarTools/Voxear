@@ -17,8 +17,9 @@ Add a **Foliage** to an Obj (Add Component, then Rendering). It starts as small 
 | Colour patches | How wide those patches are, in metres |
 | Impostors | Whether far plants are drawn as pictures of themselves (see below): **Auto** for the engine to choose, **Off** for never, or **From distance** |
 | Impostors from | With From distance: how far from the camera, in metres, plants become pictures |
+| Voxel impostors | For plants made of cubes: draw them as their cubes from where impostors start, and as pictures only once a cube is smaller than a pixel (see below). On by default |
 
-A script changes them as the game runs, as a graphics options menu does, through `Obj.FoliageRenderer`: `DrawDistance`, `FadeDistance`, `ShadowDistance`, `HealthyColor`, `DryColor`, `ColorSpread`, `Impostors` and `ImpostorDistance`.
+A script changes them as the game runs, as a graphics options menu does, through `Obj.FoliageRenderer`: `DrawDistance`, `FadeDistance`, `ShadowDistance`, `HealthyColor`, `DryColor`, `ColorSpread`, `Impostors`, `ImpostorDistance` and `VoxelImpostors`.
 
 ## Where plants grow
 
@@ -155,3 +156,16 @@ impostor_distance = 60.0
 ```
 
 Impostors cast no shadows, so keep the shadow distance within the impostor distance; and rays for bounced light and reflections pass through them, as they would through a flat card.
+
+### Plants of cubes far off
+
+A flat picture of a plant made of cubes shows: its cubes turn with the camera and blur together. So a plant made of cubes (a [[Box Models|box model]] of one bone, sculpted, as the starter plants are) is drawn in the middle distance as a **voxel impostor**: a box round the plant in which each pixel looks along its ray for the first cube it meets. It stays solid cubes, lit, tinted, swaying and casting shadows as the plant does, for the cost of one box however many cubes the plant has. Only once a cube is smaller than a pixel does the flat picture take over.
+
+On **Auto**, plants of cubes of any size, bushes too, become voxel impostors past 30 metres, or a quarter of the draw distance if that is further; with **From distance**, from that distance. Turn **Voxel impostors** off to draw them as pictures from there instead.
+
+```toml
+[obj.foliage]
+voxel_impostors = false   # pictures, not cubes, from where impostors start
+```
+
+The Profiler and `vox render` count how many plants were drawn this way.

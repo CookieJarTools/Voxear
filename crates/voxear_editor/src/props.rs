@@ -1053,6 +1053,7 @@ pub enum Prop {
     /// Whether far plants are impostors, and from how far when it says.
     FoliageImpostors,
     FoliageImpostorDistance,
+    FoliageVoxelImpostors,
     /// A Terrain's settings, its picked layer's values, or its brush's (see
     /// `terrain_props`).
     Terrain(crate::terrain_props::TerrainField),
@@ -1637,7 +1638,8 @@ impl Prop {
             | Prop::FoliageDry
             | Prop::FoliageSpread
             | Prop::FoliageImpostors
-            | Prop::FoliageImpostorDistance => Part::Foliage,
+            | Prop::FoliageImpostorDistance
+            | Prop::FoliageVoxelImpostors => Part::Foliage,
             Prop::ModelAsset
             | Prop::ModelTint
             | Prop::ModelTint2
@@ -2159,6 +2161,7 @@ impl Prop {
             Prop::FoliageShadow => "shadow_distance",
             Prop::FoliageImpostors => "impostors",
             Prop::FoliageImpostorDistance => "impostor_distance",
+            Prop::FoliageVoxelImpostors => "voxel_impostors",
             Prop::Projection => "projection",
             Prop::FieldOfView => "fov",
             Prop::OrthoSize => "size",
@@ -3034,6 +3037,9 @@ pub fn props(world: &World, entity: Entity, part: &Part, types: &ScriptTypes) ->
             if world.get::<Foliage>(entity).is_some_and(|f| f.impostors == Impostors::From) {
                 props.push(Prop::FoliageImpostorDistance);
             }
+            if world.get::<Foliage>(entity).is_some_and(|f| f.impostors != Impostors::Off) {
+                props.push(Prop::FoliageVoxelImpostors);
+            }
             props.extend([Prop::FoliageHealthy, Prop::FoliageDry, Prop::FoliageSpread]);
             crate::plants_props::props(world, entity, props)
         }
@@ -3630,6 +3636,7 @@ pub fn label(prop: &Prop) -> String {
         Prop::FoliageShadow => "Shadow distance",
         Prop::FoliageImpostors => "Impostors",
         Prop::FoliageImpostorDistance => "Impostors from",
+        Prop::FoliageVoxelImpostors => "Voxel impostors",
         Prop::Projection => "Projection",
         Prop::FieldOfView => "Field of view",
         Prop::OrthoSize => "Size",
@@ -5051,6 +5058,7 @@ pub fn get(game: &Game, types: &ScriptTypes, entity: Entity, prop: &Prop) -> Opt
             Value::Choice(index, Impostors::ALL.iter().map(|i| i.name().to_string()).collect())
         }
         Prop::FoliageImpostorDistance => Value::Number(world.get::<Foliage>(entity)?.impostor_distance),
+        Prop::FoliageVoxelImpostors => Value::Toggle(world.get::<Foliage>(entity)?.voxel_impostors),
         Prop::Projection => {
             let projection = camera()?.projection;
             let index = voxear_render::Projection::ALL.iter().position(|p| *p == projection).unwrap_or(0);
@@ -6475,6 +6483,9 @@ fn set_component(world: &mut World, entity: Entity, prop: &Prop, value: Value) -
         }
         (Prop::FoliageImpostorDistance, Value::Number(n)) => {
             with(world, entity, |f: &mut Foliage| f.impostor_distance = n.max(0.0))
+        }
+        (Prop::FoliageVoxelImpostors, Value::Toggle(on)) => {
+            with(world, entity, |f: &mut Foliage| f.voxel_impostors = on)
         }
         (Prop::FoliageShadow, Value::Number(n)) => {
             with(world, entity, |f: &mut Foliage| f.shadow_distance = n.max(0.0))
@@ -8210,6 +8221,7 @@ mod tests {
             color_spread: 8.0,
             impostors: Impostors::Auto,
             impostor_distance: 60.0,
+            voxel_impostors: true,
         };
         let entity = world.spawn((foliage,));
         let types = ScriptTypes::default();
@@ -8221,5 +8233,10 @@ mod tests {
         assert!(shown(&world).contains(&Prop::FoliageImpostorDistance), "From distance shows the distance");
         assert!(set_component(&mut world, entity, &Prop::FoliageImpostorDistance, Value::Number(-4.0)));
         assert_eq!(world.get::<Foliage>(entity).unwrap().impostor_distance, 0.0, "never nearer than the camera");
+        assert!(shown(&world).contains(&Prop::FoliageVoxelImpostors));
+        assert!(set_component(&mut world, entity, &Prop::FoliageVoxelImpostors, Value::Toggle(false)));
+        assert!(!world.get::<Foliage>(entity).unwrap().voxel_impostors);
+        assert!(set_component(&mut world, entity, &Prop::FoliageImpostors, Value::Choice(1, Vec::new())));
+        assert!(!shown(&world).contains(&Prop::FoliageVoxelImpostors), "no impostors, none of cubes");
     }
 }

@@ -333,8 +333,9 @@ void cullMain(uint3 id : SV_DispatchThreadID)
     }
 
     Instance instance = buffers()->instances[index];
-    // A terrain's mesh for rays: the ground is drawn by its own passes (terrain.slang).
-    if ((instance.flags & INSTANCE_RAYS_ONLY) != 0)
+    // A terrain's mesh for rays: the ground is drawn by its own passes (terrain.slang); a plant's voxel impostor by
+    // the impostors' (plant_voxels.slang).
+    if ((instance.flags & (INSTANCE_RAYS_ONLY | INSTANCE_VOXEL_IMPOSTOR)) != 0)
     {
         return;
     }

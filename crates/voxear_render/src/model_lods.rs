@@ -191,6 +191,7 @@ mod tests {
             animation: None,
             roles: Vec::new(),
             source: None,
+            plant_cubes: None,
         }
     }
 

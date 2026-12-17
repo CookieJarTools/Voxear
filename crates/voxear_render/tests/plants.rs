@@ -33,6 +33,7 @@ fn a_plant_taken_away_is_not_drawn_and_the_rest_are() {
         color_spread: 8.0,
         impostors: Impostors::Off,
         impostor_distance: 60.0,
+        voxel_impostors: true,
     };
     // Two cubes 2 m across side by side, 10 m ahead of the camera.
     let plants = Plants::new(vec![Plant::new([-2.0, 0.0, 0.0], 0.0, 2.0), Plant::new([2.0, 0.0, 0.0], 0.0, 2.0)]);
@@ -84,6 +85,7 @@ fn plants_are_counted(renderer: &mut Renderer, on_gpu: bool) {
         color_spread: 8.0,
         impostors: Impostors::Off,
         impostor_distance: 60.0,
+        voxel_impostors: true,
     };
     // A hundred cubes half a metre across, in rows a metre apart, 10 m ahead of the camera and under the sun.
     let grid = (0..100).map(|n| Plant::new([(n % 10) as f32 - 4.5, 0.0, (n / 10) as f32], 0.0, 0.5)).collect();
@@ -147,6 +149,7 @@ fn plants_made_on_the_gpu_look_as_those_made_on_the_cpu() {
         color_spread: 2.0,
         impostors: Impostors::Off,
         impostor_distance: 60.0,
+        voxel_impostors: true,
     };
     let grid = (0..64)
         .map(|n| {
@@ -206,6 +209,7 @@ fn more_plants_than_the_objs_cap_are_drawn_on_the_gpu() {
         color_spread: 8.0,
         impostors: Impostors::Off,
         impostor_distance: 60.0,
+        voxel_impostors: true,
     };
     // A wall of 320 by 320 small cubes 10 cm apart, standing 30 m ahead, facing the camera: none hides another.
     let side = 320;

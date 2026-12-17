@@ -484,6 +484,9 @@ pub struct Assets {
     pub particle_meshes: [MeshHandle; 4],
     /// Plants' impostors, baked and asked for (see `impostors`).
     pub impostors: crate::impostors::ImpostorTable,
+    /// Plants' grids of cubes, for their voxel impostors (see
+    /// `plant_voxels`).
+    pub plant_voxels: crate::plant_voxels::PlantVoxels,
     /// Materials drawn as leaves are, so an impostor of a plant is too.
     foliage_materials: std::collections::HashSet<MaterialHandle>,
     /// Materials whose vertices move as they are drawn, in the wind or by a
@@ -619,6 +622,7 @@ impl Assets {
             default_material: MaterialHandle(0),
             decompressed_on_gpu: 0,
             impostors: Default::default(),
+            plant_voxels: Default::default(),
             foliage_materials: Default::default(),
             moving_materials: Default::default(),
             two_sided_materials: Default::default(),
@@ -1427,6 +1431,7 @@ impl Assets {
     /// Gives back what [`reserve_mesh`](Self::reserve_mesh) took, for a mesh
     /// no frame has drawn yet.
     fn release_mesh(&mut self, handle: MeshHandle) {
+        self.plant_voxels.forget(handle);
         self.lightmapped.remove(&handle);
         self.mesh_bounds.remove(&handle);
         self.bounds_changes += 1;
@@ -1946,7 +1951,8 @@ impl Assets {
         }
     }
 
-    pub fn destroy(self, gpu: &Gpu, bindless: &mut Bindless) {
+    pub fn destroy(mut self, gpu: &Gpu, bindless: &mut Bindless) {
+        self.plant_voxels.destroy(gpu);
         let mut buffers = Vec::new();
         let retired = self.retiring.into_iter().filter_map(|(_, what)| match what {
             Retiring::BottomLevel(level) => Some(level),

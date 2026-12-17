@@ -345,6 +345,8 @@ static const uint INSTANCE_LOD_SCREEN = 2;
 static const uint INSTANCE_NO_SHADOW = 4;
 // A plant's impostor, its quad turned to the camera (impostor.slang).
 static const uint INSTANCE_IMPOSTOR = 16;
+// A plant's voxel impostor, its cubes walked per pixel (plant_voxels.slang); culling passes it over.
+static const uint INSTANCE_VOXEL_IMPOSTOR = 8;
 // Only rays see it: a terrain's coarse mesh for the GI (src/terrain.rs).
 static const uint INSTANCE_RAYS_ONLY = 32;
 // In a mesh for rays alone, a vertex's wind word with this bit is the material its triangles take (src/mesh.rs).
@@ -2578,6 +2580,10 @@ struct Buffers
     PlantJob* plantJobs;
     PlantKind* plantKinds;
     Plant* plantRecords;
+    // Every plant's grid of cubes, and this view's voxel impostors by their places among the instances
+    // (plant_voxels.slang).
+    uint* plantVoxels;
+    uint* plantVoxelList;
 };
 
 static const uint INSTANCE_BONES_WEIGHED = 1;
@@ -3189,10 +3195,19 @@ float2 baseColorUv(Material material, float2 uv)
 
 // A material's base colour texture at `uv`. Sharp pixels are still averaged where many of them fall in one
 // of the screen's, as `uv` itself slopes, so a far model does not shimmer.
+// Set by a pass whose pixels each find their own surface, as a voxel impostor's walk does, and drop it where they
+// find none: a pixel's neighbours are no guide to how fast its `uv` changes, so a base colour is read at its sharpest.
+static bool sampleSharpest = false;
+
 float4 sampleBaseColor(Material material, float2 uv)
 {
-    return textures[NonUniformResourceIndex(material.baseColorTexture)].SampleGrad(
-        samplers[SAMPLER_LINEAR_REPEAT], baseColorUv(material, uv), ddx(uv), ddy(uv));
+    Texture2D texture = textures[NonUniformResourceIndex(material.baseColorTexture)];
+    float2 at = baseColorUv(material, uv);
+    if (sampleSharpest)
+    {
+        return texture.SampleLevel(samplers[SAMPLER_LINEAR_REPEAT], at, 0.0);
+    }
+    return texture.SampleGrad(samplers[SAMPLER_LINEAR_REPEAT], at, ddx(uv), ddy(uv));
 }
 
 // One of an Obj's tints, linear: white for none.

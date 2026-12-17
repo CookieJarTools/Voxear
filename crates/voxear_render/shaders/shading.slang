@@ -1440,6 +1440,13 @@ FragmentOut unlitOutput(Frame* frame, VertexOut input, float3 color)
 [shader("fragment")]
 FragmentOut fragmentMain(VertexOut input, bool frontFacing : SV_IsFrontFace)
 {
+    return shadeSurface(input, frontFacing);
+}
+
+// A surface lit and hazed, as a function others call with a surface of their own: a plant's voxel impostor with the
+// cube its ray met (plant_voxels.slang).
+FragmentOut shadeSurface(VertexOut input, bool frontFacing)
+{
     Frame* frame = push.frame;
     ditherLodFade(input);
     Material material = buffers()->materials[input.material];

@@ -2141,7 +2141,18 @@ Foliage shading (wrap lighting, light through the leaves, a rim of the sun's col
     shader reads it, the pool's blocks taken and joined, a chunk behind the camera kept only while its shadow falls
     into view; on the GPU, plants made on the GPU and the CPU look the same in a turned and stretched Foliage, a
     wall of 102,400 plants drawn past the Objs' cap, and the counts in both ways.
-  - [ ] Voxel impostors for bushes and trees.
+  - [x] Voxel impostors for bushes and trees. A plant of cubes keeps its cubes as one grid when cooked
+    (`PlantCubes`, a byte a cell, a bit for each 4³ block); past where its impostors start (Auto: 30 m, any
+    size) each plant is a box whose pixels walk the grid to the first cube and write its depth, in the depth,
+    opaque, cascade and virtual-page passes, lit, swayed and tinted as the mesh. Pictures take over only where a
+    cube is smaller than a pixel. Foliage's **Voxel impostors** (`voxel_impostors`, `VoxelImpostors` in C#).
+    Tests: the grid holds every cube where its mesh has it (four starter plants), its words, the list's casters first,
+    the Inspector row, and on the GPU an impostor covering the tree's pixels from five sides, with no pixel the
+    shading leaves black, and shading itself from the sunlit sides. Measured in a grove of the stress scene's Bush and
+    Tree, about 2,000 trees and 3,000 bushes within their 150 m (1920×1080, least of 60 frames): standing, the GPU
+    frame 5.06 → 4.07 ms, the impostors' depth and opaque passes 0.99 ms for 2,370 of them, foliage CPU
+    0.19 → 0.08 ms; flying through at 8 m/s, 3.46 → 3.54 ms, the impostors 0.62 ms (measured before plants were made
+    on the GPU; with them, a chunk reaching where plants are voxel impostors is still made on the CPU).
   - [ ] Plant shadows by tier.
   - [ ] Far grass from the ground's small-cube relief.
   - [x] A vegetation stress scene and `foliage.stats`/`foliage.set`. `samples/Stress`'s Vegetation level: a meadow

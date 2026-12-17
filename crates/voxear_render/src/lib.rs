@@ -71,6 +71,7 @@ mod skinning;
 pub mod six_way;
 mod smoke;
 mod grass;
+pub mod plant_voxels;
 mod blocks;
 mod voxel_volume;
 mod terrain;
@@ -347,6 +348,10 @@ pub struct RenderStats {
     /// its pool, and how many it drew this frame.
     pub lamp_shadow_pages: u32,
     pub lamp_shadow_drawn: u32,
+    /// Plants the main view drew as voxel impostors (see `plant_voxels`),
+    /// and how many of them cast shadows.
+    pub voxel_impostors: u32,
+    pub voxel_impostor_casters: u32,
     /// What the shared vertex and index space holds: models, worlds of
     /// blocks' lighting, and what is free.
     pub mesh_pool: MeshPoolUse,
@@ -422,6 +427,8 @@ impl RenderStats {
             virtual_shadow_moving: 0,
             lamp_shadow_pages: 0,
             lamp_shadow_drawn: 0,
+            voxel_impostors: 0,
+            voxel_impostor_casters: 0,
             mesh_pool: MeshPoolUse::default(),
             posed: PosedCounts::default(),
             plants,
@@ -642,6 +649,9 @@ struct FrameBuffers {
     grass: Buffer,
     grass_args: Buffer,
     grass_blades: Buffer,
+    /// This view's plants' voxel impostors, by their places among its
+    /// instances (see `plant_voxels`).
+    plant_voxel_list: Buffer,
     /// Dicing's lists, counts and draws (see `dice`).
     diced_instances: Buffer,
     dice_counts: Buffer,
@@ -1634,6 +1644,8 @@ impl Renderer {
             virtual_shadow_moving,
             lamp_shadow_pages,
             lamp_shadow_drawn,
+            voxel_impostors: self.views[0].plant_voxel_counts.count,
+            voxel_impostor_casters: self.views[0].plant_voxel_counts.casters,
             posed: self.skinning.counts(),
             // What the view gathered this frame, and what the GPU drew of them in a recent one.
             plants: PlantCounts {
@@ -3508,6 +3520,8 @@ struct View {
     vsm_counts: [u32; 3],
     /// The lamps' virtual shadow pages it held and drew in its last frame.
     lamp_counts: [u32; 2],
+    /// The plants it drew as voxel impostors in its last frame.
+    plant_voxel_counts: plant_voxels::ViewPlantVoxels,
     /// Without ray tracing, the scene's hierarchy over its instances and the
     /// instances it names, one pair a frame in flight, made when first needed.
     scene_hierarchies: Vec<Option<(Buffer, Buffer)>>,
@@ -3811,6 +3825,7 @@ impl View {
             block_counts: BlockCounts::default(),
             vsm_counts: [0; 3],
             lamp_counts: [0; 2],
+            plant_voxel_counts: Default::default(),
             scene_hierarchies: (0..FRAMES_IN_FLIGHT).map(|_| None).collect(),
             output: OutputId::MAIN,
             rect: None,
@@ -3904,6 +3919,7 @@ impl View {
                 grass,
                 grass_args,
                 grass_blades,
+                plant_voxel_list,
                 diced_instances,
                 dice_counts,
                 dice_splits,
@@ -3952,6 +3968,7 @@ impl View {
                 grass,
                 grass_args,
                 grass_blades,
+                plant_voxel_list,
             ];
             for buffer in all.into_iter().chain(debug).chain([sky_light, stats_readback]).chain(meshlets).chain(diced) {
                 frames.retire(Retired::Buffer(buffer));
@@ -4426,7 +4443,8 @@ impl View {
             let on_gpu = self.options.plants_on_gpu && !capturing && !setup.baked.baking;
             let gathering = profile_marker!("Foliage").scope();
             let seen = (seen_from, &planes, sun);
-            self.foliage.gather(world, seen, &mut extracted, &sphere, &assets.impostors, on_gpu);
+            let voxels = &assets.plant_voxels;
+            self.foliage.gather(world, seen, &mut extracted, &sphere, &assets.impostors, on_gpu, voxels);
             self.foliage.upload(gpu, &self.buffers[slot].prefix)?;
             drop(gathering);
             if portal.is_some() {
@@ -5388,6 +5406,8 @@ impl View {
                 // Only skinning reads them.
                 shapes: 0,
                 shape_weights: 0,
+                plant_voxels: assets.plant_voxels.address(),
+                plant_voxel_list: buffers.plant_voxel_list.address,
                 ui_panels: buffers.ui_panels.address,
                 terrain_lists: terrain::addresses(&buffers.terrain)[0],
                 terrains: terrain::addresses(&buffers.terrain)[1],
@@ -5425,6 +5445,14 @@ impl View {
             }],
         );
         buffers.instances.write(0, &extracted.instances[..instance_count]);
+        // The plants drawn as voxel impostors, by their places, those that cast shadows first.
+        let (impostor_list, impostor_casters) = plant_voxels::list(&extracted.instances[..instance_count]);
+        buffers.plant_voxel_list.write(0, &impostor_list);
+        let view_plant_voxels = plant_voxels::ViewPlantVoxels {
+            count: impostor_list.len() as u32,
+            casters: if extracted.has_sun { impostor_casters } else { 0 },
+        };
+        self.plant_voxel_counts = view_plant_voxels;
         buffers.lights.write(0, &extracted.lights[..light_count]);
         let camera = voxear_core::math::Vec3::from(extracted.frame.camera_position);
         // The texture each system draws with: a built-in one of the renderer's, or a picture the engine has loaded.
@@ -5781,6 +5809,7 @@ impl View {
             blocks: view_blocks,
             voxels: view_voxels,
             grass: view_grass,
+            plant_voxels: view_plant_voxels,
             traced_reflections,
             portal_openings: openings.len() as u32,
             through: portal.is_some(),
@@ -6419,6 +6448,12 @@ fn create_frame_buffers(gpu: &Gpu, prefix: &str, slot: usize) -> Result<FrameBuf
             16,
             storage,
             MemoryLocation::GpuOnly,
+        )?,
+        plant_voxel_list: gpu.create_buffer(
+            &format!("{prefix}voxel impostors {slot}"),
+            MAX_INSTANCES * 4,
+            storage,
+            host,
         )?,
         diced_instances: gpu.create_buffer(
             &format!("{prefix}diced instances {slot}"),

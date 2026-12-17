@@ -74,6 +74,13 @@ public sealed class FoliageRenderer : WholeComponent
 		set => Change("impostor_distance", value);
 	}
 
+	/// <summary>Whether plants made of cubes are drawn as their cubes from where impostors start, and as pictures only from where a cube is smaller than a pixel.</summary>
+	public bool VoxelImpostors
+	{
+		get => Switch("voxel_impostors", true);
+		set => Change("voxel_impostors", value);
+	}
+
 	internal static FoliageRenderer? Of(Obj obj)
 	{
 		var foliage = new FoliageRenderer(obj);

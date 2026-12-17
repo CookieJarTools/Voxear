@@ -322,6 +322,13 @@ pub struct Pipelines {
     pub cover_depth: vk::Pipeline,
     pub cover_forward: vk::Pipeline,
     pub cover_forward_on_depth: vk::Pipeline,
+    /// Plants' voxel impostors (see `plant_voxels`): as depth, shaded
+    /// writing depth, shaded over the depth passes', and into the sun's
+    /// cascades and virtual shadow pages.
+    pub plant_voxel_depth: vk::Pipeline,
+    pub plant_voxel_forward: vk::Pipeline,
+    pub plant_voxel_forward_on_depth: vk::Pipeline,
+    pub plant_voxel_shadow: vk::Pipeline,
     pub dry_mesh: vk::Pipeline,
     pub water_wall: vk::Pipeline,
     pub dry_mesh_wall: vk::Pipeline,
@@ -504,7 +511,7 @@ impl Pipelines {
     fn modules(
         gpu: &Gpu,
         shaders: &ShaderSet,
-    ) -> Result<([ShaderModule; 34], Option<[ShaderModule; 3]>, Option<ShaderModule>, HashMap<vk::ShaderModule, usize>)>
+    ) -> Result<([ShaderModule; 35], Option<[ShaderModule; 3]>, Option<ShaderModule>, HashMap<vk::ShaderModule, usize>)>
     {
         let mut sizes = HashMap::new();
         let mut module = |name: &str| {
@@ -548,6 +555,7 @@ impl Pipelines {
             module("voxel_world")?,
             module("print_ghost")?,
             module("crowd_search")?,
+            module("plant_voxels")?,
         ];
         // Only a GPU with mesh shaders can load their modules.
         let meshlets = match gpu.mesh_shader {
@@ -693,6 +701,7 @@ impl Pipelines {
             voxel_world,
             print_ghost,
             crowd_search,
+            plant_voxels,
         ] = modules;
 
         let graphics = |desc: &GraphicsPipelineDesc| maker.graphics(desc);
@@ -1420,6 +1429,56 @@ impl Pipelines {
                 depth_compare: vk::CompareOp::GREATER_OR_EQUAL,
                 ..GraphicsPipelineDesc::new("Opaque (grass)", grass, c"grassVertex", c"fragmentMain")
             })?,
+            // Only the faces of each box towards the camera or the sun are drawn, so no face is culled.
+            plant_voxel_depth: graphics(&GraphicsPipelineDesc {
+                color_formats: surface_formats,
+                depth_format: Some(DEPTH_FORMAT),
+                depth_write: true,
+                depth_compare: vk::CompareOp::GREATER_OR_EQUAL,
+                cull: vk::CullModeFlags::NONE,
+                ..GraphicsPipelineDesc::new(
+                    "Depth (voxel impostors)",
+                    plant_voxels,
+                    c"plantVoxelVertex",
+                    c"plantVoxelDepth",
+                )
+            })?,
+            plant_voxel_forward: graphics(&GraphicsPipelineDesc {
+                color_formats: scene_formats,
+                depth_format: Some(DEPTH_FORMAT),
+                depth_write: true,
+                depth_compare: vk::CompareOp::GREATER_OR_EQUAL,
+                cull: vk::CullModeFlags::NONE,
+                ..GraphicsPipelineDesc::new(
+                    "Opaque (voxel impostors)",
+                    plant_voxels,
+                    c"plantVoxelVertex",
+                    c"plantVoxelOpaque",
+                )
+            })?,
+            plant_voxel_forward_on_depth: graphics(&GraphicsPipelineDesc {
+                color_formats: scene_formats,
+                depth_format: Some(DEPTH_FORMAT),
+                depth_compare: vk::CompareOp::GREATER_OR_EQUAL,
+                cull: vk::CullModeFlags::NONE,
+                ..GraphicsPipelineDesc::new(
+                    "Opaque (voxel impostors)",
+                    plant_voxels,
+                    c"plantVoxelVertex",
+                    c"plantVoxelOpaque",
+                )
+            })?,
+            plant_voxel_shadow: graphics(&GraphicsPipelineDesc {
+                cull: vk::CullModeFlags::NONE,
+                depth_clamp: true,
+                fragment_entry: Some(c"plantVoxelShadowFragment"),
+                ..GraphicsPipelineDesc::depth_only(
+                    "Shadows (voxel impostors)",
+                    plant_voxels,
+                    c"plantVoxelShadowVertex",
+                    DEPTH_FORMAT,
+                )
+            })?,
             // The sea's spray: particles that read the waves and the foam, so with the sea's shaders.
             particle_composite: graphics(&GraphicsPipelineDesc {
                 color_formats: hdr,
@@ -1793,6 +1852,10 @@ impl Pipelines {
             self.cover_depth,
             self.cover_forward,
             self.cover_forward_on_depth,
+            self.plant_voxel_depth,
+            self.plant_voxel_forward,
+            self.plant_voxel_forward_on_depth,
+            self.plant_voxel_shadow,
             self.dry_mesh,
             self.water_wall,
             self.dry_mesh_wall,
@@ -1960,7 +2023,7 @@ fn mesh_pipelines(
 
 /// The shader modules [`Pipelines::make`] makes pipelines of: every GPU's,
 /// the mesh shaders' where it has them, and ray queries' where it can trace.
-type Modules<'a> = (&'a [ShaderModule; 34], &'a Option<[ShaderModule; 3]>, &'a Option<ShaderModule>);
+type Modules<'a> = (&'a [ShaderModule; 35], &'a Option<[ShaderModule; 3]>, &'a Option<ShaderModule>);
 
 /// What [`Pipelines::make`] asks for each pipeline: first noting each down,
 /// to make them all at once, then handing back what was made, in the order

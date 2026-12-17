@@ -52,6 +52,13 @@ struct DepthOut
 [shader("fragment")]
 DepthOut depthFragment(VertexOut input, bool frontFacing : SV_IsFrontFace)
 {
+    return depthSurface(input, frontFacing);
+}
+
+// What the depth passes write of a surface, as a function others call with a surface of their own: a plant's voxel
+// impostor with the cube its ray met (plant_voxels.slang).
+DepthOut depthSurface(VertexOut input, bool frontFacing)
+{
     ditherLodFade(input);
     Material material = buffers()->materials[input.material];
     turnToSeenSide(input, material, frontFacing);

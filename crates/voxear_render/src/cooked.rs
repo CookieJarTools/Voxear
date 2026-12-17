@@ -38,7 +38,8 @@ use crate::{
 /// at any height again, each vertex's wind word saying which part of it the
 /// vertex is of, and a plant's coarser LODs made of its cubes halved. 21:
 /// an FBX clip's turns keyed across a half turn taken the short way, so
-/// clips cooked before are cooked again.
+/// clips cooked before are cooked again. 22: a plant's cubes as one grid,
+/// for its voxel impostor.
 pub const COOKED_VERSION: u32 = 22;
 const MAGIC: &[u8; 8] = b"VXMODEL\0";
 const NONE: u32 = u32::MAX;
@@ -58,6 +59,8 @@ pub struct CookedModel {
     pub(crate) roles: Vec<crate::BoneRole>,
     /// A box model's own file, for drawing it with another sheet.
     pub(crate) source: Option<String>,
+    /// A plant's cubes as one grid, for its voxel impostor.
+    pub(crate) plant_cubes: Option<crate::box_model::PlantCubes>,
     pub(crate) payload: Payload,
 }
 
@@ -177,6 +180,7 @@ impl PreparedModel {
             animation: self.animation.clone(),
             roles: self.roles.clone(),
             source: self.source.clone(),
+            plant_cubes: self.plant_cubes.clone(),
             payload: Payload::compress(data)?,
         })
     }
@@ -326,6 +330,15 @@ impl CookedModel {
             }
             None => w.u32(0),
         }
+        match &self.plant_cubes {
+            Some(cubes) => {
+                let bytes = cubes.to_bytes();
+                w.u32(1);
+                w.u64(bytes.len() as u64);
+                w.bytes(&bytes);
+            }
+            None => w.u32(0),
+        }
         match &self.payload {
             Payload::Raw(bytes) => {
                 w.u32(0);
@@ -463,6 +476,14 @@ fn read(path: &str, bytes: &[u8]) -> Result<CookedModel> {
         roles.push(crate::BoneRole::ALL.get(r.u32()? as usize).copied().unwrap_or_default());
     }
     let source = if r.u32()? != 0 { Some(r.str()?) } else { None };
+    let plant_cubes = match r.u32()? {
+        0 => None,
+        _ => {
+            let len = r.u64()? as usize;
+            let cubes = crate::box_model::PlantCubes::from_bytes(r.take(len)?);
+            Some(cubes.context("a plant's cubes that do not read back")?)
+        }
+    };
     if let Some(skin) = nodes.iter().filter_map(|node| node.skin).max() {
         let found = animation.as_ref().is_some_and(|a| skin < a.skins.len());
         ensure!(found, "a node uses skin {skin}, which is not there");
@@ -527,7 +548,18 @@ fn read(path: &str, bytes: &[u8]) -> Result<CookedModel> {
             texture.name
         );
     }
-    Ok(CookedModel { path: path.to_string(), meshes, textures, materials, nodes, animation, roles, source, payload })
+    Ok(CookedModel {
+        path: path.to_string(),
+        meshes,
+        textures,
+        materials,
+        nodes,
+        animation,
+        roles,
+        source,
+        plant_cubes,
+        payload,
+    })
 }
 
 struct Writer(Vec<u8>);

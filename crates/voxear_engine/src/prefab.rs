@@ -1175,6 +1175,7 @@ pub fn foliage(
         color_spread: data.color_spread.max(0.1),
         impostors: data.impostors,
         impostor_distance: data.impostor_distance.max(0.0),
+        voxel_impostors: data.voxel_impostors,
     };
     Ok((foliage, data.grown(), FoliageSource(data.clone())))
 }

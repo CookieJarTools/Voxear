@@ -86,6 +86,9 @@ pub struct PreparedModel {
     /// A box model's own file, kept so it can be drawn with another sheet
     /// wherever it is read from, as cooked into a build.
     pub(crate) source: Option<String>,
+    /// A plant's cubes as one grid, for its voxel impostor (see
+    /// `plant_voxels`).
+    pub(crate) plant_cubes: Option<crate::box_model::PlantCubes>,
 }
 
 pub(crate) struct PreparedTexture {
@@ -352,6 +355,7 @@ impl PreparedModel {
             animation: self.animation.clone(),
             roles: self.roles.clone(),
             source: None,
+            plant_cubes: None,
         }
     }
 
@@ -442,6 +446,7 @@ fn read_model(path: &str, read: &mut ReadFile, settings: &ModelImport) -> Result
             animation: None,
             roles: Vec::new(),
             source: None,
+            plant_cubes: None,
         },
         meshes: HashMap::new(),
         textures: HashMap::new(),
@@ -465,6 +470,7 @@ pub fn upload(gpu: &Gpu, bindless: &mut Bindless, assets: &mut Assets, model: &P
     for (data, lods) in &model.meshes {
         meshes.push(assets.add_mesh_with_lods(gpu, data, lods)?);
     }
+    add_plant_cubes(gpu, assets, model.plant_cubes.as_ref(), &meshes)?;
     let animation = model.animation.clone().map(std::sync::Arc::new);
     Ok(imported(assets, &model.materials, &model.nodes, &meshes, &materials, (textures, animation, &model.roles)))
 }
@@ -507,12 +513,31 @@ pub fn reupload(
     for (&handle, (data, lods)) in meshes.iter().zip(&model.meshes) {
         assets.replace_mesh(gpu, handle, data, lods, frame)?;
     }
+    // Its cubes as they are now: none, if it is no longer a plant of cubes.
+    if let Some(&mesh) = meshes.first() {
+        assets.plant_voxels.forget(mesh);
+    }
+    add_plant_cubes(gpu, assets, model.plant_cubes.as_ref(), &meshes)?;
     for (&handle, material) in materials.iter().zip(&model.materials) {
         assets.set_material(gpu, handle, &material_desc(material, &textures))?;
     }
     old.textures.iter().for_each(|&texture| assets.free_texture(texture, frame));
     let animation = model.animation.clone().map(std::sync::Arc::new);
     Ok(imported(assets, &model.materials, &model.nodes, &meshes, &materials, (textures, animation, &model.roles)))
+}
+
+/// Keeps a plant's cubes for its voxel impostor: a box model's, which has
+/// one mesh.
+fn add_plant_cubes(
+    gpu: &Gpu,
+    assets: &mut Assets,
+    cubes: Option<&crate::box_model::PlantCubes>,
+    meshes: &[MeshHandle],
+) -> Result<()> {
+    match (cubes, meshes.first()) {
+        (Some(cubes), Some(&mesh)) => assets.plant_voxels.add(gpu, mesh, cubes.clone()),
+        _ => Ok(()),
+    }
 }
 
 fn upload_textures(
@@ -559,6 +584,7 @@ pub fn upload_cooked(
 ) -> Result<ImportedModel> {
     let device = gpu.decompression.as_ref().filter(|_| decompress);
     let (meshes, textures) = assets.add_cooked(gpu, bindless, model, device)?;
+    add_plant_cubes(gpu, assets, model.plant_cubes.as_ref(), &meshes)?;
     let materials = add_materials(gpu, assets, &model.materials, &textures)?;
     let animation = model.animation.clone().map(std::sync::Arc::new);
     Ok(imported(assets, &model.materials, &model.nodes, &meshes, &materials, (textures, animation, &model.roles)))

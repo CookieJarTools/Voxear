@@ -152,6 +152,7 @@ fn patterned(renderer: &mut Renderer, origin: voxear_core::math::I64Vec3, out: V
         color_spread: 3.0,
         impostors: Impostors::Off,
         impostor_distance: 90.0,
+        voxel_impostors: true,
     };
     let plants =
         (0..40).map(|n| Plant::new([(n % 8) as f32 * 2.5 - 9.0, 3.0, (n / 8) as f32 * 2.5], 0.3 * n as f32, 1.4));

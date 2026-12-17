@@ -237,6 +237,11 @@ pub const INSTANCE_NO_SHADOW: u32 = 4;
 /// it, as they would through a flat card.
 pub const INSTANCE_IMPOSTOR: u32 = 16;
 
+/// A plant's voxel impostor: its box drawn and its cubes walked per pixel
+/// by the impostors' own passes (see `plant_voxels`), its grid's place in
+/// `lod_screen[0][0]`; culling passes it over.
+pub const INSTANCE_VOXEL_IMPOSTOR: u32 = 8;
+
 /// An instance only rays see, the GI's and the sea floor's: a terrain's
 /// coarse mesh for them (see `terrain`), which the raster passes leave out,
 /// as they draw the ground itself.
@@ -1439,6 +1444,10 @@ pub struct GpuBuffers {
     pub plant_jobs: u64,
     pub plant_kinds: u64,
     pub plant_records: u64,
+    /// Every plant's grid of cubes, and this view's voxel impostors, by
+    /// their places among the instances (see `plant_voxels`).
+    pub plant_voxels: u64,
+    pub plant_voxel_list: u64,
 }
 
 /// A plant of a Foliage as the GPU keeps it, 32 bytes where its instance

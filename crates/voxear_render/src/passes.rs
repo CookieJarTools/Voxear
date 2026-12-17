@@ -251,6 +251,8 @@ pub struct Frame {
     /// The grass this view scatters round its camera and draws after the
     /// terrain (see `grass`).
     pub grass: Option<crate::grass::ViewGrass>,
+    /// The plants this view draws as voxel impostors (see `plant_voxels`).
+    pub plant_voxels: crate::plant_voxels::ViewPlantVoxels,
     /// The Voxel Volumes this view draws (see `voxel_volume`).
     pub voxels: Option<crate::voxel_volume::ViewVoxels>,
     /// Reflections trace the scene's triangles by the GPU's ray queries,
@@ -788,6 +790,10 @@ pub fn record(
     if let (Some(atlas), Some(blocks)) = (targets.shadows, &frame.blocks) {
         crate::blocks::record_shadows(fg, (pipelines, push), blocks, (atlas, targets.cascade_size));
     }
+    if let Some(atlas) = targets.shadows {
+        let cascades = (atlas, targets.cascade_size);
+        crate::plant_voxels::record_shadows(fg, (pipelines, Push { level: 0, ..push }), frame.plant_voxels, cascades);
+    }
     // The voxels' coarse rays, which their passes start from.
     if let Some(voxels) = &frame.voxels {
         crate::voxel_volume::record_coarse(fg, (pipelines, push), voxels);
@@ -823,6 +829,7 @@ pub fn record(
             if let Some(grass) = &frame.grass {
                 crate::grass::record_depth(fg, (pipelines, push), grass, depth_targets, &pushes);
             }
+            crate::plant_voxels::record_depth(fg, (pipelines, push), frame.plant_voxels, depth_targets);
             if let Some(voxels) = &frame.voxels {
                 crate::voxel_volume::record_depth(fg, (pipelines, push), voxels, depth_targets);
             }
@@ -853,6 +860,9 @@ pub fn record(
                 let pipeline = [pipelines.grass_forward, pipelines.cover_forward];
                 crate::grass::record_opaque(fg, shading_push, pipeline, grass, images, targets, &shading_buffers);
             }
+            let images = shading(ImageAccess::ColorAttachment);
+            let (pipeline, targets) = (pipelines.plant_voxel_forward, (hdr, velocity, depth));
+            crate::plant_voxels::record_opaque(fg, shading_push, pipeline, frame.plant_voxels, images, targets);
             if let Some(voxels) = &frame.voxels {
                 let images = shading(ImageAccess::ColorAttachment);
                 let targets = (hdr, velocity, depth);
@@ -992,6 +1002,9 @@ pub fn record(
                 let targets = (hdr, velocity, depth);
                 crate::grass::record_opaque(fg, shading_push, pipeline, grass, images, targets, &shading_buffers);
             }
+            let images = shading(ImageAccess::ColorAttachment);
+            let (pipeline, targets) = (pipelines.plant_voxel_forward_on_depth, (hdr, velocity, depth));
+            crate::plant_voxels::record_opaque(fg, shading_push, pipeline, frame.plant_voxels, images, targets);
             if let Some(voxels) = &frame.voxels {
                 let images = shading(ImageAccess::ColorAttachment);
                 let targets = (hdr, velocity, depth);
@@ -1251,6 +1264,7 @@ fn record_virtual_shadows(
         ctx.gpu.device.cmd_fill_buffer(ctx.cmd, requests_handle, 0, words, 0);
     });
     let (blocks, terrains) = (frame.blocks.clone(), frame.terrain.clone());
+    let plant_voxels = frame.plant_voxels;
     let mut page_drawing = drawing.to_vec();
     let pools = blocks.iter().flat_map(|blocks| blocks.pools.iter());
     let grounds = terrains.iter().flat_map(|terrains| terrains.heights.iter());
@@ -1336,6 +1350,13 @@ fn record_virtual_shadows(
                 for &(_, level, page, slot) in &pages {
                     set_viewport(ctx, slot_at(slot), extent);
                     crate::blocks::draw_sun_page(ctx, blocks, &push, level, VSM_PAGE_VIEW + page);
+                }
+            }
+            if plant_voxels.casters > 0 {
+                bind(ctx, pipelines.plant_voxel_shadow, vk::PipelineBindPoint::GRAPHICS, &push);
+                for &(.., page, slot) in &pages {
+                    set_viewport(ctx, slot_at(slot), extent);
+                    crate::plant_voxels::draw_sun_page(ctx, plant_voxels, &push, VSM_PAGE_VIEW + page);
                 }
             }
             unsafe { ctx.gpu.device.cmd_end_rendering(ctx.cmd) };

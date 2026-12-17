@@ -2153,8 +2153,27 @@ Foliage shading (wrap lighting, light through the leaves, a rim of the sun's col
     frame 5.06 → 4.07 ms, the impostors' depth and opaque passes 0.99 ms for 2,370 of them, foliage CPU
     0.19 → 0.08 ms; flying through at 8 m/s, 3.46 → 3.54 ms, the impostors 0.62 ms (measured before plants were made
     on the GPU; with them, a chunk reaching where plants are voxel impostors is still made on the CPU).
-  - [ ] Plant shadows by tier.
-  - [ ] Far grass from the ground's small-cube relief.
+  - [x] Plant shadows by tier. Mesh plants cast through a simpler LOD, voxel impostors by walking their grid toward
+    the sun, pictures none; each Foliage's shadow distance says which may, and Project Settings' **Plant shadows**
+    (`[foliage] shadow_budget`, 4096; `Foliage.ShadowBudget`; `foliage.set`'s `shadow_budget`) how many, the nearest
+    kept: the frame's own plants one by one, those the GPU makes a chunk at a time by its middle. `foliage.set`
+    turns Foliages' voxel impostors on and off and `foliage.stats` counts them. Ground cover casts none: the ground
+    under it is shaded by how thickly it grows (`BLOCK_COVER_SHADE`). Contact shadows are on by default in every
+    world, blocks too. Tests: the budget keeps the nearest plants and chunks, its setting, script number and link
+    call, contact shadows on, and on the GPU the ground under ground cover shaded. Measured in the grove before plants
+    were made on the GPU: all its plants' shadows, drawn into the sun's virtual pages, 0.12 ms a frame flying through
+    (least 0.03), the same with no budget, as under 4,096 cast there. In the infinite-world template the swaying
+    leaves' block shadows are traced in the blocks' shading, not drawn: still leaves (`bend = 0`) take 0.33 ms off the
+    flight's block shading (6.79 → 6.46 ms) and nothing off its shadow passes.
+  - [ ] Far grass from the ground's small-cube relief. Done: a world's ground cover colours its blocks' tops past
+    its draw distance as a Foliage's grown plants do (its model's colour, density by its mesh's side, thinning over
+    the last fifth); as the clumps fade, that share of a top's small cubes (0.55 at the thickest) stand at the face
+    in the plant's colour and the rest sink, and where the small cubes are too small or the world has none, cells an
+    eighth of a block across stand in the same share. Tested on the GPU in a meadow with and without small cubes.
+    Block shading in the template's views costs 0.03–0.05 ms more. Left: in a low flight over the template's
+    meadow the clump edge is softer but still shows in enlarged crops, the flat ground past it a little lighter than
+    the clumps over it. The tuft's cover worked out from its density and its mesh's side may be too thin to tint
+    the ground as dark as the clumps; to check.
   - [x] A vegetation stress scene and `foliage.stats`/`foliage.set`. `samples/Stress`'s Vegetation level: a meadow
     (tufts 3 a square metre over 160 m, flowers, daisies, tall grass), a field of 60,000 crops in 150 rows, and a
     forest (trees, pines, bushes, ferns, undergrowth), each 500 m from the next, with a camera over each and one that

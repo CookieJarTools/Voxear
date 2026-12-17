@@ -693,6 +693,26 @@ pub fn covers(world: &World, content: &mut Content, entity: Entity) -> Covers {
         }
         covers.push(voxear_terrain::blocks::grow::Cover { rule, color, amount });
     }
+    // The plants its blocks grow on their tops, as many to a block as they say, wherever those blocks are: they thin
+    // out over the last fifth of their draw distance.
+    let ground_cover = world.get::<voxear_render::BlockLook>(entity).map(|look| look.ground_cover.clone());
+    let block = asset.file.block_size.max(0.01);
+    for cover in ground_cover.iter().flat_map(|kinds| kinds.iter()) {
+        let Some(color) = cover.color else { continue };
+        let Some((least, most)) = boxes.and_then(|boxes| boxes.of(cover.mesh)) else { continue };
+        let scale = (cover.scale[0] + cover.scale[1]) * 0.5;
+        let side = (most.x - least.x).max(most.z - least.z).max(0.0) * (most.y - least.y).max(0.0) * scale * scale;
+        let amount = cover.density * side / (block * block);
+        if amount <= 0.0 {
+            continue;
+        }
+        let draw = cover.draw_distance.max(0.0);
+        from = from.min(draw * 0.8);
+        to = to.max(draw);
+        surfaces.iter_mut().zip(cover.surfaces).for_each(|(word, bits)| *word |= bits);
+        let rule = voxear_terrain::blocks::grow::GrowRule { slope: 89.0, ..Default::default() };
+        covers.push(voxear_terrain::blocks::grow::Cover { rule, color, amount });
+    }
     match covers.is_empty() {
         true => (covers, [0.0; 2], [0; 8]),
         false => (covers, [from, (to - from).max(1.0)], surfaces),
@@ -706,7 +726,7 @@ pub type Covers = (Vec<voxear_terrain::blocks::grow::Cover>, [f32; 2], [u32; 8])
 /// The colour a model shows on average, linear, where `mesh` (a part of a
 /// model, as a scene names it) is of a box model; worked out once while its
 /// file stays the same, as it is asked for every frame.
-fn model_color(content: &mut Content, mesh: &str) -> Option<[f32; 3]> {
+pub(crate) fn model_color(content: &mut Content, mesh: &str) -> Option<[f32; 3]> {
     type Kept = std::collections::HashMap<AssetGuid, (Option<std::time::SystemTime>, Option<[f32; 3]>)>;
     thread_local! {
         static KEPT: std::cell::RefCell<Kept> = std::cell::RefCell::new(Kept::new());

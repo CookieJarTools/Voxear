@@ -2919,6 +2919,122 @@ fn a_worlds_faces_are_cut_into_small_cubes_near_the_camera_and_plain_far_off() {
     assert!(unlike(&far_cubes, &far_plain) < 0.01, "plain far off: {}", unlike(&far_cubes, &far_plain));
 }
 
+/// A flat field of grass 160 blocks a side, its faces cut into `voxels`, seen from 1.7 m over one edge
+/// looking along it, its plants (none drawn) `amount` of the most a point keeps, yellow, gone from 3.5 m: the
+/// small cubes show only a few metres off at this size of picture.
+fn meadow_render(renderer: &mut Renderer, amount: f32, voxels: voxear_render::BlockVoxels) -> Vec<u8> {
+    use voxear_terrain::blocks::generate::tints::{TINT_STEP, cover_of};
+    let mut file = BlockFile::default();
+    file.ground.size = [160, 160];
+    file.ground.height = 4;
+    let blocks = file.make_ground(None);
+    let (looks, faces) = file.faces();
+    let mut covered = [0u32; 8];
+    let surfaces: Vec<SurfaceLook> = looks
+        .iter()
+        .enumerate()
+        .map(|(index, look)| {
+            let [r, g, b] = look.color;
+            if g > r + 0.1 {
+                covered[index >> 5] |= 1 << (index & 31);
+            }
+            let desc = MaterialDesc { base_color: [r, g, b, 1.0], roughness: 1.0, ..MaterialDesc::default() };
+            SurfaceLook {
+                material: renderer.add_material(&desc).unwrap(),
+                size: 1.0,
+                sharpness: 0.0,
+                triplanar: true,
+                tracks: 0.0,
+                fills_in: 0.0,
+                liquid: Default::default(),
+                glitter: false,
+                leafy: false,
+                mixed: false,
+                tint: 0,
+            }
+        })
+        .collect();
+    let default = renderer.add_material(&MaterialDesc::default()).unwrap();
+    let look = BlockLook {
+        material: default,
+        surfaces: Arc::from(surfaces),
+        voxels,
+        motions: Arc::from([]),
+        light: Default::default(),
+        ground_cover: Default::default(),
+    };
+    let mut world = World::new();
+    let spawned = world.spawn((BlockWorld::new(blocks, &faces, 1.0), look, Transform::default()));
+    let side = (160 / TINT_STEP + 1) as usize;
+    let [grass, foliage] = cover_of([0.7, 0.6, 0.03], amount * voxear_terrain::blocks::generate::tints::MOST_COVER);
+    let points: Vec<u32> = (0..side * side).flat_map(|_| [grass << 24, foliage << 24]).collect();
+    let tints = voxear_render::BlockTints {
+        corner: [0, 0],
+        size: side as u32,
+        points: points.into(),
+        far_corner: [0; 2],
+        far_points: Arc::from([]),
+        cover: [3.0, 0.5],
+        covered,
+    };
+    world.insert(spawned, tints);
+    let facing = Quat::from_rotation_x(0.12);
+    world.spawn((Camera::default(), Transform::new(Vec3::new(80.0, 5.7, 2.0), facing, Vec3::ONE)));
+    let towards_sun = Vec3::new(-0.5, 0.7, -0.5).normalize();
+    let sun = Quat::from_rotation_arc(Vec3::Z, -towards_sun);
+    world.spawn((Light::directional(Vec3::ONE, 3.0), Transform::new(Vec3::ZERO, sun, Vec3::ONE)));
+    world.insert_resource(Sky { ambient: 0.4, ..Sky::default() });
+    let anti_aliasing = AntiAliasing { mode: AntiAliasingMode::Off, ..AntiAliasing::default() };
+    world.insert_resource(PostProcess { anti_aliasing, ..PostProcess::neutral() });
+    render(renderer, &world, 30)
+}
+
+#[test]
+fn ground_under_plants_is_shaded_and_far_grass_stands_in_its_small_cubes() {
+    use voxear_render::BlockVoxels;
+    let Some(mut renderer) = renderer() else { return };
+    let bare = meadow_render(&mut renderer, 0.0, BlockVoxels::of(8));
+    let grown = meadow_render(&mut renderer, 1.0, BlockVoxels::of(8));
+    let plain = meadow_render(&mut renderer, 1.0, BlockVoxels::default());
+    keep_image("meadow bare.png", &bare);
+    keep_image("meadow grown.png", &grown);
+    keep_image("meadow grown plain.png", &plain);
+    // At the camera's feet, under three metres off, where the plants are drawn: the ground under them is in their
+    // shade, a third darker before the picture's sRGB.
+    let light = |pixels: &[u8]| {
+        let points: Vec<[i32; 3]> =
+            (340..360).flat_map(|y| (270..370).map(move |x| (x, y))).map(|(x, y)| rgb_at(pixels, x, y)).collect();
+        points.iter().map(|[r, g, b]| r + g + b).sum::<i32>() as f32 / points.len() as f32
+    };
+    let (open, shaded) = (light(&bare), light(&grown));
+    assert!(shaded < open * 0.92 && shaded > open * 0.7, "shaded under its plants: {shaded:.0} against {open:.0}");
+    // Past where they fade, four to five metres off, the small cubes of the plants stand in their colour among those
+    // sunk round them, where the bare field is all grass. Seen at a slant the standing cubes hide most of the sunk
+    // ones, as grass hides the ground, so the field is mostly their colour, its grain in their lit tops and shaded
+    // sides, with the ground showing between them here and there.
+    let band = |pixels: &[u8]| -> Vec<[i32; 3]> {
+        (240..285).flat_map(|y| (0..WIDTH).map(move |x| (x, y))).map(|(x, y)| rgb_at(pixels, x, y)).collect()
+    };
+    let yellow = |pixels: &[u8]| {
+        let points = band(pixels);
+        points.iter().filter(|[r, g, b]| *r > b + 70 && *g > b + 70).count() as f32 / points.len() as f32
+    };
+    let (was, now) = (yellow(&bare), yellow(&grown));
+    assert!(was < 0.02, "the bare field is not yellow: {was:.2}");
+    assert!(now > 0.5, "the far grass stands in its colour: {now:.2} of the pixels");
+    let points = band(&grown);
+    let gaps = points.iter().filter(|[r, g, _]| *g > r + 10).count() as f32 / points.len() as f32;
+    assert!(gaps > 0.005 && gaps < 0.4, "the ground between the blades: {gaps:.3} of the pixels");
+    let lights: Vec<f32> =
+        points.iter().filter(|[r, g, b]| *r > b + 70 && *g > b + 70).map(|[r, g, b]| (r + g + b) as f32).collect();
+    let mean = lights.iter().sum::<f32>() / lights.len() as f32;
+    let spread = (lights.iter().map(|l| (l - mean).powi(2)).sum::<f32>() / lights.len() as f32).sqrt();
+    assert!(spread > 15.0, "the blades' tops and sides: a spread of {spread:.1}");
+    // A world whose faces are not cut into small cubes has cells of grass as small, in its colour alone.
+    let cells = yellow(&plain);
+    assert!(cells > 0.15 && cells < 0.85, "cells of grass: {cells:.2}");
+}
+
 /// A tree of blocks on a field of grass, a trunk with a crown of leaves over it, seen from in front: its leaves
 /// swaying or not, in a Wind Zone of `wind` or none, as it is after one second and after a second and a half.
 fn leaves_render(sways: bool, wind: Option<f32>) -> Option<[Vec<u8>; 2]> {
@@ -4179,6 +4295,7 @@ fn flowers_on_grass(renderer: &mut Renderer, cover: bool) -> (usize, usize, usiz
             scale: [1.0, 1.0],
             draw_distance: 60.0,
             surfaces: grows_on,
+            color: None,
         }]),
         false => Arc::from([]),
     };

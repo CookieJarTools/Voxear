@@ -1337,6 +1337,7 @@ pub fn ground_cover(
             scale: cover.scale,
             draw_distance: cover.draw_distance,
             surfaces,
+            color: crate::grown_plants::model_color(content, &cover.plant),
         });
     }
     looks

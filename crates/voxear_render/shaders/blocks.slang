@@ -90,16 +90,13 @@ float4 blockCoverPoint(BlockWorld world, uint from, int2 at)
     return float4(kept.rgb * amount, amount);
 }
 
-// The top of a block plants grow on, at `place` in metres from the world's corner and `position` in the world, its
-// colour `base`, as it looks once the plants on it are too far off to be drawn: as much their colour as they would
-// hide of it seen from the camera, little from above and most of it along the ground, from where they begin to fade.
-float3 blockCovered(BlockWorld world, float3 place, float3 position, float3 base)
+// What covers the ground at `place`, in metres from the world's corner, between the tint points round it, as
+// blockCoverPoint gives it; none in a world without tints.
+float4 blockCoverAt(BlockWorld world, float3 place)
 {
-    float3 view = position - push.frame->cameraPosition;
-    float gone = saturate((length(view) - world.cover.x) / max(world.cover.y, 1e-3));
-    if (gone <= 0.0 || world.tintSize < 2)
+    if (world.tintSize < 2)
     {
-        return base;
+        return float4(0.0);
     }
     uint from;
     int2 low;
@@ -108,8 +105,47 @@ float3 blockCovered(BlockWorld world, float3 place, float3 position, float3 base
     float4 nearer = lerp(blockCoverPoint(world, from, low), blockCoverPoint(world, from, low + int2(1, 0)), f.x);
     float4 further =
         lerp(blockCoverPoint(world, from, low + int2(0, 1)), blockCoverPoint(world, from, low + int2(1, 1)), f.x);
-    float4 cover = lerp(nearer, further, f.y);
-    if (cover.a <= 0.0)
+    return lerp(nearer, further, f.y);
+}
+
+// How far the plants on the ground at `position` have faded out with distance, from 0 where they are drawn to 1
+// where they are gone.
+float blockCoverGone(BlockWorld world, float3 position)
+{
+    float away = length(position - push.frame->cameraPosition);
+    return saturate((away - world.cover.x) / max(world.cover.y, 1e-3));
+}
+
+// How much the ground under the thickest cover is shaded by the plants on it.
+static const float BLOCK_COVER_SHADE = 0.35;
+
+// The share of the small cubes of a top under the thickest cover that stand as grass, far off.
+static const float BLOCK_GRASS_CUBES = 0.55;
+
+// How many cells of grass a block's top is split into along each side, far off, where there are no small cubes to
+// stand as grass.
+static const float BLOCK_GRASS_CELLS = 8.0;
+
+// Whether the cell of grass under `place` on top `index` stands, where `grass` of them do, its own number, and how
+// much the pixel takes of it, less as the cells shrink under a pixel: grass far off where the small cubes are too
+// small to show or the world has none, in its colour alone.
+bool blockGrassCell(BlockWorld world, uint index, TerrainSpot spot, float grass, out float grain, out float shown)
+{
+    float cell = world.blockSize / BLOCK_GRASS_CELLS;
+    shown = 1.0 - smoothstep(0.4, 0.8, max(length(spot.dx), length(spot.dy)) / cell);
+    int3 key = int3(int(floor(spot.place.x / cell)), 0, int(floor(spot.place.z / cell)));
+    grain = blockGrain(key + int3(int(index) * 7919, 31, 0));
+    return blockGrain(key + int3(int(index) * 7919, 977, 0)) < grass;
+}
+
+// The top of a block plants grow on, at `position` in the world, with `cover` on it (blockCoverAt), its colour
+// `base`, as it looks once the plants on it are too far off to be drawn: as much their colour as they would
+// hide of it seen from the camera, little from above and most of it along the ground, from where they begin to fade.
+float3 blockCovered(BlockWorld world, float4 cover, float3 position, float3 base)
+{
+    float3 view = position - push.frame->cameraPosition;
+    float gone = blockCoverGone(world, position);
+    if (gone <= 0.0 || cover.a <= 0.0)
     {
         return base;
     }
@@ -632,22 +668,27 @@ static const int BLOCK_CUBE_STEPS = 12;
 // width for the pixel's, so the picture is read one colour a small cube), the way the small cube's own face looks
 // (`facing`), how many small cubes down it is (`sunk`) and a number of its own (`grain`). Nothing is cut out and no
 // depth is written: the small cubes are in the shading alone. `shown` is how much of this the pixel takes, less
-// as the small cubes get too small on screen to tell apart, where the plain face takes over.
+// as the small cubes get too small on screen to tell apart, where the plain face takes over. On a top that grows
+// grass, past where its clumps are drawn, `grass` of the small cubes stand as blades at the face and the rest sink a
+// small cube at least, so the field keeps its grain in place of its clumps; `blade` says the ray met one.
 bool blockCubes(
     BlockWorld world,
     uint index,
     float3 at,
     float3 normal,
+    float grass,
     inout TerrainSpot spot,
     out float3 facing,
     out float sunk,
     out float grain,
-    out float shown)
+    out float shown,
+    out bool blade)
 {
     facing = normal;
     sunk = 0.0;
     grain = 0.5;
     shown = 0.0;
+    blade = false;
     if (world.voxels < 1.0)
     {
         return false;
@@ -730,11 +771,17 @@ bool blockCubes(
             low = saturate((rough - 0.62) * 4.0);
         }
         float top = floor(low * float(deepest) + 0.5);
+        bool standing = grass > 0.0 && blockGrain(key + int3(int(index) * 7919, 977, 0)) < grass;
+        if (grass > 0.0)
+        {
+            top = standing ? 0.0 : max(top, 1.0);
+        }
         if (i > 0 && travelled * down > top)
         {
             // The ray came in below this small cube's top: it meets its side. `facing` was set as it stepped.
             sunk = travelled * down;
             grain = own;
+            blade = standing;
             break;
         }
         float leaves = min(next.x, next.y);
@@ -744,6 +791,7 @@ bool blockCubes(
             facing = normal;
             sunk = top;
             grain = own;
+            blade = standing;
             break;
         }
         travelled = leaves;
@@ -903,6 +951,7 @@ bool terrainShading(
         uint index = input.lod & 0xFF;
         float3 facing;
         float sunk, grain, shown;
+        bool blade = false;
         // What the face keeps of the faces round it (cubePoint), and its chunk's level over that; a face of a block
         // of parts, over those, the way it faces as it rests, which its pictures are read by, so they stay on it as
         // it moves. It is never cut into small cubes.
@@ -913,8 +962,14 @@ bool terrainShading(
         {
             normal = blockFacingWay((round >> 21) & 7);
         }
-        bool cubes = !part && blockCubes(world, index, stands, normal, spot, facing, sunk, grain, shown);
+        // What grows on a top that plants cover, and how far it has faded out: its grass stands in the small cubes
+        // as it goes.
         TerrainSurface drawn = world.surfaces[min(index, world.surfaceCount - 1)];
+        bool grows = (drawn.flags & TERRAIN_SURFACE_COVERED) != 0 && normal.y > 0.5 && world.cover.y > 0.0;
+        float4 cover = grows ? blockCoverAt(world, spot.place) : float4(0.0);
+        float thick = saturate(cover.a / BLOCK_MOST_COVER);
+        float grass = thick * BLOCK_GRASS_CUBES * (grows ? blockCoverGone(world, input.worldPosition) : 0.0);
+        bool cubes = !part && blockCubes(world, index, stands, normal, grass, spot, facing, sunk, grain, shown, blade);
         bool mixed = (drawn.flags & TERRAIN_SURFACE_MIXED) != 0;
         // A face that joins those beside it reads its pictures' tile for where on it this is.
         if (!mixed)
@@ -948,9 +1003,22 @@ bool terrainShading(
         Material material = buffers()->materials[surface.material];
         // Grass and leaves take their biome's tint; the top of what plants grow on, far off, their colour.
         layer.base.rgb *= blockTint(world, surface.flags, spot.place);
-        if ((surface.flags & TERRAIN_SURFACE_COVERED) != 0 && normal.y > 0.5 && world.cover.y > 0.0)
+        if (grows)
         {
-            layer.base.rgb = blockCovered(world, spot.place, input.worldPosition, layer.base.rgb);
+            // The ground under plants is in their shade, near or far; far off it takes their colour as they would
+            // hide it, or, where the small cubes show, its standing cubes do.
+            float3 under = layer.base.rgb * (1.0 - BLOCK_COVER_SHADE * thick);
+            float3 far = blockCovered(world, cover, input.worldPosition, under);
+            // Where the small cubes are too small to show, or the world has none, cells of grass about their size
+            // stand in their colour alone.
+            float3 color = cover.rgb / max(cover.a, 1e-4);
+            float cellGrain = 0.5;
+            float cellShown = 0.0;
+            bool cell = grass > 0.0 && blockGrassCell(world, index, spot, grass, cellGrain, cellShown);
+            float3 cells = cell ? color * (0.85 + 0.3 * cellGrain) : under;
+            float3 blades = blade ? color * (0.85 + 0.3 * grain) : under;
+            float3 ground = lerp(far, cells, grass > 0.0 ? cellShown : 0.0);
+            layer.base.rgb = lerp(ground, blades, cubes && grass > 0.0 ? shown : 0.0);
         }
         float cutoff = material.alphaCutoff;
         if (cutoff > 0.0 && layer.base.a < cutoff)

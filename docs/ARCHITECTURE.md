@@ -4804,7 +4804,14 @@ mesh's box and rule (`grown_plants::covers`), and each tint point keeps, in the 
 plants' colour and that amount where its rule grows them, the share of the point in their patches far off
 (`tints::cover_of`). The renderer flags the tops of the blocks they grow on (`TERRAIN_SURFACE_COVERED`) and lays the
 colour over them as the plants fade out, as much as they would hide seen from the camera: little from above, most
-along the ground (`blockCovered`).
+along the ground (`blockCovered`). A world's ground cover counts as well, everywhere its blocks grow it: each kind's
+colour is its model's (`GroundCoverLook::color`), its amount its density by its mesh's side to a block, and it fades
+over the last fifth of its draw distance. Under any of them the top is shaded by how thick they grow
+(`BLOCK_COVER_SHADE`), near and far. Past where they fade, while the top is cut into small cubes (`blockCubes`), that
+share of its small cubes (`BLOCK_GRASS_CUBES` by thickness by how far faded) stand at the face in the plants' colour
+and the rest sink a small cube at least, so the clumps give way to a field of cubes. Where the small cubes shrink
+under a pixel, or the world has none, cells an eighth of a block across stand in the same share
+(`blockGrassCell`), and the field gives way to the flat colour as those shrink too.
 
 Plants' shadows go by tier. Mesh plants cast through their LODs, a simpler one for a plant (`cull.slang`); voxel
 impostors walk their grid toward the sun; pictures cast none. Each Foliage's shadow distance says which may, and

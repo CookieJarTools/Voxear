@@ -55,7 +55,9 @@ pub struct GrassLook {
 /// how many to a block where it grows, its smallest and largest size, how
 /// far from the camera it is drawn, and the surfaces it grows on, a bit
 /// each of a world's [`MAX_BLOCK_SURFACES`](crate::blocks::MAX_BLOCK_SURFACES):
-/// the tops of the blocks that grow it.
+/// the tops of the blocks that grow it. And the colour its model shows on
+/// average, linear, where it is a box model: the ground it grows on takes
+/// it far off, past where the plants are drawn (see `BlockTints::cover`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct GroundCoverLook {
     pub mesh: MeshHandle,
@@ -64,6 +66,7 @@ pub struct GroundCoverLook {
     pub scale: [f32; 2],
     pub draw_distance: f32,
     pub surfaces: [u32; 8],
+    pub color: Option<[f32; 3]>,
 }
 
 /// A job's `terrain` with this bit is a world of blocks' ground cover, the

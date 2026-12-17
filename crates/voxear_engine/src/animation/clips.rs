@@ -7,7 +7,10 @@
 //! from [`Clips`], made to fit each character's own skeleton by
 //! [`retarget`](super::retarget).
 
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    collections::{BTreeSet, HashMap},
+    sync::Arc,
+};
 
 use voxear_assets::ClipImport;
 use voxear_ecs::World;
@@ -96,18 +99,17 @@ pub fn clips_found_for_scripts(world: &mut World) -> bool {
 /// ask for are read behind the game, and scripts told they are being found
 /// meanwhile.
 pub fn give_clips(world: &mut World, content: &mut Content) {
-    let mut wanted: Vec<String> = world
-        .query_ref::<&Animator>()
-        .into_iter()
-        .map(|animator| animator.clip.clone())
-        .filter(|clip| !clip.is_empty())
-        .collect();
-    let sets: Vec<String> = world
-        .query_ref::<&MotionMatcher>()
-        .into_iter()
-        .map(|matcher| matcher.motion_set.clone())
-        .filter(|set| !set.is_empty())
-        .collect();
+    // Each clip and set once, however many Objs play it: a crowd plays the same few.
+    let (mut wanted, sets) = {
+        let clips: BTreeSet<&str> =
+            world.query_ref::<&Animator>().into_iter().map(|animator| animator.clip.as_str()).collect();
+        let sets: BTreeSet<&str> =
+            world.query_ref::<&MotionMatcher>().into_iter().map(|matcher| matcher.motion_set.as_str()).collect();
+        let owned = |names: BTreeSet<&str>| -> Vec<String> {
+            names.into_iter().filter(|name| !name.is_empty()).map(str::to_string).collect()
+        };
+        (owned(clips), owned(sets))
+    };
     wanted.extend(crate::guns::handling::clips_wanted(world));
     let asked: Vec<String> = world
         .resource::<super::pose_ops::ScriptClips>()
@@ -127,7 +129,8 @@ pub fn give_clips(world: &mut World, content: &mut Content) {
             let guid = content.parse(&reference).ok().and_then(|parsed| parsed.guid());
             guid.and_then(|guid| content.motion_set(guid))
         });
-        wanted.extend(set.iter().flat_map(|set| set.clips()).map(str::to_string));
+        let unfound = set.iter().flat_map(|set| set.clips()).filter(|clip| !clips.found.contains_key(*clip));
+        wanted.extend(unfound.map(str::to_string));
     }
     wanted.retain(|reference| !clips.found.contains_key(reference));
     let files: Vec<_> =

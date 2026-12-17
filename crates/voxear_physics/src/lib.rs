@@ -401,7 +401,14 @@ pub struct PhysicsWorld {
     world: *mut ffi::VxWorld,
     /// The dimension rays and overlaps ask in: only its bodies are met.
     asking_in: u16,
+    /// Bodies added since the last step, which sorts them into the broad
+    /// phase's trees; until then rays and overlaps walk them one by one.
+    added: u32,
 }
+
+/// How many bodies added at once, before a step, make [`PhysicsWorld::tidy`]
+/// sort them in at once: a level's terrain tiles and plants.
+const TIDY_AFTER: u32 = 512;
 
 // The world is changed from one thread at a time; Jolt's own jobs run inside
 // a step. What takes it shared only asks, through Jolt's body and query
@@ -429,7 +436,7 @@ impl PhysicsWorld {
     pub fn new(max_bodies: u32) -> Self {
         let world = unsafe { ffi::vx_world_create(max_bodies) };
         assert!(!world.is_null(), "Jolt made no world");
-        let mut made = Self { world, asking_in: 0 };
+        let mut made = Self { world, asking_in: 0, added: 0 };
         made.set_gravity(EARTH_GRAVITY);
         made
     }
@@ -461,6 +468,17 @@ impl PhysicsWorld {
     /// one is enough at 60 a second, and more keep a slower step stable.
     pub fn step(&mut self, dt: f32, steps: u32) {
         unsafe { ffi::vx_world_step(self.world, dt, steps.max(1) as i32) };
+        self.added = 0;
+    }
+
+    /// Sorts the bodies added since the last step into the broad phase's
+    /// trees, when there are many: rays and overlaps asked before the next
+    /// step, as the frame a level starts, are then as quick as after it.
+    pub fn tidy(&mut self) {
+        if self.added >= TIDY_AFTER {
+            unsafe { ffi::vx_world_optimize(self.world) };
+            self.added = 0;
+        }
     }
 
     /// Moves every body and character by `by`, as the world's origin moves
@@ -535,6 +553,24 @@ impl PhysicsWorld {
         (shape != 0).then_some(ShapeId(shape))
     }
 
+    /// Many height fields as [`PhysicsWorld::heightfield_shape`] makes one,
+    /// on as many threads as the machine has: a terrain's tiles at once.
+    pub fn heightfield_shapes(&mut self, fields: &[&[f32]], count: u32, spacing: f32) -> Vec<Option<ShapeId>> {
+        if fields.is_empty() {
+            return Vec::new();
+        }
+        for samples in fields {
+            assert_eq!(samples.len(), (count * count) as usize, "a height field has count by count samples");
+        }
+        let pointers: Vec<*const f32> = fields.iter().map(|samples| samples.as_ptr()).collect();
+        let mut made = vec![0u32; fields.len()];
+        unsafe {
+            let (at, out) = (pointers.as_ptr(), made.as_mut_ptr());
+            ffi::vx_shapes_heightfield(self.world, at, fields.len() as u32, count, spacing, out);
+        }
+        made.into_iter().map(|shape| (shape != 0).then_some(ShapeId(shape))).collect()
+    }
+
     /// A shape moved, turned and scaled from where it was made.
     pub fn placed_shape(&mut self, shape: ShapeId, offset: Vec3, rotation: Quat, scale: Vec3) -> ShapeId {
         let (offset, rotation, scale) = (offset.to_array(), rotation.to_array(), scale.to_array());
@@ -572,6 +608,7 @@ impl PhysicsWorld {
             locked: desc.freeze_position.bits() | desc.freeze_rotation.bits() << 3,
         };
         let body = unsafe { ffi::vx_body_add(self.world, &raw) };
+        self.added += 1;
         (body != u32::MAX).then_some(BodyId(body))
     }
 

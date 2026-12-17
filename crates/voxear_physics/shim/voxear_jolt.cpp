@@ -43,9 +43,11 @@
 #include <Jolt/RegisterTypes.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cstdint>
 #include <iterator>
 #include <mutex>
+#include <thread>
 #include <thread>
 #include <vector>
 
@@ -273,6 +275,11 @@ void vx_world_step(VxWorld *world, float dt, int steps) {
 // Moves everything by `by`, as the world's origin moves: every body, without
 // waking those asleep or changing how fast any goes, and every character,
 // which then finds what it touches where it is now.
+// Sorts the bodies added since the last step into the broad phase's trees.
+void vx_world_optimize(VxWorld *world) {
+	world->system.OptimizeBroadPhase();
+}
+
 // Moves every body and character by `by`, or those of one dimension alone where `dimension` is not negative.
 void vx_world_shift(VxWorld *world, const float by[3], int32_t dimension) {
 	Vec3 offset(by[0], by[1], by[2]);
@@ -416,6 +423,34 @@ uint32_t vx_shape_heightfield(VxWorld *world, const float *samples, uint32_t cou
 	HeightFieldShapeSettings settings(samples, Vec3::sZero(), Vec3(spacing, 1.0f, spacing), count);
 	auto made = settings.Create();
 	return made.IsValid() ? keep(world, made.Get().GetPtr()) : 0;
+}
+
+// Many height fields of `count` by `count` samples each, made on as many threads as the machine has: a terrain's
+// tiles, all at once as a level starts. Each is written to `out`, 0 where one could not be made.
+void vx_shapes_heightfield(VxWorld *world, const float *const *samples, uint32_t fields, uint32_t count, float spacing, uint32_t *out) {
+	std::vector<RefConst<Shape>> made(fields);
+	std::atomic<uint32_t> next{0};
+	auto make = [&]() {
+		for (uint32_t at = next++; at < fields; at = next++) {
+			HeightFieldShapeSettings settings(samples[at], Vec3::sZero(), Vec3(spacing, 1.0f, spacing), count);
+			auto result = settings.Create();
+			if (result.IsValid()) {
+				made[at] = result.Get();
+			}
+		}
+	};
+	uint32_t threads = std::min(fields, std::max(1u, std::thread::hardware_concurrency()));
+	std::vector<std::thread> helpers;
+	for (uint32_t each = 1; each < threads; each++) {
+		helpers.emplace_back(make);
+	}
+	make();
+	for (std::thread &helper : helpers) {
+		helper.join();
+	}
+	for (uint32_t at = 0; at < fields; at++) {
+		out[at] = keep(world, made[at].GetPtr());
+	}
 }
 
 // A shape moved, turned and scaled from where it was made, as a collider

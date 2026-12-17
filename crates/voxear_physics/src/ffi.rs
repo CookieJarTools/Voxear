@@ -137,6 +137,7 @@ unsafe extern "C" {
     pub fn vx_world_set_layers(world: *mut VxWorld, collide: *const u32);
     pub fn vx_world_step(world: *mut VxWorld, dt: f32, steps: c_int);
     pub fn vx_world_shift(world: *mut VxWorld, by: *const f32, dimension: i32);
+    pub fn vx_world_optimize(world: *mut VxWorld);
 
     pub fn vx_shape_box(world: *mut VxWorld, hx: f32, hy: f32, hz: f32) -> u32;
     pub fn vx_shape_sphere(world: *mut VxWorld, radius: f32) -> u32;
@@ -151,6 +152,14 @@ unsafe extern "C" {
         triangle_count: u32,
     ) -> u32;
     pub fn vx_shape_heightfield(world: *mut VxWorld, samples: *const f32, count: u32, spacing: f32) -> u32;
+    pub fn vx_shapes_heightfield(
+        world: *mut VxWorld,
+        samples: *const *const f32,
+        fields: u32,
+        count: u32,
+        spacing: f32,
+        out: *mut u32,
+    );
     pub fn vx_shape_placed(
         world: *mut VxWorld,
         shape: u32,

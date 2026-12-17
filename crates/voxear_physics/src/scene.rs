@@ -1289,6 +1289,8 @@ impl PhysicsScene {
         self.sync_voxels(world);
         self.sync_joints(world);
         self.sync_vehicles(world);
+        // A level's terrain and plants come in at once, and a script may ask a ray before the first step.
+        self.world.tidy();
     }
 
     /// Gives each terrain a static height field for each of its tiles, made
@@ -1334,6 +1336,8 @@ impl PhysicsScene {
                 });
                 left = ENDLESS_TILES_A_STEP;
             }
+            // The tiles to make, whose height fields are made together on every core below.
+            let mut making: Vec<(usize, Vec3, Arc<voxear_terrain::HeightTile>, Option<Vec<f32>>)> = Vec::new();
             for index in order {
                 let tile = &map.tiles()[index];
                 let slot = voxear_terrain::endless::slot_of(map, terrain.origin, index);
@@ -1371,8 +1375,14 @@ impl PhysicsScene {
                     let side = voxear_terrain::TILE_SAMPLES;
                     (0..side * side).map(|i| if tile.is_hole(i % side, i / side) { f32::MAX } else { tile.samples()[i as usize] }).collect()
                 });
-                let samples = holed.as_deref().unwrap_or(tile.samples());
-                let made = self.world.heightfield_shape(samples, voxear_terrain::TILE_SAMPLES, map.spacing());
+                making.push((slot, at, tile.clone(), holed));
+            }
+            let shapes = {
+                let fields: Vec<&[f32]> =
+                    making.iter().map(|(_, _, tile, holed)| holed.as_deref().unwrap_or(tile.samples())).collect();
+                self.world.heightfield_shapes(&fields, voxear_terrain::TILE_SAMPLES, map.spacing())
+            };
+            for ((slot, at, tile, _), made) in making.into_iter().zip(shapes) {
                 let Some(shape) = made else {
                     self.terrains.get_mut(&entity).expect("kept").tiles[slot] = None;
                     continue;
@@ -1387,7 +1397,7 @@ impl PhysicsScene {
                     continue;
                 };
                 self.owners.insert(body, entity);
-                self.terrains.get_mut(&entity).expect("kept").tiles[slot] = Some((tile.clone(), body, shape));
+                self.terrains.get_mut(&entity).expect("kept").tiles[slot] = Some((tile, body, shape));
             }
             self.sync_dug(entity, terrain, corner, moved, layer);
             self.terrains.get_mut(&entity).expect("kept").corner = obj;

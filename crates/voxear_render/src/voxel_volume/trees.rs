@@ -14,7 +14,10 @@
 
 use std::collections::{HashMap, HashSet};
 
-use voxear_terrain::blocks::{plant::PlantPart, shape::BlockFacing};
+use voxear_terrain::{
+    blocks::{plant::PlantPart, shape::BlockFacing},
+    coord_hash::CoordMap,
+};
 
 use super::{VoxelTrees, bricks};
 
@@ -270,7 +273,7 @@ struct Model {
     size: [i32; 3],
     /// Its logs' voxels, from the least corner of its box, by the brick of
     /// eight a side they are in from there; and the least and most of them.
-    logs: HashMap<[i32; 3], Vec<[i32; 3]>>,
+    logs: CoordMap<[i32; 3], Vec<[i32; 3]>>,
     log_box: ([i32; 3], [i32; 3]),
 }
 
@@ -342,11 +345,11 @@ impl Woods {
                 voxels: bricks::Builder::default(),
                 low: [0; 3],
                 size: [0; 3],
-                logs: HashMap::new(),
+                logs: CoordMap::default(),
                 log_box: ([0; 3], [-1; 3]),
             };
             let model = |(voxels, low, size): (bricks::Builder, [i32; 3], [i32; 3])| {
-                let mut logs: HashMap<[i32; 3], Vec<[i32; 3]>> = HashMap::new();
+                let mut logs: CoordMap<[i32; 3], Vec<[i32; 3]>> = CoordMap::default();
                 voxels.each(|cell, material| {
                     if matches!(material, 1 | 2) {
                         logs.entry(cell.map(|a| a.div_euclid(8))).or_default().push(cell);

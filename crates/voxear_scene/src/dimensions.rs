@@ -8,9 +8,7 @@
 //! Obj made before dimensions is in the level's, and nothing is written for
 //! it.
 
-use std::collections::HashMap;
-
-use voxear_ecs::{Component, Entity, World};
+use voxear_ecs::{Component, Entity, EntityMap, World};
 
 use crate::hierarchy::Parent;
 
@@ -96,18 +94,18 @@ pub fn put_in_dimension(world: &mut World, obj: Entity, dimension: DimensionId) 
 /// dimensions keeps none and asks nothing more.
 #[derive(Clone, Debug, Default)]
 pub struct Dimensioned {
-    elsewhere: HashMap<Entity, DimensionId>,
+    elsewhere: EntityMap<DimensionId>,
 }
 
 impl Dimensioned {
     pub fn of(world: &World) -> Self {
         let roots: Vec<(Entity, DimensionId)> =
             world.query_ref::<(Entity, &InDimension)>().into_iter().map(|(entity, own)| (entity, own.0)).collect();
-        let mut elsewhere = HashMap::new();
+        let mut elsewhere = EntityMap::default();
         if roots.is_empty() {
             return Self { elsewhere };
         }
-        let mut children: HashMap<Entity, Vec<Entity>> = HashMap::new();
+        let mut children: EntityMap<Vec<Entity>> = EntityMap::default();
         for (child, parent) in world.query_ref::<(Entity, &Parent)>() {
             children.entry(parent.0).or_default().push(child);
         }

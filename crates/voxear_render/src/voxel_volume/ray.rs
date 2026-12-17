@@ -7,9 +7,8 @@
 //! The ray is walked a voxel at a time near the ground, and in steps as long
 //! as the ground, the balls filled and the trees are far from it elsewhere.
 
-use std::collections::HashMap;
-
 use voxear_core::math::{IVec3, Vec3};
+use voxear_terrain::coord_hash::CoordMap;
 
 use super::{
     VoxelVolume,
@@ -51,7 +50,7 @@ pub(super) const DENSITY_STEP: f32 = 0.3;
 
 /// Whether voxel `c` is anything a ray meets: and whether it is cover.
 /// `covers` keeps each column's cover as it is found.
-fn is(ground: &mut Ground, c: IVec3, covers: &mut Option<HashMap<(i32, i32), Option<(i32, i32)>>>) -> Option<bool> {
+fn is(ground: &mut Ground, c: IVec3, covers: &mut Option<CoordMap<(i32, i32), Option<(i32, i32)>>>) -> Option<bool> {
     if ground.at(c) != AIR {
         return Some(false);
     }
@@ -84,7 +83,7 @@ pub fn raycast_meeting(
     let mut ground = Ground::new(volume, woods.as_deref());
     let (voxel, tall) = (ground.voxel, ground.tall);
     // Meeting cover, the walk goes a voxel at a time as high over the ground as it grows.
-    let mut covers = (meets == VoxelRayMeets::Cover).then(HashMap::new);
+    let mut covers = (meets == VoxelRayMeets::Cover).then(CoordMap::default);
     let over = if covers.is_some() {
         let grass = volume.ground.map_or(0.0, |g| if g.grass > 0.0 { g.grass_height } else { 0.0 });
         (volume.cover.iter().map(|cover| cover.height).fold(grass, f32::max) / voxel).ceil() + 1.0

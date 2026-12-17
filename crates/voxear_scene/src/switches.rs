@@ -10,7 +10,7 @@
 //! Systems ask a [`Switched`], taken once per pass, which also knows the
 //! Objs that are off because one above them is.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 use serde::{Deserialize, Serialize};
 use voxear_ecs::{Component, Entity, World};
@@ -267,7 +267,7 @@ pub fn inactive_objs(world: &World) -> HashSet<Entity> {
     if off.is_empty() {
         return HashSet::new();
     }
-    let mut children: HashMap<Entity, Vec<Entity>> = HashMap::new();
+    let mut children: voxear_ecs::EntityMap<Vec<Entity>> = voxear_ecs::EntityMap::default();
     for (child, parent) in world.query_ref::<(Entity, &Parent)>() {
         children.entry(parent.0).or_default().push(child);
     }

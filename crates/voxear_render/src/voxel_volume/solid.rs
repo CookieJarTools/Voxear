@@ -9,12 +9,10 @@
 //!
 //! Rays ([`super::ray`]) and collision ([`VoxelSolids`]) both ask it.
 
-use std::{
-    collections::HashMap,
-    sync::{Arc, Mutex},
-};
+use std::sync::{Arc, Mutex};
 
 use voxear_core::math::{IVec3, Vec3};
+use voxear_terrain::coord_hash::CoordMap;
 
 use super::{
     MOST_VOXELS_A_METRE, VoxelGround, VoxelHeld, VoxelVolume,
@@ -75,17 +73,17 @@ pub(super) struct Ground<'a> {
     /// stand under.
     rows: i32,
     seed: u32,
-    heights: HashMap<(i32, i32), i32>,
+    heights: CoordMap<(i32, i32), i32>,
     /// What a generator's Volume's columns carry up to their cells.
-    columns: HashMap<(i32, i32), Vec<f32>>,
+    columns: CoordMap<(i32, i32), Vec<f32>>,
     /// The tree each cell holds, where it has one.
-    cells: HashMap<(i32, i32), Option<Tree>>,
+    cells: CoordMap<(i32, i32), Option<Tree>>,
     /// Trees placed kept between one ground and the next of the same volume.
     shared: Option<&'a Mutex<Cells>>,
     /// Its generator's rivers, where it runs any.
     rivers: Option<Arc<RiverLayer>>,
     /// Each edit asked about, in whole numbers, by its place in the list.
-    fixed: HashMap<usize, Fixed>,
+    fixed: CoordMap<usize, Fixed>,
     /// The World Areas its trees keep within or out of, where any does.
     growth: Option<Growth>,
     /// Its edits by where they reach.
@@ -93,7 +91,8 @@ pub(super) struct Ground<'a> {
 }
 
 /// The tree each cell holds, where it has one.
-type Cells = HashMap<(i32, i32), Option<Tree>>;
+/// Columns are looked up many times a ray, so they are hashed as places are.
+type Cells = CoordMap<(i32, i32), Option<Tree>>;
 
 impl<'a> Ground<'a> {
     pub fn new(volume: &'a VoxelVolume, woods: Option<&'a Woods>) -> Self {
@@ -101,7 +100,7 @@ impl<'a> Ground<'a> {
         let tall = (volume.size.y / voxel).ceil() as i32;
         let rows = super::endless::sectors_tall(volume) as i32 * 64;
         let seed = volume.ground.map_or(VoxelGround::default().seed, |ground| ground.seed);
-        let (heights, columns, cells) = (HashMap::new(), HashMap::new(), HashMap::new());
+        let (heights, columns, cells) = (CoordMap::default(), CoordMap::default(), CoordMap::default());
         Self {
             volume,
             voxel,
@@ -114,7 +113,7 @@ impl<'a> Ground<'a> {
             columns,
             cells,
             shared: None,
-            fixed: HashMap::new(),
+            fixed: CoordMap::default(),
             rivers: volume
                 .generator
                 .as_ref()

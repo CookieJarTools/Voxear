@@ -18,6 +18,7 @@ use std::{collections::HashMap, sync::Arc};
 
 use voxear_core::math::{Mat4, Vec3};
 use voxear_ecs::Entity;
+use voxear_terrain::coord_hash::CoordMap;
 
 use crate::{
     MaterialHandle, MeshHandle,
@@ -130,8 +131,9 @@ impl Lamps {
 /// A view's cache of what stands still in its local lights' reach.
 #[derive(Default)]
 pub(crate) struct ShadowCache {
-    objs: HashMap<Owner, Kept>,
-    spare: HashMap<Owner, Kept>,
+    /// By owner, hashed as places are: every instance is looked up each frame.
+    objs: CoordMap<Owner, Kept>,
+    spare: CoordMap<Owner, Kept>,
     blocks: HashMap<Entity, KeptBlocks>,
     terrains: Vec<TerrainKey>,
     slots: [Option<Slot>; LOCAL_SHADOW_LIGHTS],

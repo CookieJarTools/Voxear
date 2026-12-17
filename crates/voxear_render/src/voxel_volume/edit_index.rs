@@ -11,12 +11,10 @@
 //! kept for each list of edits as long as the list is, and grows with it
 //! where edits are only added after the last, as a brush adds them.
 
-use std::{
-    collections::HashMap,
-    sync::{Arc, LazyLock, Mutex, Weak},
-};
+use std::sync::{Arc, LazyLock, Mutex, Weak};
 
 use voxear_core::math::Vec3;
+use voxear_terrain::coord_hash::CoordMap;
 
 use super::edits::Buffer;
 use super::{VoxelEdit, VoxelEdits, VoxelShape};
@@ -48,7 +46,7 @@ struct Cells {
     /// volume's corner, and whether it fills.
     reaches: Vec<(Vec3, Vec3, bool)>,
     /// The edits each cell holds, by their place in the list, in order.
-    cells: HashMap<[i32; 2], Vec<u32>>,
+    cells: CoordMap<[i32; 2], Vec<u32>>,
     /// The edits too wide for the cells, in order.
     wide: Vec<u32>,
 }
@@ -104,7 +102,8 @@ pub(super) fn index_of(edits: &VoxelEdits) -> Arc<EditIndex> {
 
 impl EditIndex {
     fn of(edits: &[VoxelEdit]) -> Self {
-        let mut cells = Cells { reaches: Vec::with_capacity(edits.len()), cells: HashMap::new(), wide: Vec::new() };
+        let mut cells =
+            Cells { reaches: Vec::with_capacity(edits.len()), cells: CoordMap::default(), wide: Vec::new() };
         cells.add(edits.iter().map(|edit| {
             let (low, high) = edit.reach();
             (low, high, edit.fills())

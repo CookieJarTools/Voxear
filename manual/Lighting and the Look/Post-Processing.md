@@ -132,7 +132,7 @@ Only what the change sets differently is laid over the level, so `Post.Change` c
 
 | Member | What it does |
 | --- | --- |
-| `Post.Current` | Every setting as a frame is drawn with it now, but for post volumes: a `PostSettings` with a section each, `AmbientOcclusion`, `ContactShadows`, `GlobalIllumination`, `Reflections`, `AntiAliasing`, `Bloom`, `Exposure`, `Tonemap`, `Grading`, `Vignette`, `Fog`, `DepthOfField` and `MotionBlur`, `ChromaticAberration`, `Grain` and `Warp` |
+| `Post.Current` | Every setting as a frame is drawn with it now, but for post volumes: a `PostSettings` with a section each, `AmbientOcclusion`, `ContactShadows`, `GlobalIllumination`, `Reflections`, `AntiAliasing`, `Bloom`, `Exposure`, `Tonemap`, `Grading`, `Vignette`, `Fog`, `DepthOfField` and `MotionBlur`, `ChromaticAberration`, `Grain`, `Warp` and `Distortion` |
 | `Post.Change(change)` | Changes settings over the level's |
 | `Post.Set(settings)` | Sets every setting as given |
 | `Post.UsePreset(preset)` | Starts afresh from a preset or a look |
@@ -255,6 +255,8 @@ With `volumetric = true`, the mist takes its light from the sun, the sky and eve
 | `speed = 0.12` | Breaths a second; it wavers four times as fast |
 
 Both cost next to nothing. On the Lighting page they are on the **Lens** tab.
+
+**Distortion**, `[post.distortion]`, off unless you turn it up: a lens, colour fringes, a ring round the middle, glitches and the bends of Distortions in the world. Its settings, and pulses for a hit or a blast, are in [[Distortion#The whole screen]].
 
 A name Voxear does not know, such as a misspelt setting, is an error, and the Console says which.
 

@@ -1,0 +1,713 @@
+# Voxear scene: what bends the picture: heat, a portal, a lens, ripples, particles and bursts
+format = 1
+
+[post]
+preset = "voxear"
+
+[[obj]]
+id = 1
+name = "Main Camera"
+position = [0.0, 1.8, -8.0]
+rotation = [6.0, 0.0, 0.0]
+camera = { fov = 60.0 }
+
+[[obj]]
+id = 2
+name = "Sun"
+rotation = [32.0, -50.0, 0.0]
+light = { type = "directional", color = [1.0, 0.93, 0.84], intensity = 3.0 }
+
+[[obj]]
+id = 3
+name = "Ground"
+scale = [200.0, 1.0, 200.0]
+[obj.renderer]
+mesh = "builtin:plane"
+material = { color = [0.42, 0.38, 0.32], roughness = 0.9 }
+
+[[obj]]
+id = 4
+name = "Wall Stripe"
+position = [-14.625, 4.0, 6.0]
+scale = [0.75, 8.0, 0.3]
+[obj.renderer]
+mesh = "builtin:cube"
+material = { color = [0.9, 0.88, 0.82], roughness = 0.8 }
+
+[[obj]]
+id = 5
+name = "Wall Stripe"
+position = [-13.875, 4.0, 6.0]
+scale = [0.75, 8.0, 0.3]
+[obj.renderer]
+mesh = "builtin:cube"
+material = { color = [0.12, 0.14, 0.2], roughness = 0.8 }
+
+[[obj]]
+id = 6
+name = "Wall Stripe"
+position = [-13.125, 4.0, 6.0]
+scale = [0.75, 8.0, 0.3]
+[obj.renderer]
+mesh = "builtin:cube"
+material = { color = [0.9, 0.88, 0.82], roughness = 0.8 }
+
+[[obj]]
+id = 7
+name = "Wall Stripe"
+position = [-12.375, 4.0, 6.0]
+scale = [0.75, 8.0, 0.3]
+[obj.renderer]
+mesh = "builtin:cube"
+material = { color = [0.12, 0.14, 0.2], roughness = 0.8 }
+
+[[obj]]
+id = 8
+name = "Wall Stripe"
+position = [-11.625, 4.0, 6.0]
+scale = [0.75, 8.0, 0.3]
+[obj.renderer]
+mesh = "builtin:cube"
+material = { color = [0.9, 0.88, 0.82], roughness = 0.8 }
+
+[[obj]]
+id = 9
+name = "Wall Stripe"
+position = [-10.875, 4.0, 6.0]
+scale = [0.75, 8.0, 0.3]
+[obj.renderer]
+mesh = "builtin:cube"
+material = { color = [0.12, 0.14, 0.2], roughness = 0.8 }
+
+[[obj]]
+id = 10
+name = "Wall Stripe"
+position = [-10.125, 4.0, 6.0]
+scale = [0.75, 8.0, 0.3]
+[obj.renderer]
+mesh = "builtin:cube"
+material = { color = [0.9, 0.88, 0.82], roughness = 0.8 }
+
+[[obj]]
+id = 11
+name = "Wall Stripe"
+position = [-9.375, 4.0, 6.0]
+scale = [0.75, 8.0, 0.3]
+[obj.renderer]
+mesh = "builtin:cube"
+material = { color = [0.12, 0.14, 0.2], roughness = 0.8 }
+
+[[obj]]
+id = 12
+name = "Wall Stripe"
+position = [-8.625, 4.0, 6.0]
+scale = [0.75, 8.0, 0.3]
+[obj.renderer]
+mesh = "builtin:cube"
+material = { color = [0.9, 0.88, 0.82], roughness = 0.8 }
+
+[[obj]]
+id = 13
+name = "Wall Stripe"
+position = [-7.875, 4.0, 6.0]
+scale = [0.75, 8.0, 0.3]
+[obj.renderer]
+mesh = "builtin:cube"
+material = { color = [0.12, 0.14, 0.2], roughness = 0.8 }
+
+[[obj]]
+id = 14
+name = "Wall Stripe"
+position = [-7.125, 4.0, 6.0]
+scale = [0.75, 8.0, 0.3]
+[obj.renderer]
+mesh = "builtin:cube"
+material = { color = [0.9, 0.88, 0.82], roughness = 0.8 }
+
+[[obj]]
+id = 15
+name = "Wall Stripe"
+position = [-6.375, 4.0, 6.0]
+scale = [0.75, 8.0, 0.3]
+[obj.renderer]
+mesh = "builtin:cube"
+material = { color = [0.12, 0.14, 0.2], roughness = 0.8 }
+
+[[obj]]
+id = 16
+name = "Wall Stripe"
+position = [-5.625, 4.0, 6.0]
+scale = [0.75, 8.0, 0.3]
+[obj.renderer]
+mesh = "builtin:cube"
+material = { color = [0.9, 0.88, 0.82], roughness = 0.8 }
+
+[[obj]]
+id = 17
+name = "Wall Stripe"
+position = [-4.875, 4.0, 6.0]
+scale = [0.75, 8.0, 0.3]
+[obj.renderer]
+mesh = "builtin:cube"
+material = { color = [0.12, 0.14, 0.2], roughness = 0.8 }
+
+[[obj]]
+id = 18
+name = "Wall Stripe"
+position = [-4.125, 4.0, 6.0]
+scale = [0.75, 8.0, 0.3]
+[obj.renderer]
+mesh = "builtin:cube"
+material = { color = [0.9, 0.88, 0.82], roughness = 0.8 }
+
+[[obj]]
+id = 19
+name = "Wall Stripe"
+position = [-3.375, 4.0, 6.0]
+scale = [0.75, 8.0, 0.3]
+[obj.renderer]
+mesh = "builtin:cube"
+material = { color = [0.12, 0.14, 0.2], roughness = 0.8 }
+
+[[obj]]
+id = 20
+name = "Wall Stripe"
+position = [-2.625, 4.0, 6.0]
+scale = [0.75, 8.0, 0.3]
+[obj.renderer]
+mesh = "builtin:cube"
+material = { color = [0.9, 0.88, 0.82], roughness = 0.8 }
+
+[[obj]]
+id = 21
+name = "Wall Stripe"
+position = [-1.875, 4.0, 6.0]
+scale = [0.75, 8.0, 0.3]
+[obj.renderer]
+mesh = "builtin:cube"
+material = { color = [0.12, 0.14, 0.2], roughness = 0.8 }
+
+[[obj]]
+id = 22
+name = "Wall Stripe"
+position = [-1.125, 4.0, 6.0]
+scale = [0.75, 8.0, 0.3]
+[obj.renderer]
+mesh = "builtin:cube"
+material = { color = [0.9, 0.88, 0.82], roughness = 0.8 }
+
+[[obj]]
+id = 23
+name = "Wall Stripe"
+position = [-0.375, 4.0, 6.0]
+scale = [0.75, 8.0, 0.3]
+[obj.renderer]
+mesh = "builtin:cube"
+material = { color = [0.12, 0.14, 0.2], roughness = 0.8 }
+
+[[obj]]
+id = 24
+name = "Wall Stripe"
+position = [0.375, 4.0, 6.0]
+scale = [0.75, 8.0, 0.3]
+[obj.renderer]
+mesh = "builtin:cube"
+material = { color = [0.9, 0.88, 0.82], roughness = 0.8 }
+
+[[obj]]
+id = 25
+name = "Wall Stripe"
+position = [1.125, 4.0, 6.0]
+scale = [0.75, 8.0, 0.3]
+[obj.renderer]
+mesh = "builtin:cube"
+material = { color = [0.12, 0.14, 0.2], roughness = 0.8 }
+
+[[obj]]
+id = 26
+name = "Wall Stripe"
+position = [1.875, 4.0, 6.0]
+scale = [0.75, 8.0, 0.3]
+[obj.renderer]
+mesh = "builtin:cube"
+material = { color = [0.9, 0.88, 0.82], roughness = 0.8 }
+
+[[obj]]
+id = 27
+name = "Wall Stripe"
+position = [2.625, 4.0, 6.0]
+scale = [0.75, 8.0, 0.3]
+[obj.renderer]
+mesh = "builtin:cube"
+material = { color = [0.12, 0.14, 0.2], roughness = 0.8 }
+
+[[obj]]
+id = 28
+name = "Wall Stripe"
+position = [3.375, 4.0, 6.0]
+scale = [0.75, 8.0, 0.3]
+[obj.renderer]
+mesh = "builtin:cube"
+material = { color = [0.9, 0.88, 0.82], roughness = 0.8 }
+
+[[obj]]
+id = 29
+name = "Wall Stripe"
+position = [4.125, 4.0, 6.0]
+scale = [0.75, 8.0, 0.3]
+[obj.renderer]
+mesh = "builtin:cube"
+material = { color = [0.12, 0.14, 0.2], roughness = 0.8 }
+
+[[obj]]
+id = 30
+name = "Wall Stripe"
+position = [4.875, 4.0, 6.0]
+scale = [0.75, 8.0, 0.3]
+[obj.renderer]
+mesh = "builtin:cube"
+material = { color = [0.9, 0.88, 0.82], roughness = 0.8 }
+
+[[obj]]
+id = 31
+name = "Wall Stripe"
+position = [5.625, 4.0, 6.0]
+scale = [0.75, 8.0, 0.3]
+[obj.renderer]
+mesh = "builtin:cube"
+material = { color = [0.12, 0.14, 0.2], roughness = 0.8 }
+
+[[obj]]
+id = 32
+name = "Wall Stripe"
+position = [6.375, 4.0, 6.0]
+scale = [0.75, 8.0, 0.3]
+[obj.renderer]
+mesh = "builtin:cube"
+material = { color = [0.9, 0.88, 0.82], roughness = 0.8 }
+
+[[obj]]
+id = 33
+name = "Wall Stripe"
+position = [7.125, 4.0, 6.0]
+scale = [0.75, 8.0, 0.3]
+[obj.renderer]
+mesh = "builtin:cube"
+material = { color = [0.12, 0.14, 0.2], roughness = 0.8 }
+
+[[obj]]
+id = 34
+name = "Wall Stripe"
+position = [7.875, 4.0, 6.0]
+scale = [0.75, 8.0, 0.3]
+[obj.renderer]
+mesh = "builtin:cube"
+material = { color = [0.9, 0.88, 0.82], roughness = 0.8 }
+
+[[obj]]
+id = 35
+name = "Wall Stripe"
+position = [8.625, 4.0, 6.0]
+scale = [0.75, 8.0, 0.3]
+[obj.renderer]
+mesh = "builtin:cube"
+material = { color = [0.12, 0.14, 0.2], roughness = 0.8 }
+
+[[obj]]
+id = 36
+name = "Wall Stripe"
+position = [9.375, 4.0, 6.0]
+scale = [0.75, 8.0, 0.3]
+[obj.renderer]
+mesh = "builtin:cube"
+material = { color = [0.9, 0.88, 0.82], roughness = 0.8 }
+
+[[obj]]
+id = 37
+name = "Wall Stripe"
+position = [10.125, 4.0, 6.0]
+scale = [0.75, 8.0, 0.3]
+[obj.renderer]
+mesh = "builtin:cube"
+material = { color = [0.12, 0.14, 0.2], roughness = 0.8 }
+
+[[obj]]
+id = 38
+name = "Wall Stripe"
+position = [10.875, 4.0, 6.0]
+scale = [0.75, 8.0, 0.3]
+[obj.renderer]
+mesh = "builtin:cube"
+material = { color = [0.9, 0.88, 0.82], roughness = 0.8 }
+
+[[obj]]
+id = 39
+name = "Wall Stripe"
+position = [11.625, 4.0, 6.0]
+scale = [0.75, 8.0, 0.3]
+[obj.renderer]
+mesh = "builtin:cube"
+material = { color = [0.12, 0.14, 0.2], roughness = 0.8 }
+
+[[obj]]
+id = 40
+name = "Wall Stripe"
+position = [12.375, 4.0, 6.0]
+scale = [0.75, 8.0, 0.3]
+[obj.renderer]
+mesh = "builtin:cube"
+material = { color = [0.9, 0.88, 0.82], roughness = 0.8 }
+
+[[obj]]
+id = 41
+name = "Wall Stripe"
+position = [13.125, 4.0, 6.0]
+scale = [0.75, 8.0, 0.3]
+[obj.renderer]
+mesh = "builtin:cube"
+material = { color = [0.12, 0.14, 0.2], roughness = 0.8 }
+
+[[obj]]
+id = 42
+name = "Wall Stripe"
+position = [13.875, 4.0, 6.0]
+scale = [0.75, 8.0, 0.3]
+[obj.renderer]
+mesh = "builtin:cube"
+material = { color = [0.9, 0.88, 0.82], roughness = 0.8 }
+
+[[obj]]
+id = 43
+name = "Wall Stripe"
+position = [14.625, 4.0, 6.0]
+scale = [0.75, 8.0, 0.3]
+[obj.renderer]
+mesh = "builtin:cube"
+material = { color = [0.12, 0.14, 0.2], roughness = 0.8 }
+
+[[obj]]
+id = 44
+name = "Floor Stripe"
+position = [-8.625, 0.01, 0.0]
+scale = [0.75, 0.02, 12.0]
+[obj.renderer]
+mesh = "builtin:cube"
+material = { color = [0.9, 0.88, 0.82], roughness = 0.8 }
+
+[[obj]]
+id = 45
+name = "Floor Stripe"
+position = [-7.875, 0.01, 0.0]
+scale = [0.75, 0.02, 12.0]
+[obj.renderer]
+mesh = "builtin:cube"
+material = { color = [0.12, 0.14, 0.2], roughness = 0.8 }
+
+[[obj]]
+id = 46
+name = "Floor Stripe"
+position = [-7.125, 0.01, 0.0]
+scale = [0.75, 0.02, 12.0]
+[obj.renderer]
+mesh = "builtin:cube"
+material = { color = [0.9, 0.88, 0.82], roughness = 0.8 }
+
+[[obj]]
+id = 47
+name = "Floor Stripe"
+position = [-6.375, 0.01, 0.0]
+scale = [0.75, 0.02, 12.0]
+[obj.renderer]
+mesh = "builtin:cube"
+material = { color = [0.12, 0.14, 0.2], roughness = 0.8 }
+
+[[obj]]
+id = 48
+name = "Floor Stripe"
+position = [-5.625, 0.01, 0.0]
+scale = [0.75, 0.02, 12.0]
+[obj.renderer]
+mesh = "builtin:cube"
+material = { color = [0.9, 0.88, 0.82], roughness = 0.8 }
+
+[[obj]]
+id = 49
+name = "Floor Stripe"
+position = [-4.875, 0.01, 0.0]
+scale = [0.75, 0.02, 12.0]
+[obj.renderer]
+mesh = "builtin:cube"
+material = { color = [0.12, 0.14, 0.2], roughness = 0.8 }
+
+[[obj]]
+id = 50
+name = "Floor Stripe"
+position = [-4.125, 0.01, 0.0]
+scale = [0.75, 0.02, 12.0]
+[obj.renderer]
+mesh = "builtin:cube"
+material = { color = [0.9, 0.88, 0.82], roughness = 0.8 }
+
+[[obj]]
+id = 51
+name = "Floor Stripe"
+position = [-3.375, 0.01, 0.0]
+scale = [0.75, 0.02, 12.0]
+[obj.renderer]
+mesh = "builtin:cube"
+material = { color = [0.12, 0.14, 0.2], roughness = 0.8 }
+
+[[obj]]
+id = 52
+name = "Floor Stripe"
+position = [-2.625, 0.01, 0.0]
+scale = [0.75, 0.02, 12.0]
+[obj.renderer]
+mesh = "builtin:cube"
+material = { color = [0.9, 0.88, 0.82], roughness = 0.8 }
+
+[[obj]]
+id = 53
+name = "Floor Stripe"
+position = [-1.875, 0.01, 0.0]
+scale = [0.75, 0.02, 12.0]
+[obj.renderer]
+mesh = "builtin:cube"
+material = { color = [0.12, 0.14, 0.2], roughness = 0.8 }
+
+[[obj]]
+id = 54
+name = "Floor Stripe"
+position = [-1.125, 0.01, 0.0]
+scale = [0.75, 0.02, 12.0]
+[obj.renderer]
+mesh = "builtin:cube"
+material = { color = [0.9, 0.88, 0.82], roughness = 0.8 }
+
+[[obj]]
+id = 55
+name = "Floor Stripe"
+position = [-0.375, 0.01, 0.0]
+scale = [0.75, 0.02, 12.0]
+[obj.renderer]
+mesh = "builtin:cube"
+material = { color = [0.12, 0.14, 0.2], roughness = 0.8 }
+
+[[obj]]
+id = 56
+name = "Floor Stripe"
+position = [0.375, 0.01, 0.0]
+scale = [0.75, 0.02, 12.0]
+[obj.renderer]
+mesh = "builtin:cube"
+material = { color = [0.9, 0.88, 0.82], roughness = 0.8 }
+
+[[obj]]
+id = 57
+name = "Floor Stripe"
+position = [1.125, 0.01, 0.0]
+scale = [0.75, 0.02, 12.0]
+[obj.renderer]
+mesh = "builtin:cube"
+material = { color = [0.12, 0.14, 0.2], roughness = 0.8 }
+
+[[obj]]
+id = 58
+name = "Floor Stripe"
+position = [1.875, 0.01, 0.0]
+scale = [0.75, 0.02, 12.0]
+[obj.renderer]
+mesh = "builtin:cube"
+material = { color = [0.9, 0.88, 0.82], roughness = 0.8 }
+
+[[obj]]
+id = 59
+name = "Floor Stripe"
+position = [2.625, 0.01, 0.0]
+scale = [0.75, 0.02, 12.0]
+[obj.renderer]
+mesh = "builtin:cube"
+material = { color = [0.12, 0.14, 0.2], roughness = 0.8 }
+
+[[obj]]
+id = 60
+name = "Floor Stripe"
+position = [3.375, 0.01, 0.0]
+scale = [0.75, 0.02, 12.0]
+[obj.renderer]
+mesh = "builtin:cube"
+material = { color = [0.9, 0.88, 0.82], roughness = 0.8 }
+
+[[obj]]
+id = 61
+name = "Floor Stripe"
+position = [4.125, 0.01, 0.0]
+scale = [0.75, 0.02, 12.0]
+[obj.renderer]
+mesh = "builtin:cube"
+material = { color = [0.12, 0.14, 0.2], roughness = 0.8 }
+
+[[obj]]
+id = 62
+name = "Floor Stripe"
+position = [4.875, 0.01, 0.0]
+scale = [0.75, 0.02, 12.0]
+[obj.renderer]
+mesh = "builtin:cube"
+material = { color = [0.9, 0.88, 0.82], roughness = 0.8 }
+
+[[obj]]
+id = 63
+name = "Floor Stripe"
+position = [5.625, 0.01, 0.0]
+scale = [0.75, 0.02, 12.0]
+[obj.renderer]
+mesh = "builtin:cube"
+material = { color = [0.12, 0.14, 0.2], roughness = 0.8 }
+
+[[obj]]
+id = 64
+name = "Floor Stripe"
+position = [6.375, 0.01, 0.0]
+scale = [0.75, 0.02, 12.0]
+[obj.renderer]
+mesh = "builtin:cube"
+material = { color = [0.9, 0.88, 0.82], roughness = 0.8 }
+
+[[obj]]
+id = 65
+name = "Floor Stripe"
+position = [7.125, 0.01, 0.0]
+scale = [0.75, 0.02, 12.0]
+[obj.renderer]
+mesh = "builtin:cube"
+material = { color = [0.12, 0.14, 0.2], roughness = 0.8 }
+
+[[obj]]
+id = 66
+name = "Floor Stripe"
+position = [7.875, 0.01, 0.0]
+scale = [0.75, 0.02, 12.0]
+[obj.renderer]
+mesh = "builtin:cube"
+material = { color = [0.9, 0.88, 0.82], roughness = 0.8 }
+
+[[obj]]
+id = 67
+name = "Floor Stripe"
+position = [8.625, 0.01, 0.0]
+scale = [0.75, 0.02, 12.0]
+[obj.renderer]
+mesh = "builtin:cube"
+material = { color = [0.12, 0.14, 0.2], roughness = 0.8 }
+
+[[obj]]
+id = 68
+# A campfire with heat shimmering over it.
+name = "Campfire"
+position = [-6.0, 0.1, 2.0]
+[obj.particles]
+rate = 60.0
+lifetime = [0.5, 0.9]
+speed = [1.2, 2.0]
+size = [0.35, 0.5]
+size_end = 0.2
+color = [1.0, 0.45, 0.08, 0.9]
+color_end = [0.8, 0.08, 0.02, 0.0]
+intensity = 3.0
+radius = 0.2
+angle = 12.0
+gravity = -0.2
+blend = "additive"
+lit = false
+softness = 0.2
+
+[[obj]]
+id = 69
+name = "Heat Haze"
+position = [-6.0, 1.8, 2.0]
+[obj.distortion]
+shape = "haze"
+radius = 1.3
+strength = 0.06
+split = 0.2
+speed = 1.5
+
+[[obj]]
+id = 70
+# Always on, turning what is behind it.
+name = "Portal"
+position = [-3.4, 1.8, 2.0]
+[obj.distortion]
+shape = "twist"
+radius = 1.1
+strength = 0.35
+twist = 60.0
+split = 0.3
+
+[[obj]]
+id = 71
+name = "Lens"
+position = [-1.1, 1.8, 2.0]
+[obj.distortion]
+shape = "zoom"
+radius = 1.0
+strength = 0.4
+split = 0.4
+
+[[obj]]
+id = 72
+name = "Ripple"
+position = [1.1, 1.8, 2.0]
+[obj.distortion]
+shape = "ripple"
+radius = 1.1
+strength = 0.25
+width = 0.25
+split = 0.5
+speed = 1.0
+
+[[obj]]
+id = 73
+# Particles that bend the picture behind them in place of drawing.
+name = "Bending Particles"
+position = [3.4, 0.8, 2.0]
+[obj.particles]
+rate = 12.0
+lifetime = [1.5, 2.0]
+speed = [0.6, 0.9]
+size = [0.6, 0.8]
+size_end = 1.2
+angle = 15.0
+gravity = -0.1
+blend = "distortion"
+[obj.particles.distortion]
+shape = "ring"
+strength = 0.4
+split = 0.6
+width = 0.3
+
+[[obj]]
+id = 74
+# Bursts played from a script, one after another (Scripts/DistortionRepeater.cs).
+name = "Bursts"
+position = [6.0, 0.6, 2.0]
+behaviours = ["Effects.DistortionRepeater"]
+[obj.fields."Effects.DistortionRepeater"]
+every = 1.5
+size = 1.0
+
+[[obj]]
+id = 75
+# A ring across the floor in hard steps, for a world of blocks.
+name = "Block Ring"
+position = [0.0, 0.05, -3.0]
+[obj.distortion]
+shape = "ring"
+facing = "flat"
+radius = 2.5
+strength = 0.3
+width = 0.3
+blocks = 6
+duration = 2.0
+looping = true

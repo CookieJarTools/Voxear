@@ -2922,6 +2922,15 @@ plain C# in a package (see Packages). They build on input and physics (M4) and, 
   `stripes`, `scanlines`, `static`) or a project's own `.shader` that writes a `ui` function, its parameters the
   element's custom properties; the same in games, UI Panels in the world and the editor's own UI. Manual: UI
   Shaders.
+- **Distortion ✅.** Bends in the picture that part its colours as they bend. A **Distortion** component on an Obj
+  (Ring, Disk, Ripple, Twist, Zoom or Haze; facing the camera or flat; stepped in blocks for a voxel look; played
+  once, looping or always on), Particle Systems with the **Distortion** blend, and `[post.distortion]` for the
+  whole screen: a lens, fringes, a ring, glitch bands or blocks, steps and a tint, set by post volumes. All draw
+  into one image the composite reads, tested against depth. Presets from scripts, `Distortion.Play` (shockwave,
+  ground shockwave, blast, ripple, heat haze, portal, lens, block shockwave) and `Distortion.Pulse` (hit, damage,
+  shockwave, glitch); `distortion.play` and `distortion.pulse` from the command line; the Inspector and the
+  Lighting page. Manual: Distortion. Tests: the shapes, presets and pulses, the settings, and on a GPU each kind
+  bending a picture.
 - Particles, still to come, in this order (the design is in [ARCHITECTURE.md](ARCHITECTURE.md#particles)):
   - collision with what is out of view: the ground and colliders, and the scene's rays
   - sub-emitters and events; values an effect shows on the Particle System that plays it
@@ -2931,7 +2940,7 @@ plain C# in a package (see Packages). They build on input and physics (M4) and, 
   - bursts sent out at a place from a system already playing, and values an effect shows that a play sets
   - particle graphs that take their properties from each system and say how particles are sent out
   - sleeping off screen, level of detail by distance, and the particle debugger
-  - decals on hit, heat distortion, shadows cast by particles, blending in any order
+  - decals on hit, shadows cast by particles, blending in any order
 
 ## M8 — Terrain (in progress)
 

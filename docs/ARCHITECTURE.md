@@ -1851,6 +1851,7 @@ the section back as it was written, preset and overrides, not every resolved val
 | `depth_of_field` | off; `focus_distance`, `aperture` (f-stop), `max_blur` (pixels at 1080p), `far` (true; false blurs only what is nearer than the focus) |
 | `motion_blur` | off; `intensity` (fraction of a frame's motion) |
 | `chromatic_aberration`, `grain` | off; `grain.size` |
+| `distortion` | off; `fringe`, `angle`, `lens`, `split`, `colours` (`rgb`, `spectrum`), `glitch`, `glitch_speed`, `glitch_size`, `glitch_shape` (`bands`, `blocks`), `pulse`, `pulse_radius`, `pulse_width`, `blocks`, `local`, `tint`, `tint_amount` |
 
 In Rust the same settings are `PostProcess`, a world resource. `ViewOptions::post_override` replaces it for one
 view, and `vox render --post <preset>` uses that to compare looks. `Renderer::reset_history` drops TAA and motion
@@ -1873,9 +1874,10 @@ history on camera cuts.
 7. **Exposure:** a compute pass meters the bloom level an eighth of the screen across (centre-weighted log
    average). It adapts at the configured speeds and keeps its state on the GPU between frames. `vox render` prints
    the adapted EV and the metered luminance.
-8. **Composite:** chromatic aberration, bloom, exposure, white balance, contrast and saturation, the tonemapper,
+8. **Distortion,** only while something bends the picture: see [Distortion](#distortion-implemented).
+9. **Composite:** the screen's bends, chromatic aberration, bloom, exposure, white balance, contrast and saturation, the tonemapper,
    lift/gamma/gain, vignette and grain.
-9. **Finish:** FXAA or contrast-adaptive sharpening (AMD CAS), then a one-code-value dither in sRGB space against
+10. **Finish:** FXAA or contrast-adaptive sharpening (AMD CAS), then a one-code-value dither in sRGB space against
    banding. Without either, the composite writes straight to the output and dithers there.
 
 **Cost** at 1280×720, measured with the GPU timers:
@@ -1944,6 +1946,37 @@ not or the GPU cannot run it. What the vendors' own sources allowed, read 2026-1
 | DLSS (SDK 310.9.16) | NVIDIA RTX SDKs License, accepted by use: attribution and marks, notice before a commercial release, NVIDIA GPUs only | yes, `libnvidia-ngx-dlss.so`, Vulkan | no: downloaded by the user or the launcher |
 | XeSS (SDK 3.0.2) | Intel Simplified Software License for the binaries, MIT headers | no: Windows only | headers may be; binaries unmodified with the notice |
 - An inspector with live previews.
+
+### Distortion *(implemented)*
+
+Bends in the picture, each parting its colours as it bends: shockwaves, heat haze, portals, lenses, hits and
+glitches. Three things bend it, all read by the composite:
+
+- **`Distortion`**, a component (`voxear_render::distortion`): a Shape (Ring, Disk, Ripple, Twist, Zoom, Haze), a
+  Facing (Camera, or Flat in the Obj's XZ plane), radius, strength, colour split, width, twist, speed, `blocks`
+  for a stepped voxel look, and a duration with looping, growth and destroying its Obj when done.
+  `DistortionPlayback` keeps when it started; the engine's `distortion::start` adds it and despawns finished
+  bursts. `DistortionPreset` (Shockwave, GroundShockwave, Blast, Ripple, HeatHaze, Portal, Lens, BlockShockwave)
+  is the easy way in, `Distortion.Play` in C# and `distortion.play` from the command line.
+- **Particle Systems** with `ParticleBlend::Distortion` and a `ParticleDistortion` (shape, strength, split,
+  width), drawn by `particleDistortionFragment` with the system's own quads, pictures and fades, never at half
+  size.
+- **`[post.distortion]`**, `ScreenDistortion`: a lens, a fringe along an angle, a ring about the middle, glitch
+  bands or blocks, steps, a tint, and `local` scaling the two above. `ScreenPulses`, a world resource, lays short
+  presets over it (`ScreenPulse` Hit, Damage, Shockwave, Glitch) in `scene::extract`; `Distortion.Pulse` and
+  `distortion.pulse` start them. Volumes blend it as every other post setting.
+
+**The pass.** `distortion::gather` takes the 64 nearest sources the camera sees into a `GpuDistortion` buffer.
+When there are any, or distorting particles, `post_passes` makes a drawn-size RGBA16F image: the **Distortion**
+pass draws a quad per source (`distortionVertex`, `distortionFragment` in `post.slang`), then **Particles
+(distortion)** draws the particles, both adding into it. Red and green are how far to move the read in UV, blue
+and alpha how far colours part. Each is tested against the depth, so what is in front is not bent, and the shapes
+are in `distortion_shapes.slang`. The composite's `screenBend` sums the image with the screen-wide bends, and
+`splitRead` reads the scene three times, or seven for a spectrum; a frame with nothing bent keeps its one read.
+
+**Cost** at 1280×720 on an RTX 3070, the least of 64 frames (`tests/distortion.rs`): the Distortion pass takes 0.008 ms
+for three shockwaves, and the composite 0.062 ms with a lens, a fringe and their bends against 0.065 ms with nothing
+bent: its extra reads are lost in the noise, a spectrum's seven included.
 
 ## Materials and VoxShade
 
@@ -4018,7 +4051,7 @@ in sRGB both ways, as colours do.
   set, and an event when an effect has finished.
 - **Scaling.** Off-screen systems asleep, far ones sending out less and stepping every other frame, the least
   significant thinned first when over budget; per-effect counts and GPU time in a debugger.
-- **Later.** Decals on hit (with a decal renderer), heat distortion, shadows cast by particles, blending in any
+- **Later.** Decals on hit (with a decal renderer), shadows cast by particles, blending in any
   order through the fog volume, and a grid of air speed round the camera that gameplay pushes and particles,
   smoke and fog read.
 

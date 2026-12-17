@@ -168,7 +168,7 @@ The stats overlay (**F1** in a game) and the Profiler show **Particles**: how ma
 
 ## How particles look
 
-- **Blend**: **Alpha** particles cover what's behind them, as smoke and dust do. **Additive** particles add their light to it, as sparks, fire and magic do, and never darken anything.
+- **Blend**: **Alpha** particles cover what's behind them, as smoke and dust do. **Additive** particles add their light to it, as sparks, fire and magic do, and never darken anything. **Distortion** particles draw no colour: they bend the picture behind them, as heat and shockwaves do (see [[Distortion]]).
 - **Intensity**: how much brighter than their colour they glow. Sparks and fire want 2 or more, so they glow and bloom.
 - **Lit**: lit by the sun, the sky and lamps, as smoke is. Turn it off for particles that make their own light, such as sparks. A lit **Puff** is lit from six sides: each puff is brighter toward the sun or a lamp and darker away from it, so smoke has shape, and lets light from behind through its thin edges.
 - **Softness**: how far before the ground or a wall they fade out, in metres, rather than cutting a hard line where they meet it.

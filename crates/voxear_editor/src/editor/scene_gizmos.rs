@@ -85,11 +85,19 @@ impl Editor {
     /// what runs.
     pub(super) fn gizmo_icons(&self) -> Vec<GizmoIcon> {
         let (types, hidden) = (self.inspector.types(), &self.memory.settings.hidden_gizmos);
-        let icon_of = |type_name: &str| {
-            let icon =
-                types.behaviour(type_name).filter(|_| !hidden.iter().any(|h| h == type_name))?.icon.as_deref()?;
-            voxear_ui::ICONS.iter().copied().find(|&known| known == icon)
-        };
+        // The types that show an icon, found once a call: few have one, and thousands of Objs are then passed over
+        // without a search of every type by name. The first of a name is the one, as `ScriptTypes::behaviour` finds.
+        let mut named: std::collections::HashMap<&str, Option<&'static str>> = std::collections::HashMap::new();
+        for kind in types.behaviours.iter().chain(&types.components).chain(&types.definitions) {
+            let icon = kind.icon.as_deref().filter(|_| !hidden.iter().any(|h| *h == kind.name));
+            let icon = icon.and_then(|icon| voxear_ui::ICONS.iter().copied().find(|&known| known == icon));
+            named.entry(kind.name.as_str()).or_insert(icon);
+        }
+        named.retain(|_, icon| icon.is_some());
+        if named.is_empty() {
+            return Vec::new();
+        }
+        let icon_of = |type_name: &str| named.get(type_name).copied().flatten();
         let world = &self.game.engine.world;
         let at = |entity: Entity| {
             let placed = world.get::<WorldTransform>(entity).map(|w| w.0.w_axis.truncate());

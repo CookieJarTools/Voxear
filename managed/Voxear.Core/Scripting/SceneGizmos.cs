@@ -32,6 +32,9 @@ internal static class SceneGizmos
 	private static readonly Dictionary<(ulong Entity, string Type), (string Fields, Behaviour Copy)> kept =
 		new Dictionary<(ulong, string), (string, Behaviour)>();
 	private static readonly HashSet<string> reported = new HashSet<string>();
+	// Whether each type draws gizmos, found once: looking for its method again for every live behaviour every frame
+	// took a few milliseconds in a scene of thousands of behaviours.
+	private static readonly Dictionary<Type, bool> drawing = new Dictionary<Type, bool>();
 
 	public static void DrawKept(Utf8JsonWriter json, JsonElement request)
 	{
@@ -107,7 +110,7 @@ internal static class SceneGizmos
 		{
 			foreach (var behaviour in BehaviourTable.Live())
 			{
-				if (!behaviour.IsDestroyed && Behaviour.DrawsGizmos(behaviour.GetType()) && !hidden.Contains(behaviour.GetType().FullName ?? string.Empty))
+				if (!behaviour.IsDestroyed && Draws(behaviour.GetType()) && !hidden.Contains(behaviour.GetType().FullName ?? string.Empty))
 				{
 					var entity = behaviour.Obj.Entity.Bits;
 					var lines = Draw.GizmoLines;
@@ -125,6 +128,17 @@ internal static class SceneGizmos
 	{
 		kept.Clear();
 		reported.Clear();
+		drawing.Clear();
+	}
+
+	private static bool Draws(Type type)
+	{
+		if (!drawing.TryGetValue(type, out var draws))
+		{
+			draws = Behaviour.DrawsGizmos(type);
+			drawing[type] = draws;
+		}
+		return draws;
 	}
 
 	private static void BeginHandles(JsonElement request)

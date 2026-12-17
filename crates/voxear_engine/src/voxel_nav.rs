@@ -644,8 +644,12 @@ pub fn update(world: &mut World) {
             let middle = ground.middle_of(*column, 0.0);
             near.iter().map(|at| (Vec3::new(at.x, 0.0, at.z) - middle).length()).fold(f32::MAX, f32::min)
         };
-        wanted.sort_by(|a, b| distance(a).total_cmp(&distance(b)));
+        // Agents near each other want the same columns: each is measured once, not again in every comparison.
+        wanted.sort_unstable();
         wanted.dedup();
+        let mut measured: Vec<(f32, [i32; 2])> = wanted.iter().map(|column| (distance(column), *column)).collect();
+        measured.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+        let wanted: Vec<[i32; 2]> = measured.into_iter().map(|(_, column)| column).collect();
         for column in &wanted {
             if let Some((_, used, _)) = ground.columns.get_mut(column) {
                 *used = now;

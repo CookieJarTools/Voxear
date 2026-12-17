@@ -153,6 +153,9 @@ pub struct Lifecycle {
     destroying: Vec<BehaviourHandle>,
     running: Vec<BehaviourHandle>,
     running_dirty: bool,
+    /// The running behaviours with each phase [`run`](Self::run) was asked for, found again only when those running
+    /// change: thousands of behaviours with none of a phase's callbacks are not looked up each frame for it.
+    phased: Vec<(Phase, Vec<BehaviourHandle>)>,
     next_seq: u64,
     requests: Vec<Request>,
     dispatch: Vec<BehaviourHandle>,
@@ -344,9 +347,19 @@ impl Lifecycle {
             Phase::FixedUpdate | Phase::Update | Phase::PoseUpdate | Phase::LateUpdate | Phase::OnUiBuilt
         ));
         self.run_dirty();
-        let running = std::mem::take(&mut self.running);
-        self.dispatch(host, phase, &running);
-        self.running = running;
+        let found = self.phased.iter().position(|(of, _)| *of == phase);
+        let index = found.unwrap_or_else(|| {
+            let records = &self.records;
+            let with =
+                self.running.iter().copied().filter(|h| records.get(h).is_some_and(|r| r.callbacks.contains(phase)));
+            self.phased.push((phase, with.collect()));
+            self.phased.len() - 1
+        });
+        let handles = std::mem::take(&mut self.phased[index].1);
+        if !handles.is_empty() {
+            host.invoke(phase, &handles);
+        }
+        self.phased[index].1 = handles;
         self.collect_requests(host);
     }
 
@@ -376,6 +389,7 @@ impl Lifecycle {
             self.running
                 .extend(self.records.iter().filter(|(_, r)| r.started && r.enabled && !r.destroying).map(|(h, _)| *h));
             sort_by_order(&self.records, &mut self.running);
+            self.phased.clear();
             self.running_dirty = false;
         }
     }

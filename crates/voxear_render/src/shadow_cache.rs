@@ -131,9 +131,16 @@ impl Lamps {
 /// A view's cache of what stands still in its local lights' reach.
 #[derive(Default)]
 pub(crate) struct ShadowCache {
-    /// By owner, hashed as places are: every instance is looked up each frame.
-    objs: CoordMap<Owner, Kept>,
-    spare: CoordMap<Owner, Kept>,
+    /// Each instance as last frame listed them, in its order: the frame's
+    /// instances come in nearly the same order each frame, so each is found
+    /// where the one before it was found next, and looked up by its owner only
+    /// where the order changed.
+    objs: Vec<(Owner, Kept)>,
+    spare: Vec<(Owner, Kept)>,
+    /// Which of `objs` this frame's instances were found as.
+    found: Vec<bool>,
+    /// Where each owner is in `objs`, made only in a frame whose order changed.
+    places: CoordMap<Owner, u32>,
     blocks: HashMap<Entity, KeptBlocks>,
     terrains: Vec<TerrainKey>,
     slots: [Option<Slot>; LOCAL_SHADOW_LIGHTS],
@@ -174,9 +181,25 @@ impl ShadowCache {
         self.moving.clear();
         let mut objs = std::mem::take(&mut self.spare);
         objs.clear();
+        self.found.clear();
+        self.found.resize(self.objs.len(), false);
+        let mut placed = false;
+        let mut next = 0;
         let instances = extracted.instances.iter_mut().zip(&extracted.entities).take(count);
         for (instance, owner) in instances.filter(|(instance, owner)| tracked(instance, owner)) {
-            let before = self.objs.get(owner);
+            let at = match self.objs.get(next) {
+                Some((was, _)) if was == owner => Some(next),
+                _ => {
+                    if !placed {
+                        self.places.clear();
+                        self.places.extend(self.objs.iter().enumerate().map(|(at, (owner, _))| (*owner, at as u32)));
+                        placed = true;
+                    }
+                    self.places.get(owner).map(|&at| at as usize)
+                }
+            };
+            next = at.map_or(next, |at| at + 1);
+            let before = at.filter(|&at| !std::mem::replace(&mut self.found[at], true)).map(|at| &self.objs[at].1);
             // A skinned instance's pose moves it whether or not its Obj moves.
             let same = before.filter(|kept| {
                 kept.model == instance.model
@@ -213,10 +236,11 @@ impl ShadowCache {
             let flags = instance.flags & !(INSTANCE_NEW | INSTANCE_STILL | INSTANCE_MOVING);
             let (model, mesh, material, lod_bias) =
                 (instance.model, instance.mesh, instance.material, instance.lod_bias);
-            objs.insert(*owner, Kept { model, mesh, material, flags, lod_bias, still, sphere, kept, moving });
+            objs.push((*owner, Kept { model, mesh, material, flags, lod_bias, still, sphere, kept, moving }));
         }
         // Those kept that are gone.
-        for (_, kept) in self.objs.iter().filter(|(owner, _)| !objs.contains_key(owner)) {
+        let gone = self.objs.iter().zip(&self.found).filter(|(_, found)| !**found);
+        for ((_, kept), _) in gone {
             if kept.kept {
                 self.changed.push(kept.sphere);
             }

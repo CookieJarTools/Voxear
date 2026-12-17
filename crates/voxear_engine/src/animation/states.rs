@@ -54,6 +54,9 @@ pub enum Unmade {
 /// A state being made, or made, by set, state and character.
 type Key = (String, usize, Weak<ModelAnimation>);
 
+/// The state a character without a Motion Set plays: its own clips.
+const OWN: usize = usize::MAX;
+
 /// Made states, kept while their character's model is.
 #[derive(Default)]
 struct StatePlays {
@@ -95,16 +98,13 @@ pub fn state_play(
     state: usize,
     target: &Arc<ModelAnimation>,
 ) -> Result<Arc<StatePlay>, Unmade> {
-    let Some(set) = set else {
-        let database = database_for(world, target).ok_or(Unmade::Nothing)?;
-        return Ok(Arc::new(StatePlay::own(target.clone(), database)));
-    };
     let version = world.resource::<Clips>().map_or(0, Clips::version);
     if world.resource::<StatePlays>().is_none() {
         world.insert_resource(StatePlays::default());
     }
     take_done(world, version);
     let plays = world.resource_mut::<StatePlays>().ok_or(Unmade::Nothing)?;
+    let state = if set.is_some() { state } else { OWN };
     let key = (reference.to_string(), state, Arc::downgrade(target));
     let same = |other: &Key| other.0 == key.0 && other.1 == key.1 && Weak::ptr_eq(&other.2, &key.2);
     if let Some((_, play)) = plays.made.iter().find(|(made, _)| same(made)) {
@@ -113,6 +113,15 @@ pub fn state_play(
     if plays.making.iter().any(same) {
         return Err(Unmade::Making);
     }
+    let Some(set) = set else {
+        // Kept like a made state, so a character without a set does not
+        // start over on a new play every frame.
+        let database = database_for(world, target).ok_or(Unmade::Nothing)?;
+        let play = Arc::new(StatePlay::own(target.clone(), database));
+        let plays = world.resource_mut::<StatePlays>().ok_or(Unmade::Nothing)?;
+        plays.made.push((key, Some(play.clone())));
+        return Ok(play);
+    };
     let behind = plays.behind;
     let job = gather(world, set, state, target).ok_or(Unmade::Nothing)?;
     if behind {

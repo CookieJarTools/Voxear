@@ -2280,7 +2280,18 @@ The sea, lakes, rivers and lava, built in. Manual: `manual/Water`.
   `blend_shapes.get`/`set` tools. Tests: the block packed and read back, shapes carried through normals and lightmap
   UVs made again, a morph target and its clip read and cooked the same, a clip keying the weights alone and as a
   graph's state, and a bar drawn leaning by its shape, half and whole, cooked the same.
-- [ ] GPU crowd search
+- [x] GPU crowd search: a Motion Set's feature database is uploaded once, and every Motion Matcher searching that
+  frame is searched in one compute dispatch beside the frames, its answer used the next frame and blended as the CPU
+  search blends it. **Search On** (Auto, CPU, GPU) in the Inspector, `MotionMatcher.SearchOn` in C#; Auto searches
+  on the GPU out of the near tier or with 64 or more matchers playing, and on the CPU for one character, with no GPU,
+  for a first search and on a flipped leg. `crowds.get` reports the search's counts and times.
+- **GPU crowd search measured (2026-12-17).** Characters searching every 0.1 s, all on one frame of every six; CPU time
+  for matching a frame, mean and most of 60 frames, test build: 100 characters 0.59 / 1.53 ms on the CPU search,
+  0.49 / 0.62 ms on the GPU; 1,000 5.2 / 13.2 ms against 3.6 / 4.9 ms; 5,000 24.7 / 66.9 ms against 17.1 / 21.1 ms.
+  The dispatch takes under 0.1 ms on the GPU. A Motion Matcher with no Motion Set had a new state each frame and
+  started its search over every frame; its own clips' state is now kept. Tests: the GPU finding the CPU's best
+  clip for 4,000 queries, a crowd on the GPU playing what its twins on the CPU play, Auto and GPU on the CPU with no
+  GPU, and Search On read and set from a script.
 - [x] crowds of box characters posed by their bones where they are drawn, and characters animated less often
   further from the camera (see Crowds under M9)
 - **Clips that threw a limb out (2026-12-02).** An FBX walk fitted to a box character swung a leg out for a frame,

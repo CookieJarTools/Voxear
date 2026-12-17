@@ -21,6 +21,7 @@ mod capture;
 mod clouds;
 mod cooked;
 mod cooked_picture;
+mod crowd_search;
 mod debug_pass;
 mod fbx_import;
 mod foliage;
@@ -131,6 +132,7 @@ pub use box_model::{
 };
 pub use capture::{Capture, CapturedImage};
 pub use cooked::{COOKED_VERSION, CookedModel};
+pub use crowd_search::{MOTION_FEATURES, MotionFound, MotionQuery, MotionRun, UNMATCHED};
 pub use cooked_picture::{COOKED_PICTURE_VERSION, CookedPicture, PictureUse, read_hdr, sized as sized_hdr};
 pub use ui_panels::{MAX_UI_PANELS, PanelRect, UiPanel, UiPanelFrame, panels as ui_panel_rects};
 pub use frame_debugger::{Channels, FrameImage, FrameLook, FramePass};
@@ -932,6 +934,8 @@ pub struct Renderer {
     captures: capture::Captures,
     reflection_probes: reflection_probes::ReflectionProbes,
     sound_rays: sound_rays::SoundRayWork,
+    /// Motion matching's search for crowds, made the first time a search is asked.
+    crowd_search: Option<crowd_search::CrowdSearch>,
     /// A lighting bake under way, or done and not yet taken (see `lightmapper`).
     baking: Option<lightmapper::Baking>,
     /// How many of a bake's dispatches a frame records, whether that was set
@@ -1202,6 +1206,7 @@ impl Renderer {
             captures: Default::default(),
             reflection_probes: Default::default(),
             sound_rays: Default::default(),
+            crowd_search: None,
             baking: None,
             bake_pace: 2,
             bake_pace_set: false,
@@ -1262,6 +1267,66 @@ impl Renderer {
     /// What the sound rays of a finished frame found, the latest, once.
     pub fn sound_heard(&mut self) -> Option<SoundHeard> {
         self.sound_rays.take_heard()
+    }
+
+    /// Whether the GPU holds motion database `key` for the crowd's search.
+    pub fn knows_motion_database(&self, key: u64) -> bool {
+        self.crowd_search.as_ref().is_some_and(|search| search.knows(key))
+    }
+
+    /// Gives the crowd's search a motion database, by a key of the caller's:
+    /// its frames' features, [`MOTION_FEATURES`] each, and its clips' runs of
+    /// them. It is uploaded with the next search, once.
+    pub fn add_motion_database(&mut self, key: u64, features: &[f32], runs: &[MotionRun]) -> Result<()> {
+        if self.crowd_search.is_none() {
+            self.crowd_search = Some(crowd_search::CrowdSearch::new(&self.gpu)?);
+        }
+        self.crowd_search.as_mut().expect("made above").add(key, features, runs);
+        Ok(())
+    }
+
+    /// Lets go of a motion database no longer searched.
+    pub fn forget_motion_database(&mut self, key: u64) {
+        if let Some(search) = self.crowd_search.as_mut() {
+            search.forget(key);
+        }
+    }
+
+    /// How many motion databases the GPU holds, and how many bytes they take.
+    pub fn motion_databases_held(&self) -> (usize, u64) {
+        self.crowd_search.as_ref().map_or((0, 0), |search| search.held())
+    }
+
+    /// Searches every query of `queries` against its database on the GPU,
+    /// in one dispatch beside the frames. What it found comes back from
+    /// [`motion_found`](Self::motion_found) once the GPU is done, by the next
+    /// frame where the GPU has a queue for compute alone. False where it
+    /// cannot search now: no database was given, its pipeline is not made
+    /// yet, or the searches before are all still out; the caller searches
+    /// on the CPU.
+    pub fn search_motion(&mut self, id: u64, queries: &[MotionQuery]) -> Result<bool> {
+        let Some(search) = self.crowd_search.as_mut() else { return Ok(false) };
+        search.search(&self.gpu, (self.pipelines.crowd_search, &self.bindless), id, queries)
+    }
+
+    /// What the crowd's searches done since last asked found, oldest first.
+    pub fn motion_found(&mut self) -> Result<Vec<MotionFound>> {
+        match self.crowd_search.as_mut() {
+            Some(search) => search.found(&self.gpu),
+            None => Ok(Vec::new()),
+        }
+    }
+
+    /// Waits until every crowd search asked is done, as a test does to
+    /// read what it found at once.
+    pub fn wait_motion_search(&self) -> Result<()> {
+        self.crowd_search.as_ref().map_or(Ok(()), |search| search.wait(&self.gpu))
+    }
+
+    /// Whether the crowd's search runs beside the frames, on the GPU's queue
+    /// for compute alone.
+    pub fn motion_search_beside(&self) -> bool {
+        self.gpu.beside_queue.is_some()
     }
     /// Starts baking the world's lighting (see `lightmapper`): every Obj
     /// with a Lightmap that receives, and every Light Probe Group's probes,
@@ -3310,6 +3375,9 @@ impl Drop for Renderer {
         }
         self.reflection_probes.destroy(gpu);
         self.skinning.destroy(gpu);
+        if let Some(search) = self.crowd_search.take() {
+            search.destroy(gpu);
+        }
         self.particle_sim.destroy(gpu);
         self.terrains.destroy(gpu);
         self.blocks.destroy(gpu);

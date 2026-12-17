@@ -204,6 +204,21 @@ public readonly struct MotionMatcher : IEquatable<MotionMatcher>, IObjComponent
 		set { Set(NativeMotionMatcher.FootLocking, value ? 1f : 0f); }
 	}
 
+	/// <summary>
+	/// Where it searches its clips: Auto on the GPU with the crowd's other searches out of the near tier, and near too
+	/// once 64 or more Motion Matchers play, and on the CPU otherwise or with no GPU; Cpu always at once; Gpu wherever
+	/// there is one. A search on the GPU is answered a frame later; a first search, or one as the legs change way, is
+	/// always on the CPU.
+	/// </summary>
+	public MotionSearchOn SearchOn
+	{
+		get { return (MotionSearchOn)(int)Number(NativeMotionMatcher.SearchOn); }
+		set { Set(NativeMotionMatcher.SearchOn, (float)(int)value); }
+	}
+
+	/// <summary>Whether its last search was on the GPU, with the crowd's.</summary>
+	public bool SearchedOnGpu => Number(NativeMotionMatcher.SearchedOnGpu) != 0f;
+
 	/// <summary>Whether it draws the velocity wanted, the clips' velocity and the body's facing, and names the clips.</summary>
 	public bool Debug
 	{
@@ -328,4 +343,15 @@ public readonly struct MotionMatcher : IEquatable<MotionMatcher>, IObjComponent
 			Log.Error($"{Obj} has no Motion Matcher; give it one with AddMotionMatcher.");
 		}
 	}
+}
+
+/// <summary>Where a Motion Matcher searches its clips (see MotionMatcher.SearchOn).</summary>
+public enum MotionSearchOn
+{
+	/// <summary>On the GPU out of the crowd's near tier, and near once 64 or more Motion Matchers play.</summary>
+	Auto,
+	/// <summary>Always on the CPU, at once.</summary>
+	Cpu,
+	/// <summary>On the GPU wherever there is one, answered a frame later.</summary>
+	Gpu,
 }

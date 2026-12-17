@@ -60,7 +60,23 @@ Going another way than it faces, the hips and legs turn towards the way it goes,
 - **Leg Turn**: how far, in degrees, the hips and legs may turn from the way the body faces. 0 keeps them with the body.
 - **Match Speed**: clips keep pace with the ground.
 - **Foot Locking**: feet stay where they come down.
+- **Search On**: where it searches its clips. **Auto** searches on the GPU in a crowd and on the CPU on its own (see Crowds below). **CPU** always searches on the CPU, at once. **GPU** always searches on the GPU, where there is one.
 - **Debug**: draws the velocity wanted in blue, the clips' velocity in orange and the body's facing in white, and names the clips playing above its head.
+
+## Crowds
+
+Hundreds of characters searching their clips ten times a second add up. With **Search On** at **Auto**, a Motion Matcher searches on the GPU once it is out of the near tier of the crowd (see [[Crowds]]), and near too once 64 or more Motion Matchers play. Their searches are asked together, in one go at the end of the frame, and each Motion Set's clips are sent to the GPU once. Each answer comes back for the next frame, and the clips are blended from it just as from a search on the CPU. A character on its own, and any character with no GPU, as in a headless server, searches on the CPU.
+
+A character's first search, and the one as its legs change way, are always on the CPU, so it never stands a frame with nothing to play. Set **CPU** on a character whose clips must change the same frame its input does, such as the player's.
+
+From a script, `SearchOn` sets it, and `SearchedOnGpu` says whether its last search was on the GPU:
+
+```csharp
+var matcher = Obj.MotionMatcher;
+matcher.SearchOn = MotionSearchOn.Cpu;
+```
+
+`vox editor call crowds.get` tells how the searches on the GPU went last frame: how many were asked, how many the CPU took instead, the clips held on the GPU, and the time each took on the CPU and on the GPU.
 
 ## What it needs from the model
 

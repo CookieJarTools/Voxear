@@ -31,6 +31,8 @@ internal static unsafe class NativeMotionMatcher
 	public const int ClipVelocity = 19;
 	public const int ActionTakesMovement = 20;
 	public const int FeetDown = 21;
+	public const int SearchOn = 22;
+	public const int SearchedOnGpu = 23;
 
 	public const int MotionSetText = 0;
 	public const int SetMotionSet = 1;

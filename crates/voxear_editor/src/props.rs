@@ -864,6 +864,7 @@ pub enum Prop {
     MatcherRootMotion,
     MatcherFootLocking,
     MatcherDebug,
+    MatcherSearchOn,
     /// A Bone Attachment's bone, where it sits from it, whether it turns
     /// with it, and whether it hides it.
     AttachBone,
@@ -1510,7 +1511,8 @@ impl Prop {
             | Prop::MatcherMatchSpeed
             | Prop::MatcherRootMotion
             | Prop::MatcherFootLocking
-            | Prop::MatcherDebug => Part::MotionMatcher,
+            | Prop::MatcherDebug
+            | Prop::MatcherSearchOn => Part::MotionMatcher,
             Prop::AttachBone | Prop::AttachOffset | Prop::AttachTurn | Prop::AttachHide => Part::BoneAttachment,
             Prop::ViewMouseLook
             | Prop::ViewSensitivity
@@ -2009,6 +2011,7 @@ impl Prop {
             Prop::MatcherRootMotion => "root_motion",
             Prop::MatcherFootLocking => "foot_locking",
             Prop::MatcherDebug => "debug",
+            Prop::MatcherSearchOn => "search_on",
             Prop::AttachBone => "bone",
             Prop::AttachOffset => "offset",
             Prop::AttachTurn => "turn",
@@ -2778,6 +2781,7 @@ pub fn props(world: &World, entity: Entity, part: &Part, types: &ScriptTypes) ->
             Prop::MatcherMatchSpeed,
             Prop::MatcherRootMotion,
             Prop::MatcherFootLocking,
+            Prop::MatcherSearchOn,
             Prop::MatcherDebug,
         ],
         Part::BoneAttachment => vec![Prop::AttachBone, Prop::AttachOffset, Prop::AttachTurn, Prop::AttachHide],
@@ -3457,6 +3461,7 @@ pub fn label(prop: &Prop) -> String {
         Prop::MatcherLegTurn => "Leg Turn",
         Prop::MatcherMatchSpeed => "Match Speed",
         Prop::MatcherFootLocking => "Foot Locking",
+        Prop::MatcherSearchOn => "Search On",
         Prop::MatcherDebug => "Debug",
         Prop::AttachBone => "Bone",
         Prop::AttachOffset => "Offset",
@@ -4883,7 +4888,8 @@ pub fn get(game: &Game, types: &ScriptTypes, entity: Entity, prop: &Prop) -> Opt
         | Prop::MatcherMatchSpeed
         | Prop::MatcherRootMotion
         | Prop::MatcherFootLocking
-        | Prop::MatcherDebug => {
+        | Prop::MatcherDebug
+        | Prop::MatcherSearchOn => {
             matcher_value(world.get::<voxear_engine::animation::MotionMatcher>(entity)?, prop)?
         }
         Prop::OceanWeather => {
@@ -7212,6 +7218,11 @@ fn matcher_value(matcher: &voxear_engine::animation::MotionMatcher, prop: &Prop)
         Prop::MatcherRootMotion => Value::Toggle(matcher.root_motion),
         Prop::MatcherFootLocking => Value::Toggle(matcher.foot_locking),
         Prop::MatcherDebug => Value::Toggle(matcher.debug),
+        Prop::MatcherSearchOn => {
+            use voxear_engine::animation::SearchOn;
+            let index = SearchOn::ALL.iter().position(|on| *on == matcher.search_on).unwrap_or_default();
+            Value::Choice(index, SearchOn::ALL.iter().map(|on| on.label().to_string()).collect())
+        }
         _ => Value::Number(*matcher_number(&mut matcher.clone(), prop)?),
     })
 }
@@ -7232,6 +7243,9 @@ fn set_matcher(matcher: &mut voxear_engine::animation::MotionMatcher, prop: &Pro
         (Prop::MatcherRootMotion, Value::Toggle(on)) => matcher.root_motion = on,
         (Prop::MatcherFootLocking, Value::Toggle(on)) => matcher.foot_locking = on,
         (Prop::MatcherDebug, Value::Toggle(on)) => matcher.debug = on,
+        (Prop::MatcherSearchOn, Value::Choice(index, _)) => {
+            matcher.search_on = voxear_engine::animation::SearchOn::ALL.get(index).copied().unwrap_or_default();
+        }
         (_, Value::Number(n)) => {
             if let Some(field) = matcher_number(matcher, prop) {
                 *field = n.clamp(low, high);

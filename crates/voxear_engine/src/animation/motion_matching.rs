@@ -44,6 +44,7 @@ use voxear_scene::{Destroying, Name, Transform};
 use super::{
     actions::{self, ActionCommand, ActionPlay, MotionMarks},
     clips::Clips,
+    crowd_search::{self, CrowdSearch, SearchOn, SearchTurn},
     motion_database::{ClipRun, MotionDatabase, facing, wrap},
     motion_set::{ActionMovement, MARK_PART, MotionSet, StateRole},
     retarget::fitted,
@@ -137,6 +138,10 @@ pub struct MotionMatcher {
     /// Drawing the velocity wanted, the clips' velocity and the body's
     /// facing, and which clips play.
     pub debug: bool,
+    /// Where it searches its clips: on the CPU, at once, or on the GPU
+    /// with a crowd's other searches, answered a frame later (see
+    /// `crowd_search`).
+    pub search_on: SearchOn,
 }
 
 impl Component for MotionMatcher {}
@@ -169,6 +174,7 @@ impl Default for MotionMatcher {
             match_speed: true,
             foot_locking: true,
             debug: false,
+            search_on: SearchOn::Auto,
         }
     }
 }
@@ -222,6 +228,12 @@ pub struct MotionMatcherState {
     /// The time of the frames it was not posed on, in a crowd's middle or
     /// far tier, taken in its next pose.
     owed: f32,
+    /// The velocity, seen from the body, of the search asked of the GPU and
+    /// not answered yet, and for how many frames it has waited.
+    pending: Option<Vec3>,
+    waited: u32,
+    /// Whether its last search was on the GPU.
+    on_gpu: bool,
 }
 
 impl Component for MotionMatcherState {}
@@ -299,6 +311,11 @@ impl MotionMatcherState {
     pub fn rate(&self) -> f32 {
         self.rate
     }
+
+    /// Whether its last search was on the GPU, with the crowd's.
+    pub fn searched_on_gpu(&self) -> bool {
+        self.on_gpu
+    }
 }
 
 /// Sets what answers `MotionMatcher` in scripts.
@@ -330,6 +347,8 @@ const ACTION_TIME: i32 = 18;
 const CLIP_VELOCITY: i32 = 19;
 const ACTION_TAKES_MOVEMENT: i32 = 20;
 const FEET_DOWN: i32 = 21;
+const SEARCH_ON: i32 = 22;
+const SEARCHED_ON_GPU: i32 = 23;
 
 // What `texts` reads or does, as `NativeMotionMatcher` in Voxear.Core numbers them.
 const MOTION_SET: i32 = 0;
@@ -385,6 +404,10 @@ fn values(world: &mut World, entity: Entity, what: i32, written: Option<[f32; 4]
             let flag = |on: bool| f32::from(u8::from(on));
             return Some(feet.map_or([0.0; 4], |[left, right]| [flag(left), flag(right), 0.0, 1.0]));
         }
+        (SEARCHED_ON_GPU, None) => {
+            world.get::<MotionMatcher>(entity)?;
+            return Some(toggle(world.get::<MotionMatcherState>(entity).is_some_and(|state| state.on_gpu)));
+        }
         (ACTION_TIME, None) => {
             let pending = world.get::<MotionMatcher>(entity)?.commands.iter().any(|c| matches!(c, ActionCommand::Play(_)));
             let action = world.get::<MotionMatcherState>(entity).and_then(|state| state.action.as_ref());
@@ -408,6 +431,7 @@ fn values(world: &mut World, entity: Entity, what: i32, written: Option<[f32; 4]
             FOOT_LOCKING => toggle(matcher.foot_locking),
             AIM_PITCH => number(matcher.aim_pitch),
             ROOT_MOTION => toggle(matcher.root_motion),
+            SEARCH_ON => number(SearchOn::ALL.iter().position(|on| *on == matcher.search_on).unwrap_or(0) as f32),
             _ => return None,
         }),
         Some([x, y, z, w]) => {
@@ -428,6 +452,7 @@ fn values(world: &mut World, entity: Entity, what: i32, written: Option<[f32; 4]
                 FOOT_LOCKING => matcher.foot_locking = x != 0.0,
                 AIM_PITCH => matcher.aim_pitch = x.clamp(-90.0, 90.0),
                 ROOT_MOTION => matcher.root_motion = x != 0.0,
+                SEARCH_ON => matcher.search_on = SearchOn::ALL.get(x.max(0.0) as usize).copied().unwrap_or_default(),
                 STATE_ROLE => {
                     let role = StateRole::ALL.get(x.max(0.0) as usize).copied().unwrap_or_default();
                     matcher.state = Some(StateChoice::Role(role));
@@ -530,6 +555,7 @@ pub fn match_motion(world: &mut World, delta: f32) {
     // Objs something hangs from, whose bones it may follow, are always posed.
     let held: std::collections::HashSet<Entity> =
         world.query_ref::<&voxear_scene::Parent>().into_iter().map(|parent| parent.0).collect();
+    let (gpu, playing) = (world.resource::<CrowdSearch>().is_some_and(CrowdSearch::gpu), matchers.len());
     for (entity, mut matcher, animation) in matchers {
         // Further out in a crowd, it searches less often and lets its feet go with its clips; and where nothing it
         // plays moves its Obj, it is posed every few frames, the time between taken at once.
@@ -612,7 +638,15 @@ pub fn match_motion(world: &mut World, delta: f32) {
         let placed = voxear_scene::world_matrix(world, entity);
         state.level = crate::first_person::level_to(state.level, up_at(world, entity, placed.w_axis.truncate()));
         let (asked, moved) = act(world, entity, &mut state, &matcher, set.as_deref(), &play, commands, delta);
-        let pose = step(&mut state, &asked, &play, placed, delta);
+        // Its answer from the GPU, if it is for the clips it plays now, and its search asked of it for the next.
+        let answer = world.resource_mut::<CrowdSearch>().and_then(|search| search.answer(entity));
+        let answer = answer.filter(|found| Arc::ptr_eq(&found.database, &play.database)).map(|found| found.ranked);
+        let on_gpu = gpu && matcher.search_on.wants_gpu(tier, playing);
+        let mut turn = SearchTurn { on_gpu, answer, ask: None };
+        let pose = step_searching(&mut state, &asked, &play, placed, delta, &mut turn);
+        if let (Some(query), Some(search)) = (turn.ask, world.resource_mut::<CrowdSearch>()) {
+            search.ask(entity, &play.database, query);
+        }
         if matcher.debug {
             draw(&state, &matcher, &play, placed);
         }
@@ -796,14 +830,28 @@ fn carry(world: &mut World, entity: Entity, velocity: Vec3, up: Vec3, delta: f32
 }
 
 /// Moves `state` on by `delta`, its Obj placed by `placed`: turns the body,
-/// searches when it is time, fades the clips' weights and plays them on.
-/// Returns the model's pose.
+/// searches on the CPU when it is time, fades the clips' weights and plays
+/// them on. Returns the model's pose.
+#[cfg(test)]
 fn step(
     state: &mut MotionMatcherState,
     matcher: &MotionMatcher,
     play: &Arc<StatePlay>,
     placed: Mat4,
     delta: f32,
+) -> Vec<BonePose> {
+    step_searching(state, matcher, play, placed, delta, &mut SearchTurn::default())
+}
+
+/// Moves `state` on as [`step`] does, its search as `search` says: taking
+/// the GPU's answer to its last, and asking the GPU for the next.
+fn step_searching(
+    state: &mut MotionMatcherState,
+    matcher: &MotionMatcher,
+    play: &Arc<StatePlay>,
+    placed: Mat4,
+    delta: f32,
+    search: &mut SearchTurn,
 ) -> Vec<BonePose> {
     let (animation, database) = (&*play.animation, &play.database);
     // Into another state, its clips start from nothing, the old pose settling into theirs.
@@ -813,7 +861,7 @@ fn step(
         match state.play.is_some() {
             true => {
                 (state.weights, state.targets) = (vec![0.0; runs], vec![0.0; runs]);
-                (state.searched, state.stride) = (None, None);
+                (state.searched, state.stride, state.pending) = (None, None, None);
             }
             false => {
                 *state = MotionMatcherState {
@@ -851,8 +899,34 @@ fn step(
     state.since_search += delta;
     let changed = state.searched.is_none_or(|searched| searched.distance(local) >= CHANGED);
     let unset = state.targets.iter().all(|&w| w <= 0.0);
+    // The GPU's answer to the search asked of it, for the velocity it was asked for.
+    if let Some(asked) = state.pending {
+        match search.answer.take() {
+            Some(found) => {
+                aim_with(state, database, asked, &found);
+                state.pending = None;
+            }
+            None => {
+                state.waited += 1;
+                if crowd_search::given_up(state.waited) || !search.on_gpu {
+                    state.pending = None;
+                }
+            }
+        }
+    }
     if !standing && (state.since_search >= matcher.search_every || changed || unset || flipped) {
-        aim(state, database, local);
+        // A first search, or one as the legs change way, is done at once; and only one asked of the GPU is out.
+        match search.on_gpu && !unset && !flipped {
+            true if state.pending.is_none() => {
+                search.ask = Some(database.query(local));
+                (state.pending, state.waited, state.on_gpu) = (Some(local), 0, true);
+            }
+            true => {}
+            false => {
+                aim(state, database, local);
+                (state.pending, state.on_gpu) = (None, false);
+            }
+        }
         state.since_search = 0.0;
         state.searched = Some(local);
         if flipped {
@@ -977,6 +1051,12 @@ fn legs(matcher: &MotionMatcher, aside: f32, stride: f32) -> f32 {
 /// wanted.
 fn aim(state: &mut MotionMatcherState, database: &MotionDatabase, local: Vec3) {
     let found = database.search(&database.query(local));
+    aim_with(state, database, local, &found);
+}
+
+/// Sets the weights to fade towards as [`aim`] does, from `found`, what a
+/// search for `local` found, on the CPU or the GPU.
+fn aim_with(state: &mut MotionMatcherState, database: &MotionDatabase, local: Vec3, found: &[(usize, f32)]) {
     let way = local.normalize_or_zero();
     let aligned = |run: usize| {
         let heading = database.runs[run].velocity.normalize_or_zero();

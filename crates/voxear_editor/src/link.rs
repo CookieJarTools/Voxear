@@ -1972,10 +1972,10 @@ pub const CALLS: &[CallInfo] = &[
     },
     CallInfo {
         name: "crowds.get",
-        about: "The crowd as the game plays: whether tiers are on, the Near, Middle and Records beyond distances (Project Settings ▸ Crowds), how many characters are near, middle and far this frame and kept as records far off, and how the renderer posed models' parts (skinned, by their bones where drawn, where drawn for want of room, unseen, sharing a pose, from baked clips, at rest).",
+        about: "The crowd as the game plays: whether tiers are on, the Near, Middle and Records beyond distances (Project Settings ▸ Crowds), how many characters are near, middle and far this frame and kept as records far off, how the renderer posed models' parts (skinned, by their bones where drawn, where drawn for want of room, unseen, sharing a pose, from baked clips, at rest), and the Motion Matchers' search on the GPU last frame (whether a GPU took it, whether beside the frames on a queue of its own, searches asked and those the CPU took instead, motion databases held and their bytes, and milliseconds on the CPU and the GPU). A Motion Matcher's own Search On is its `search_on` through `obj.set`.",
         args: &[],
         changes: false,
-        returns: "{ enabled, near, middle, records_beyond, counts: { near, middle, far, records }, posed: { skinned, by_bones, weighted, unseen, shared, baked, at_rest } }",
+        returns: "{ enabled, near, middle, records_beyond, counts: { near, middle, far, records }, posed: { skinned, by_bones, weighted, unseen, shared, baked, at_rest }, search: { gpu, beside, asked, on_cpu, databases, bytes, cpu_ms, gpu_ms } }",
     },
     CallInfo {
         name: "mesh_pool.get",

@@ -26,6 +26,7 @@ internal static class MotionTests
 		Check.True(!matcher.IsValid && !matcher.ActionPlaying.IsValid, "no action plays");
 		Check.True(matcher.State == MotionState.Grounded && !matcher.CurrentState.IsValid, "no state");
 		Check.True(!matcher.MotionSet.IsValid && !matcher.RootMotion, "no set");
+		Check.True(matcher.SearchOn == MotionSearchOn.Auto && !matcher.SearchedOnGpu, "no search");
 	}
 
 	[Test]

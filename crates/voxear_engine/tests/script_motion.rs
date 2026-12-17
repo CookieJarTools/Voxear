@@ -91,6 +91,9 @@ public sealed class Fighter : Behaviour
 			Log.Info($"taken {matcher.ActionTakesMovement}, carried {matcher.ClipVelocity.Z:0.0} m/s");
 			matcher.State = MotionState.Crouched;
 			Log.Info($"now {matcher.CurrentState.Name}");
+			Log.Info($"searching on {matcher.SearchOn}, on the GPU {matcher.SearchedOnGpu}");
+			matcher.SearchOn = MotionSearchOn.Gpu;
+			Log.Info($"then on {matcher.SearchOn}");
 		}
 	}
 
@@ -124,6 +127,7 @@ model = "Models/Walks.gltf"
 
 [obj.motion_matcher]
 motion_set = "Sets/Hero.motionset"
+search_on = "Cpu"
 "#;
 
 /// A copy of Hello, inside the repository, where its scripts find the
@@ -188,6 +192,8 @@ fn scripts_play_actions_change_state_and_hear_marks() {
     assert_eq!(said("playing Lunge, same True, root True"), 1, "{lines:?}");
     assert_eq!(said("in Walking, Grounded, 0.25s in"), 1, "{lines:?}");
     assert_eq!(said("now Crouching"), 1, "{lines:?}");
+    assert_eq!(said("searching on Cpu, on the GPU False"), 1, "as its scene set it: {lines:?}");
+    assert_eq!(said("then on Gpu"), 1, "{lines:?}");
     assert_eq!(said("taken True, carried 1.5 m/s"), 1, "the lunge carries it as its clip travels: {lines:?}");
     assert_eq!(said("mark Strike, the strike True"), 1, "told once, on the body's parent: {lines:?}");
 }

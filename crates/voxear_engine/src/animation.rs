@@ -12,6 +12,7 @@ mod bone_attachment;
 pub(crate) mod bones;
 pub mod boxes;
 mod clips;
+pub mod crowd_search;
 pub mod follow;
 mod graph;
 mod graph_play;
@@ -58,6 +59,7 @@ pub use mob_motion::{
 pub use motion_database::{ClipRun, MotionDatabase};
 pub use pose_ops::ScriptClips;
 pub use motion_matching::{MotionMatcher, MotionMatcherState, StateChoice, match_motion, register};
+pub use crowd_search::{CrowdSearchStats, SearchOn};
 pub use states::StatePlay;
 pub use motion_set::{
     ACTION_PART, ActionMark, ActionMovement, BodyPart, MARK_PART, MotionAction, MotionSet, MotionState, STATE_PART,

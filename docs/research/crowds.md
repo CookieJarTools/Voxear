@@ -86,7 +86,9 @@ at rest. Tiers put 2,000 far agents' step at 3.8 ms against 5.2 ms all near (alo
   - Each frame it also samples and blends the matched clips, keeps the feet planted with IK, turns hips against
     chest and writes the pose.
   - The search is the cheap part. The pose work every frame is the cost that grows with the crowd.
-- **The plan already names a GPU crowd search** under M6, not started.
+- **The GPU crowd search** (M6, `animation::crowd_search`) searches every matcher out of the near tier, or in a
+  crowd of 64 or more, in one compute dispatch beside the frame; its answers are used the frame after. A matcher's
+  Search On picks CPU, GPU or Auto.
 
 ### Navigation (`voxear_engine::nav_agent`, `voxear_nav`)
 

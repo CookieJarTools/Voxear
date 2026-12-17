@@ -809,6 +809,7 @@ impl Editor {
                 let settings = world.resource::<voxear_engine::crowds::CrowdSettings>().cloned().unwrap_or_default();
                 let tiers = world.resource::<voxear_engine::crowds::CrowdTiers>().map_or([0; 3], |tiers| tiers.counts);
                 let records = voxear_engine::crowd_records::count(world);
+                let search = voxear_engine::animation::crowd_search::stats(world);
                 done(json!({
                     "enabled": settings.enabled,
                     "near": settings.near,
@@ -816,6 +817,16 @@ impl Editor {
                     "records_beyond": settings.records_beyond,
                     "counts": { "near": tiers[0], "middle": tiers[1], "far": tiers[2], "records": records },
                     "posed": renderer.stats().posed,
+                    "search": {
+                        "gpu": search.gpu,
+                        "beside": search.beside,
+                        "asked": search.asked,
+                        "on_cpu": search.on_cpu,
+                        "databases": search.databases,
+                        "bytes": search.bytes,
+                        "cpu_ms": search.cpu_ms,
+                        "gpu_ms": search.gpu_ms,
+                    },
                 }))
             }
             "scripts.build" => {

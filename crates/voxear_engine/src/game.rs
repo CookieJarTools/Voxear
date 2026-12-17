@@ -1578,6 +1578,8 @@ impl Game {
             crate::animation::give_clips_behind(&mut self.engine.world, &mut self.content);
             crate::animation::give_mob_bones(&mut self.engine.world, &mut self.content);
         }
+        // What the GPU found for the crowd's motion searches asked last frame, for this frame's Motion Matchers.
+        crate::animation::crowd_search::take(&mut self.engine.world, renderer.as_deref_mut());
         {
             let renderer = renderer.as_deref_mut();
             let models = self.models;
@@ -1598,6 +1600,8 @@ impl Game {
             let _scope = ServicesScope::enter(&mut services);
             self.engine.tick(delta);
         }
+        // The searches this frame's Motion Matchers asked of the GPU, in one dispatch beside the frame.
+        crate::animation::crowd_search::send(&mut self.engine.world, renderer.as_deref_mut());
         // What scripts asked of dimensions, made or let go before the frame is drawn.
         self.serve_dimension_asks(renderer.as_deref_mut());
         // Before the frame is drawn: what went through a Portal did not cross the world in a frame.

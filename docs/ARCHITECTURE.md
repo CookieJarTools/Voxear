@@ -3755,6 +3755,25 @@ Motion Matcher, are the path for events.
 - Features are normalised per channel, with designer-tunable weights.
 - At runtime, the search runs every N frames. It uses a SIMD brute-force or KD search on the CPU for a few
   characters, and moves to the **GPU for crowds**.
+- **The GPU search for crowds** (`voxear_engine::animation::crowd_search`, `voxear_render::crowd_search`,
+  `shaders/crowd_search.slang`). A Motion Matcher whose search goes to the GPU asks it in `step_searching` rather
+  than calling `MotionDatabase::search`: the query's features go into the `CrowdSearch` resource, and the velocity
+  asked for is kept in its state (`pending`). After the engine's frame, `crowd_search::send` hands every query to
+  `Renderer::search_motion` in one dispatch, uploading each database the first time it is searched (its features
+  and runs laid out as `laid_out` gives them, all databases in one buffer, rebuilt when one comes or goes, the old
+  kept until the searches reading it are done). One thread takes one query and one run, a clip's frames, and
+  writes the least squared distance to them, as the CPU's search does. The dispatch is submitted on the GPU's
+  queue for compute alone (`Gpu::beside_queue`), its own command buffer and a timeline semaphore, so it runs
+  beside the frames and is done by the next one; with no such queue it goes on the frames' queue after them. Three
+  searches may be out at once, each with buffers of its own; one asked while all three are out is answered on the
+  CPU. Before the next frame's matching `crowd_search::take` reads what is done, ranks each query's costs as
+  `MotionDatabase::search` ranks them (`ranked`), and keeps each answer for its Motion Matcher, which weighs its
+  clips by it in `aim_with`, as `aim` does with the CPU's. An answer for a database it no longer plays is dropped,
+  and one waited for too long is given up and asked again.
+- **Where each searches** is `MotionMatcher::search_on` (`SearchOn`: Auto, Cpu, Gpu). Auto goes to the GPU out of
+  the near tier, and near too once 64 or more Motion Matchers play; headless, with no renderer, every search is on
+  the CPU. A first search, and one as the legs change way, are always on the CPU, so nothing waits a frame with
+  nothing to play.
 - **Inertialisation** blends between poses with no pose buffers.
 - Trajectory prediction uses critically damped springs.
 - Tags (crouch, combat) filter the database.

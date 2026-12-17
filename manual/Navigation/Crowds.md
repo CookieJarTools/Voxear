@@ -19,7 +19,7 @@ Every Obj with a **Nav Agent**, a **Block Mob**, a **Mob Motion**, a **Motion Ma
 - **Planning:** between its plans, a Nav Agent goes on the way it last planned, at the velocity it last chose. It plans at once whenever it is sent somewhere new or a search it asked for is waiting.
 - **Moving:** a far Nav Agent moves every few steps, each move covering the time of the steps it missed.
 - **Posing:** a Mob Motion or Motion Matcher keeps its pose between poses, then poses for the whole time since. A Motion Matcher whose clips move its Obj (root motion), or that is playing an action, is posed every frame wherever it is.
-- **Motion matching:** beyond the near tier a Motion Matcher searches less often (its **Search Every** times **Search time ×**), and lets its feet follow its clips rather than holding them where they came down. In the far tier it plays the clip of its state nearest how fast it goes, on the GPU, its feet in step with the ground it covers, and the clip it stands with when it stops.
+- **Motion matching:** beyond the near tier a Motion Matcher searches less often (its **Search Every** times **Search time ×**), and lets its feet follow its clips rather than holding them where they came down. In the far tier it plays the clip of its state nearest how fast it goes, on the GPU, its feet in step with the ground it covers, and the clip it stands with when it stops. Out of the near tier its searches go to the GPU, all of the crowd's together, unless its **Search On** says otherwise (see [[Motion Matching]]).
 
 Box models are cheap to pose and draw however many there are: each box follows its bone where it is drawn, with no skinning. Mob Motion poses them on several threads.
 

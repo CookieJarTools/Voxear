@@ -228,6 +228,8 @@ pub struct Pipelines {
     pub forward_on_depth_diced: vk::Pipeline,
     /// Moves skinned parts' vertices by their bones (see `skinning`).
     pub skinning: vk::Pipeline,
+    /// Motion matching's search for crowds (see `crowd_search`), run beside the frames.
+    pub crowd_search: vk::Pipeline,
     pub shadow_diced: vk::Pipeline,
     /// Terrain's patches (see `terrain`): shaded, as depth, shaded over the
     /// depth passes' depth, as edges, and into the sun's cascades.
@@ -500,7 +502,7 @@ impl Pipelines {
     fn modules(
         gpu: &Gpu,
         shaders: &ShaderSet,
-    ) -> Result<([ShaderModule; 33], Option<[ShaderModule; 3]>, Option<ShaderModule>, HashMap<vk::ShaderModule, usize>)>
+    ) -> Result<([ShaderModule; 34], Option<[ShaderModule; 3]>, Option<ShaderModule>, HashMap<vk::ShaderModule, usize>)>
     {
         let mut sizes = HashMap::new();
         let mut module = |name: &str| {
@@ -543,6 +545,7 @@ impl Pipelines {
             module("voxels")?,
             module("voxel_world")?,
             module("print_ghost")?,
+            module("crowd_search")?,
         ];
         // Only a GPU with mesh shaders can load their modules.
         let meshlets = match gpu.mesh_shader {
@@ -687,6 +690,7 @@ impl Pipelines {
             voxels,
             voxel_world,
             print_ghost,
+            crowd_search,
         ] = modules;
 
         let graphics = |desc: &GraphicsPipelineDesc| maker.graphics(desc);
@@ -1137,6 +1141,7 @@ impl Pipelines {
             })?,
             dice_split: maker.compute("Dice (split)", dice, c"diceSplitMain")?,
             skinning: maker.compute("Skinning", skinning, c"skinMain")?,
+            crowd_search: maker.compute("Crowd search", crowd_search, c"crowdSearchMain")?,
             dice_patch: maker.compute("Dice (pieces)", dice, c"dicePatchMain")?,
             depth_diced: graphics(&GraphicsPipelineDesc {
                 color_formats: surface_formats,
@@ -1723,6 +1728,7 @@ impl Pipelines {
             self.forward_diced,
             self.forward_on_depth_diced,
             self.skinning,
+            self.crowd_search,
             self.shadow_diced,
             self.terrain_forward,
             self.terrain_depth,
@@ -1950,7 +1956,7 @@ fn mesh_pipelines(
 
 /// The shader modules [`Pipelines::make`] makes pipelines of: every GPU's,
 /// the mesh shaders' where it has them, and ray queries' where it can trace.
-type Modules<'a> = (&'a [ShaderModule; 33], &'a Option<[ShaderModule; 3]>, &'a Option<ShaderModule>);
+type Modules<'a> = (&'a [ShaderModule; 34], &'a Option<[ShaderModule; 3]>, &'a Option<ShaderModule>);
 
 /// What [`Pipelines::make`] asks for each pipeline: first noting each down,
 /// to make them all at once, then handing back what was made, in the order

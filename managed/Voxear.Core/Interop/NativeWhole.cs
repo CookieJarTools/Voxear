@@ -39,6 +39,15 @@ internal static class NativeWhole
 	public const int RouteStop = 20;
 	public const int Distortion = 21;
 	public const int Decal = 22;
+	public const int SpriteRenderer = 23;
+	public const int Grid = 24;
+	public const int Tilemap = 25;
+	public const int TilemapCollider2D = 26;
+	public const int Light2D = 27;
+	public const int ShadowCaster2D = 28;
+	public const int PixelPerfectCamera = 29;
+	public const int TilemapCells = 30;
+	public const int SpriteAnimator = 31;
 
 	private const int ReadAll = 0;
 	private const int ChangeSome = 1;

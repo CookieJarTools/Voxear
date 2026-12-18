@@ -130,6 +130,26 @@ internal static unsafe class NativeComponent
 		}
 	}
 
+	/// <summary>
+	/// Asks once, for what changes something and must not be done twice: its answer must be short, as a number or a
+	/// GUID is. Null when the Obj has none or the answer is longer.
+	/// </summary>
+	public static string? AskOnce(int kind, Obj obj, int what, string text)
+	{
+		if (!Native.IsConnected)
+		{
+			return null;
+		}
+		const int Room = 256;
+		var bytes = Encoding.UTF8.GetBytes(text);
+		var answer = stackalloc byte[Room];
+		fixed (byte* written = bytes)
+		{
+			var length = Native.Api->KindText(kind, obj.Id, what, written, bytes.Length, answer, Room);
+			return length is < 0 or > Room ? null : Encoding.UTF8.GetString(answer, length);
+		}
+	}
+
 	/// <summary>A text of an Obj's component of a kind: null with none, or no component.</summary>
 	public static string? Text(int kind, Obj obj, int what)
 	{

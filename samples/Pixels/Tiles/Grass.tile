@@ -1,0 +1,6 @@
+kind = "terrain"
+sprite = "5d1a0000000000000000000000000002#0"
+collider = false
+priority = 1
+roughness = 0.6
+noise_scale = 4.0

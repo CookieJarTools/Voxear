@@ -20,6 +20,7 @@ Then read [[Objs and Components]] and [[Your First Script]].
 - **[[Models and Materials]]**: bringing in 3D models, and giving surfaces their colour.
 - **[[Lighting and the Look]]**: lights, the sky, and the finishing touches on the picture.
 - **[[Game UI]]**: menus and on-screen displays.
+- **[[2D]]**: sprites, tilemaps, 2D lights and pixel-perfect cameras, for games drawn flat.
 - **[[Sound]]**: sound effects, ambience and music, in 2D and placed in the world.
 - **[[Physics]]**: things that fall, tumble and bump into each other, and characters that walk.
 - **[[Water]]**: the sea, lakes, rivers and lava, and things that float on them.

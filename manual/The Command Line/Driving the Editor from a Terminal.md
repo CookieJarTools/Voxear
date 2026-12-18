@@ -217,6 +217,8 @@ An error has a `kind` a script can test for: `no_such_obj`, `no_such_component`,
 | `navigation.path`, `navigation.nearest` | Find the way from one place to another as a Nav Agent would, and the nearest place to stand to a point |
 | `nav_agent.set_destination` | Send an Obj's Nav Agent somewhere, or stop it |
 | `camera_rig.shake` | Shake a Camera Rig, or every one, while playing |
+| `tilemap.paint`, `tilemap.get` | Paint a tilemap's cells ([[Tilemaps]]) with a tile, a box of them or a joined patch, as a step to undo, and read a cell's tile, how many hold one and where |
+| `sprite_sheet.slice` | Cut a sprite sheet into sprites by a grid or round islands of pixels, as its Inspector does |
 | `foliage.stats` | Read what the renderer drew of every Foliage's plants last frame: plants kept, sent and drawn, by LOD, as impostors and in shadows, against the most a frame takes, whether the GPU made them, and the time it took |
 | `foliage.set` | Change every Foliage's distances and impostors at once, or one Obj's, as a step to undo, and how plants move while the editor runs |
 | `distortion.play`, `distortion.pulse` | Play a [[Distortion]] preset at a place, and lay a quick bend over the whole screen |

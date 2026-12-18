@@ -673,6 +673,86 @@ public readonly partial struct Obj : IEquatable<Obj>
 		return new Decal(this);
 	}
 
+	/// <summary>The Obj's Sprite Renderer, the sprite it draws; null when it has none.</summary>
+	public SpriteRenderer? SpriteRenderer => SpriteRenderer.Of(this);
+
+	/// <summary>Gives the Obj a Sprite Renderer, unless it has one, and returns it.</summary>
+	public SpriteRenderer AddSpriteRenderer()
+	{
+		NativeWhole.AddOrRemoveWhole(NativeWhole.SpriteRenderer, this, true);
+		return new SpriteRenderer(this);
+	}
+
+	/// <summary>The Obj's Sprite Animator, playing its sprite's frames; null when it has none.</summary>
+	public SpriteAnimator? SpriteAnimator => SpriteAnimator.Of(this);
+
+	/// <summary>Gives the Obj a Sprite Animator, unless it has one, and returns it.</summary>
+	public SpriteAnimator AddSpriteAnimator()
+	{
+		NativeWhole.AddOrRemoveWhole(NativeWhole.SpriteAnimator, this, true);
+		return new SpriteAnimator(this);
+	}
+
+	/// <summary>The Obj's Grid, how large its tilemaps' cells are; null when it has none.</summary>
+	public Grid? Grid => Grid.Of(this);
+
+	/// <summary>Gives the Obj a Grid, unless it has one, and returns it.</summary>
+	public Grid AddGrid()
+	{
+		NativeWhole.AddOrRemoveWhole(NativeWhole.Grid, this, true);
+		return new Grid(this);
+	}
+
+	/// <summary>The Obj's Tilemap, a layer of tiles in its Grid's cells; null when it has none.</summary>
+	public Tilemap? Tilemap => Tilemap.Of(this);
+
+	/// <summary>Gives the Obj a Tilemap, unless it has one, and returns it.</summary>
+	public Tilemap AddTilemap()
+	{
+		NativeWhole.AddOrRemoveWhole(NativeWhole.Tilemap, this, true);
+		return new Tilemap(this);
+	}
+
+	/// <summary>The Obj's Tilemap Collider 2D, which makes its tilemap's cells solid for 2D physics; null when it has none.</summary>
+	public TilemapCollider2D? TilemapCollider2D => TilemapCollider2D.Of(this);
+
+	/// <summary>Gives the Obj a Tilemap Collider 2D, unless it has one, and returns it.</summary>
+	public TilemapCollider2D AddTilemapCollider2D()
+	{
+		NativeWhole.AddOrRemoveWhole(NativeWhole.TilemapCollider2D, this, true);
+		return new TilemapCollider2D(this);
+	}
+
+	/// <summary>The Obj's 2D Light; null when it has none.</summary>
+	public Light2D? Light2D => Light2D.Of(this);
+
+	/// <summary>Gives the Obj a 2D Light, unless it has one, and returns it.</summary>
+	public Light2D AddLight2D()
+	{
+		NativeWhole.AddOrRemoveWhole(NativeWhole.Light2D, this, true);
+		return new Light2D(this);
+	}
+
+	/// <summary>The Obj's Shadow Caster 2D, whose outline blocks 2D lights; null when it has none.</summary>
+	public ShadowCaster2D? ShadowCaster2D => ShadowCaster2D.Of(this);
+
+	/// <summary>Gives the Obj a Shadow Caster 2D, unless it has one, and returns it.</summary>
+	public ShadowCaster2D AddShadowCaster2D()
+	{
+		NativeWhole.AddOrRemoveWhole(NativeWhole.ShadowCaster2D, this, true);
+		return new ShadowCaster2D(this);
+	}
+
+	/// <summary>The Obj's Pixel Perfect Camera, which keeps its camera's pixels whole; null when it has none.</summary>
+	public PixelPerfectCamera? PixelPerfectCamera => PixelPerfectCamera.Of(this);
+
+	/// <summary>Gives the Obj a Pixel Perfect Camera, unless it has one, and returns it.</summary>
+	public PixelPerfectCamera AddPixelPerfectCamera()
+	{
+		NativeWhole.AddOrRemoveWhole(NativeWhole.PixelPerfectCamera, this, true);
+		return new PixelPerfectCamera(this);
+	}
+
 	/// <summary>The Obj's Route Stop, a place on a route; null when it has none.</summary>
 	public RouteStop? RouteStop => RouteStop.Of(this);
 

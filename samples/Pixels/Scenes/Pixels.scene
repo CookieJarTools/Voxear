@@ -1,0 +1,471 @@
+format = 1
+
+[[obj]]
+id = 1
+name = "Main Camera"
+position = [0.0, 0.0, -10.0]
+camera = { projection = "orthographic", size = 5.625 }
+pixel_perfect_camera = { pixels_per_unit = 16.0, reference = [320, 180] }
+
+[[obj]]
+id = 2
+name = "Grid"
+grid = { cell_size = [1.0, 1.0] }
+
+[[obj]]
+id = 3
+name = "Ground"
+parent = 2
+tilemap = { tiles = ["5d1a0000000000000000000000000006", "5d1a0000000000000000000000000007", "5d1a0000000000000000000000000008"], cells = "AbEAAAAotS/9ILF9AgByRAsQwCUdoP///5/dtgq7pZRJBnocFnXuR8odZSs5kdRnVBdLi4rzAvUHzB70+AYNAFGN0pLHasoYp32hrUHVC2RUpQ8MAyFW7kix8+WO" }
+
+[[obj]]
+id = 4
+name = "Walls"
+parent = 2
+tilemap = { tiles = ["5d1a0000000000000000000000000009"], order = 1, cells = "ATcAAAAotS/9IDclAQDwAgEBtwEAAwECAAMBCAABAQYAAQEAAQAHAAYB8wEAAQC3lDA=" }
+tilemap_collider2d = { merge = "outline" }
+
+[[obj]]
+id = 5
+name = "Night"
+light2d = { kind = "global", color = [0.45, 0.55, 0.9], intensity = 0.3 }
+
+[[obj]]
+id = 6
+name = "Hero"
+position = [-5.5, -2.5, 0.0]
+sprite_renderer = { sprite = "5d1a0000000000000000000000000005#0", order = 2 }
+
+[[obj]]
+id = 7
+name = "Torch"
+position = [-4.0, -1.5, 0.0]
+sprite_renderer = { sprite = "5d1a0000000000000000000000000005#3", order = 2, lit = false }
+sprite_animator = { frames = 3, fps = 9.0, random_start = true }
+light2d = { color = [1.0, 0.62, 0.3], intensity = 1.6, inner_radius = 0.5, outer_radius = 6.0, height = 0.8, shadows = 0.85 }
+
+[[obj]]
+id = 8
+name = "Lamp"
+position = [3.5, -3.0, 0.0]
+sprite_renderer = { sprite = "5d1a0000000000000000000000000005#2", order = 2 }
+
+[[obj]]
+id = 9
+name = "Lamp Light"
+parent = 8
+position = [0.0, 0.4, 0.0]
+rotation = [0.0, 0.0, 150.0]
+light2d = { kind = "spot", color = [1.0, 0.9, 0.6], intensity = 1.4, outer_radius = 7.0, inner_angle = 40.0, outer_angle = 80.0, shadows = 0.7 }
+
+[[obj]]
+id = 10
+name = "Crate 1"
+position = [-6.5, -3.5, 0.0]
+sprite_renderer = { sprite = "5d1a0000000000000000000000000005#1", order = 2 }
+shadow_caster2d = {}
+collider2d = { size = [1.0, 1.0] }
+
+[[obj]]
+id = 11
+name = "Crate 2"
+position = [-3.5, -3.5, 0.0]
+sprite_renderer = { sprite = "5d1a0000000000000000000000000005#1", order = 2 }
+shadow_caster2d = {}
+collider2d = { size = [1.0, 1.0] }
+
+[[obj]]
+id = 12
+name = "Crate 3"
+position = [1.5, -1.5, 0.0]
+sprite_renderer = { sprite = "5d1a0000000000000000000000000005#1", order = 2 }
+shadow_caster2d = {}
+collider2d = { size = [1.0, 1.0] }
+
+[[obj]]
+id = 19
+name = "Meadow"
+
+[[obj]]
+id = 20
+name = "Tuft 1"
+parent = 19
+position = [3.47, -5.56, 0.0]
+sprite_renderer = { sprite = "5d1a0000000000000000000000000005#6", order = 1 }
+sprite_animator = { frames = 4, fps = 5.0, mode = "ping_pong", ripple = 0.12, wind = 1.0 }
+
+[[obj]]
+id = 21
+name = "Tuft 2"
+parent = 19
+position = [0.83, -1.75, 0.0]
+sprite_renderer = { sprite = "5d1a0000000000000000000000000005#6", order = 1 }
+sprite_animator = { frames = 4, fps = 5.0, mode = "ping_pong", ripple = 0.12, wind = 1.0 }
+
+[[obj]]
+id = 22
+name = "Tuft 3"
+parent = 19
+position = [-10.17, 0.1, 0.0]
+sprite_renderer = { sprite = "5d1a0000000000000000000000000005#6", order = 1 }
+sprite_animator = { frames = 4, fps = 5.0, mode = "ping_pong", ripple = 0.12, wind = 1.0 }
+
+[[obj]]
+id = 23
+name = "Tuft 4"
+parent = 19
+position = [-10.64, -0.86, 0.0]
+sprite_renderer = { sprite = "5d1a0000000000000000000000000005#6", order = 1 }
+sprite_animator = { frames = 4, fps = 5.0, mode = "ping_pong", ripple = 0.12, wind = 1.0 }
+
+[[obj]]
+id = 24
+name = "Tuft 5"
+parent = 19
+position = [-1.74, 4.25, 0.0]
+sprite_renderer = { sprite = "5d1a0000000000000000000000000005#6", order = 1 }
+sprite_animator = { frames = 4, fps = 5.0, mode = "ping_pong", ripple = 0.12, wind = 1.0 }
+
+[[obj]]
+id = 25
+name = "Tuft 6"
+parent = 19
+position = [2.93, 5.82, 0.0]
+sprite_renderer = { sprite = "5d1a0000000000000000000000000005#6", order = 1 }
+sprite_animator = { frames = 4, fps = 5.0, mode = "ping_pong", ripple = 0.12, wind = 1.0 }
+
+[[obj]]
+id = 26
+name = "Tuft 7"
+parent = 19
+position = [1.77, -1.34, 0.0]
+sprite_renderer = { sprite = "5d1a0000000000000000000000000005#6", order = 1 }
+sprite_animator = { frames = 4, fps = 5.0, mode = "ping_pong", ripple = 0.12, wind = 1.0 }
+
+[[obj]]
+id = 27
+name = "Tuft 8"
+parent = 19
+position = [10.95, -5.89, 0.0]
+sprite_renderer = { sprite = "5d1a0000000000000000000000000005#6", order = 1 }
+sprite_animator = { frames = 4, fps = 5.0, mode = "ping_pong", ripple = 0.12, wind = 1.0 }
+
+[[obj]]
+id = 28
+name = "Tuft 9"
+parent = 19
+position = [8.24, -2.74, 0.0]
+sprite_renderer = { sprite = "5d1a0000000000000000000000000005#6", order = 1 }
+sprite_animator = { frames = 4, fps = 5.0, mode = "ping_pong", ripple = 0.12, wind = 1.0 }
+
+[[obj]]
+id = 29
+name = "Tuft 10"
+parent = 19
+position = [-4.4, 4.11, 0.0]
+sprite_renderer = { sprite = "5d1a0000000000000000000000000005#6", order = 1 }
+sprite_animator = { frames = 4, fps = 5.0, mode = "ping_pong", ripple = 0.12, wind = 1.0 }
+
+[[obj]]
+id = 30
+name = "Tuft 11"
+parent = 19
+position = [3.2, -1.66, 0.0]
+sprite_renderer = { sprite = "5d1a0000000000000000000000000005#6", order = 1 }
+sprite_animator = { frames = 4, fps = 5.0, mode = "ping_pong", ripple = 0.12, wind = 1.0 }
+
+[[obj]]
+id = 31
+name = "Tuft 12"
+parent = 19
+position = [1.1, -5.68, 0.0]
+sprite_renderer = { sprite = "5d1a0000000000000000000000000005#6", order = 1 }
+sprite_animator = { frames = 4, fps = 5.0, mode = "ping_pong", ripple = 0.12, wind = 1.0 }
+
+[[obj]]
+id = 32
+name = "Tuft 13"
+parent = 19
+position = [4.15, -0.94, 0.0]
+sprite_renderer = { sprite = "5d1a0000000000000000000000000005#6", order = 1 }
+sprite_animator = { frames = 4, fps = 5.0, mode = "ping_pong", ripple = 0.12, wind = 1.0 }
+
+[[obj]]
+id = 33
+name = "Tuft 14"
+parent = 19
+position = [0.58, 4.88, 0.0]
+sprite_renderer = { sprite = "5d1a0000000000000000000000000005#6", order = 1 }
+sprite_animator = { frames = 4, fps = 5.0, mode = "ping_pong", ripple = 0.12, wind = 1.0 }
+
+[[obj]]
+id = 34
+name = "Tuft 15"
+parent = 19
+position = [5.28, -2.76, 0.0]
+sprite_renderer = { sprite = "5d1a0000000000000000000000000005#6", order = 1 }
+sprite_animator = { frames = 4, fps = 5.0, mode = "ping_pong", ripple = 0.12, wind = 1.0 }
+
+[[obj]]
+id = 35
+name = "Tuft 16"
+parent = 19
+position = [11.04, -4.97, 0.0]
+sprite_renderer = { sprite = "5d1a0000000000000000000000000005#6", order = 1 }
+sprite_animator = { frames = 4, fps = 5.0, mode = "ping_pong", ripple = 0.12, wind = 1.0 }
+
+[[obj]]
+id = 36
+name = "Tuft 17"
+parent = 19
+position = [-1.88, 3.34, 0.0]
+sprite_renderer = { sprite = "5d1a0000000000000000000000000005#6", order = 1 }
+sprite_animator = { frames = 4, fps = 5.0, mode = "ping_pong", ripple = 0.12, wind = 1.0 }
+
+[[obj]]
+id = 37
+name = "Tuft 18"
+parent = 19
+position = [-10.6, 2.19, 0.0]
+sprite_renderer = { sprite = "5d1a0000000000000000000000000005#6", order = 1 }
+sprite_animator = { frames = 4, fps = 5.0, mode = "ping_pong", ripple = 0.12, wind = 1.0 }
+
+[[obj]]
+id = 38
+name = "Tuft 19"
+parent = 19
+position = [8.64, -2.42, 0.0]
+sprite_renderer = { sprite = "5d1a0000000000000000000000000005#6", order = 1 }
+sprite_animator = { frames = 4, fps = 5.0, mode = "ping_pong", ripple = 0.12, wind = 1.0 }
+
+[[obj]]
+id = 39
+name = "Tuft 20"
+parent = 19
+position = [-0.6, 2.13, 0.0]
+sprite_renderer = { sprite = "5d1a0000000000000000000000000005#6", order = 1 }
+sprite_animator = { frames = 4, fps = 5.0, mode = "ping_pong", ripple = 0.12, wind = 1.0 }
+
+[[obj]]
+id = 40
+name = "Tuft 21"
+parent = 19
+position = [-10.1, 2.62, 0.0]
+sprite_renderer = { sprite = "5d1a0000000000000000000000000005#6", order = 1 }
+sprite_animator = { frames = 4, fps = 5.0, mode = "ping_pong", ripple = 0.12, wind = 1.0 }
+
+[[obj]]
+id = 41
+name = "Tuft 22"
+parent = 19
+position = [3.38, 6.41, 0.0]
+sprite_renderer = { sprite = "5d1a0000000000000000000000000005#6", order = 1 }
+sprite_animator = { frames = 4, fps = 5.0, mode = "ping_pong", ripple = 0.12, wind = 1.0 }
+
+[[obj]]
+id = 42
+name = "Tuft 23"
+parent = 19
+position = [7.4, -2.8, 0.0]
+sprite_renderer = { sprite = "5d1a0000000000000000000000000005#6", order = 1 }
+sprite_animator = { frames = 4, fps = 5.0, mode = "ping_pong", ripple = 0.12, wind = 1.0 }
+
+[[obj]]
+id = 43
+name = "Tuft 24"
+parent = 19
+position = [-2.63, 2.19, 0.0]
+sprite_renderer = { sprite = "5d1a0000000000000000000000000005#6", order = 1 }
+sprite_animator = { frames = 4, fps = 5.0, mode = "ping_pong", ripple = 0.12, wind = 1.0 }
+
+[[obj]]
+id = 44
+name = "Tuft 25"
+parent = 19
+position = [-10.98, -0.5, 0.0]
+sprite_renderer = { sprite = "5d1a0000000000000000000000000005#6", order = 1 }
+sprite_animator = { frames = 4, fps = 5.0, mode = "ping_pong", ripple = 0.12, wind = 1.0 }
+
+[[obj]]
+id = 45
+name = "Tuft 26"
+parent = 19
+position = [-10.14, 3.49, 0.0]
+sprite_renderer = { sprite = "5d1a0000000000000000000000000005#6", order = 1 }
+sprite_animator = { frames = 4, fps = 5.0, mode = "ping_pong", ripple = 0.12, wind = 1.0 }
+
+[[obj]]
+id = 46
+name = "Tuft 27"
+parent = 19
+position = [-2.51, 4.83, 0.0]
+sprite_renderer = { sprite = "5d1a0000000000000000000000000005#6", order = 1 }
+sprite_animator = { frames = 4, fps = 5.0, mode = "ping_pong", ripple = 0.12, wind = 1.0 }
+
+[[obj]]
+id = 47
+name = "Tuft 28"
+parent = 19
+position = [1.14, 4.98, 0.0]
+sprite_renderer = { sprite = "5d1a0000000000000000000000000005#6", order = 1 }
+sprite_animator = { frames = 4, fps = 5.0, mode = "ping_pong", ripple = 0.12, wind = 1.0 }
+
+[[obj]]
+id = 48
+name = "Tuft 29"
+parent = 19
+position = [-3.25, 4.99, 0.0]
+sprite_renderer = { sprite = "5d1a0000000000000000000000000005#6", order = 1 }
+sprite_animator = { frames = 4, fps = 5.0, mode = "ping_pong", ripple = 0.12, wind = 1.0 }
+
+[[obj]]
+id = 49
+name = "Tuft 30"
+parent = 19
+position = [10.53, -4.54, 0.0]
+sprite_renderer = { sprite = "5d1a0000000000000000000000000005#6", order = 1 }
+sprite_animator = { frames = 4, fps = 5.0, mode = "ping_pong", ripple = 0.12, wind = 1.0 }
+
+[[obj]]
+id = 50
+name = "Tuft 31"
+parent = 19
+position = [2.05, -3.08, 0.0]
+sprite_renderer = { sprite = "5d1a0000000000000000000000000005#6", order = 1 }
+sprite_animator = { frames = 4, fps = 5.0, mode = "ping_pong", ripple = 0.12, wind = 1.0 }
+
+[[obj]]
+id = 51
+name = "Tuft 32"
+parent = 19
+position = [-11.41, -1.05, 0.0]
+sprite_renderer = { sprite = "5d1a0000000000000000000000000005#6", order = 1 }
+sprite_animator = { frames = 4, fps = 5.0, mode = "ping_pong", ripple = 0.12, wind = 1.0 }
+
+[[obj]]
+id = 52
+name = "Tuft 33"
+parent = 19
+position = [0.36, 1.53, 0.0]
+sprite_renderer = { sprite = "5d1a0000000000000000000000000005#6", order = 1 }
+sprite_animator = { frames = 4, fps = 5.0, mode = "ping_pong", ripple = 0.12, wind = 1.0 }
+
+[[obj]]
+id = 53
+name = "Tuft 34"
+parent = 19
+position = [4.05, -5.8, 0.0]
+sprite_renderer = { sprite = "5d1a0000000000000000000000000005#6", order = 1 }
+sprite_animator = { frames = 4, fps = 5.0, mode = "ping_pong", ripple = 0.12, wind = 1.0 }
+
+[[obj]]
+id = 54
+name = "Tuft 35"
+parent = 19
+position = [9.19, 3.64, 0.0]
+sprite_renderer = { sprite = "5d1a0000000000000000000000000005#6", order = 1 }
+sprite_animator = { frames = 4, fps = 5.0, mode = "ping_pong", ripple = 0.12, wind = 1.0 }
+
+[[obj]]
+id = 55
+name = "Tuft 36"
+parent = 19
+position = [-10.07, -5.62, 0.0]
+sprite_renderer = { sprite = "5d1a0000000000000000000000000005#6", order = 1 }
+sprite_animator = { frames = 4, fps = 5.0, mode = "ping_pong", ripple = 0.12, wind = 1.0 }
+
+[[obj]]
+id = 56
+name = "Tuft 37"
+parent = 19
+position = [-11.49, -4.53, 0.0]
+sprite_renderer = { sprite = "5d1a0000000000000000000000000005#6", order = 1 }
+sprite_animator = { frames = 4, fps = 5.0, mode = "ping_pong", ripple = 0.12, wind = 1.0 }
+
+[[obj]]
+id = 57
+name = "Tuft 38"
+parent = 19
+position = [-10.91, 4.87, 0.0]
+sprite_renderer = { sprite = "5d1a0000000000000000000000000005#6", order = 1 }
+sprite_animator = { frames = 4, fps = 5.0, mode = "ping_pong", ripple = 0.12, wind = 1.0 }
+
+[[obj]]
+id = 58
+name = "Tuft 39"
+parent = 19
+position = [2.62, -4.57, 0.0]
+sprite_renderer = { sprite = "5d1a0000000000000000000000000005#6", order = 1 }
+sprite_animator = { frames = 4, fps = 5.0, mode = "ping_pong", ripple = 0.12, wind = 1.0 }
+
+[[obj]]
+id = 59
+name = "Tuft 40"
+parent = 19
+position = [8.03, 6.41, 0.0]
+sprite_renderer = { sprite = "5d1a0000000000000000000000000005#6", order = 1 }
+sprite_animator = { frames = 4, fps = 5.0, mode = "ping_pong", ripple = 0.12, wind = 1.0 }
+
+[[obj]]
+id = 60
+name = "Tuft 41"
+parent = 19
+position = [7.56, -4.4, 0.0]
+sprite_renderer = { sprite = "5d1a0000000000000000000000000005#6", order = 1 }
+sprite_animator = { frames = 4, fps = 5.0, mode = "ping_pong", ripple = 0.12, wind = 1.0 }
+
+[[obj]]
+id = 61
+name = "Tuft 42"
+parent = 19
+position = [-10.97, 5.86, 0.0]
+sprite_renderer = { sprite = "5d1a0000000000000000000000000005#6", order = 1 }
+sprite_animator = { frames = 4, fps = 5.0, mode = "ping_pong", ripple = 0.12, wind = 1.0 }
+
+[[obj]]
+id = 62
+name = "Tuft 43"
+parent = 19
+position = [0.65, -4.59, 0.0]
+sprite_renderer = { sprite = "5d1a0000000000000000000000000005#6", order = 1 }
+sprite_animator = { frames = 4, fps = 5.0, mode = "ping_pong", ripple = 0.12, wind = 1.0 }
+
+[[obj]]
+id = 63
+name = "Tuft 44"
+parent = 19
+position = [0.99, -6.15, 0.0]
+sprite_renderer = { sprite = "5d1a0000000000000000000000000005#6", order = 1 }
+sprite_animator = { frames = 4, fps = 5.0, mode = "ping_pong", ripple = 0.12, wind = 1.0 }
+
+[[obj]]
+id = 64
+name = "Tuft 45"
+parent = 19
+position = [0.65, 6.22, 0.0]
+sprite_renderer = { sprite = "5d1a0000000000000000000000000005#6", order = 1 }
+sprite_animator = { frames = 4, fps = 5.0, mode = "ping_pong", ripple = 0.12, wind = 1.0 }
+
+[[obj]]
+id = 65
+name = "Tuft 46"
+parent = 19
+position = [-7.66, 3.54, 0.0]
+sprite_renderer = { sprite = "5d1a0000000000000000000000000005#6", order = 1 }
+sprite_animator = { frames = 4, fps = 5.0, mode = "ping_pong", ripple = 0.12, wind = 1.0 }
+
+[[obj]]
+id = 66
+name = "Tuft 47"
+parent = 19
+position = [0.75, 3.63, 0.0]
+sprite_renderer = { sprite = "5d1a0000000000000000000000000005#6", order = 1 }
+sprite_animator = { frames = 4, fps = 5.0, mode = "ping_pong", ripple = 0.12, wind = 1.0 }
+
+[[obj]]
+id = 67
+name = "Tuft 48"
+parent = 19
+position = [7.16, 6.3, 0.0]
+sprite_renderer = { sprite = "5d1a0000000000000000000000000005#6", order = 1 }
+sprite_animator = { frames = 4, fps = 5.0, mode = "ping_pong", ripple = 0.12, wind = 1.0 }

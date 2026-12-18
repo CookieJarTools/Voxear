@@ -899,6 +899,10 @@ impl FrameBuffers {
     }
 }
 
+/// What the GI's probes carry on from: last frame's origins, the spacing,
+/// how many frames they have run, and where their grids were laid.
+type DdgiHistory = ([[i32; 4]; gpu::DDGI_CASCADES], f32, u32, [[f32; 4]; gpu::DDGI_CASCADES]);
+
 pub struct Renderer {
     renderdoc: Option<RenderDoc>,
     /// The GI's rays are traced in a compute shader rather than by the GPU's
@@ -3606,9 +3610,10 @@ struct View {
     cloud_drift: [f64; 2],
     /// The sea's spectrum and FFT rows (see `water`).
     ocean: water::OceanBuffers,
-    /// The ray-traced GI's origins last frame, its spacing, and how many
-    /// frames it has run, when it had probes this one can carry on from.
-    ddgi_history: Option<([[i32; 4]; gpu::DDGI_CASCADES], f32, u32)>,
+    /// The ray-traced GI's origins last frame, its spacing, how many frames
+    /// it has run, and where its grids were laid, when it had probes this one
+    /// can carry on from.
+    ddgi_history: Option<DdgiHistory>,
     /// The light the GI's probes gathered last frame, to tell when it jumps.
     ddgi_lit_by: Option<ddgi::LightKey>,
     /// It has said its scene has too many meshlets to cull one by one.
@@ -4172,26 +4177,14 @@ impl View {
         if let Some((camera, _)) = self.prev_camera.as_mut() {
             *camera += by;
         }
-        // Probes keep their slots, by their places mod the grid, only when the move is a whole number of grids.
-        if let Some((origins, spacing, _)) = self.ddgi_history.as_mut() {
-            let mut whole = true;
-            let mut moved_by = [[0i32; 3]; gpu::DDGI_CASCADES];
-            for (cascade, cells) in moved_by.iter_mut().enumerate() {
-                let size = *spacing * gpu::DDGI_CASCADE_SCALE.powi(cascade as i32);
+        self.vsm.shift(by);
+        // Probes stay where they were in the level: their grids, laid from the level's middle, move with the world,
+        // and the next frame counts last frame's probes from its own grids, whatever the spacing.
+        if let Some((.., grids)) = self.ddgi_history.as_mut() {
+            for grid in grids.iter_mut() {
                 for axis in 0..3 {
-                    let probes = by[axis] / size;
-                    let grids = (probes as i64).rem_euclid(i64::from(gpu::DDGI_PROBES[axis]));
-                    whole &= probes.fract() == 0.0 && grids == 0;
-                    cells[axis] = probes as i32;
+                    grid[axis] += by[axis];
                 }
-            }
-            for (origin, cells) in origins.iter_mut().zip(moved_by).filter(|_| whole) {
-                for axis in 0..3 {
-                    origin[axis] += cells[axis];
-                }
-            }
-            if !whole {
-                self.ddgi_history = None;
             }
         }
         self.track_memory.shift(by);
@@ -5039,12 +5032,15 @@ impl View {
             if let Some(scene) = scene {
                 let made = ddgi::Probes::new(fg, gpu, bindless, setup.software_rays)?;
                 let spacing = lit.probe_spacing.clamp(0.1, 16.0);
-                let origin = ddgi::origins(voxear_core::math::Vec3::from(frame_data.camera_position), spacing);
-                let kept = previous_ddgi.filter(|(_, known, _)| *known == spacing);
-                let frames = kept.map_or(0, |(.., frames)| frames.saturating_add(1));
+                let grid = ddgi::grids(extracted.origin, spacing);
+                let origin = ddgi::origins(voxear_core::math::Vec3::from(frame_data.camera_position), spacing, &grid);
+                let kept = previous_ddgi.filter(|(_, known, ..)| *known == spacing);
+                let frames = kept.map_or(0, |(_, _, frames, _)| frames.saturating_add(1));
                 frame_data.ddgi = gpu::GpuDdgi {
                     origin,
-                    previous_origin: kept.map_or(origin, |(before, ..)| before),
+                    previous_origin: kept
+                        .map_or(origin, |(before, _, _, laid)| ddgi::carried(before, &laid, &grid, spacing)),
+                    grid,
                     spacing,
                     irradiance: fg.texture(made.irradiance).0,
                     depth: fg.texture(made.depth).0,
@@ -5055,7 +5051,7 @@ impl View {
                     strength: lit.strength.max(0.0),
                     rotation: ddgi::rotation(setup.frame_index),
                 };
-                self.ddgi_history = Some((origin, spacing, frames));
+                self.ddgi_history = Some((origin, spacing, frames, grid));
                 traced_reflections = !made.software;
                 traced_by = Some(made.software);
                 probes = Some(made);

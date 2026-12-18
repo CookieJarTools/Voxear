@@ -974,6 +974,8 @@ struct Ddgi
     uint warmUp;
     float strength;
     float4 rotation[3];
+    // Where each cascade's probe 0 has its corner in the world (ddgi::grids).
+    float4 grid[DDGI_CASCADES];
 };
 
 // Reflection probes (src/reflection_probes.rs, reflection_probes.slang): the
@@ -1134,6 +1136,9 @@ struct VirtualShadows
     float bias;
     // The moving pool: copies of the pages what moves stands in this frame, it drawn over them; or NO_TEXTURE.
     uint movingPool;
+    // Where across and up the sun's view pages are counted from, which moves with the world (vsm::Basis::anchor).
+    float2 anchor;
+    uint2 anchorPad;
     int4 origins[VSM_LEVELS];
     float4 planes[VSM_LEVELS * 6];
     float4 movingPlanes[VSM_LEVELS * 6];
@@ -1526,7 +1531,7 @@ Mat4 vsmPageViewProj(Frame* frame, uint page)
     float metres = frame->vsm.finestTexel * float(VSM_PAGE) * float(1u << uint(drawn.x));
     float border = metres / float(VSM_PAGE) * float(VSM_BORDER);
     float scale = 2.0 / (metres + 2.0 * border);
-    float2 low = float2(drawn.zw) * metres - border;
+    float2 low = float2(drawn.zw) * metres + frame->vsm.anchor - border;
     float3 x = frame->vsm.right * scale;
     float3 y = frame->vsm.up * scale;
     float3 z = frame->vsm.direction / frame->vsm.depthRange;
@@ -1627,7 +1632,7 @@ bool insideVsmPage(Frame* frame, uint page, float3 center, float radius)
     int4 drawn = frame->vsm.pages[page];
     float metres = frame->vsm.finestTexel * float(VSM_PAGE) * float(1u << uint(drawn.x));
     float border = metres / float(VSM_PAGE) * float(VSM_BORDER);
-    float2 across = float2(dot(center, frame->vsm.right), dot(center, frame->vsm.up));
+    float2 across = float2(dot(center, frame->vsm.right), dot(center, frame->vsm.up)) - frame->vsm.anchor;
     float2 low = float2(drawn.zw) * metres - border - radius;
     float2 high = float2(drawn.zw) * metres + metres + border + radius;
     return all(across >= low) && all(across <= high);

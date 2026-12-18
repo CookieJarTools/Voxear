@@ -60,7 +60,7 @@ float3 ddgiProbePosition(Frame* frame, uint cascade, int3 world)
 {
     int2 tile = ddgiTile(ddgiIndex(ddgiSlot(world)), cascade);
     float3 moved = textures[NonUniformResourceIndex(frame->ddgi.probes)].Load(int3(tile, 0)).xyz;
-    return (float3(world) + 0.5 + moved) * ddgiSpacing(frame, cascade);
+    return frame->ddgi.grid[cascade].xyz + (float3(world) + 0.5 + moved) * ddgiSpacing(frame, cascade);
 }
 
 float2 octEncode(float3 n)
@@ -96,7 +96,7 @@ float3 ddgiIrradianceIn(Frame* frame, uint cascade, float3 position, float3 norm
 {
     float spacing = ddgiSpacing(frame, cascade);
     float3 biased = position + away * spacing * 0.45;
-    float3 inGrid = biased / spacing - float3(frame->ddgi.origin[cascade].xyz) - 0.5;
+    float3 inGrid = (biased - frame->ddgi.grid[cascade].xyz) / spacing - float3(frame->ddgi.origin[cascade].xyz) - 0.5;
     float3 last = float3(DDGI_PROBES - 1);
     float3 inside = min(inGrid, last - inGrid);
     float edge = min(inside.x, min(inside.y, inside.z));
@@ -123,7 +123,7 @@ float3 ddgiIrradianceIn(Frame* frame, uint cascade, float3 position, float3 norm
         {
             continue;
         }
-        float3 probe = (float3(world) + 0.5 + state.xyz) * spacing;
+        float3 probe = frame->ddgi.grid[cascade].xyz + (float3(world) + 0.5 + state.xyz) * spacing;
         float3 towards = normalize(probe - position);
         float facing = (dot(towards, normal) + 1.0) * 0.5;
         float weight = facing * facing + 0.2;
@@ -161,7 +161,7 @@ float3 ddgiLightAroundIn(Frame* frame, uint cascade, float3 position, float3 awa
 {
     float spacing = ddgiSpacing(frame, cascade);
     float3 biased = position + away * spacing * 0.45;
-    float3 inGrid = biased / spacing - float3(frame->ddgi.origin[cascade].xyz) - 0.5;
+    float3 inGrid = (biased - frame->ddgi.grid[cascade].xyz) / spacing - float3(frame->ddgi.origin[cascade].xyz) - 0.5;
     float3 last = float3(DDGI_PROBES - 1);
     float3 inside = min(inGrid, last - inGrid);
     float edge = min(inside.x, min(inside.y, inside.z));
@@ -187,7 +187,7 @@ float3 ddgiLightAroundIn(Frame* frame, uint cascade, float3 position, float3 awa
         {
             continue;
         }
-        float3 probe = (float3(world) + 0.5 + state.xyz) * spacing;
+        float3 probe = frame->ddgi.grid[cascade].xyz + (float3(world) + 0.5 + state.xyz) * spacing;
         float3 towards = biased - probe;
         float distance = length(towards);
         float2 moments = ddgiMap(frame->ddgi.depth, size, tile, towards / max(distance, 1e-4)).xy;

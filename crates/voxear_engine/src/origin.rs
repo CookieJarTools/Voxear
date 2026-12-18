@@ -86,19 +86,25 @@ impl OriginSettings {
     }
 }
 
-/// The move due now, if the world's middle should move: never on a server
-/// or a host, whose world is every player's; a client's moves with its own
-/// camera, positions going between them measured from the level's middle.
+/// The move due now, if the world's middle should move. A client's moves
+/// with its own camera; a server's and a host's with the middle of their
+/// players in the dimension they see, so players who go far out together
+/// are simulated as exactly as at the level's middle. Positions go between
+/// them measured from the level's middle.
 pub fn due(world: &World, settings: &OriginSettings) -> Option<IVec3> {
     let wanted = match settings.mode {
         OriginMode::Off => false,
         OriginMode::Always => true,
         OriginMode::Endless => without_end(world),
     };
-    if !wanted || !crate::net::origin_may_move(world) {
+    if !wanted {
         return None;
     }
-    settings.move_for(crate::terrain::viewer(world)?).filter(|by| *by != IVec3::ZERO)
+    let viewer = match crate::net::origin_may_move(world) {
+        true => crate::terrain::viewer(world)?,
+        false => crate::net::players_middle(world)?,
+    };
+    settings.move_for(viewer).filter(|by| *by != IVec3::ZERO)
 }
 
 /// Whether the world has ground without end, which a game can go as far

@@ -89,27 +89,31 @@ pub fn page_metres(level: usize) -> f32 {
     FINEST_TEXEL * PAGE as f32 * (1u32 << level) as f32
 }
 
-/// The sun's own space: across, up and along its light.
+/// The sun's own space: across, up and along its light, and where across
+/// and up its pages are counted from, which moves with the world as its
+/// middle moves (see [`VirtualShadows::shift`]).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Basis {
     pub right: Vec3,
     pub up: Vec3,
     pub direction: Vec3,
+    pub anchor: [f32; 2],
 }
 
 impl Basis {
-    /// The space of light travelling along `direction`.
+    /// The space of light travelling along `direction`, its pages counted
+    /// from the world's middle.
     pub fn of(direction: Vec3) -> Self {
         let direction = direction.normalize_or(Vec3::NEG_Y);
         let reference = if direction.y.abs() > 0.99 { Vec3::Z } else { Vec3::Y };
         let right = reference.cross(direction).normalize();
         let up = direction.cross(right);
-        Self { right, up, direction }
+        Self { right, up, direction, anchor: [0.0; 2] }
     }
 
-    /// Where `point` is across and up the sun's view.
+    /// Where `point` is across and up the sun's view, from its anchor.
     pub fn across(&self, point: Vec3) -> [f32; 2] {
-        [self.right.dot(point), self.up.dot(point)]
+        [self.right.dot(point) - self.anchor[0], self.up.dot(point) - self.anchor[1]]
     }
 }
 
@@ -205,6 +209,7 @@ pub(crate) fn gpu(
         depth_min: frame.depth_min,
         direction: basis.direction.to_array(),
         depth_range: DEPTH_RANGE,
+        anchor: basis.anchor,
         table,
         requests,
         pool,
@@ -214,12 +219,12 @@ pub(crate) fn gpu(
     };
     let planes_round = |found: Option<([f32; 2], [f32; 2])>| match found {
         Some((low, high)) => {
-            let (right, up) = (basis.right, basis.up);
+            let (right, up, [ax, ay]) = (basis.right, basis.up, basis.anchor);
             [
-                [right.x, right.y, right.z, -low[0]],
-                [-right.x, -right.y, -right.z, high[0]],
-                [up.x, up.y, up.z, -low[1]],
-                [-up.x, -up.y, -up.z, high[1]],
+                [right.x, right.y, right.z, -(low[0] + ax)],
+                [-right.x, -right.y, -right.z, high[0] + ax],
+                [up.x, up.y, up.z, -(low[1] + ay)],
+                [-up.x, -up.y, -up.z, high[1] + ay],
                 [0.0, 0.0, 0.0, 1.0],
                 [0.0, 0.0, 0.0, 1.0],
             ]
@@ -333,6 +338,42 @@ impl VirtualShadows {
     /// Forgets every page, as when the sun turns.
     pub fn forget(&mut self) {
         *self = Self::emptied(self.rows, self.moving_rows);
+    }
+
+    /// The world moved by `by`, as its middle moves (see
+    /// `voxear_scene::WorldOrigin`): the sun's space moves with it, its
+    /// anchor and its depth, so every page drawn is where it was and none is
+    /// drawn again. The anchor is kept within a coarsest page of the world's
+    /// middle, so exact in a float: whole coarsest pages of it are taken off
+    /// it and counted into every page's column and row instead, a whole
+    /// number of pages at every level.
+    pub fn shift(&mut self, by: Vec3) {
+        let Some(basis) = self.basis.as_mut() else { return };
+        basis.anchor[0] += basis.right.dot(by);
+        basis.anchor[1] += basis.up.dot(by);
+        self.depth_min += basis.direction.dot(by);
+        let coarsest = page_metres(LEVELS - 1);
+        let whole = basis.anchor.map(|metres| (metres / coarsest).floor());
+        basis.anchor = [basis.anchor[0] - whole[0] * coarsest, basis.anchor[1] - whole[1] * coarsest];
+        let [wx, wy] = whole.map(|pages| pages as i32);
+        if wx == 0 && wy == 0 {
+            return;
+        }
+        // At level `level`, a coarsest page is this many of its own.
+        let per = |level: usize| 1i32 << (LEVELS - 1 - level);
+        self.pages = std::mem::take(&mut self.pages)
+            .into_iter()
+            .map(|(key, page)| {
+                let n = per(key.level as usize);
+                (PageKey { x: key.x + wx * n, y: key.y + wy * n, ..key }, page)
+            })
+            .collect();
+        for origins in self.asked_with.iter_mut().flatten() {
+            for (level, origin) in origins.iter_mut().enumerate() {
+                origin[0] += wx * per(level);
+                origin[1] += wy * per(level);
+            }
+        }
     }
 
     /// The rows of slots to make the pool with.
@@ -672,6 +713,48 @@ mod tests {
             vsm.update(input(Vec3::new(9000.0, 0.0, 0.0), frame, None, &[]));
         }
         assert!(vsm.pages.len() + vsm.free.len() == vsm.rows.slots(), "every slot held or free");
+    }
+
+    #[test]
+    fn as_the_world_moves_its_pages_move_with_it_and_none_is_drawn_again() {
+        let mut vsm = VirtualShadows::default();
+        // The finest page under the camera, asked for by every frame in flight.
+        let mut bits = vec![0u32; REQUEST_WORDS];
+        let middle = (WINDOW / 2 * WINDOW + WINDOW / 2) as usize;
+        bits[middle / 32] |= 1 << (middle % 32);
+        let camera = Vec3::new(2110.0, 4.0, -2054.0);
+        for frame in 1..=10 {
+            vsm.update(input(camera, frame, Some(&bits), &[]));
+        }
+        let before = vsm.basis.unwrap();
+        let (held, depth) = (vsm.pages.len(), vsm.depth_min);
+        let under = |vsm: &VirtualShadows, at: Vec3| {
+            let [x, y] = vsm.basis.unwrap().across(at);
+            let metres = page_metres(0);
+            PageKey { level: 0, x: (x / metres).floor() as i32, y: (y / metres).floor() as i32 }
+        };
+        let was = under(&vsm, camera);
+        assert!(vsm.pages.get(&was).is_some_and(|page| page.drawn), "the page under the camera is drawn");
+        // The world, camera and all, moves back by two kilometres, then by three and one up as if the camera had
+        // gone on, each not a whole number of the sun's pages.
+        let mut at = camera;
+        for by in [Vec3::new(-2048.0, 0.0, 2048.0), Vec3::new(3072.0, -1024.0, 0.0)] {
+            at += by;
+            vsm.shift(by);
+            let moved = vsm.update(input(at, 11, Some(&bits), &[]));
+            assert!(moved.drawn.is_empty(), "{} pages drawn again", moved.drawn.len());
+            assert_eq!(vsm.pages.len(), held, "every page kept");
+            // The camera is over the same page, counted from the moved anchor; what lies along the light the same.
+            assert!(vsm.pages.get(&under(&vsm, at)).is_some_and(|page| page.drawn), "the page under the camera kept");
+            let basis = vsm.basis.unwrap();
+            let [ax, ay] = basis.across(at);
+            let [bx, by_] = before.across(camera);
+            let metres = page_metres(0);
+            let whole = |pages: f32| (pages - pages.round()).abs() < 1e-2;
+            assert!(whole((ax - bx) / metres) && whole((ay - by_) / metres), "{ax} {bx}, {ay} {by_}");
+            assert!(basis.anchor.iter().all(|a| (0.0..page_metres(LEVELS - 1)).contains(a)), "{:?}", basis.anchor);
+            assert!((vsm.depth_min - depth - before.direction.dot(at - camera)).abs() < 1e-2);
+        }
     }
 
     #[test]

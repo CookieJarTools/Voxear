@@ -701,6 +701,10 @@ pub struct GpuVirtualShadows {
     pub bias: f32,
     /// The moving pool, or `NO_TEXTURE` when nothing moves in any page.
     pub moving_pool: u32,
+    /// Where across and up the sun's view pages are counted from, which
+    /// moves with the world as its middle moves (`vsm::Basis::anchor`).
+    pub anchor: [f32; 2],
+    pub anchor_pad: [u32; 2],
     /// Each level's window's first page: column and row.
     pub origins: [[i32; 4]; crate::vsm::LEVELS],
     /// Inward planes round each level's pages drawn this frame, the sixth
@@ -953,6 +957,9 @@ pub struct GpuDdgi {
     /// This frame's turn of the probes' rays, a rotation's rows, so the
     /// directions they sample change from frame to frame.
     pub rotation: [[f32; 4]; 3],
+    /// Where each cascade's probe 0 has its corner in the world, so its grid
+    /// is laid from the level's middle (see `ddgi::grids`); w unused.
+    pub grid: [[f32; 4]; DDGI_CASCADES],
 }
 
 /// This frame's reflection probes, as `ReflectionProbes` in
@@ -2129,7 +2136,8 @@ mod tests {
         assert_eq!(size_of::<crate::tracks::GpuTracks>(), tracks);
         assert_eq!(size_of::<GpuLocalShadows>(), local_shadows);
         // The sun's space and the pool's words, then each level's origin and planes, then each page drawn.
-        let vsm = 48 + 32 + 16 * crate::vsm::LEVELS * 13 + 16 * (crate::vsm::PAGES_A_FRAME + crate::vsm::MOVING_SLOTS);
+        let vsm =
+            48 + 32 + 16 + 16 * crate::vsm::LEVELS * 13 + 16 * (crate::vsm::PAGES_A_FRAME + crate::vsm::MOVING_SLOTS);
         assert_eq!(size_of::<GpuVirtualShadows>(), vsm);
         let lamp_vsm = 32 + 16 * LOCAL_SHADOW_LIGHTS + 16 * crate::lamp_vsm::PAGES_A_FRAME;
         assert_eq!(size_of::<GpuLampShadows>(), lamp_vsm);
@@ -2152,7 +2160,7 @@ mod tests {
         assert_eq!(size_of::<GpuOcean>(), 352);
         assert_eq!(size_of::<GpuStreamPoint>(), 48);
         assert_eq!(size_of::<GpuWaterBody>(), 208);
-        assert_eq!(size_of::<GpuDdgi>(), 32 * DDGI_CASCADES + 32 + 48);
+        assert_eq!(size_of::<GpuDdgi>(), 48 * DDGI_CASCADES + 32 + 48);
         assert_eq!(size_of::<GpuLighting>(), lighting);
         assert_eq!(size_of::<GpuPost>(), post);
         assert_eq!(size_of::<GpuBuffers>(), 97 * 8);

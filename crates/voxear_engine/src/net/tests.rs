@@ -1070,3 +1070,62 @@ fn a_player_is_sent_the_crowd_records_within_drawing_distance_of_them() {
     let ids: Vec<u32> = clients[0].resource::<CrowdRecords>().unwrap().records.iter().map(|r| r.id).collect();
     assert_eq!(ids, [3, 2], "{ids:?}");
 }
+
+#[test]
+fn a_server_moves_its_middle_to_its_players_far_out_and_simulates_them_as_exactly_as_at_the_level_middle() {
+    use voxear_core::math::{IVec3, Vec3};
+    let network = MemoryNetwork::new();
+    let (mut server, mut clients) = session(&network, 2, Conditions::GOOD);
+    for _ in 0..60 {
+        frame(&mut server, &mut clients, &[(false, false); 2]);
+    }
+    // Each player's Obj 60 km out, 300 m apart, and a ball between them.
+    for (n, client) in clients.iter().enumerate() {
+        let at = Vec3::new(60_000.0 + 300.0 * n as f32, 0.0, -40_000.0);
+        let obj = shared(&mut server, at, NetObject::default());
+        set_owner(&mut server, obj, session_of(client).local_player());
+    }
+    let ball = shared(&mut server, Vec3::new(60_100.0, 0.0, -40_000.0), NetObject::default());
+    let id = server.get::<Networked>(ball).unwrap().id;
+    for _ in 0..30 {
+        frame(&mut server, &mut clients, &[(false, false); 2]);
+        make_spawns(&mut clients);
+    }
+    // A millimetre a tick, so far out, is lost in the float: the ball stands still.
+    let roll = |server: &mut World| server.get_mut::<voxear_scene::Transform>(ball).unwrap().position.x += 0.001;
+    let before = server.get::<voxear_scene::Transform>(ball).unwrap().position.x;
+    roll(&mut server);
+    assert_eq!(server.get::<voxear_scene::Transform>(ball).unwrap().position.x, before, "lost 60 km out");
+    // The server's middle follows its players', by whole steps.
+    assert_eq!(players_middle(&server), Some(Vec3::new(60_150.0, 0.0, -40_000.0)));
+    let settings = crate::origin::OriginSettings { mode: crate::origin::OriginMode::Always, ..Default::default() };
+    let by = crate::origin::due(&server, &settings).expect("the server's middle moves to its players");
+    assert_eq!(by, IVec3::new(-60_416, 0, 39_936));
+    let seen_before = level_position_of(&clients[0], id).unwrap();
+    crate::origin::shift(&mut server, by);
+    assert_eq!(crate::origin::due(&server, &settings), None, "and stays while they are near it");
+    // The first player's own middle has followed their camera out too.
+    crate::origin::shift(&mut clients[0], by);
+    // Now the ball rolls a millimetre a tick, as at the level's middle, and both players see it so.
+    let mut near_middle = server.get::<voxear_scene::Transform>(ball).unwrap().position.x;
+    let mut seen = Vec::new();
+    for _ in 0..300 {
+        roll(&mut server);
+        near_middle += 0.001;
+        frame(&mut server, &mut clients, &[(false, false); 2]);
+        seen.push(level_position_of(&clients[0], id).unwrap());
+    }
+    let rolled = server.get::<voxear_scene::Transform>(ball).unwrap().position;
+    let on_server = voxear_scene::WorldOrigin::of(&server).to_level(rolled);
+    assert!((on_server.x - 60_100.3).abs() < 5e-3, "rolled 0.3 m from the level's middle: {}", on_server.x);
+    let exact = voxear_scene::WorldOrigin::of(&server).to_level(Vec3::new(near_middle, 0.0, 0.0)).x;
+    assert_eq!(on_server.x, exact, "as exactly as the same steps a few hundred metres from the middle");
+    let jumped = seen[0].x - seen_before.x;
+    assert!(jumped.abs() < 0.01, "no jump for the server's move: {jumped} m");
+    let steps: Vec<f64> = seen.windows(2).map(|w| w[1].x - w[0].x).collect();
+    // Sent to a centimetre near a player, so in small steps, but never back and never jumping.
+    assert!(steps.iter().all(|s| (-1e-4..0.012).contains(s)), "smooth: {steps:?}");
+    assert!((seen[299].x - seen[0].x - 0.3).abs() < 0.02, "and on by 0.3 m: {}", seen[299].x - seen[0].x);
+    let second = level_position_of(&clients[1], id).unwrap();
+    assert!(second.distance(on_server) < 0.01, "the second player sees it where the server has it: {second}");
+}

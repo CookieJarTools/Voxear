@@ -1377,20 +1377,41 @@ pub fn set_aim(world: &mut World, aim: [f32; 2]) {
 
 /// Whether this machine's world's middle may move with its camera (see
 /// `crate::origin`): with no session, or on a client. A server's and a
-/// host's world is every player's, so it stays at the level's middle.
+/// host's world is every player's, so it moves with their middle instead
+/// ([`players_middle`]).
 pub fn origin_may_move(world: &World) -> bool {
     world.resource::<NetSession>().is_none_or(|session| session.role == NetRole::Client)
 }
 
-/// Moves what a client keeps of where things are by `by`, as its world's
-/// middle moves (see `crate::origin`): each remote Obj's samples, Objs still
-/// to be made, and where its own predicted Objs were after each tick, so
-/// nothing is seen to jump and no prediction is put right. Positions from
-/// here on go and come measured from the level's middle with its new origin.
+/// On a server or a host, the middle of the box round its players in the
+/// dimension it sees, which its world's middle follows: as near as can be to
+/// the furthest of them. None with no player there.
+pub fn players_middle(world: &World) -> Option<Vec3> {
+    let seen = voxear_scene::CurrentDimension::of(world);
+    let places = player_places(world).into_iter().filter(|(_, _, dimension)| *dimension == seen);
+    let (low, high) = places.fold(None, |box_: Option<(Vec3, Vec3)>, (_, at, _)| match box_ {
+        Some((low, high)) => Some((low.min(at), high.max(at))),
+        None => Some((at, at)),
+    })?;
+    Some((low + high) * 0.5)
+}
+
+/// Moves what the session keeps of where things are by `by`, as its world's
+/// middle moves (see `crate::origin`). On a client: each remote Obj's
+/// samples, Objs still to be made, and where its own predicted Objs were
+/// after each tick, so nothing is seen to jump and no prediction is put
+/// right. On a server: each shared Obj's last state, so none is sent again
+/// for the move, and where they were for rays as players saw them. Positions
+/// from here on go and come measured from the level's middle with its new
+/// origin.
 pub fn shift(world: &mut World, by: Vec3) {
     let origin = voxear_scene::WorldOrigin::of(world).0;
     let Some(session) = world.resource_mut::<NetSession>() else { return };
     session.origin = origin;
+    for tracked in session.replication.objects.values_mut() {
+        tracked.state = tracked.state.shifted(by);
+    }
+    session.rewind.shift(by);
     for remote in session.replication.remote.values_mut() {
         for (_, state) in &mut remote.samples {
             *state = state.shifted(by);

@@ -88,12 +88,45 @@ const fn probe_count() -> u32 {
     DDGI_PROBES[0] * DDGI_PROBES[1] * DDGI_PROBES[2]
 }
 
-/// Each cascade's lowest probe, in its own probes from the world's origin,
-/// so that the camera is in its middle; `spacing` is the finest cascade's.
-pub fn origins(camera: Vec3, spacing: f32) -> [[i32; 4]; DDGI_CASCADES] {
+/// Where each cascade's probe 0 has its corner in the world, whose middle is
+/// `origin` whole metres from the level's: the level's middle, less a whole
+/// number of the cascade's grids, so every probe stays where it was in the
+/// level as the world's middle moves, whatever the spacing, and keeps its
+/// slot. Within a grid's width of the world's middle, so exact in a float.
+pub fn grids(origin: voxear_core::math::I64Vec3, spacing: f32) -> [[f32; 4]; DDGI_CASCADES] {
+    std::array::from_fn(|cascade| {
+        let size = f64::from(spacing * DDGI_CASCADE_SCALE.powi(cascade as i32));
+        let corner = |axis: usize| -(origin[axis] as f64).rem_euclid(size * f64::from(DDGI_PROBES[axis])) as f32;
+        [corner(0), corner(1), corner(2), 0.0]
+    })
+}
+
+/// Last frame's `origins`, its grids laid at `before`, as counted from this
+/// frame's `grids`: the two differ by whole grids, so each probe keeps its
+/// slot.
+pub fn carried(
+    origins: [[i32; 4]; DDGI_CASCADES],
+    before: &[[f32; 4]; DDGI_CASCADES],
+    grids: &[[f32; 4]; DDGI_CASCADES],
+    spacing: f32,
+) -> [[i32; 4]; DDGI_CASCADES] {
     std::array::from_fn(|cascade| {
         let size = spacing * DDGI_CASCADE_SCALE.powi(cascade as i32);
-        let middle = (camera / size).floor();
+        let mut origin = origins[cascade];
+        for axis in 0..3 {
+            origin[axis] += ((before[cascade][axis] - grids[cascade][axis]) / size).round() as i32;
+        }
+        origin
+    })
+}
+
+/// Each cascade's lowest probe, in its own probes from its corner in
+/// `grids`, so that the camera is in its middle; `spacing` is the finest
+/// cascade's.
+pub fn origins(camera: Vec3, spacing: f32, grids: &[[f32; 4]; DDGI_CASCADES]) -> [[i32; 4]; DDGI_CASCADES] {
+    std::array::from_fn(|cascade| {
+        let size = spacing * DDGI_CASCADE_SCALE.powi(cascade as i32);
+        let middle = ((camera - Vec3::from_slice(&grids[cascade][..3])) / size).floor();
         let half = |axis: usize| (DDGI_PROBES[axis] / 2) as f32;
         [(middle.x - half(0)) as i32, (middle.y - half(1)) as i32, (middle.z - half(2)) as i32, 0]
     })
@@ -196,14 +229,52 @@ pub fn record(
 
 #[cfg(test)]
 mod tests {
+    use voxear_core::math::I64Vec3;
+
     use super::*;
 
     #[test]
     fn the_grids_centre_on_the_camera_each_twice_as_wide_as_the_last() {
-        let at = origins(Vec3::new(10.2, 1.7, -3.1), 1.0);
+        let at = origins(Vec3::new(10.2, 1.7, -3.1), 1.0, &grids(I64Vec3::ZERO, 1.0));
         assert_eq!(at[0], [10 - 16, 1 - 8, -4 - 16, 0]);
         assert_eq!(at[1], [5 - 16, -8, -2 - 16, 0]);
         assert_eq!(at[2], [2 - 16, -8, -1 - 16, 0]);
+    }
+
+    #[test]
+    fn probes_spaced_any_way_stay_where_they_were_in_the_level_and_in_their_slots_as_the_middle_moves() {
+        // 3 m probes, and a move of a kilometre, not a whole number of them.
+        let (spacing, by) = (3.0, Vec3::new(-1024.0, 0.0, 2048.0));
+        let camera = Vec3::new(2100.0, 20.0, -2200.0);
+        let before = grids(I64Vec3::ZERO, spacing);
+        let at = origins(camera, spacing, &before);
+        let after = grids(I64Vec3::new(1024, 0, -2048), spacing);
+        // The same camera, moved with the world, has the same probes round it.
+        let moved = origins(camera + by, spacing, &after);
+        // Before the move, last frame's probes carried into this frame's count are those it has.
+        let mut laid = before;
+        for grid in &mut laid {
+            grid[0] += by.x;
+            grid[2] += by.z;
+        }
+        assert_eq!(carried(at, &laid, &after, spacing), moved);
+        for cascade in 0..DDGI_CASCADES {
+            let size = spacing * DDGI_CASCADE_SCALE.powi(cascade as i32);
+            for axis in 0..3 {
+                // Each corner within a grid's width of the middle, the grids laid from the level's middle.
+                let width = size * DDGI_PROBES[axis] as f32;
+                assert!((-width..=0.0).contains(&after[cascade][axis]), "{after:?}");
+                // The lowest probe, in the level, where it was, and in the same slot.
+                let level = |grid: f32, index: i32, origin: f64| {
+                    f64::from(grid) + f64::from(index) * f64::from(size) + origin
+                };
+                let was = level(before[cascade][axis], at[cascade][axis], 0.0);
+                let is = level(after[cascade][axis], moved[cascade][axis], [1024.0, 0.0, -2048.0][axis]);
+                assert!((was - is).abs() < 1e-3, "cascade {cascade} axis {axis}: {was} against {is}");
+                let slots = |index: i32| index.rem_euclid(DDGI_PROBES[axis] as i32);
+                assert_eq!(slots(at[cascade][axis]), slots(moved[cascade][axis]));
+            }
+        }
     }
 
     #[test]

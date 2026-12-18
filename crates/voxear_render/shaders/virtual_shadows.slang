@@ -11,10 +11,10 @@ float vsmPageMetres(Frame* frame, uint level)
     return frame->vsm.finestTexel * float(VSM_PAGE) * float(1u << level);
 }
 
-// Where a point is across and up the sun's view.
+// Where a point is across and up the sun's view, from where its pages are counted.
 float2 vsmAcross(Frame* frame, float3 position)
 {
-    return float2(dot(position, frame->vsm.right), dot(position, frame->vsm.up));
+    return float2(dot(position, frame->vsm.right), dot(position, frame->vsm.up)) - frame->vsm.anchor;
 }
 
 // How deep a point lies along the sun's light, as the pool keeps depth.

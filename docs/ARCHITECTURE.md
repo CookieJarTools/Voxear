@@ -300,7 +300,7 @@ if (Random.Chance(0.1f)) { /* ... */ }
 way. Their tests, in `managed/Voxear.Core.Tests`, check Unity's conventions: a positive yaw turns forward to the right,
 and a positive pitch looks down.
 
-### The floating origin *(implemented, networked too; a server exact for far-apart players planned)*
+### The floating origin *(implemented, networked too; a server exact for players far apart from each other planned)*
 
 Positions stay f32 everywhere: the C# `Transform` is written in place, Jolt is built single-precision and the GPU
 works in floats. Instead the world's middle follows the camera. `WorldOrigin` (a resource, whole metres as `I64Vec3`)
@@ -323,8 +323,14 @@ top of `Game::tick`, before anything that frame reads positions:
   (`Command::Shift`). The acoustics scene stays in the level's frame: walls, listener and voices get the origin
   added, so a move never rebuilds it and baked paths still fit.
 - `Renderer::shift_origin` moves each view's last-frame view-projection (`· T(-by)`), model matrices (`T(by) ·`) and
-  camera, so motion vectors and every reprojection see nothing move; DDGI cascade origins, track memory, foam and
-  sea-floor origins move when the move is a whole number of their grids, else start again; the foliage cache's
+  camera, so motion vectors and every reprojection see nothing move; the DDGI's grids are laid from the level's
+  middle (`ddgi::grids`: each cascade's probe 0 a whole number of its grids from it, within one grid of the
+  world's middle, `GpuDdgi::grid`), so a move of any whole metres leaves each probe where it was in the level and
+  in its slot, the next frame counting last frame's origins from its own grids (`ddgi::carried`); the sun's virtual
+  shadow pages are counted from an anchor in the sun's space (`vsm::Basis::anchor`, `GpuVirtualShadows::anchor`)
+  that a move shifts with the world, with their depth, so every page is kept (`VirtualShadows::shift`; the anchor
+  kept within a coarsest page, whole coarsest pages counted into every page's column and row); track memory,
+  foam and sea-floor origins move when the move is a whole number of their grids, else start again; the foliage cache's
   instances move rather than rebuild. The sea's cascades share no period, so `GpuOcean::phases` and
   `OceanSampler::set_origin` phase each by the origin, worked out in f64.
 - Scripts hear last (`ManagedApi::origin_moved`): `[WorldPosition]` fields of live behaviours move, then
@@ -348,15 +354,18 @@ in a square of 65 536 cells. Bodies use one shift each (`levelShift` at a Pool's
 seam across them; smoke reads from its own corner. On the CPU, the foliage tint and the sun's cascade texels are
 anchored the same way, and custom shaders get `levelPosition` in their inputs.
 
-Networked, a server and a host keep the level's middle (their world is every player's) and each client moves its
-own (`net::origin_may_move`). Positions go between them measured from the level's middle: `write_state` adds the
+Networked, each client moves its own middle with its camera (`net::origin_may_move`); a server's and a host's
+world is every player's, so theirs follows the middle of the box round their players in the dimension they see
+(`net::players_middle`), by the same steps. A server's move shifts each shared Obj's last state, so none is sent
+again for it, and its rewind history (`net::shift`). Positions go between them measured from the level's middle: `write_state` adds the
 sender's origin to a root Obj's position and `read_state` takes the reader's away, exactly, in i64 steps of
 1/1024 m, so no machine needs another's origin. Each position carries a root bit (a child's stays its parent's)
 and a far bit: within 8 km of the level's middle 24 bits an axis as before, further 16 bits an axis more. A
 client's move shifts its remote samples, spawns waiting and prediction history (`net::shift`). C#: a Vector3 on a
 `[Replicated]` property or an RPC argument marked `[WorldPosition]` is written as `Origin.ToLevel` doubles and read
 through `Origin.FromLevel` (`NetTypes.WorldPosition`), its backing field marked so moves shift it. A server's own
-physics stays f32 from the level's middle, so its Objs more than about 10 km out are less exact.
+physics is f32 from its one middle, so players more than about 20 km apart, each 10 km or more from it, are less
+exact; separate physics worlds for groups far apart would be the next step.
 
 ## Scenes, Levels and Scene Persistence *(implemented)*
 

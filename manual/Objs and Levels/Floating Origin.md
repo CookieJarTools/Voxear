@@ -63,6 +63,8 @@ Such patterns repeat every 4096 m, or 65 536 m for the broadest, along straight 
 
 A [[Custom Shaders|custom shader]] reads its patterns from `levelPosition` in the same way, rather than from `position`.
 
+The GI's probes are laid from the level's middle, so they stay where they were when the middle moves, whatever their **Probe Spacing**, and the light does not settle again. The sun's shadows move with the world too, and none is drawn again.
+
 ## Positions in scripts
 
 Every position a script reads is where things are now, near the camera. A script that keeps an Obj, or asks where things are each frame, needs nothing more.
@@ -97,7 +99,7 @@ A save of the scene keeps where things are from the level's middle (see [[Saving
 
 ## In a networked game
 
-A server keeps its middle where the level puts it, as its world is every player's; a host does too. Each player's own machine moves its middle with its own camera, so two players far apart each see their part of the world exactly.
+Each player's own machine moves its middle with its own camera, so two players far apart each see their part of the world exactly. A server's world is every player's, so its middle follows the middle of its players instead: the middle of the smallest box round them all, in the dimension it sees. A host does the same. Players who go far out together are simulated on the server as exactly as at the level's middle.
 
 Positions go between machines measured from the level's middle: each machine adds its own middle's place as it sends a position, and takes it away as it reads one. Players and the server never need to know where each other's middles are. Positions up to 8 km from the level's middle cost what they always did, a millimetre's steps in 24 bits an axis and a bit more for being near; further out, they take 16 bits an axis more, out to half a million kilometres.
 
@@ -110,7 +112,7 @@ A script's own positions go the same way when they are marked:
 private void Signal([WorldPosition] Vector3 at) { }
 ```
 
-The server's own physics works from the level's middle, so what it moves more than about 10 km from there is moved less exactly, as in a game with no floating origin. Keep a networked game's play within that, or its server's Objs near the middle.
+A server has one middle for all its players, so players more than about 20 km from each other are each about 10 km or more from it, and the server moves what is round them less exactly, as in a game with no floating origin. Keep a networked game's players within that of each other.
 
 ## In the editor
 
@@ -118,5 +120,4 @@ The level being edited never moves. While it plays, its middle moves as it would
 
 ## Not done yet
 
-- With the GI's **Probe Spacing** other than a whole metre, a half or a quarter of one, or two metres, its probes are placed again when the middle moves, and the light settles again over a moment.
-- A server's physics stays at the level's middle, so players more than about 10 km from it are moved less exactly on the server.
+- A server has one middle for all its players, so players more than about 20 km apart are moved less exactly on the server.

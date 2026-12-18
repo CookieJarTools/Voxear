@@ -4175,8 +4175,15 @@ is worked out on the CPU, the same on every machine; drawing, culling and erosio
     a Pool), underwater specks, spray, glows, the sun's cookie and its cascades' texels, smoke (from its corner) and
     mist, the foliage tint baked on the CPU, and custom shaders' new `levelPosition`. Tests: on the GPU, a patterned
     scene after a 3 km move matching the picture before it, and 131 km out matching it near; cascades' texels kept.
-    Not done: a server exact for players far from the level's middle; GI probe spacings other than powers of two
-    placed again on a move.
+    A server's and a host's middle follows the middle of their players (`net::players_middle`), its shared Objs'
+    last states and rewind history moving with it, so players far out together are simulated exactly: a ball 60 km
+    out moving a millimetre a tick, which stood still, rolls 0.3 m in 300 ticks within a millimetre, seen without a
+    jump by both players. The GI's grids are laid from the level's middle (`ddgi::grids`, `GpuDdgi::grid`), so with
+    any probe spacing a move keeps every probe where it was and in its slot. The sun's virtual shadow pages, which
+    had come in since and were left where things had been for the frame after a move (7662 pixels of a patterned
+    scene changed), are counted from an anchor that moves with the world (`vsm::Basis::anchor`), so all are kept
+    (2075, along shadows' edges drawn 3 km out). Tests: the far server; 3 m probes and the sun's pages kept across
+    a kilometre's move, on the CPU and the GPU. Not done: a server exact for players more than about 20 km apart.
 - ~~**Faces of small cubes:**~~ done: a Block World's **Voxels** (how many small cubes along a block's side) and
   **Relief** (how many deep the deepest sink), `voxels` and `relief` in its file, `BlockVoxels` on its look. The
   cubes' faces are shaded as a grid of small cubes over the whole world (`blockCubes` in `blocks.slang`): one

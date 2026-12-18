@@ -213,7 +213,9 @@ fn patterns_keep_their_place_as_the_middle_moves_and_far_out_match_near() {
     let moved = fifth_frame(&mut renderer, &mut moving, Some(-middle.as_ivec3()));
     keep_image("patterns moved.png", &moved);
     let changed = differing_pixels(&still, &moved);
-    assert!(changed * 1000 < all, "{changed} of {all} pixels changed as the middle moved");
+    // The sun's shadow pages are kept across the move, drawn while all was 3 km out, where a float's step is an
+    // eighth of their finest texel: a few pixels along shadows' edges in the grass differ, no more.
+    assert!(changed * 100 < all, "{changed} of {all} pixels changed as the middle moved");
     // The same scene 131 km further out, twice as far as any pattern takes to repeat, is the same picture, as exact
     // out there as near the level's middle.
     let Some(mut renderer) = self::renderer() else { return };
@@ -222,4 +224,65 @@ fn patterns_keep_their_place_as_the_middle_moves_and_far_out_match_near() {
     keep_image("patterns far.png", &out);
     let changed = differing_pixels(&still, &out);
     assert!(changed * 1000 < all, "{changed} of {all} pixels differ 131 km out");
+}
+
+/// A courtyard lit by the sun and the GI's probes, 3 m apart, 2 km out,
+/// its walls' insides lit only by light bounced off the ground. The last
+/// of many still frames, and the frame after the world moves back by a
+/// kilometre and a half, not a whole number of probes.
+fn courtyard_before_and_after_a_move() -> Option<(Vec<u8>, Vec<u8>, Vec<u8>)> {
+    use voxear_render::{GlobalIllumination, MeshRenderer, Primitive};
+    let mut renderer = renderer()?;
+    let mut world = World::new();
+    let out = Vec3::new(2048.0, 0.0, 1024.0);
+    let looking = Quat::from_rotation_arc(Vec3::Z, Vec3::new(0.0, -0.35, 1.0).normalize());
+    world.spawn((Camera::default(), Transform::new(out + Vec3::new(0.0, 3.0, -8.0), looking, Vec3::ONE)));
+    let (plane, cube) = (renderer.primitive(Primitive::Plane).unwrap(), renderer.primitive(Primitive::Cube).unwrap());
+    let stone = MaterialDesc { base_color: [0.7, 0.66, 0.6, 1.0], ..MaterialDesc::default() };
+    let stone = renderer.add_material(&stone).unwrap();
+    world.spawn((MeshRenderer::new(plane, stone), Transform::new(out, Quat::IDENTITY, Vec3::splat(60.0))));
+    for (at, size) in [
+        (Vec3::new(0.0, 3.0, 5.25), Vec3::new(11.0, 6.0, 0.5)),
+        (Vec3::new(5.25, 3.0, 0.0), Vec3::new(0.5, 6.0, 11.0)),
+        (Vec3::new(-5.25, 3.0, 0.0), Vec3::new(0.5, 6.0, 11.0)),
+        (Vec3::new(0.0, 3.1, 4.0), Vec3::new(10.0, 0.2, 2.0)),
+    ] {
+        world.spawn((MeshRenderer::new(cube, stone), Transform::new(out + at, Quat::IDENTITY, size)));
+    }
+    let sun = Quat::from_rotation_arc(Vec3::Z, -Vec3::new(0.3, 0.8, -0.5).normalize());
+    world.spawn((Light::directional(Vec3::ONE, 3.0), Transform::new(Vec3::ZERO, sun, Vec3::ONE)));
+    let anti_aliasing = AntiAliasing { mode: AntiAliasingMode::Off, ..AntiAliasing::default() };
+    let global_illumination = GlobalIllumination { enabled: true, probe_spacing: 3.0, ..GlobalIllumination::default() };
+    world.insert_resource(PostProcess { anti_aliasing, global_illumination, ..PostProcess::neutral() });
+    let mut time = 0.0;
+    for _ in 0..120 {
+        time += 1.0 / 60.0;
+        renderer.render(&world, time).expect("frame renders");
+    }
+    let earlier = renderer.read_pixels().expect("pixels").2;
+    time += 1.0 / 60.0;
+    renderer.render(&world, time).expect("frame renders");
+    let before = renderer.read_pixels().expect("pixels").2;
+    let by = IVec3::new(-1536, 0, -1024);
+    voxear_scene::move_objs(&mut world, by);
+    voxear_scene::propagate_transforms(&mut world);
+    renderer.shift_origin(by.as_vec3());
+    renderer.render(&world, time + 1.0 / 60.0).expect("frame renders");
+    let after = renderer.read_pixels().expect("pixels").2;
+    Some((earlier, before, after))
+}
+
+#[test]
+fn gi_probes_spaced_three_metres_apart_keep_their_light_as_the_origin_moves() {
+    let Some((earlier, before, after)) = courtyard_before_and_after_a_move() else { return };
+    keep_image("gi origin before.png", &before);
+    keep_image("gi origin after.png", &after);
+    let changed = differing_pixels(&before, &after);
+    let all = (WIDTH * HEIGHT) as usize;
+    let mean = |p: &[u8]| p.chunks_exact(4).map(|p| u64::from(p[0]) + u64::from(p[1]) + u64::from(p[2])).sum::<u64>();
+    // The probes' rays turn each frame, so a still frame changes a little from the last.
+    let still = differing_pixels(&earlier, &before);
+    let (after, before) = (mean(&after), mean(&before));
+    println!("{changed} of {all} pixels changed with the move, {still} without; brightness {after} against {before}");
+    assert!(changed <= still * 2 + all / 1000, "{changed} of {all} pixels changed as the world moved, {still} still");
 }

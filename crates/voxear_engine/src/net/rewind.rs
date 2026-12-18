@@ -73,6 +73,17 @@ impl Rewind {
 }
 
 /// Keeps where each shared Obj is after this tick, on a server.
+impl Rewind {
+    /// Moves where shared Objs were by `by`, as the server's middle moves.
+    pub(super) fn shift(&mut self, by: Vec3) {
+        for (_, states) in &mut self.history {
+            for state in states.values_mut() {
+                *state = state.shifted(by);
+            }
+        }
+    }
+}
+
 pub fn remember(world: &mut World) {
     let Some(session) = world.resource::<NetSession>().filter(|s| matches!(s.end, End::Server(_))) else { return };
     if session.replication.objects.is_empty() {

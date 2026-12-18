@@ -5129,7 +5129,35 @@ placed can be moved or deleted and the ground comes back. The plan, with answers
 
 ## M10 — 2D and networking (in progress)
 
-- [ ] Sprites and atlases, tilemaps with rule tiles, 2D lights, and the pixel-perfect camera.
+- [x] Sprites and atlases, tilemaps with rule tiles, 2D lights, and the pixel-perfect camera.
+  - Sprite sheets (`.sprites`): a picture cut by a grid or round islands of pixels into sprites with a rect, pivot
+    and 9-slice borders, kept by number when cut again, and a normal map beside it. A **Sprite Renderer** draws a
+    sprite or a whole picture: colour, flip, Simple, Sliced or Tiled, sorting layer and order, lit or not. Sprites
+    and tiles are drawn in one batched pass after the world, with the orthographic camera and `[post.pixels]`.
+  - Sprite atlases (`.spriteatlas`): a build packs the listed sheets into one picture, its padding filled from each
+    sprite's edge, and leaves out pictures all of whose sprites were packed.
+  - **Grid** and **Tilemap**: cells kept in 16 × 16 chunks and drawn a chunk at a time, saved as one short line of
+    the scene (runs of cells, squeezed: a 24 × 14 level in about 150 bytes). Tiles (`.tile`) are plain, rule
+    (eight neighbours each must, must not or either, turned and mirrored) or terrain. Terrains are drawn on the dual
+    grid, from the four cells round each corner, with a 16-sprite set when a terrain has one and edges blended pixel
+    by pixel along a ragged line otherwise, the higher priority over the lower.
+  - A tile brush in the Scene view on the selected Tilemap: Paint, Erase, Box, Fill and Pick, Shift to erase, a stroke
+    one step to undo. **Tilemap Collider 2D** feeds 2D physics boxes or outlines of the solid cells, made again as
+    they are painted, on its Obj's layer.
+  - **2D Light**: global, point, spot and freeform, shading lit sprites by their normal maps, with soft shadows from
+    **Shadow Caster 2D**s. **Pixel Perfect Camera**: a whole number of screen pixels to an art pixel at any window,
+    or drawn at the art's size and enlarged, snapped to its pixels.
+  - **Sprite Animator**: a sprite and those after it in its sheet, or a picture's columns, played as a flipbook at
+    an FPS and speed, Loop, Once or Ping-Pong, played, held, carried on or restarted. Frames are picked from a clock
+    as the view gathers its quads, never written to the Objs, so thousands cost a lookup each; Random Start, a
+    Ripple a metre along X and the level's wind keep a field from swaying in step. Tiles take the same
+    `[animation]`, each cell from its own place, a terrain as one.
+  - All of it in scenes, prefabs and their overrides, the Inspector (sheets, tiles and atlases too, sheets cut from
+    it), undo, copy and paste, C# (`SpriteRenderer`, `SpriteAnimator`, `Tilemap.Set`/`Fill`/`Flood`, `Light2D`,
+    `Sprite.In`), and `vox editor call` / `vox mcp` (`tilemap.paint`, `tilemap.get`, `sprite_sheet.slice`).
+    `samples/Pixels` is a night-time ruin by a pond, a flickering torch and a meadow swaying in a wave, its art drawn
+    by `tools/make_2d_sample.py`. Manual: 2D. Tests: `two_d` (a crate falling onto painted ground, the build's atlas,
+    pictures of sprites and tiles and of the sample), the renderer's `sprites`, the 2D units, and the flipbook's.
 - [x] The transport (`voxear_net`): encrypted, authenticated connections over UDP, joined with a connect token,
   with reliable and unreliable channels, and a simulator of bad networks.
 - [x] Networked play as a server, a host or a client, in ticks: Objs shared with every player, RPCs, movement

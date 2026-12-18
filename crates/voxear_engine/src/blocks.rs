@@ -1113,6 +1113,7 @@ pub fn block_json(content: &mut Content, reference: &str) -> Result<String> {
         "shape": BlockShape::ALL.iter().position(|shape| *shape == block.shape).unwrap_or(0),
         "chops": block.slice().map_or(0, |_| block.chops),
         "fells": block.fells,
+        "withers": block.withers,
         "light": block.light.min(voxear_terrain::blocks::block::MOST_BLOCK_LIGHT),
         "grows": block.grows,
         "covered": block.covered,

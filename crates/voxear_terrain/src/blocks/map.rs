@@ -26,11 +26,13 @@ use std::{collections::HashMap, path::PathBuf, sync::Arc};
 
 use super::{
     BlockFaces, BlockMap,
+    block::BlockShape,
     chunk::{AIR, BlockId, CHUNK, Chunk},
     edits::{BlockEdits, ChunkChange},
     generate::far::{FarTile, Run},
     grow::{FarGround, Woods, gone_far, grow_far},
     is_water,
+    shape::BlockState,
     stream::{BlockMaking, FAR_FROM, FarBuilt, far_tile_kept},
 };
 
@@ -522,7 +524,8 @@ pub const FAR_STRUCTURES_TO: u32 = STRUCTURES_TO;
 
 impl FarBuilt for FarStructures {
     fn stamp(&self) -> u64 {
-        self.stamp ^ u64::from(self.to).rotate_left(40)
+        // Thin logs filling their share of a cell (`far_cells`) changed what was kept before.
+        self.stamp ^ u64::from(self.to).rotate_left(40) ^ 0x7417_1065_u64.rotate_left(8)
     }
 
     fn from_level(&self) -> u32 {
@@ -534,26 +537,8 @@ impl FarBuilt for FarStructures {
             return;
         }
         let (level, side) = (tile.level, CHUNK as i32);
-        // Each cell's built blocks: how many, and of each block how many.
-        let mut cells: HashMap<[i32; 3], (u64, HashMap<BlockId, u64>)> = HashMap::new();
-        for (at, block) in structures_over(making, tile) {
-            if block == AIR {
-                continue;
-            }
-            let cell = at.map(|v| v >> level);
-            let (count, blocks) = cells.entry(cell).or_default();
-            *count += 1;
-            *blocks.entry(block).or_default() += 1;
-        }
-        let whole = 1u64 << (3 * level);
-        let mut shown: Vec<([i32; 3], BlockId)> = cells
-            .into_iter()
-            .filter(|(_, (count, _))| count * FAR_BUILT_SHOWS >= whole)
-            .filter_map(|(cell, (_, blocks))| {
-                let most = blocks.into_iter().max_by_key(|&(block, count)| (count, std::cmp::Reverse(block)))?;
-                Some((cell, most.0))
-            })
-            .collect();
+        let built = structures_over(making, tile);
+        let mut shown = far_cells(built.into_iter(), level, &making.faces);
         shown.sort_unstable_by_key(|(cell, _)| (cell[1], cell[2], cell[0]));
         for ([x, y, z], block) in shown {
             let (x, z) = (x - tile.at[0] * side, z - tile.at[1] * side);
@@ -562,6 +547,43 @@ impl FarBuilt for FarStructures {
             }
         }
     }
+}
+
+/// How much of a block the block numbered `block` fills, in 256ths: a thin
+/// log as much as it is thick across, squared; any other a whole one.
+fn filled(faces: &[BlockFaces], block: BlockId) -> u64 {
+    let Some(face) = faces.get(usize::from(block)).filter(|face| face.shape == BlockShape::Log) else { return 256 };
+    let across = u64::from(BlockState::from_byte(face.state).normalized(BlockShape::Log).across());
+    across * across
+}
+
+/// The cells of a far ring of `level` that `built` (each block of the
+/// world's own blocks and what is built there) shows in, and the block
+/// each shows: the one most of its built blocks are, where a sixteenth of
+/// it is filled. A thin log fills as much of its block as it is thick, so a
+/// trunk holds up its crown far off and a thin branch is not a whole cell.
+fn far_cells(
+    built: impl Iterator<Item = ([i32; 3], BlockId)>,
+    level: u32,
+    faces: &[BlockFaces],
+) -> Vec<([i32; 3], BlockId)> {
+    // Each cell's built blocks: how much they fill, and of each block how much.
+    let mut cells: HashMap<[i32; 3], (u64, HashMap<BlockId, u64>)> = HashMap::new();
+    for (at, block) in built.filter(|(_, block)| *block != AIR) {
+        let share = filled(faces, block);
+        let (count, blocks) = cells.entry(at.map(|v| v >> level)).or_default();
+        *count += share;
+        *blocks.entry(block).or_default() += share;
+    }
+    let whole = 256u64 << (3 * level);
+    cells
+        .into_iter()
+        .filter(|(_, (count, _))| count * FAR_BUILT_SHOWS >= whole)
+        .filter_map(|(cell, (_, blocks))| {
+            let most = blocks.into_iter().max_by_key(|&(block, count)| (count, std::cmp::Reverse(block)))?;
+            Some((cell, most.0))
+        })
+        .collect()
 }
 
 /// What a structure stands as on one column of the world's own blocks, seen
@@ -1282,6 +1304,26 @@ mod tests {
         assert_eq!(tile.column([5, 5]), plain.column([5, 5]), "seven blocks of sixty-four do not show");
         assert_eq!(tile.column([8, 8]).top, over([8, 8]) - 1);
         assert_eq!(tile.column([10, 10]), plain.column([10, 10]), "half a cell dug is still there");
+    }
+
+    #[test]
+    fn far_off_a_thin_log_fills_its_share_of_a_cell_so_a_trunk_shows_and_a_thin_branch_does_not() {
+        let log = |across: u8| {
+            let size = if across == 16 { 0 } else { across };
+            let state = BlockState { size, ..BlockState::default_for(BlockShape::Log) };
+            BlockFaces { shape: BlockShape::Log, state: state.to_byte(), ..BlockFaces::default() }
+        };
+        // Air, a whole log, a log a quarter thick, and leaves.
+        let faces = [BlockFaces::default(), log(16), log(4), BlockFaces { sways: true, ..BlockFaces::default() }];
+        // A cell four blocks a side holds 64: four whole logs fill a sixteenth of it and show.
+        let trunk = (0..4).map(|y| ([1, y, 1], 1));
+        assert_eq!(far_cells(trunk, 2, &faces), [([0, 0, 0], 1)]);
+        // Sixteen thin logs, a branch along the cell's floor and up, fill a sixteenth of four: none shows.
+        let branch = (0..4).flat_map(|y| (0..4).map(move |x| ([x, y, 0], 2)));
+        assert!(far_cells(branch, 2, &faces).is_empty());
+        // Leaves fill whole blocks, and a cell of a crown with a thin branch in it shows as leaves.
+        let crown = (0..4).map(|x| ([x, 0, 0], 3)).chain((0..3).map(|x| ([x, 1, 0], 2)));
+        assert_eq!(far_cells(crown, 2, &faces), [([0, 0, 0], 3)]);
     }
 
     #[test]

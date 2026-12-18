@@ -11,12 +11,14 @@ use crate::{
 };
 
 /// What `tree_call` did: nothing, a log a slice thinner, a log cut through
-/// with nothing coming down, a tree come down, a sapling grown a stage.
+/// with nothing coming down, a tree come down, a sapling grown a stage, a
+/// leaf withered.
 pub const TREE_NOTHING: i32 = 0;
 pub const TREE_THINNER: i32 = 1;
 pub const TREE_CUT: i32 = 2;
 pub const TREE_FELLED: i32 = 3;
 pub const TREE_GREW: i32 = 4;
+pub const TREE_WITHERED: i32 = 5;
 
 /// A tree that came down, as the engine tells scripts of it: the world's
 /// Obj, where it was cut, the way it fell, where its middle landed, and
@@ -46,7 +48,8 @@ pub struct FelledData {
 
 const _: () = assert!(size_of::<FelledData>() == 56, "TreeFelledData in Voxear.Core is 56 bytes");
 
-/// `Trees.Chop`, `Trees.Fell` and `Saplings.Grow`: see
+/// `Trees.Chop`, `Trees.Fell`, `Trees.Wither`, `Trees.Withering` and
+/// `Saplings.Grow`: see
 /// `ScriptServices::tree_call`.
 pub(crate) unsafe extern "C" fn tree_call(what: i32, at: *const [f32; 3], way: *const [f32; 3]) -> i32 {
     if at.is_null() || way.is_null() {

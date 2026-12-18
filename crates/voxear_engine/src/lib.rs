@@ -126,8 +126,10 @@ pub mod shaders;
 mod stats_overlay;
 pub mod steam_language;
 pub mod terrain;
+pub mod tree_seeding;
 pub mod trees;
 pub mod blocks;
+pub mod loose_saves;
 pub mod ui_input;
 pub mod ui_panels;
 pub mod upgrade;
@@ -137,6 +139,7 @@ pub mod water_trails;
 pub mod water;
 pub mod weather;
 pub mod weather_maps;
+pub mod withering;
 mod windowed;
 
 pub use content::{

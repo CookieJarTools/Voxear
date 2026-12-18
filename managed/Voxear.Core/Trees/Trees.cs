@@ -23,6 +23,8 @@ public static unsafe class Trees
 {
 	private const int ChopCall = 0;
 	private const int FellCall = 1;
+	private const int WitherCall = 3;
+	private const int WitheringCall = 4;
 
 	/// <summary>
 	/// Raised once a tree that came down has landed and broken into its drops. Take some up or drop more to change what
@@ -85,6 +87,37 @@ public static unsafe class Trees
 	public static bool Fell(Vector3 at, Vector3 away)
 	{
 		return Call(FellCall, at, away) == ChopResult.Felled;
+	}
+
+	/// <summary>
+	/// Withers the leaf at a point in metres now: it is gone and drops what it drops, as leaves do once no log holds
+	/// them. Whether there was a block there.
+	/// </summary>
+	public static bool Wither(Vector3 at)
+	{
+		if (!Native.IsConnected)
+		{
+			return false;
+		}
+		var way = Vector3.Zero;
+		return Native.Api->TreeCall(WitherCall, &at, &way) == 5;
+	}
+
+	/// <summary>
+	/// How many leaves are withering in every world of blocks: those no log holds any longer since a log near them was
+	/// taken out, each gone a few seconds after.
+	/// </summary>
+	public static int Withering
+	{
+		get
+		{
+			if (!Native.IsConnected)
+			{
+				return 0;
+			}
+			Vector3 at = default, way = default;
+			return Native.Api->TreeCall(WitheringCall, &at, &way);
+		}
 	}
 
 	private static ChopResult Call(int what, Vector3 at, Vector3 way)

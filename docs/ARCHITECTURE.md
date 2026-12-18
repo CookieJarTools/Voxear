@@ -4869,12 +4869,23 @@ the vines on them) and taken out as ordinary block changes. While it falls it is
 of its own (`fell::LooseBlocks`): its blocks stay at their own places, so its tufts and pictures match, and the
 renderer draws it turned about its Obj (`BLOCKS_TURNED`, a quaternion on `GpuBlockWorld`), picking its chunks in its
 own space and reading its pictures where they rest, as a moving part's are. Only the renderer sees a `LooseBlocks`:
-no physics, rays, maps or saves. Its fall is the engine's alone (`engine::trees`), stepped as a pole falls and
-stopped by the first of its blocks to meet ground; its drops are `engine::item_drops::ItemDrop` Objs, the
-moment's, never saved. A sapling is a block; growing it is a short list on its world (`sapling::Saplings`,
-nineteen bytes each, captured with a world's script changes as `VXSW`). Each stage is the plant at a share of its
-size grown from its place's seed, so a stage can be grown again at any time from three numbers and the block
-changes it makes are those a player's would be.
+no physics, rays or maps. Its fall is the engine's alone (`engine::trees`), stepped as a pole falls and
+stopped by the first of its blocks to meet ground; its drops are `engine::item_drops::ItemDrop` Objs. What lies
+loose on a world, its items and its trees still falling, is captured with its script changes as `VXLO`
+(`engine::loose_saves`, through `ScriptServices::loose_bytes`): an item by the world it lies on, a tree by the
+world it came from, as its turn, its speed and its blocks from the cut by their numbers in that world; so a save
+and a player joining get the fall going on where it was, and putting the bytes back replaces what lies loose on
+each world named. A sapling is a block; growing it is a short list on its world (`sapling::Saplings`, nineteen
+bytes each, captured as `VXSW`). Each stage is the plant at a share of its size grown from its place's seed, so a
+stage can be grown again at any time from three numbers and the block changes it makes are those a player's would
+be. Grown trees seed by sampling (`engine::tree_seeding`): four chunks of a world a second, each holding a
+seeding plant's leaves standing for a tree, scaled by the world's chunks to the few looked at, so a large world
+costs no more than a small one; a world growing 48 saplings stops. Leaves wither (`terrain::blocks::wither`,
+`engine::withering`) by comparing each chunk with how it was half a second before (chunks are shared, so holding
+the last one costs a pointer): only where a log went are leaves looked at, a leaf held while a log is within five
+leaf to leaf, so no player-built leaves are ever walked over. Thin logs keep their thickness away from the cube
+mesher too: a far ring counts a thin log as the share of a block it fills (`map::far_cells`), and a smooth world
+caps a thin log's depth so its surface passes as far from its middle as it is thick (`smooth::thin_log_depth`).
 
 **See-through blocks.** Whether a block is seen through is not a setting of its own: it follows from its
 materials. `engine::blocks::resolved` marks an entry `cutout` where any of its faces' materials has a cutoff, and

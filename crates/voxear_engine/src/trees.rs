@@ -197,40 +197,69 @@ pub fn fell(
     let part = |at: [i32; 3]| kind(map.get(at));
     let loose = loose_tree(&part, cut)?;
     let tree: Vec<([i32; 3], BlockId)> = loose.iter().map(|&at| (at, map.get(at))).collect();
-    let (size, faces) = (blocks.block_size, blocks.faces.clone());
-    let corner = voxear_terrain::corner(transform, world.get::<WorldTransform>(entity));
-    let look = world.get::<voxear_render::BlockLook>(entity).cloned();
+    let (size, corner) = (blocks.block_size, voxear_terrain::corner(transform, world.get::<WorldTransform>(entity)));
     set_blocks(world, entity, tree.iter().map(|&(at, _)| (at, AIR)).collect());
-    // Level, away from whoever cut it; any way at all where none is given.
-    let level = Vec3::new(away.x, 0.0, away.z);
-    let away = if level.length_squared() > 1e-6 { level.normalize() } else { Vec3::X };
-    let pivot = corner + (Vec3::new(cut[0] as f32, cut[1] as f32, cut[2] as f32) + Vec3::new(0.5, 0.0, 0.5)) * size;
     let middle = tree.iter().map(|(at, _)| (at[1] - cut[1]) as f32 + 0.5).sum::<f32>() / tree.len().max(1) as f32;
-    let falling = FallingTree {
-        from: entity,
-        away,
-        axis: Vec3::Y.cross(away),
-        pivot,
-        // A nudge, so it starts to go.
-        angle: 0.02,
-        speed: 0.25,
-        reach: (middle * size).max(size),
-        cut,
-        blocks: tree.clone(),
-        corner,
-        block_size: size,
-        landed: None,
+    let falling = FallingTree::new(entity, away, cut, tree, corner, size, (middle * size).max(size));
+    Some(show(world, falling))
+}
+
+impl FallingTree {
+    /// A tree just come loose from the world on `from`, cut at `cut`, to
+    /// fall `away` (level; any way where none is given), standing upright,
+    /// its middle `reach` metres over the cut. `corner` is its world's
+    /// corner, in metres, and `block_size` its blocks'.
+    pub fn new(
+        from: Entity,
+        away: Vec3,
+        cut: [i32; 3],
+        blocks: Vec<([i32; 3], BlockId)>,
+        corner: Vec3,
+        block_size: f32,
+        reach: f32,
+    ) -> Self {
+        let level = Vec3::new(away.x, 0.0, away.z);
+        let away = if level.length_squared() > 1e-6 { level.normalize() } else { Vec3::X };
+        let foot = Vec3::new(cut[0] as f32, cut[1] as f32, cut[2] as f32) + Vec3::new(0.5, 0.0, 0.5);
+        FallingTree {
+            from,
+            away,
+            axis: Vec3::Y.cross(away),
+            pivot: corner + foot * block_size,
+            // A nudge, so it starts to go.
+            angle: 0.02,
+            speed: 0.25,
+            reach,
+            cut,
+            blocks,
+            corner,
+            block_size,
+            landed: None,
+        }
+    }
+}
+
+/// Puts `tree` on an Obj of its own, drawn as its blocks stood in the world
+/// it came from and turned as far as it has fallen: the Obj.
+pub fn show(world: &mut World, tree: FallingTree) -> Entity {
+    let from = tree.from;
+    let faces = world.get::<BlockWorld>(from).map(|blocks| blocks.faces.clone()).unwrap_or_default();
+    let look = world.get::<voxear_render::BlockLook>(from).cloned();
+    let offset = (tree.corner - tree.pivot).to_array();
+    let loose = LooseBlocks {
+        world: BlockWorld::new(loose_map(&tree.blocks), &faces, tree.block_size),
+        offset,
+        from: Some(from),
     };
-    let offset = (corner - pivot).to_array();
-    let loose = LooseBlocks { world: BlockWorld::new(loose_map(&tree), &faces, size), offset, from: Some(entity) };
-    let obj = world.spawn((Transform::new(pivot, Quat::IDENTITY, Vec3::ONE), loose, falling, EditorOnly));
+    let turned = Quat::from_axis_angle(tree.axis, tree.angle);
+    let obj = world.spawn((Transform::new(tree.pivot, turned, Vec3::ONE), loose, tree, EditorOnly));
     if let Some(look) = look {
         world.insert(obj, look);
     }
     // It falls in the dimension of the world it grew in.
-    let dimension = voxear_scene::dimension_of(world, entity);
+    let dimension = voxear_scene::dimension_of(world, from);
     voxear_scene::set_dimension(world, obj, dimension);
-    Some(obj)
+    obj
 }
 
 /// Where the middle of block `at` of `tree` is now, in metres, as it has

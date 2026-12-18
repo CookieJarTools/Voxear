@@ -186,6 +186,16 @@ impl ScriptServices for OneDimension<'_> {
         crate::blocks::block_listed(world, entity, block)
     }
 
+    fn loose_bytes(&mut self, world: &World, entity: Entity) -> Vec<u8> {
+        crate::loose_saves::capture(world, entity)
+    }
+
+    fn put_loose(&mut self, world: &mut World, entity: Entity, bytes: &[u8]) {
+        if let Err(error) = crate::loose_saves::put_back(world, entity, bytes) {
+            tracing::error!("what lies loose on a world of blocks could not be put back: {error:#}");
+        }
+    }
+
     fn endless_changes(&mut self, world: &World, entity: Entity) -> Option<BlockEdits> {
         crate::blocks::endless_changes(world, entity)
     }

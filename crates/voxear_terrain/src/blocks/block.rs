@@ -210,6 +210,11 @@ pub struct BlockDef {
     /// drop where they land.
     #[serde(skip_serializing_if = "is_yes")]
     pub fells: bool,
+    /// For leaves: whether they wither once no log holds them, within
+    /// five blocks leaf to leaf, after a log near them is taken out (see
+    /// [`crate::blocks::wither`]).
+    #[serde(skip_serializing_if = "is_yes")]
+    pub withers: bool,
     /// For a sapling: the plant it grows into, a reference to a
     /// `.voxplant`.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -629,6 +634,7 @@ impl Default for BlockDef {
             hinge: None,
             chops: 4,
             fells: true,
+            withers: true,
             grows: None,
         }
     }

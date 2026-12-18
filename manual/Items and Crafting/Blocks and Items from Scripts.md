@@ -64,6 +64,8 @@ For an axe of your own:
 | `Trees.SlicesLeft(hit)` | How many more times the log is mined before it is cut through |
 | `Trees.Away(hit)` | The way along the ground away from the face the ray met |
 | `Trees.Felled` | Raised once a tree has landed and broken: where it was cut, the way it fell, where it landed, and its `Drops` |
+| `Trees.Wither(at)` | Withers the leaf at a point now, dropping what it drops: whether there was a block there |
+| `Trees.Withering` | How many leaves are withering now, those no log holds since a log near them was taken out |
 
 ```csharp
 // Give the player the logs of every tree they fell, wherever they land.
@@ -86,7 +88,7 @@ The easy way is **Item Pickup**, under **Add Component**: on a player, it takes 
 GetBehaviour<ItemPickup>().PickedUp += stack => inventory.Add(stack);
 ```
 
-A drop can be taken up half a second after it falls, and goes after five minutes. Drops are the moment's: a save of the game keeps none of them.
+A drop can be taken up half a second after it falls, and goes after five minutes. A save of the scene keeps the drops lying in each world of blocks with that world's changes, and so does `Blocks.CaptureEdits`, so a player who joins sees them too (see [[Block Worlds#Trees that come down|Trees that come down]]).
 
 ## Saplings
 

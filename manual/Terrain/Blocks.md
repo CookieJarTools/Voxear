@@ -327,6 +327,7 @@ Put down, a block of its own boxes faces the way it was put, turned a quarter at
 | Tier | The lowest tier of that tool that gets its drops; 0 for anything, a hand too |
 | Chops | For a log: how many times a whole one is mined before it is cut through, a slice off it each time; 0 for at once |
 | Fells | For a log: whether cutting it through brings down the tree it holds up |
+| Withers | For leaves: whether they wither once no log holds them, after a log near them is taken out |
 
 With a tool of its kind in hand, a block takes its Hardness divided by the tool's **Speed**. Any other tool is no better than a hand. A block with a Tier still breaks for a weaker tool, but drops nothing.
 

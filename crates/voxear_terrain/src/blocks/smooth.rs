@@ -46,6 +46,8 @@
 
 use super::{
     BlockFaces, BlockMap,
+    block::BlockShape,
+    shape::BlockState,
     chunk::{AIR, BlockId, CHUNK, FULL, Fill, depth_of, fill_of},
     flow::{UP, beside, smooth_surface},
     is_ground, is_water,
@@ -96,6 +98,17 @@ pub fn pack_normal(normal: [f32; 3]) -> u32 {
 /// A point's place in its chunk as a number from 0 to 65535 along one axis.
 fn quantise(v: f32) -> u32 {
     ((v - POINT_FROM) * POINT_STEPS).round().clamp(0.0, 65535.0) as u32
+}
+
+/// How far into the ground the middle of a thin log numbered `block` is
+/// taken to be, so a smooth surface between it and air beside it passes as
+/// far from its middle as it is thick, half its width across: none for a
+/// whole log or any other block.
+fn thin_log_depth(faces: &[BlockFaces], block: BlockId) -> Option<f32> {
+    let face = faces.get(usize::from(block)).filter(|face| face.shape == BlockShape::Log)?;
+    let across = f32::from(BlockState::from_byte(face.state).normalized(BlockShape::Log).across());
+    // The surface crosses from depth d to the air's -1 at d / (d + 1) of the way: there at across / 32.
+    (across < 16.0).then(|| across / (32.0 - across))
 }
 
 /// The blocks round chunk `key` and how far into the ground each one's
@@ -151,6 +164,12 @@ impl Padded {
         }
         for (index, depth) in estimated {
             depths[index] = depth;
+        }
+        // A thin log is a rod as thick as it is across: its middle no further in than puts its surface there.
+        for (block, depth) in blocks.iter().zip(depths.iter_mut()) {
+            if let Some(thin) = thin_log_depth(faces, *block) {
+                *depth = depth.min(thin);
+            }
         }
         Self { blocks, depths }
     }
@@ -1179,6 +1198,35 @@ mod tests {
         }
         assert!(edges.keys().all(|&(a, b)| edges.get(&(b, a)) == Some(&1)));
         assert!(mesh_chunk(&map, [1, 0, 0], &faces).is_empty(), "no faces where it has no ground");
+    }
+
+    #[test]
+    fn a_thin_log_drawn_smooth_is_a_rod_as_much_thinner_than_a_whole_one_as_it_is() {
+        let log = |across: u8| {
+            let size = if across == 16 { 0 } else { across };
+            let state = BlockState { size, ..BlockState::default_for(BlockShape::Log) };
+            BlockFaces { shape: BlockShape::Log, state: state.to_byte(), ..BlockFaces::new(1, 1, 1) }
+        };
+        let faces = [BlockFaces::default(), log(16), log(4)];
+        // A post of three upright logs, the middle one's width across x and z measured from its points.
+        let width = |block: BlockId| {
+            let mut map = BlockMap::default();
+            (4..7).for_each(|y| map.set([5, y, 5], block));
+            let mesh = mesh_chunk(&map, [0, 0, 0], &faces);
+            let middle: Vec<&[f32; 3]> = mesh.positions.iter().filter(|p| (p[1] - 6.0).abs() < 0.3).collect();
+            assert!(!middle.is_empty());
+            let spread = |axis: usize| {
+                let fold = |(low, high): (f32, f32), p: &&[f32; 3]| (low.min(p[axis]), high.max(p[axis]));
+                let (low, high) = middle.iter().fold((f32::MAX, f32::MIN), fold);
+                high - low
+            };
+            (spread(0), spread(2))
+        };
+        // A lone post's points stand a quarter of a block from its middle, each the average of where its surface
+        // crosses the cube's edges; a log a quarter as thick stands a quarter as far out.
+        let (whole, thin) = (width(1), width(2));
+        assert!((whole.0 - 0.5).abs() < 0.02 && (whole.1 - 0.5).abs() < 0.02, "{whole:?}");
+        assert!((thin.0 - 0.125).abs() < 0.02 && (thin.1 - 0.125).abs() < 0.02, "{thin:?}");
     }
 
     #[test]

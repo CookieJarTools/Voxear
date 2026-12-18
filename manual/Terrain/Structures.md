@@ -58,6 +58,7 @@ Select a plant in the Project panel and the Inspector shows its settings, under 
 | `grow_time` | How long a sapling takes to grow into it, in seconds of play; the Inspector shows minutes |
 | `stages` | How many sizes it grows through after the sapling, the last the whole plant |
 | `light` | The least light a sapling of it needs to grow, from 0 to 1: 1 is open sky, and each leaf over it takes a fifth |
+| `seeds` | How many saplings a grown tree of it lets fall in an hour of play, round its crown where one can take root; 0 for none, 1 by default. The Inspector calls it **Seeds** |
 
 ```toml
 kind = "broadleaf"

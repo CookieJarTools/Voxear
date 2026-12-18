@@ -631,6 +631,13 @@ const CUT_VERSION: u32 = 1;
 const SAPLINGS: &[u8; 4] = b"VXSW";
 const SAPLINGS_VERSION: u32 = 1;
 
+/// What follows those, where items lie on a world's ground or trees fall
+/// from it (see `ScriptServices::loose_bytes`): this mark, a version, how
+/// many worlds, and for each its Obj's key and the length and bytes of
+/// what lies loose on it.
+const LOOSE: &[u8; 4] = b"VXLO";
+const LOOSE_VERSION: u32 = 1;
+
 /// The plants scripts took from one Foliage's grown columns, as they are
 /// kept: its Obj's key, and each column's place with its plants' numbers.
 #[derive(Clone, Debug, PartialEq)]
@@ -763,11 +770,12 @@ fn saplings_bytes(saplings: &[(String, Saplings)]) -> Vec<u8> {
     out
 }
 
-/// The saplings that follow the rest from `at` in `bytes`, where any do.
-fn saplings_from(bytes: &[u8], mut at: usize) -> anyhow::Result<Vec<(String, Saplings)>> {
+/// The saplings that follow the rest from `at` in `bytes`, where any do,
+/// and where what follows them starts.
+fn saplings_from(bytes: &[u8], mut at: usize) -> anyhow::Result<(Vec<(String, Saplings)>, usize)> {
     use anyhow::Context;
     if bytes.get(at..at + 4) != Some(SAPLINGS.as_slice()) {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), at));
     }
     let take = |at: usize, len: usize| bytes.get(at..at + len).context("saplings end early");
     let version = u32::from_le_bytes(take(at + 4, 4)?.try_into()?);
@@ -783,7 +791,50 @@ fn saplings_from(bytes: &[u8], mut at: usize) -> anyhow::Result<Vec<(String, Sap
         at += used;
         found.push((key, growing));
     }
+    Ok((found, at))
+}
+
+/// What lies loose on each world, by its Obj's key, as it follows the
+/// saplings from `at` in `bytes`, where it does.
+fn loose_from(bytes: &[u8], mut at: usize) -> anyhow::Result<Vec<(String, Vec<u8>)>> {
+    use anyhow::Context;
+    if bytes.get(at..at + 4) != Some(LOOSE.as_slice()) {
+        return Ok(Vec::new());
+    }
+    let take = |at: usize, len: usize| bytes.get(at..at + len).context("what lies loose ends early");
+    let version = u32::from_le_bytes(take(at + 4, 4)?.try_into()?);
+    anyhow::ensure!(version == LOOSE_VERSION, "block changes from a newer Voxear (what lies loose, version {version})");
+    let count = u32::from_le_bytes(take(at + 8, 4)?.try_into()?);
+    at += 12;
+    let mut found = Vec::new();
+    for _ in 0..count {
+        let key_len = usize::from(u16::from_le_bytes(take(at, 2)?.try_into()?));
+        let key = std::str::from_utf8(take(at + 2, key_len)?)?.to_string();
+        at += 2 + key_len;
+        let len = u32::from_le_bytes(take(at, 4)?.try_into()?) as usize;
+        found.push((key, take(at + 4, len)?.to_vec()));
+        at += 4 + len;
+    }
     Ok(found)
+}
+
+/// What lies loose on each world, as it follows the saplings: nothing where
+/// nothing lies loose anywhere.
+fn loose_bytes(loose: &[(String, Vec<u8>)]) -> Vec<u8> {
+    let mut out = Vec::new();
+    if loose.is_empty() {
+        return out;
+    }
+    out.extend_from_slice(LOOSE);
+    out.extend_from_slice(&LOOSE_VERSION.to_le_bytes());
+    out.extend_from_slice(&(loose.len() as u32).to_le_bytes());
+    for (key, bytes) in loose {
+        out.extend_from_slice(&(key.len() as u16).to_le_bytes());
+        out.extend_from_slice(key.as_bytes());
+        out.extend_from_slice(&(bytes.len() as u32).to_le_bytes());
+        out.extend_from_slice(bytes);
+    }
+    out
 }
 
 /// The plants taken away that follow the worlds from `at` in `bytes`, where
@@ -823,15 +874,15 @@ fn cuts_from(bytes: &[u8], mut at: usize) -> anyhow::Result<(Vec<KeptCuts>, usiz
 /// The worlds `bytes` keep, and the plants taken away and the saplings
 /// growing after them.
 fn read_bytes(bytes: &[u8]) -> anyhow::Result<(Vec<Kept>, Vec<KeptCuts>)> {
-    let (kept, cuts, _) = read_all(bytes)?;
+    let (kept, cuts, ..) = read_all(bytes)?;
     Ok((kept, cuts))
 }
 
-/// What a world's changes say: the worlds, the plants taken away and the
-/// saplings growing, each by its Obj's key.
-type Everything = (Vec<Kept>, Vec<KeptCuts>, Vec<(String, Saplings)>);
+/// What a world's changes say: the worlds, the plants taken away, the
+/// saplings growing and what lies loose, each by its Obj's key.
+type Everything = (Vec<Kept>, Vec<KeptCuts>, Vec<(String, Saplings)>, Vec<(String, Vec<u8>)>);
 
-/// As [`read_bytes`], with the saplings.
+/// As [`read_bytes`], with the saplings and what lies loose.
 fn read_all(bytes: &[u8]) -> anyhow::Result<Everything> {
     use anyhow::Context;
     let take = |at: usize, len: usize| bytes.get(at..at + len).context("block changes end early");
@@ -849,8 +900,7 @@ fn read_all(bytes: &[u8]) -> anyhow::Result<Everything> {
         at += 4 + len;
     }
     if bytes.get(at..at + 4) != Some(NUMBERED.as_slice()) {
-        let (cuts, after) = cuts_from(bytes, at)?;
-        return Ok((kept, cuts, saplings_from(bytes, after)?));
+        return after_worlds(bytes, at, kept);
     }
     let version = u32::from_le_bytes(take(at + 4, 4)?.try_into()?);
     let known = (1..=NUMBERED_VERSION).contains(&version);
@@ -895,8 +945,14 @@ fn read_all(bytes: &[u8]) -> anyhow::Result<Everything> {
             (world.numbered, world.states) = (numbered, states);
         }
     }
+    after_worlds(bytes, at, kept)
+}
+
+/// The rest of what [`read_all`] reads, after the worlds `kept` from `at`.
+fn after_worlds(bytes: &[u8], at: usize, kept: Vec<Kept>) -> anyhow::Result<Everything> {
     let (cuts, after) = cuts_from(bytes, at)?;
-    Ok((kept, cuts, saplings_from(bytes, after)?))
+    let (saplings, after) = saplings_from(bytes, after)?;
+    Ok((kept, cuts, saplings, loose_from(bytes, after)?))
 }
 
 /// Every world of blocks scripts changed, by its Obj's key: its changes
@@ -950,16 +1006,34 @@ pub fn capture_edits(world: &World) -> Vec<u8> {
         })
         .collect();
     saplings.sort_by(|a, b| a.0.cmp(&b.0));
+    // What lies loose on each world: items on its ground, trees falling from it.
+    let mut loose: Vec<(String, Vec<u8>)> = world
+        .query_ref::<(Entity, &BlockWorld)>()
+        .without::<Destroying>()
+        .into_iter()
+        .filter_map(|(entity, _)| {
+            let key = with_services(|services| services.obj_key(world, entity)).flatten()?;
+            let bytes = with_services(|services| services.loose_bytes(world, entity)).unwrap_or_default();
+            (!bytes.is_empty()).then_some((key, bytes))
+        })
+        .collect();
+    loose.sort_by(|a, b| a.0.cmp(&b.0));
     let mut out = worlds_bytes(&kept);
-    // Saplings follow the plants taken away, a mark for those written where there are none.
+    // Each part follows those before it, a mark for each written empty where a later one has any.
     let cuts = cuts_bytes(&cuts);
-    if cuts.is_empty() && !saplings.is_empty() {
+    if cuts.is_empty() && (!saplings.is_empty() || !loose.is_empty()) {
         out.extend_from_slice(CUT);
         out.extend_from_slice(&CUT_VERSION.to_le_bytes());
         out.extend_from_slice(&0u32.to_le_bytes());
     }
     out.extend(cuts);
+    if saplings.is_empty() && !loose.is_empty() {
+        out.extend_from_slice(SAPLINGS);
+        out.extend_from_slice(&SAPLINGS_VERSION.to_le_bytes());
+        out.extend_from_slice(&0u32.to_le_bytes());
+    }
     out.extend(saplings_bytes(&saplings));
+    out.extend(loose_bytes(&loose));
     out
 }
 
@@ -972,7 +1046,7 @@ pub fn capture_edits(world: &World) -> Vec<u8> {
 pub fn apply_edits(world: &mut World, bytes: &[u8]) -> anyhow::Result<i32> {
     use anyhow::Context;
     let mut found = 0;
-    let (worlds, cuts, saplings) = read_all(bytes)?;
+    let (worlds, cuts, saplings, loose) = read_all(bytes)?;
     let keyed =
         |world: &World, entity: Entity| with_services(|services| services.obj_key(world, entity)).flatten().is_some();
     // The saplings growing are those the bytes say.
@@ -1044,6 +1118,17 @@ pub fn apply_edits(world: &mut World, bytes: &[u8]) -> anyhow::Result<i32> {
         world.insert(entity, remade);
         world.insert(entity, BuiltBlocks(built));
         found += 1;
+    }
+    // What lies loose is what the bytes say, once the worlds' blocks are numbered: a world they do not name has none.
+    let worlds: Vec<Entity> =
+        world.query_ref::<(Entity, &BlockWorld)>().into_iter().map(|(entity, _)| entity).collect();
+    let worlds: Vec<(Entity, String)> = worlds
+        .into_iter()
+        .filter_map(|entity| Some((entity, with_services(|services| services.obj_key(world, entity)).flatten()?)))
+        .collect();
+    for (entity, key) in worlds {
+        let bytes = loose.iter().find(|(kept, _)| *kept == key).map_or(&[][..], |(_, bytes)| bytes);
+        with_services(|services| services.put_loose(world, entity, bytes));
     }
     Ok(found)
 }
@@ -1233,7 +1318,7 @@ mod tests {
         let _scope = crate::services::ServicesScope::enter(&mut services);
         let bytes = capture_edits(&world);
         assert!(bytes.len() < 100, "a few bytes a sapling: {}", bytes.len());
-        let (worlds, cuts, saplings) = read_all(&bytes).unwrap();
+        let (worlds, cuts, saplings, _) = read_all(&bytes).unwrap();
         assert!(worlds.is_empty() && cuts.is_empty());
         assert_eq!(saplings, vec![("scene:4".to_string(), growing.clone())]);
         // Put back over a game that went on: those the bytes say.

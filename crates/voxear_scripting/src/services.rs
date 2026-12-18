@@ -492,10 +492,24 @@ pub trait ScriptServices {
     /// world of blocks with a block there: `what` 0 mines a slice off a log
     /// that chops, and fells what it held up once it is cut through,
     /// falling `way`; 1 cuts it through at once; 2 grows the sapling there
-    /// to its next stage now. What happened, as `crate::trees` numbers it.
+    /// to its next stage now; 3 withers the leaf there now. What happened,
+    /// as `crate::trees` numbers it. `what` 4 is how many leaves are
+    /// withering, in every world.
     fn tree_call(&mut self, _world: &mut World, _what: i32, _at: [f32; 3], _way: [f32; 3]) -> i32 {
         0
     }
+
+    /// What lies loose on the world of blocks on `entity`, the items on its
+    /// ground and the trees falling from it, as bytes kept with its changes
+    /// (see `voxear_engine::loose_saves`); empty where nothing does.
+    fn loose_bytes(&mut self, _world: &World, _entity: Entity) -> Vec<u8> {
+        Vec::new()
+    }
+
+    /// Puts what lies loose on the world of blocks on `entity` back as
+    /// `bytes` from [`ScriptServices::loose_bytes`] say, in place of what
+    /// lies on it now: none for no bytes.
+    fn put_loose(&mut self, _world: &mut World, _entity: Entity, _bytes: &[u8]) {}
 
     /// Plants the sapling `reference` names (a `.block` path or GUID) on
     /// the block under `at`, a point in metres, where it has room and

@@ -225,6 +225,8 @@ pub struct BlockFields {
     /// fells what it holds up.
     chops: Option<NodeId>,
     fells: Option<NodeId>,
+    /// For leaves: whether they wither once no log holds them.
+    withers: Option<NodeId>,
     /// Whether it is hot or cold, and how much and how far when it is.
     heat: NodeId,
     celsius: Option<NodeId>,
@@ -359,6 +361,12 @@ impl BlockFields {
             ui.set_tooltip(row, "Cut through, the tree it holds up topples and breaks into its drops", None);
             ui.toggle(row, "", block.fells)
         });
+        let leafy = block.liquid.is_none() && (block.shape == BlockShape::Bushy || block.sways) && !log;
+        let withers = leafy.then(|| {
+            let row = prop(ui, rows, "Withers");
+            ui.set_tooltip(row, "Withers once no log holds it, after a log near it is taken out", None);
+            ui.toggle(row, "", block.withers)
+        });
         if block.liquid.is_none() && block.shape == BlockShape::Sapling {
             let rows = part(ui, root, "Sapling", "sprout");
             field(ui, rows, BlockRef::Grows, "Grows into");
@@ -440,6 +448,7 @@ impl BlockFields {
             tier,
             chops,
             fells,
+            withers,
             heat,
             celsius,
             reach,
@@ -567,6 +576,9 @@ impl BlockFields {
         }
         if let Some(fells) = self.fells.filter(|&fells| ui.changed(fells)) {
             (block.fells, typed) = (ui.is_checked(fells), true);
+        }
+        if let Some(withers) = self.withers.filter(|&withers| ui.changed(withers)) {
+            (block.withers, typed) = (ui.is_checked(withers), true);
         }
         for (row, cover) in self.cover_rows.iter().zip(&mut block.ground_cover) {
             if let Some(density) = changed_number(ui, row.density) {

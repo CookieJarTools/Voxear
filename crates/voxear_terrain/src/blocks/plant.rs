@@ -28,6 +28,7 @@
 //! grow_time = 1200.0             # seconds for a sapling to grow into it
 //! stages = 3                     # the sizes it grows through on the way
 //! light = 0.5                    # the least light a sapling needs, 0 to 1
+//! seeds = 1.0                    # saplings a grown tree lets fall an hour, 0 for none
 //! ```
 //!
 //! A broadleaf's crown is grown towards points scattered through its shape:
@@ -139,6 +140,11 @@ pub struct PlantDef {
     /// for open sky (see `sapling::light_at`).
     #[serde(skip_serializing_if = "is_half")]
     pub light: f32,
+    /// How many saplings a grown tree of it lets fall in an hour of play,
+    /// near its crown where one can take root; 0 for none. Only trees of a
+    /// world loaded near a player do.
+    #[serde(skip_serializing_if = "is_one")]
+    pub seeds: f32,
 }
 
 fn is_none_scattered(range: &[u32; 2]) -> bool {
@@ -155,6 +161,10 @@ fn is_three(stages: &u32) -> bool {
 
 fn is_half(light: &f32) -> bool {
     *light == 0.5
+}
+
+fn is_one(seeds: &f32) -> bool {
+    *seeds == 1.0
 }
 
 fn is_nothing(amount: &f32) -> bool {
@@ -185,6 +195,7 @@ impl Default for PlantDef {
             grow_time: 1200.0,
             stages: 3,
             light: 0.5,
+            seeds: 1.0,
         }
     }
 }

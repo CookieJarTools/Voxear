@@ -1552,6 +1552,7 @@ impl Game {
         if !self.engine.is_edit_mode() {
             crate::trees::update(&mut self.engine.world, &mut self.content, delta);
             crate::saplings::update(&mut self.engine.world, &mut self.content, delta);
+            crate::withering::update(&mut self.engine.world, &mut self.content, delta);
             crate::item_drops::update(&mut self.engine.world, &mut self.content, renderer.as_deref_mut(), delta);
             if let Some(renderer) = renderer.as_deref_mut() {
                 crate::voxel_debris::give_looks(&mut self.engine.world, &mut self.content, renderer);
@@ -2046,7 +2047,13 @@ impl ScriptServices for GameServices<'_> {
 
     fn tree_call(&mut self, world: &mut World, what: i32, at: [f32; 3], way: [f32; 3]) -> i32 {
         use crate::trees::{Chopped, block_at, chop, cut_through};
+        if what == 4 {
+            return crate::withering::all(world).len() as i32;
+        }
         let Some((entity, place)) = block_at(world, Vec3::from(at)) else { return 0 };
+        if what == 3 {
+            return if crate::withering::wither(world, self.content, entity, place) { 5 } else { 0 };
+        }
         if what == 2 {
             let grew = crate::saplings::grow_now(world, self.content, entity, place);
             return if matches!(grew, crate::saplings::Grew::Grew | crate::saplings::Grew::Done) { 4 } else { 0 };
@@ -2061,6 +2068,16 @@ impl ScriptServices for GameServices<'_> {
             Chopped::Thinner => 1,
             Chopped::Cut => 2,
             Chopped::Felled(_) => 3,
+        }
+    }
+
+    fn loose_bytes(&mut self, world: &World, entity: Entity) -> Vec<u8> {
+        crate::loose_saves::capture(world, entity)
+    }
+
+    fn put_loose(&mut self, world: &mut World, entity: Entity, bytes: &[u8]) {
+        if let Err(error) = crate::loose_saves::put_back(world, entity, bytes) {
+            tracing::error!("what lies loose on a world of blocks could not be put back: {error:#}");
         }
     }
 

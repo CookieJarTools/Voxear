@@ -37,6 +37,13 @@ public sealed class Lumberjack : Behaviour
 		{
 			Chop();
 		}
+		if (frame == 4)
+		{
+			var leaves = Block.Load("Blocks/Oak Leaves.block");
+			var lone = new Vector3(20.5f, 9.5f, 20.5f);
+			Blocks.Set(lone, leaves);
+			Log.Info($"leaves wither {leaves.Withers}, withered {Trees.Wither(lone)}, then {Trees.Wither(lone)}");
+		}
 		if (frame == 240)
 		{
 			var lying = ItemDrops.Near(Landing, 10f);
@@ -135,6 +142,7 @@ fn a_script_chops_a_tree_down_a_slice_a_hit_hears_it_land_and_takes_up_its_logs(
     let lines: Vec<String> = log.lock().unwrap().lines.iter().map(|line| line.message.clone()).collect();
     let said = |text: &str| lines.iter().any(|line| line == text);
     assert!(said("Oak Log: shape Log, chops 4, fells True"), "{lines:?}");
+    assert!(said("leaves wither True, withered True, then False"), "{lines:?}");
     // Three slices off, each by hand, then cut through: its own log dropped to whoever mined it.
     assert!(said("hit 0: 4 left, broke False, 0 drops, now 12 across"), "{lines:?}");
     assert!(said("hit 1: 3 left, broke False, 0 drops, now 8 across"), "{lines:?}");

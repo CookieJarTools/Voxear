@@ -4298,8 +4298,23 @@ is worked out on the CPU, the same on every machine; drawing, culling and erosio
     stages, light and bytes; a game chopping, felling and taking up logs, and saplings rooting, growing, dying and
     scattered; a script doing it all; saplings in captures; GPU pictures of a tree of logs and of loose blocks
     turned. Manual: Blocks (Logs, Saplings, Breaking), Block Worlds (Trees that come down, Saplings), Structures,
-    Blocks and Items from Scripts. Not done: generated trees seeding by themselves, leaves that wither, items and
-    falling trees in a save, the fall shown to a player who joins, thin logs in the far view and in smooth worlds.
+    Blocks and Items from Scripts.
+  - **Seeding, withering and keeping** (`engine::tree_seeding`, `terrain::blocks::wither`, `engine::withering`,
+    `engine::loose_saves`): a grown tree lets saplings fall round its crown as often as its plant's `seeds` says
+    (an hour of play, 1 by default; **Seeds** under Saplings), four chunks of a world looked at a second and scaled
+    to its size, falling through leaves to the ground; a world stops at 48 growing. Leaves no log holds within five,
+    leaf to leaf, wither one by one 1.5 to 9 seconds after a log near them goes, by player, script or felling, found
+    by holding each chunk against how it was; they drop their drops and now and then a sapling. Leaves put down away
+    from any tree never wither; a block's **Withers** (Breaking) turns it off. Items lying and trees still falling
+    are kept with their world's changes (`VXLO` after `VXSW`), so a save keeps them and a player who joins sees a
+    falling tree go on falling. Far off a thin log fills only its share of a cell (`map::far_cells`), so thin
+    branches no longer stand as whole cells; drawn smooth, a thin log is a rod as thin as it is. Scripts:
+    `Trees.Wither`, `Trees.Withering`, `Block.Withers`; console `WitherLeaf`, `CountWithering`. Tests: withering
+    leaf to leaf and of a crown beside another, a crown withering in a game and a hedge staying, a falling tree and
+    items put back mid-fall, a tree seeding, far cells of thin logs, a smooth thin log, a script withering. Manual:
+    Block Worlds (Leaves that wither, Saplings), Blocks (Breaking), Structures, Blocks and Items from Scripts. Not
+    done: in a networked game each machine withers and seeds for itself; withering goes by place and comes out alike,
+    but seeding picks its chunks by a count of each machine's own, so saplings differ until a game sends its changes.
 - **Baked far view and faster chunk loading** (researched; the measurements and staged plan are in
   [research/far-view-and-chunk-loading.md](research/far-view-and-chunk-loading.md)). Every level of the far view is
   made at run time; only rings 3 and up keep their bare ground on disk, and that cache is started afresh whenever a

@@ -21,6 +21,18 @@ internal static class TreeCommands
 		return Trees.Fell(at, away) ? "felled" : "nothing came down";
 	}
 
+	[Command("Wither the leaf at a point now")]
+	private static string WitherLeaf(Vector3 at)
+	{
+		return Trees.Wither(at) ? "withered" : "no leaf there";
+	}
+
+	[Command("Count the leaves withering")]
+	private static string CountWithering()
+	{
+		return $"{Trees.Withering} leaves withering";
+	}
+
 	[Command("Plant a sapling, by its block's path, on the ground under a point")]
 	private static string PlantSapling(string block, Vector3 at)
 	{

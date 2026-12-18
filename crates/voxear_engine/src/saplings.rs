@@ -40,6 +40,10 @@ const EVERY: f32 = 1.0;
 /// seconds.
 pub const TAKES_ROOT: f32 = 4.0;
 
+/// How far a sapling falls to the ground under where it was let go, at
+/// most, in blocks.
+const MOST_FALLEN: i32 = 160;
+
 /// The fewest seconds a sapling waits for room or light before it dies.
 const FEWEST_WAITED: f32 = 30.0;
 
@@ -52,6 +56,8 @@ struct Growing {
     /// Of each item lying on the ground, the sapling block it places, where
     /// it places one.
     places: HashMap<String, Option<String>>,
+    /// What trees seeding by themselves keep.
+    seeding: crate::tree_seeding::Seeding,
 }
 
 /// The `.block` the block numbered `block` in the world on `entity` is.
@@ -154,6 +160,25 @@ fn ground_under(world: &World, point: Vec3) -> Option<(Entity, [i32; 3])> {
                 (id != AIR && is_ground(&blocks.faces, id)).then_some((entity, at))
             })
         })
+}
+
+/// Plants the sapling `reference` names in the world on `entity` on the
+/// first ground under `point`, in metres, falling through leaves and
+/// vines, where it takes root: whether it did.
+pub fn plant_in(world: &mut World, content: &mut Content, entity: Entity, point: Vec3, reference: &str) -> bool {
+    let Some(blocks) = world.get::<BlockWorld>(entity) else { return false };
+    let Some(local) = world.get::<Transform>(entity) else { return false };
+    let corner = voxear_terrain::corner(local, world.get::<WorldTransform>(entity));
+    let (place, _) = blocks.block_at((point - corner).to_array());
+    let through = |id: BlockId| {
+        let kind = blocks.faces.get(usize::from(id)).copied().unwrap_or_default();
+        id == AIR || is_vine(&blocks.faces, id) || is_bushy(&blocks.faces, id) || kind.sways
+    };
+    let Some(down) = (0..MOST_FALLEN).find(|down| !through(blocks.blocks.get([place[0], place[1] - down, place[2]])))
+    else {
+        return false;
+    };
+    plant(world, content, entity, [place[0], place[1] - down + 1, place[2]], reference)
 }
 
 /// Plants the sapling `reference` names on the ground under `point`, in
@@ -484,6 +509,7 @@ pub fn update(world: &mut World, content: &mut Content, delta: f32) {
                 let grew = grow_on(world, content, entity, &mut sapling, seconds, false);
                 settle(world, entity, sapling, grew);
             }
+            crate::tree_seeding::seed(world, content, entity, seconds, &mut growing.seeding);
         }
         root_drops(world, content, &mut growing.places);
     }

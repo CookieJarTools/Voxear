@@ -3,10 +3,10 @@
 //! from whoever cut it and breaks where it lands into what its blocks
 //! drop, which lie on the ground until taken up. Saplings take root where
 //! there is room and light, grow into trees, die without them, and are
-//! scattered by a tree that falls.
+//! scattered by a tree that falls. Leaves no log holds wither.
 
 use voxear_core::math::Vec3;
-use voxear_engine::{Engine, Game, Project, item_drops, trees};
+use voxear_engine::{Engine, Game, Project, item_drops, trees, withering};
 use voxear_terrain::blocks::{BlockWorld, block::BlockShape, file::BlockFile, shape::BlockState};
 
 const FIELD: &str =
@@ -37,6 +37,14 @@ fn project() -> tempfile::TempDir {
             ),
         ),
         ("Blocks/Oak Leaves.block", "color = [0.2, 0.5, 0.2]\nshape = \"bushy\"\nsways = true\n".to_string()),
+        ("Blocks/Birch Leaves.block", "color = [0.4, 0.6, 0.2]\nshape = \"bushy\"\nsways = true\n".to_string()),
+        (
+            "Plants/Birch.voxplant",
+            "wood = \"Blocks/Oak Log.block\"\nleaves = \"Blocks/Birch Leaves.block\"\n\
+             sapling = \"Blocks/Oak Sapling.block\"\nsaplings = [1, 1]\nseeds = 3600.0\n"
+                .to_string(),
+        ),
+        ("Blocks/Hedge.block", "color = [0.2, 0.45, 0.2]\nshape = \"bushy\"\nwithers = false\n".to_string()),
         ("Blocks/Planks.block", "color = [0.7, 0.5, 0.3]\nshape = \"log\"\nfells = false\n".to_string()),
         ("Items/Oak Log.asset", "type = \"Voxear.Item\"\n\n[fields]\nplaces = \"Blocks/Oak Log.block\"\n".to_string()),
         ("Items/Oak Log.asset.meta", format!("guid = \"{LOG_ITEM}\"\n")),
@@ -312,4 +320,155 @@ fn a_plain_block_a_plant_grows_as_its_wood_is_a_log_so_trees_of_plant_files_made
     }
     let thinner = (6..20).filter_map(|y| across_at(&game, [16, y, 16])).filter(|&across| across < 16).count();
     assert!(thinner > 0, "logs thinner than a block up its trunk");
+}
+
+/// The leaves of the block `path` in the field.
+fn leaves_of(game: &Game, path: &str) -> usize {
+    let entity = field(game);
+    let world = &game.engine.world;
+    let asset = world.get::<voxear_engine::blocks::BlockWorldAsset>(entity).unwrap();
+    let guid = game.content.db().guid_of(path).unwrap();
+    let blocks = world.get::<BlockWorld>(entity).unwrap();
+    let mut count = 0;
+    for y in 6..20 {
+        for z in 0..32 {
+            for x in 0..32 {
+                let id = blocks.blocks.get([x, y, z]);
+                count += usize::from(id != 0 && asset.drawn.guid(id) == Some(guid));
+            }
+        }
+    }
+    count
+}
+
+#[test]
+fn a_crowns_leaves_wither_a_few_seconds_after_its_trunk_is_taken_out_and_a_tree_beside_it_keeps_its_own() {
+    let dir = project();
+    let mut game = Game::new(Project::open(dir.path()).unwrap(), Engine::new()).unwrap();
+    game.start(None).unwrap();
+    let entity = field(&game);
+    tree(&mut game, 8, 8, 12);
+    tree(&mut game, 24, 24, 12);
+    // A hedge leaf against the first crown that is not to wither.
+    put(&mut game, [11, 12, 8], "Blocks/Hedge.block", BlockState::default());
+    let before = leaves_of(&game, "Blocks/Oak Leaves.block");
+    for _ in 0..60 {
+        game.tick(1.0 / 30.0, None);
+    }
+    assert_eq!(leaves_of(&game, "Blocks/Oak Leaves.block"), before, "nothing withers while the trunks stand");
+    // The first trunk taken out, as a script takes blocks out.
+    let trunk: Vec<([i32; 3], u16)> = (6..=12).map(|y| ([8, y, 8], 0)).collect();
+    game.engine.world.get_mut::<BlockWorld>(entity).unwrap().set_blocks(trunk);
+    let mut most_waiting = 0;
+    let mut gone_at = Vec::new();
+    for frame in 0..360 {
+        game.tick(1.0 / 30.0, None);
+        most_waiting = most_waiting.max(withering::all(&game.engine.world).len());
+        gone_at.push((frame, leaves_of(&game, "Blocks/Oak Leaves.block")));
+    }
+    let after = leaves_of(&game, "Blocks/Oak Leaves.block");
+    assert_eq!(before - after, most_waiting, "every leaf set to wither withered");
+    assert!(most_waiting > 20, "{most_waiting} of the crown's leaves");
+    assert!(withering::all(&game.engine.world).is_empty());
+    // Not all at once: some within two seconds, the last after more than five.
+    let first = gone_at.iter().find(|(_, left)| *left < before).unwrap().0;
+    let last = gone_at.iter().find(|(_, left)| *left == after).unwrap().0;
+    assert!(first < 90 && last > 150 && last <= 300, "first at {first}, last at {last}");
+    // The other tree keeps its crown, and the hedge stays.
+    let blocks = game.engine.world.get::<BlockWorld>(entity).unwrap();
+    assert!(blocks.blocks.get([24, 14, 24]) != 0 && blocks.blocks.get([26, 12, 24]) != 0);
+    assert_eq!(leaves_of(&game, "Blocks/Hedge.block"), 1);
+}
+
+/// The trees falling and the items lying in the game, not going.
+fn loose(game: &Game) -> (Vec<f32>, Vec<u32>) {
+    use voxear_scene::Destroying;
+    let world = &game.engine.world;
+    let trees = world.query_ref::<&trees::FallingTree>().without::<Destroying>().into_iter().map(|t| t.angle).collect();
+    let mut items: Vec<u32> =
+        world.query_ref::<&item_drops::ItemDrop>().without::<Destroying>().into_iter().map(|d| d.count).collect();
+    items.sort();
+    (trees, items)
+}
+
+#[test]
+fn a_tree_falling_and_items_lying_are_kept_with_a_worlds_changes_and_put_back_where_they_were() {
+    let dir = project();
+    let mut game = Game::new(Project::open(dir.path()).unwrap(), Engine::new()).unwrap();
+    game.start(None).unwrap();
+    let entity = field(&game);
+    tree(&mut game, 12, 12, 13);
+    item_drops::drop_item(&mut game.engine.world, LOG_ITEM, 3, Vec3::new(4.5, 8.0, 4.5), Vec3::ZERO);
+    for _ in 0..40 {
+        game.tick(1.0 / 60.0, None);
+    }
+    let felled = trees::cut_through(&mut game.engine.world, &mut game.content, entity, [12, 6, 12], Vec3::Z);
+    assert!(matches!(felled, trees::Chopped::Felled(_)));
+    for _ in 0..20 {
+        game.tick(1.0 / 60.0, None);
+    }
+    let before = loose(&game);
+    assert_eq!((before.0.len(), before.1.as_slice()), (1, [3].as_slice()), "{before:?}");
+    let kept = game.with_services(None, |world| voxear_scripting::blocks::capture_edits(world));
+    // It lands and breaks into logs; then the changes are put back, and it is falling again, the logs gone.
+    for _ in 0..180 {
+        game.tick(1.0 / 60.0, None);
+    }
+    assert!(loose(&game).0.is_empty() && loose(&game).1.len() > 1, "{:?}", loose(&game));
+    assert_eq!(trees::take_felled(&mut game.engine.world).len(), 1);
+    let found = game.with_services(None, |world| voxear_scripting::blocks::apply_edits(world, &kept)).unwrap();
+    assert!(found >= 1);
+    let after = loose(&game);
+    assert_eq!(after.1, before.1, "the items lying as they were");
+    assert_eq!(after.0.len(), 1);
+    assert!((after.0[0] - before.0[0]).abs() < 1e-5, "{after:?} against {before:?}");
+    let item = game
+        .engine
+        .world
+        .query_ref::<(&item_drops::ItemDrop, &voxear_scene::Transform)>()
+        .without::<voxear_scene::Destroying>()
+        .into_iter()
+        .next()
+        .map(|(drop, transform)| (drop.resting, transform.position))
+        .unwrap();
+    assert!(item.0 && (item.1.x - 4.5).abs() < 1e-3 && (item.1.z - 4.5).abs() < 1e-3, "{item:?}");
+    // It goes on falling from there, lands and breaks again.
+    let mut broke = 0;
+    for _ in 0..180 {
+        game.tick(1.0 / 60.0, None);
+        broke += trees::take_felled(&mut game.engine.world).len();
+    }
+    assert_eq!(broke, 1);
+}
+
+#[test]
+fn a_grown_tree_lets_saplings_fall_round_its_crown_by_itself_as_often_as_its_plant_seeds() {
+    let dir = project();
+    let mut game = Game::new(Project::open(dir.path()).unwrap(), Engine::new()).unwrap();
+    game.start(None).unwrap();
+    let entity = field(&game);
+    let whole = BlockState::default_for(BlockShape::Log);
+    for y in 6..=12 {
+        put(&mut game, [16, y, 16], "Blocks/Oak Log.block", whole);
+    }
+    for dy in -1i32..=1 {
+        for dz in -2i32..=2 {
+            for dx in -2i32..=2 {
+                if (dx, dz) != (0, 0) || dy > 0 {
+                    put(&mut game, [16 + dx, 12 + dy, 16 + dz], "Blocks/Birch Leaves.block", BlockState::default());
+                }
+            }
+        }
+    }
+    for _ in 0..300 {
+        game.tick(0.1, None);
+    }
+    let saplings = game.engine.world.get::<voxear_terrain::blocks::sapling::Saplings>(entity).cloned();
+    let saplings = saplings.unwrap_or_default();
+    assert!(!saplings.list.is_empty(), "a tree seeding once a second let none fall in half a minute");
+    for sapling in &saplings.list {
+        let far = ((sapling.at[0] - 16).pow(2) + (sapling.at[2] - 16).pow(2)) as f32;
+        assert!(far.sqrt() <= 10.0, "{:?} fell beyond its crown's reach", sapling.at);
+    }
+    assert!(saplings.list.len() <= voxear_engine::tree_seeding::MOST_GROWING);
 }

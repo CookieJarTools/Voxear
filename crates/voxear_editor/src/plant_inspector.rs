@@ -98,6 +98,7 @@ enum Number {
     GrowTime,
     Stages,
     Light,
+    Seeds,
 }
 
 impl Number {
@@ -115,6 +116,7 @@ impl Number {
             Number::GrowTime => plant.grow_time / 60.0,
             Number::Stages => plant.stages as f32,
             Number::Light => plant.light,
+            Number::Seeds => plant.seeds,
         }
     }
 
@@ -133,6 +135,7 @@ impl Number {
             Number::GrowTime => plant.grow_time = (value * 60.0).max(1.0),
             Number::Stages => plant.stages = value.round().clamp(1.0, 8.0) as u32,
             Number::Light => plant.light = value.clamp(0.0, 1.0),
+            Number::Seeds => plant.seeds = value.clamp(0.0, 3600.0),
         }
     }
 }
@@ -217,6 +220,7 @@ impl PlantFields {
         number(ui, rows, Number::GrowTime, "Grow time", "min", "How long a sapling takes to grow into it");
         number(ui, rows, Number::Stages, "Stages", "", "How many sizes it grows through, the last the whole plant");
         number(ui, rows, Number::Light, "Light", "", "The least light a sapling needs: 0 for none, 1 for open sky");
+        number(ui, rows, Number::Seeds, "Seeds", "/h", "How many saplings a grown tree lets fall in an hour of play");
 
         Self { plant, kind, height, crown_width, crown_height, saplings, numbers, slots }
     }

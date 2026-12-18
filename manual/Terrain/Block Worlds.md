@@ -510,7 +510,13 @@ What comes down is taken out of the world and topples as one piece, away from th
 
 A moment after it lands it breaks. Each block drops what its block's **Drops** say, where it lies: by default a log drops its own item, a thin log a share of that as thin as it is, and leaves nothing. The drops are thrown up a little and lie on the ground as small blocks of what they place, turning slowly, those of one item that come to rest together in one stack. An **Item Pickup** on a player takes them up as it walks over them (see [[Blocks and Items from Scripts#Items on the ground|Items on the ground]]), and they go after five minutes lying. If its plant has saplings, the tree scatters some of them where its crown landed, each taking root where it can.
 
-A felled tree's blocks are block changes like any other, saved with the world and sent to a player who joins; the fall itself is not, nor the items lying on the ground.
+A felled tree's blocks are block changes like any other, saved with the world and sent to a player who joins. So is what lies loose on a world: a tree still falling, at the angle it has turned to and as fast as it turns, and the items lying on its ground, each where it lies, how many and how long it has lain. A save of the scene keeps them, and `Blocks.CaptureEdits` gives them with the world's changes, so a player who joins sees a tree that is coming down go on falling and breaking where it lands, as everyone else does. An item is kept with the world it lies on, or with the first world of its dimension where it lies on none. Putting the changes back takes away what lies loose on each world now and puts what they say in its place.
+
+### Leaves that wither
+
+Leaves hang on logs. A leaf is held while a log is within five blocks of it, counted leaf to leaf, face, edge or corner. When a log is taken out by a player, a script or a tree coming down, the leaves round it are looked at again. Those that no log holds any longer wither one by one, each between one and a half and nine seconds later, and drop what their block's **Drops** say. Now and then one drops a sapling of its tree onto the ground under it. So a trunk dug out from under its crown, or a branch cut off a tree, does not leave leaves hanging in the air.
+
+Only leaves near a log that was taken out are looked at, so leaves put down away from any tree, as a hedge or a roof, stay. A leaf block whose **Withers** is off never withers. Leaves wither only while the game plays.
 
 ## Saplings
 
@@ -519,11 +525,12 @@ A [[Blocks#Saplings|sapling]] takes root where there is ground under it, room ov
 - by a player putting one down, from an item that places it;
 - by a tree that comes down, scattering its plant's saplings where its crown lands;
 - by a sapling item lying a few seconds on the ground where one can take root;
+- by a grown tree itself, letting one fall now and then round its crown, as often as its plant's **Seeds** says, so a wood spreads into the open ground round it and a felled one grows back;
 - by the editor's Build tool, or a script: a sapling block put down any way is found and grows.
 
 Each grows on through its plant's **Stages** over its **Grow time**, a stage at a time: its block, or the stage before, gives way to the next, which is the same tree at a larger share of its size, grown from the seed its place gives, so it grows into the tree it was always going to be. Where the next stage has no room, or the light over it is less than its plant's **Light**, it waits; one that waits as long as a stage takes dies and is gone, and a young tree past its first stage stops where it stands. Grown whole, it is a tree like any other, and comes down as one.
 
-A world keeps its growing saplings in a short list, a few bytes each, saved with its changes. Saplings grow only while the game plays, and only in worlds that are loaded.
+A world keeps its growing saplings in a short list, a few bytes each, saved with its changes. Saplings grow only while the game plays, and only in worlds that are loaded. Trees seed only near a player too: each second a few of a world's chunks are looked at, and one holding a tree's leaves lets a sapling fall as often as its plant says for each tree in a world that size. A world stops seeding while 48 saplings grow in it, so a wood never runs away with the ground.
 
 ### Room for models
 

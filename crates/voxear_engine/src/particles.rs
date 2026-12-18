@@ -69,6 +69,7 @@ const DISTORTION_SHAPE: i32 = 47;
 const DISTORTION_STRENGTH: i32 = 48;
 const DISTORTION_SPLIT: i32 = 49;
 const DISTORTION_WIDTH: i32 = 50;
+const EMIT_ROOM: i32 = 51;
 // A value an effect shows, of the system that plays it: EFFECT_VALUE, plus 16 for each emitter before the one it is
 // of, plus its place in `EffectValue::ALL`; read or set, or with EFFECT_VALUE_RESET in place of EFFECT_VALUE, set back
 // to the effect's own.
@@ -195,6 +196,56 @@ pub fn play(
     entity
 }
 
+/// Plays `effect` as [`play`] does, with what it shows set as `values` say
+/// in place of its own: the same fire, burning low and blue.
+pub fn play_with(
+    world: &mut World,
+    effect: EffectRef,
+    place: (Vec3, Quat),
+    parent: Option<Entity>,
+    values: &[voxear_render::EffectSetting],
+) -> Entity {
+    let entity = play(world, effect, place, parent, None);
+    if let Some(system) = world.get_mut::<ParticleSystem>(entity) {
+        for setting in values {
+            system.values.set(setting.emitter, setting.value, Some(setting.set));
+        }
+    }
+    entity
+}
+
+/// The most particles a system is given room for at once by [`emit`].
+const MOST_EMIT_ROOM: u32 = 65536;
+
+/// Sends out `count` particles from `entity`'s Particle System, while it
+/// plays, or from emitter `emitter` of the effect it plays: at `at` in the
+/// world, or at its Obj, each set out as its shape and speed say, plus
+/// `velocity`. Each its own burst, on top of what it sends out itself, as
+/// the next frame steps it. A system with no Emit Room is given room for
+/// twice as many, at least 64, which starts its particles over once; set
+/// one in the Inspector to keep them. False for an Obj without one.
+pub fn emit(world: &mut World, entity: Entity, emitter: u32, count: u32, at: Option<Vec3>, velocity: Vec3) -> bool {
+    if !world.is_alive(entity) {
+        return false;
+    }
+    let placed = world.get::<voxear_scene::WorldTransform>(entity).map(|placed| placed.0.w_axis.truncate());
+    let Some(position) = at.or(placed).or_else(|| world.get::<Transform>(entity).map(|local| local.position)) else {
+        return false;
+    };
+    let Some(system) = world.get_mut::<ParticleSystem>(entity) else { return false };
+    let count = count.min(voxear_render::MAX_PARTICLES_PLACED as u32);
+    if system.emit_room < count {
+        system.emit_room = (count * 2).max(64).min(MOST_EMIT_ROOM);
+    }
+    let mut emits = world.remove_resource::<voxear_render::ParticleEmits>().unwrap_or_default();
+    if emits.list.is_empty() {
+        emits.frame += 1;
+    }
+    emits.list.push(voxear_render::ParticleEmit { entity, emitter, count, position, velocity });
+    world.insert_resource(emits);
+    true
+}
+
 /// Whether a played effect is over `now`: the last of its particles gone,
 /// since it ended or since it was stopped; or its effect still not read
 /// long after it started.
@@ -215,6 +266,9 @@ fn played_out(
 const EFFECT: i32 = 0;
 const SET_EFFECT: i32 = 1;
 const PLAY_EFFECT: i32 = 2;
+/// Particles sent out at a place: the emitter, how many, then where and the
+/// speed they take on, or nothing for at its Obj and none.
+const EMIT: i32 = 3;
 /// A curve or the gradient, read; and, CHANGE on from it, set. Keys a line
 /// each, where then what; a gradient's colour as it looks on screen, sRGB.
 const SIZE_CURVE: i32 = 10;
@@ -311,6 +365,14 @@ fn texts(world: &mut World, entity: Entity, what: i32, text: &str) -> Option<Str
             let seed = lines.next().and_then(|seed| seed.trim().parse::<u32>().ok());
             let parent = world.is_alive(entity).then_some(entity);
             Some(play(world, effect, (at, rotation), parent, seed).to_bits().to_string())
+        }
+        EMIT => {
+            let number = |n: &str| n.parse().ok().filter(|n: &f32| n.is_finite());
+            let numbers: Vec<f32> = text.split_whitespace().map(number).collect::<Option<_>>()?;
+            let (emitter, count) = (*numbers.first()? as u32, *numbers.get(1)? as u32);
+            let at = (numbers.len() >= 5).then(|| Vec3::from_slice(&numbers[2..5]));
+            let velocity = if numbers.len() >= 8 { Vec3::from_slice(&numbers[5..8]) } else { Vec3::ZERO };
+            emit(world, entity, emitter, count, at, velocity).then(String::new)
         }
         _ => None,
     }
@@ -482,9 +544,12 @@ pub fn start(world: &mut World, engine: f64) {
     let now = if clock.engine.is_some() { clock.now + passed * rate } else { engine };
     world.insert_resource(ParticleClock { now, engine: Some(engine) });
     world.insert_resource(voxear_render::ParticleTime(now as f32));
-    // Blasts that are over are forgotten.
+    // Blasts that are over are forgotten, and particles sent out at a place last frame, sent out by now.
     if let Some(blasts) = world.resource_mut::<ParticleBlasts>() {
         blasts.keep_live(now as f32);
+    }
+    if let Some(emits) = world.resource_mut::<voxear_render::ParticleEmits>() {
+        emits.list.clear();
     }
     let waiting: Vec<Entity> = world
         .query_ref::<(Entity, &ParticleSystem)>()
@@ -716,6 +781,7 @@ fn read(system: &ParticleSystem, what: i32) -> Option<[f32; 4]> {
         DISTORTION_STRENGTH => number(system.distortion.strength),
         DISTORTION_SPLIT => number(system.distortion.split),
         DISTORTION_WIDTH => number(system.distortion.width),
+        EMIT_ROOM => number(system.emit_room as f32),
         _ => return None,
     })
 }
@@ -772,6 +838,7 @@ fn write(system: &mut ParticleSystem, what: i32, [x, y, z, w]: [f32; 4]) {
         DISTORTION_STRENGTH => system.distortion.strength = x.clamp(-2.0, 2.0),
         DISTORTION_SPLIT => system.distortion.split = x.clamp(0.0, 4.0),
         DISTORTION_WIDTH => system.distortion.width = x.clamp(0.01, 1.0),
+        EMIT_ROOM => system.emit_room = (x.max(0.0) as u32).min(MOST_EMIT_ROOM),
         _ => {}
     }
 }
@@ -1022,6 +1089,38 @@ mod tests {
         let field = *world.get::<ForceField>(obj).unwrap();
         assert_eq!((field.kind, field.radius), (ForceKind::Vortex, 0.0));
         assert_eq!(field_values(&mut world, obj, FIELD_KIND, None), Some([2.0, 0.0, 0.0, 0.0]));
+    }
+
+    #[test]
+    fn particles_sent_out_at_a_place_are_listed_for_a_frame_with_room_made_for_them() {
+        let mut world = World::new();
+        start(&mut world, 1.0);
+        let nothing = world.spawn((Transform::from_position(Vec3::X),));
+        assert!(!emit(&mut world, nothing, 0, 10, None, Vec3::ZERO), "no Particle System");
+        let obj = world.spawn((ParticleSystem::default(), Transform::from_position(Vec3::new(1.0, 2.0, 3.0))));
+        assert!(texts(&mut world, obj, EMIT, "0 10").is_some());
+        assert!(texts(&mut world, obj, EMIT, "1 500 4 5 6 0 1 0").is_some());
+        assert_eq!(texts(&mut world, obj, EMIT, "1 x"), None);
+        let emits = world.resource::<voxear_render::ParticleEmits>().unwrap().clone();
+        let listed: Vec<_> =
+            emits.list.iter().map(|emit| (emit.emitter, emit.count, emit.position, emit.velocity)).collect();
+        let (first, second) = ((0, 10, Vec3::new(1.0, 2.0, 3.0), Vec3::ZERO), (1, 500, Vec3::new(4.0, 5.0, 6.0), Vec3::Y));
+        assert_eq!(listed, vec![first, second]);
+        assert_eq!(emits.frame, 1);
+        let system = *world.get::<ParticleSystem>(obj).unwrap();
+        assert!(system.emit_room == 1000 && system.is_simulated(), "room for twice as many, and so simulated");
+        assert_eq!(values(&mut world, obj, EMIT_ROOM, None), Some([1000.0, 0.0, 0.0, 0.0]));
+        // Sent out as the frame steps them, and forgotten as the next starts.
+        start(&mut world, 1.1);
+        assert!(world.resource::<voxear_render::ParticleEmits>().unwrap().list.is_empty());
+        emit(&mut world, obj, 0, 1, None, Vec3::ZERO);
+        assert_eq!(world.resource::<voxear_render::ParticleEmits>().unwrap().frame, 2, "a frame of its own");
+        // A play sets what the effect shows.
+        let fire = voxear_render::EffectSetting { emitter: 0, value: EffectValue::Rate, set: [3.0, 0.0, 0.0, 0.0] };
+        let fire_effect = EffectRef::Builtin(voxear_render::Starter::Fire);
+        let played = play_with(&mut world, fire_effect, (Vec3::ZERO, Quat::IDENTITY), None, &[fire]);
+        let values = world.get::<ParticleSystem>(played).unwrap().values;
+        assert_eq!(values.get(0, EffectValue::Rate), Some([3.0, 0.0, 0.0, 0.0]));
     }
 
     #[test]

@@ -444,6 +444,12 @@ public readonly struct ParticleSystem : IEquatable<ParticleSystem>, IObjComponen
 		SetEffectValue(emitter, value, new Vector4(range, 0f, 0f));
 	}
 
+	/// <summary>Sets one of the effect's shown values as Get gives it: a number in X, a range in X and Y, a colour in all four.</summary>
+	public void SetValue(int emitter, ParticleValue value, Vector4 set)
+	{
+		SetEffectValue(emitter, value, set);
+	}
+
 	/// <summary>Sets the effect's shown Color of an emitter.</summary>
 	public void SetValue(int emitter, ParticleValue value, Color color)
 	{
@@ -472,6 +478,64 @@ public readonly struct ParticleSystem : IEquatable<ParticleSystem>, IObjComponen
 		{
 			NativeParticles.Set(Obj, NativeParticles.ResetEffectValue + emitter * 16 + (int)value, Vector4.Zero);
 		}
+	}
+
+	/// <summary>
+	/// Sends out <paramref name="count"/> particles at once, at its Obj, on top of what it sends out itself, as the
+	/// next frame steps it: a burst whenever something happens. Each sets out as its shape and speed say.
+	/// </summary>
+	public void Emit(int count)
+	{
+		Emit(0, count, null, Vector3.Zero);
+	}
+
+	/// <summary>
+	/// Sends out particles at a point in the world, from a system already playing: a puff of dust wherever a foot
+	/// lands, from one dust system. The first time, a system with no EmitRoom is given room for twice as many, which
+	/// starts its particles over once; set EmitRoom first to keep them.
+	/// <code>
+	/// dust.Emit(12, foot.WorldPosition);
+	/// </code>
+	/// </summary>
+	public void Emit(int count, Vector3 position)
+	{
+		Emit(0, count, position, Vector3.Zero);
+	}
+
+	/// <summary>Sends out particles at a point, each taking on <paramref name="velocity"/> besides its own speed.</summary>
+	public void Emit(int count, Vector3 position, Vector3 velocity)
+	{
+		Emit(0, count, position, velocity);
+	}
+
+	/// <summary>
+	/// Sends out particles of emitter <paramref name="emitter"/> of the effect it plays, by its place from 0, at a
+	/// point, or at its Obj with none. At most 4,096 a frame among every system.
+	/// </summary>
+	public void Emit(int emitter, int count, Vector3? position, Vector3 velocity)
+	{
+		if (count <= 0 || emitter < 0)
+		{
+			return;
+		}
+		var at = position is { } place
+			? string.Create(CultureInfo.InvariantCulture, $" {place.X:R} {place.Y:R} {place.Z:R} {velocity.X:R} {velocity.Y:R} {velocity.Z:R}")
+			: string.Empty;
+		var asked = string.Create(CultureInfo.InvariantCulture, $"{emitter} {count}{at}");
+		if (!NativeComponent.Tell(NativeComponent.Particles, Obj, NativeParticles.Emit, asked) && Native.IsConnected)
+		{
+			Log.Error($"{Obj} has no Particle System; give it one with AddParticles.");
+		}
+	}
+
+	/// <summary>
+	/// Room for particles sent out by Emit, on top of its own: as many as may be out at once. A system with any is
+	/// simulated.
+	/// </summary>
+	public int EmitRoom
+	{
+		get { return (int)Number(NativeParticles.EmitRoom); }
+		set { Set(NativeParticles.EmitRoom, Math.Max(value, 0)); }
 	}
 
 	/// <summary>

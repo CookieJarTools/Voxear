@@ -1967,6 +1967,31 @@ pub const CALLS: &[CallInfo] = &[
         returns: "{ weight, changed }",
     },
     CallInfo {
+        name: "particles.emit",
+        about: "Sends out particles at a place from an Obj's Particle System while it plays, each set out as its shape and speed say, on top of what it sends out itself, as the next frame steps it. A system with no Emit Room is given room for twice as many, at least 64, which starts its particles over once.",
+        args: &[
+            arg("obj", ArgKind::Obj, "The Obj with the Particle System."),
+            arg("count", ArgKind::Whole, "How many, up to 4,096 a frame among every system."),
+            maybe("emitter", ArgKind::Whole, "Which of its effect's emitters, from 0: 0 unless given."),
+            maybe("at", ArgKind::Vector, "Where in the world: at the Obj unless given."),
+            maybe("velocity", ArgKind::Vector, "The speed they take on besides their own, in metres a second."),
+        ],
+        changes: false,
+        returns: "{ sent, emit_room }",
+    },
+    CallInfo {
+        name: "particles.play",
+        about: "Plays a particle effect at a place, on an Obj of its own that is taken away when it is over, with what the effect shows set in place of its own.",
+        args: &[
+            arg("effect", ArgKind::Asset, "A project's .particles effect, or a starter as builtin:fire."),
+            maybe("at", ArgKind::Vector, "Where in the world: the origin unless given."),
+            maybe("up", ArgKind::Vector, "Which way its up points, as a surface's normal: up unless given."),
+            maybe("values", ArgKind::Value, "What it shows set: a list of { emitter, value, set }, value as Rate or Color, set a number, a range as [least, most] or a colour as [r, g, b] on screen."),
+        ],
+        changes: false,
+        returns: "{ obj, values }",
+    },
+    CallInfo {
         name: "particles.bake_flipbook",
         about: "Bakes a six-way flipbook from a small simulation and writes its two pictures into the project: `path`, lit from the right, above and behind with its opacity in alpha, and beside it `… Light Map.png`, lit from the left, below and in front with its temperature in alpha. An explosion plays once over a particle's life, smoke swells and thins away, and fire loops. Give `obj` and its Particle System draws with them, played through over each particle's life, lit from six sides, its fire glowing.",
         args: &[

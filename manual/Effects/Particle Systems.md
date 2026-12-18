@@ -87,6 +87,8 @@ Each particle sets out from the system's **Shape**:
 
 Turn the Obj to aim a Cone or a Box. Particles move with their Obj, so a torch's flame stays on the torch as it's carried. Set **Space** to World to leave them behind instead (see below).
 
+**Emit Room** is room for particles a script sends out at a place, on top of the system's own (see [Sending particles out at a place](#sending-particles-out-at-a-place)): as many as may be out at once.
+
 ## How each particle lives
 
 Settings with two numbers are a range: each particle picks somewhere between them, so no two are quite alike.
@@ -311,6 +313,40 @@ Particles.Play(ParticleEffect.MuzzleFlash, muzzle);
 - **Each play is different.** Two explosions side by side don't send out the same sparks. Give two plays the same `seed` and they do, which is how every player's machine shows the same explosion in a game on a network: send the seed with the message that says where it went off.
 
 `samples/Effects` plays its explosions, muzzle flashes and mud this way, from `Scripts/EffectRepeater.cs`.
+
+A play can also set the values its effect shows (see [Values an effect shows](#values-an-effect-shows)), from the first frame:
+
+```csharp
+// The same fire, burning low and blue, where the torch is dropped.
+Particles.Play(Torch, torch.WorldPosition,
+    ParticleSetting.Of(0, ParticleValue.Rate, 10f),
+    ParticleSetting.Of(0, ParticleValue.Color, new Color(0.3f, 0.5f, 1f)));
+```
+
+### Sending particles out at a place
+
+A system that's already playing can send out a burst anywhere, whenever something happens: one dust system for every footstep in a level, rather than an Obj each. `Emit` sends them out at once, on top of what the system sends out itself. Each sets out from the system's shape round the place, with its own speed, plus any speed you give.
+
+```csharp
+public ParticleSystem Dust;
+
+void OnFootstep(Vector3 foot)
+{
+    Dust.Emit(12, foot);
+}
+
+// Sparks thrown off a grinding wheel, along its edge.
+sparks.Emit(5, edge, edgeVelocity);
+
+// From the second emitter of the effect a system plays.
+blast.Emit(1, 30, point, Vector3.Zero);
+```
+
+- The system needs **Emit Room**, as many as may be out at once. A system with none is given room for twice as many the first time, which starts its particles over once: set Emit Room on it beforehand to keep them.
+- A system with Emit Room is simulated, so it has World Space, collision and the rest.
+- At most 4,096 particles a frame are sent out this way, among every system.
+
+`vox editor call particles.emit` and `particles.play` do the same from a terminal.
 
 ## From scripts
 

@@ -1756,6 +1756,11 @@ pub struct GpuParticleSystem {
     pub sub_count: u32,
     pub sub_on: u32,
     pub sub_inherit: f32,
+    /// Its particles sent out at a place this frame, the last of those it
+    /// sends out: where their places start in the frame's list, and how many.
+    pub place_first: u32,
+    pub place_count: u32,
+    pub _place_pad: [u32; 2],
 }
 
 /// A particle striking what the main view sees, as the step writes it for a
@@ -1822,7 +1827,21 @@ pub struct GpuParticleSim {
     pub heads: u64,
     pub spawns: u64,
     pub spawn_room: u32,
-    pub _spawn_pad: [u32; 3],
+    pub _spawn_pad: u32,
+    /// Where particles sent out at a place go, a place each (`GpuParticlePlace`).
+    pub places: u64,
+}
+
+/// Where a particle sent out at a place sets out from, in the world, and
+/// the speed it takes on besides its own (`ParticlePlace` in
+/// `shaders/common.slang`).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct GpuParticlePlace {
+    pub position: [f32; 3],
+    pub _pad: u32,
+    pub velocity: [f32; 3],
+    pub _pad2: u32,
 }
 
 /// What a sub-emitter asks for, as the step writes it (`ParticleSpawn` in
@@ -2118,7 +2137,7 @@ mod tests {
         assert_eq!(size_of::<GpuUiPanel>(), 48);
         assert_eq!(size_of::<GpuSmoke>(), 96);
         assert_eq!(size_of::<GpuMist>(), 64);
-        assert_eq!(size_of::<GpuParticleSystem>(), 64 + 16 * 9 + 64 * 3 + 128 + 16 + 64 + 16 * 10 + 16 + 128 + 16);
+        assert_eq!(size_of::<GpuParticleSystem>(), 64 + 16 * 9 + 64 * 3 + 128 + 16 + 64 + 16 * 10 + 16 + 128 + 16 + 16);
         assert_eq!(size_of::<GpuParticle>(), 36);
         assert_eq!(
             size_of::<GpuParticleSim>(),
@@ -2126,6 +2145,7 @@ mod tests {
         );
         assert_eq!(size_of::<GpuParticleRay>(), 32);
         assert_eq!(size_of::<GpuParticleSpawn>(), 32);
+        assert_eq!(size_of::<GpuParticlePlace>(), 32);
         assert_eq!(size_of::<GpuDebugLine>(), 48);
         assert_eq!(size_of::<GpuDebugTriangle>(), 64);
         assert_eq!(size_of::<GpuPrintGhost>(), 128);

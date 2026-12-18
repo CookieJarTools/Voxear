@@ -1877,6 +1877,11 @@ struct ParticleSystem
     uint subCount;
     uint subOn;
     float subInherit;
+    // Its particles sent out at a place this frame, the last of those it sends out: where their places start in the
+    // frame's list (ParticleSim::places), and how many.
+    uint placeFirst;
+    uint placeCount;
+    uint2 placePad;
 };
 
 // A simulated particle, kept from frame to frame (GpuParticle in src/gpu.rs): where it is and how fast it goes, in
@@ -1969,6 +1974,16 @@ static const uint PARTICLE_BLOCKS = 64;
 // spawnMain): where, in the world; which of the step's systems sends them out; the speed they take on, in the world;
 // and how many. Counted in particleCounters[3], at most PARTICLE_SPAWNS a frame.
 static const uint PARTICLE_SPAWNS = 4096;
+
+// Where a particle sent out at a place sets out from, in the world, and the speed it takes on besides its own
+// (GpuParticlePlace in src/gpu.rs).
+struct ParticlePlace
+{
+    float3 position;
+    uint pad;
+    float3 velocity;
+    uint pad2;
+};
 struct ParticleSpawn
 {
     float3 position;
@@ -2004,7 +2019,8 @@ struct ParticleSim
     uint* heads;
     ParticleSpawn* spawns;
     uint spawnRoom;
-    uint3 spawnPad;
+    uint spawnPad;
+    ParticlePlace* places;
 };
 
 // A terrain as its patches are drawn (src/terrain.rs, shaders/terrain.slang).

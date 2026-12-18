@@ -650,6 +650,7 @@ pub fn emitters<'a>(
         .zip(effect)
         .map(|(at, emitter)| {
             let mut played = emitter.system;
+            played.emit_room = played.emit_room.max(system.emit_room);
             for setting in system.values.iter().filter(|setting| setting.emitter == at) {
                 setting.value.write(&mut played, setting.set);
             }

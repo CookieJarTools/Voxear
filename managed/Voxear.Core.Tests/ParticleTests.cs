@@ -39,6 +39,13 @@ internal static class ParticleTests
 		Check.True(smoke.SubEmitter == ParticleSubEmitter.None && !smoke.IsShown(ParticleValue.Color), "no effect to be part of");
 		Check.True(smoke.GetValue(0, ParticleValue.Rate) == Vector4.Zero && !smoke.Shows(0, ParticleValue.Rate), "nothing shown");
 		Check.True((int)ParticleEvent.Hit == 3 && (int)ParticleValue.Light == 8, "numbered as the engine numbers them");
+		smoke.EmitRoom = 64;
+		smoke.Emit(10);
+		smoke.Emit(3, Vector3.One, Vector3.UnitY);
+		Check.True(smoke.EmitRoom == 0, "no room without a system");
+		var blue = ParticleSetting.Of(0, ParticleValue.Color, new Color(0.3f, 0.5f, 1f));
+		Check.True(blue.Set == new Vector4(0.3f, 0.5f, 1f, 1f) && ParticleSetting.Of(1, ParticleValue.Size, new Vector2(1f, 2f)).Set.Y == 2f, "as SetValue takes it");
+		Check.True(Particles.Play(ParticleEffect.Fire, Vector3.Zero, blue) == ParticleSystem.None, "nothing plays");
 		Check.Near(0f, smoke.Bounce + smoke.Friction + smoke.LifeLost + smoke.Forces);
 		smoke.Trails = ParticleTrails.Ribbon;
 		smoke.TrailTime = 1f;

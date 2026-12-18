@@ -4191,6 +4191,18 @@ writes them over the emitters' own; one set back to the effect's own is dropped,
 Scripts reach them by number (`EFFECT_VALUE` plus sixteen an emitter plus the value), the Inspector by rows of
 its own under each emitter's name (`particle_fx_props`).
 
+**Particles sent out at a place** *(implemented)*. `particles::emit` (C# `ParticleSystem.Emit`, `vox` `particles.emit`)
+lists a `ParticleEmit` (the system and emitter, how many, where in the world, a speed) in the `ParticleEmits`
+resource, numbered by frame: the engine clears it as each frame starts, and the simulation takes a frame's list once,
+however many views it draws. For each, it adds that many born slots after the system's own, and a place each to the
+frame's list of `ParticlePlace`s (at most `MAX_PLACED`, 4,096); the step reads a born slot past
+`emitCount - placeCount` from its place, as a new particle of age nothing from the shape round the place, plus the
+place's speed. So the CPU still knows every particle it sends out and the ring needs nothing new. The room comes
+from **Emit Room**, added to the system's capacity; `emit` gives one with none room for twice as many, at least 64.
+Chose the CPU's ring over the spawn pass's GPU heads: the count is known here, the oldest particles are taken in
+order, and a system already playing keeps its place in the pool. A play with values (`particles::play_with`, C#
+`Particles.Play` with `ParticleSetting`s, `vox` `particles.play`) sets the player's `values` before its first frame.
+
 **Curves from scripts.** C# has `Curve` and `Gradient` of its own, up to eight keys, joined in straight lines as
 the engine's are. They cross as words through the text call components share, a key a line, a gradient's colours
 in sRGB both ways, as colours do.
@@ -4202,8 +4214,7 @@ in sRGB both ways, as colours do.
 - **Drawing.** Flipbooks blended by motion vectors; lighting worked out once a particle rather than once a
   corner; mist, dust and lingering smoke put into the fog volume; anti-aliasing told about fast flat particles; a picture along a ribbon; a
   coarser LOD for far mesh particles, and their shadows.
-- **Scripts.** Bursts sent out at a place from a system already playing, values an effect shows for a play to
-  set, and an event when an effect has finished.
+- **Scripts.** An event when an effect has finished.
 - **Scaling.** Off-screen systems asleep, far ones sending out less and stepping every other frame, the least
   significant thinned first when over budget; per-effect counts and GPU time in a debugger.
 - **Later.** Decals on hit (with a decal renderer), shadows cast by particles, blending in any

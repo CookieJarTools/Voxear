@@ -2930,6 +2930,14 @@ plain C# in a package (see Packages). They build on input and physics (M4) and, 
   `LifeLost`, `Forces`. `samples/Effects` has sparks bouncing down steps and a whirl in its dust. The manual's
   Force Fields. Tests: fields and blasts gathered without a GPU; on one, sparks landing, dying and bouncing on
   a floor, a field pulling either way, and a blast.
+- **Particles sent out at a place ✅.** A playing Particle System sends out a burst anywhere: C#
+  `ParticleSystem.Emit(count, position, velocity)`, or from one of its effect's emitters; `particles::emit` in
+  Rust; `particles.emit` from `vox`. Each sets out from the system's shape round the place, on top of what it sends
+  out itself, in room its **Emit Room** gives (a system with none is given some). At most 4,096 a frame, read by
+  the step from a list of places. A play sets the values its effect shows from its first frame: C#
+  `Particles.Play(effect, position, ParticleSetting.Of(…))`, `particles::play_with`, `particles.play`. Manual:
+  Sending particles out at a place. Tests: the list kept a frame and room made, a play's values, the script
+  words; on a GPU, bursts at two places sent out once each.
 - **Sub-emitters and values an effect shows ✅.** An emitter of an effect sends out another of the same effect
   where its particles are born, die or strike something: **Sub Emitter** (Birth, Death, Hit), **Sends Out** by
   the emitter's name, **Count** and **Inherit Speed**. The emitter it feeds sends out nothing of its own and gets
@@ -3077,7 +3085,6 @@ plain C# in a package (see Packages). They build on input and physics (M4) and, 
   - particles in the fog volume, flipbooks blended by motion vectors, and anti-aliasing told about
     fast flat particles; a picture along a ribbon; a mesh's LODs and shadows for
     mesh particles
-  - bursts sent out at a place from a system already playing, and values an effect shows that a play sets
   - particle graphs that take their properties from each system and say how particles are sent out
   - sleeping off screen, level of detail by distance, and the particle debugger
   - decals on hit, shadows cast by particles, blending in any order

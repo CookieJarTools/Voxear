@@ -57,6 +57,21 @@ public static unsafe class Particles
 	}
 
 	/// <summary>
+	/// Plays an effect at a point in the world, upright, with some of the values it shows set in place of its own:
+	/// the same fire, burning low and blue. See ParticleSetting.
+	/// </summary>
+	public static ParticleSystem Play(ParticleEffect effect, Vector3 position, params ReadOnlySpan<ParticleSetting> settings)
+	{
+		var played = Play(effect, position, Quaternion.Identity);
+		foreach (var setting in settings)
+		{
+			played.SetValue(setting.Emitter, setting.Value, setting.Set);
+		}
+
+		return played;
+	}
+
+	/// <summary>
 	/// Plays an effect on an Obj: at its middle, turned as it is, and going where it goes, as a flash on a muzzle or
 	/// flames on a torch. It goes when the Obj does.
 	/// </summary>

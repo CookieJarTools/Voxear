@@ -465,15 +465,34 @@ void simulateMain(uint3 id : SV_DispatchThreadID)
         float3 way;
         particleSetOut(system->shape, system->radius, system->angle, system->boxSize, h, from, way);
         float3 velocity = way * lerp(system->speed.x, system->speed.y, particleRandom(h));
+        // Those sent out at a place come last: from its shape round the place, in the world, with the speed it gives.
+        uint placed = system->emitCount - system->placeCount;
+        bool atPlace = since >= placed;
+        ParticlePlace place;
+        if (atPlace)
+        {
+            place = sim->places[system->placeFirst + since - placed];
+        }
         // The burst all at once; the stream spread evenly over the time it was sent out in.
         float age = system->burstAge;
         if (since >= system->emitBurst)
         {
-            uint stream = system->emitCount - system->emitBurst;
+            uint stream = max(placed - system->emitBurst, 1u);
             age = lerp(system->streamAges.x, system->streamAges.y, (float(since - system->emitBurst) + 0.5) / float(stream));
         }
         float3 start = from;
-        if (inWorld)
+        if (atPlace)
+        {
+            age = 0.0;
+            start = place.position + transform(system->model, float4(from, 0.0)).xyz;
+            velocity = transform(system->model, float4(velocity, 0.0)).xyz + place.velocity;
+            if (!inWorld)
+            {
+                start = transform(system->toLocal, float4(start, 1.0)).xyz;
+                velocity = transform(system->toLocal, float4(velocity, 0.0)).xyz;
+            }
+        }
+        else if (inWorld)
         {
             // From where its Obj was when it set out, along the way the Obj has come this frame.
             float back = sim->deltaTime > 1e-6 ? saturate(age / sim->deltaTime) : 0.0;

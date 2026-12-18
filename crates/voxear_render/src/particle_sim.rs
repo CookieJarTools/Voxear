@@ -37,9 +37,9 @@ use voxear_rhi::{Buffer, Frames, Gpu, MemoryLocation, Retired, vk};
 use voxear_scene::{Destroying, Transform, WorldOrigin, WorldTransform};
 
 use crate::{
-    gpu::{GpuParticle, GpuParticleHit, GpuParticleRay, GpuParticleSim, GpuParticleSystem},
+    gpu::{GpuParticle, GpuParticleHit, GpuParticlePlace, GpuParticleRay, GpuParticleSim, GpuParticleSystem},
     graph::{BufferId, FrameGraph},
-    particles::{self, ParticlePlayback, ParticleSpace, ParticleSystem, Placed, PlacedSystems, Step},
+    particles::{self, MAX_PLACED, ParticlePlayback, ParticleSpace, ParticleSystem, Placed, PlacedSystems, Step},
 };
 
 /// How many particles a chunk of the pool holds (`PARTICLE_CHUNK` in the
@@ -266,6 +266,8 @@ struct SimBuffers {
     /// versions it holds.
     blocks: Buffer,
     blocks_version: u64,
+    /// This frame's places particles are sent out at (`GpuParticlePlace`).
+    places: Buffer,
     /// How many chunks `chunks` has room for.
     room: u32,
 }
@@ -294,6 +296,8 @@ pub(crate) struct ParticleSim {
     heads: Option<Buffer>,
     spawns: Option<Buffer>,
     spawn_room: u32,
+    /// The frame of the last particles sent out at a place that were.
+    emits_seen: u64,
     /// The blocks round the camera, for particles that meet the ground.
     blocks: crate::particle_ground::KeptBlocks,
     spans: Spans,
@@ -323,6 +327,7 @@ impl ParticleSim {
             heads: None,
             spawns: None,
             spawn_room: 0,
+            emits_seen: 0,
             blocks: crate::particle_ground::KeptBlocks::default(),
             spans: Spans::default(),
             kept: HashMap::new(),
@@ -407,6 +412,16 @@ impl ParticleSim {
         let graphs = world.resource::<particles::ParticleGraphs>();
         let open = world.resource::<particles::ParticleEffectOpen>();
         let mut opened: Vec<(Entity, u32)> = Vec::new();
+        // Particles scripts sent out at a place since the last step, each system's together; each frame's once.
+        let mut emits: HashMap<(Entity, u32), Vec<particles::ParticleEmit>> = HashMap::new();
+        if let Some(asked) = world.resource::<particles::ParticleEmits>()
+            && std::mem::replace(&mut self.emits_seen, asked.frame) != asked.frame
+        {
+            for emit in &asked.list {
+                emits.entry((emit.entity, emit.emitter)).or_default().push(*emit);
+            }
+        }
+        let mut places: Vec<GpuParticlePlace> = Vec::new();
         for (entity, own, transform, at, playback) in query.without::<Destroying>() {
             let model = at.map_or_else(|| transform.matrix(), |w| w.0);
             let origin = model.w_axis.truncate();
@@ -488,7 +503,22 @@ impl ParticleSim {
                 }
                 kept.last = Some(now);
                 let burst = sent.burst.min(capacity);
-                let count = burst + sent.stream.min(capacity - burst);
+                let its_own = burst + sent.stream.min(capacity - burst);
+                // Then those sent out at a place, a place each, as many as it and the frame have room for.
+                let place_first = places.len() as u32;
+                let mut room = (capacity - its_own) as usize;
+                for emit in emits.get(&key).into_iter().flatten() {
+                    let fits = (emit.count as usize).min(room).min(MAX_PLACED - places.len());
+                    let place = GpuParticlePlace {
+                        position: emit.position.to_array(),
+                        velocity: emit.velocity.to_array(),
+                        ..GpuParticlePlace::default()
+                    };
+                    places.extend(std::iter::repeat_n(place, fits));
+                    room -= fits;
+                }
+                let place_count = places.len() as u32 - place_first;
+                let count = its_own + place_count;
                 if count > 0 {
                     kept.last_out = now;
                 }
@@ -533,6 +563,8 @@ impl ParticleSim {
                         false => 0,
                     },
                     sub_inherit: system.sub_emitter.inherit,
+                    place_first,
+                    place_count,
                     ..stepped
                 });
                 // Only its particles are stepped: their tails' points, kept after them, are written along with them.
@@ -632,6 +664,8 @@ impl ParticleSim {
         let blocks_address = buffers.blocks.address;
         buffers.systems.write(0, &systems);
         buffers.chunks.write(0, &chunks);
+        buffers.places.write(0, &places);
+        let places_address = buffers.places.address;
         (buffers.stepped, buffers.reporting) = (keys, reporting);
         let mut header = GpuParticleSim {
             time,
@@ -660,6 +694,7 @@ impl ParticleSim {
         header.ray_room = ray_room;
         header.rays = rays_address;
         (header.heads, header.spawns, header.spawn_room) = spawning;
+        header.places = places_address;
         buffers.frame.write(0, &[header]);
         Ok(())
     }
@@ -701,7 +736,7 @@ impl ParticleSim {
     fn fit_buffers(&mut self, gpu: &Gpu, frames: &mut Frames, slot: usize, chunks: u32) -> Result<&mut SimBuffers> {
         if self.buffers[slot].as_ref().is_some_and(|buffers| buffers.room < chunks) {
             let old = self.buffers[slot].take().expect("checked above");
-            for buffer in [old.systems, old.chunks, old.frame, old.counted, old.hits, old.blocks] {
+            for buffer in [old.systems, old.chunks, old.frame, old.counted, old.hits, old.blocks, old.places] {
                 frames.retire(Retired::Buffer(buffer));
             }
         }
@@ -742,6 +777,12 @@ impl ParticleSim {
                     host,
                 )?,
                 blocks_version: 0,
+                places: gpu.create_buffer(
+                    &named("places"),
+                    (MAX_PLACED * size_of::<GpuParticlePlace>()) as u64,
+                    storage,
+                    host,
+                )?,
                 room,
             });
         }
@@ -782,7 +823,8 @@ impl ParticleSim {
     /// Frees the pool and every frame's buffers.
     pub fn destroy(&mut self, gpu: &Gpu) {
         for buffers in self.buffers.iter_mut().filter_map(Option::take) {
-            for buffer in [buffers.systems, buffers.chunks, buffers.frame, buffers.counted, buffers.hits, buffers.blocks] {
+            let all = [buffers.systems, buffers.chunks, buffers.frame, buffers.counted, buffers.hits, buffers.blocks];
+            for buffer in all.into_iter().chain([buffers.places]) {
                 gpu.destroy_buffer(buffer);
             }
         }

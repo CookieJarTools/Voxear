@@ -588,6 +588,7 @@ pub enum Prop {
     ParticleLooping,
     ParticleRate,
     ParticleBurst,
+    ParticleEmitRoom,
     ParticleLifetime,
     ParticleSpeed,
     ParticleSize,
@@ -1346,6 +1347,7 @@ impl Prop {
             | Prop::ParticleLooping
             | Prop::ParticleRate
             | Prop::ParticleBurst
+            | Prop::ParticleEmitRoom
             | Prop::ParticleLifetime
             | Prop::ParticleSpeed
             | Prop::ParticleSize
@@ -1845,6 +1847,7 @@ impl Prop {
             Prop::ParticleLooping => "looping",
             Prop::ParticleRate => "rate",
             Prop::ParticleBurst => "burst",
+            Prop::ParticleEmitRoom => "emit_room",
             Prop::ParticleLifetime => "lifetime",
             Prop::ParticleSpeed => "speed",
             Prop::ParticleSize => "size",
@@ -2875,6 +2878,7 @@ pub fn props(world: &World, entity: Entity, part: &Part, types: &ScriptTypes) ->
                 Prop::ParticleLooping,
                 Prop::ParticleRate,
                 Prop::ParticleBurst,
+                Prop::ParticleEmitRoom,
                 Prop::ParticleLifetime,
                 Prop::ParticleSpeed,
                 Prop::ParticleSpeedCurve,
@@ -3322,6 +3326,7 @@ pub fn label(prop: &Prop) -> String {
         Prop::ParticleLooping => "Looping",
         Prop::ParticleRate => "Rate",
         Prop::ParticleBurst => "Burst",
+        Prop::ParticleEmitRoom => "Emit Room",
         Prop::ParticleLifetime => "Lifetime",
         Prop::ParticleSpeed => "Speed",
         Prop::ParticleSize => "Size",
@@ -4563,6 +4568,7 @@ pub fn get(game: &Game, types: &ScriptTypes, entity: Entity, prop: &Prop) -> Opt
         | Prop::ParticleLooping
         | Prop::ParticleRate
         | Prop::ParticleBurst
+        | Prop::ParticleEmitRoom
         | Prop::ParticleLifetime
         | Prop::ParticleSpeed
         | Prop::ParticleSize
@@ -7344,6 +7350,7 @@ fn particle_value(system: &ParticleSystem, prop: &Prop) -> Option<Value> {
         Prop::ParticleLooping => Value::Toggle(system.looping),
         Prop::ParticleRate => Value::Number(system.rate),
         Prop::ParticleBurst => Value::Whole(i64::from(system.burst)),
+        Prop::ParticleEmitRoom => Value::Whole(i64::from(system.emit_room)),
         Prop::ParticleLifetime => Value::Vector(system.lifetime.to_vec()),
         Prop::ParticleSpeed => Value::Vector(system.speed.to_vec()),
         Prop::ParticleSize => Value::Vector(system.size.to_vec()),
@@ -7437,6 +7444,7 @@ fn set_particle(system: &mut ParticleSystem, prop: &Prop, value: Value) {
         (Prop::ParticleLooping, Value::Toggle(on)) => system.looping = on,
         (Prop::ParticleRate, Value::Number(n)) => system.rate = n.max(0.0),
         (Prop::ParticleBurst, Value::Whole(n)) => system.burst = whole(n),
+        (Prop::ParticleEmitRoom, Value::Whole(n)) => system.emit_room = whole(n).min(65536),
         (Prop::ParticleLifetime, Value::Vector(v)) if v.len() == 2 => system.lifetime = pair(&v, 0.01),
         (Prop::ParticleSpeed, Value::Vector(v)) if v.len() == 2 => system.speed = [v[0], v[1]],
         (Prop::ParticleSize, Value::Vector(v)) if v.len() == 2 => system.size = pair(&v, 0.0),
@@ -8054,6 +8062,8 @@ mod tests {
         assert_eq!(world.get::<ParticleSystem>(entity).unwrap().lifetime, [0.01, 4.0], "never less than a moment");
         assert!(set_component(&mut world, entity, &Prop::ParticleBurst, Value::Whole(12)));
         assert_eq!(get_particle(&world, entity, Prop::ParticleBurst), Some(Value::Whole(12)));
+        assert!(set_component(&mut world, entity, &Prop::ParticleEmitRoom, Value::Whole(-5)));
+        assert_eq!(get_particle(&world, entity, Prop::ParticleEmitRoom), Some(Value::Whole(0)));
         assert_eq!(Prop::ParticleOpacityEnd.lock_key(), "color_end");
     }
 

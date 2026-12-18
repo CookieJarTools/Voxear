@@ -227,6 +227,11 @@ pub struct ParticleSystem {
     pub rate: f32,
     /// How many it sends out at once as each round starts.
     pub burst: u32,
+    /// Room for particles sent out at a place by `emit`, on top of its own:
+    /// as many as may be out at once. Emitting into a system with none
+    /// gives it room, which starts its particles over once.
+    #[serde(skip_serializing_if = "is_no_room")]
+    pub emit_room: u32,
     /// How long each lives, in seconds.
     pub lifetime: [f32; 2],
     /// How fast each sets out, in metres a second.
@@ -813,6 +818,7 @@ impl Default for ParticleSystem {
             looping: true,
             rate: 10.0,
             burst: 0,
+            emit_room: 0,
             lifetime: [2.0, 3.0],
             speed: [1.0, 2.0],
             size: [0.2, 0.3],
@@ -895,6 +901,7 @@ impl ParticleSystem {
             (self.trails != ParticleTrails::Off, "Trails"),
             (self.graph.is_some(), "Graph"),
             (self.sub_emitter.sends() || self.fed > 0, "Sub Emitter"),
+            (self.emit_room > 0, "Emit Room"),
         ];
         needs
             .into_iter()
@@ -930,12 +937,13 @@ impl ParticleSystem {
     /// every round that starts in that time.
     pub fn capacity(&self) -> u32 {
         if self.fed > 0 {
-            return self.fed.min(MAX_SIMULATED_PARTICLES);
+            return self.fed.saturating_add(self.emit_room).min(MAX_SIMULATED_PARTICLES);
         }
         let longest = self.lifetime[0].max(self.lifetime[1]).max(0.01);
         let stream = (self.rate.max(0.0) * longest).ceil() as u64;
         let rounds = if self.looping { (longest / self.duration.max(0.01)).ceil().max(1.0) as u64 } else { 1 };
-        (u64::from(self.burst) * rounds + stream).min(u64::from(MAX_SIMULATED_PARTICLES)) as u32
+        let own = u64::from(self.burst) * rounds + stream + u64::from(self.emit_room);
+        own.min(u64::from(MAX_SIMULATED_PARTICLES)) as u32
     }
 
     /// How many particles' room in the pool a simulated system takes: its
@@ -1057,6 +1065,35 @@ impl Component for ParticlePlayback {}
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ParticleTime(pub f32);
 
+fn is_no_room(room: &u32) -> bool {
+    *room == 0
+}
+
+/// The most particles sent out at a place in a frame, among every system
+/// (`emit`); those past it are not.
+pub const MAX_PLACED: usize = 4096;
+
+/// Particles to send out at a place from a playing system, as scripts ask
+/// (see [`ParticleEmits`]): which system and which of its effect's
+/// emitters, how many, where in the world, and the speed they take on
+/// besides their own.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ParticleEmit {
+    pub entity: Entity,
+    pub emitter: u32,
+    pub count: u32,
+    pub position: Vec3,
+    pub velocity: Vec3,
+}
+
+/// This frame's particles sent out at a place, and which frame's they are:
+/// the simulation sends them out once, as it next steps.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ParticleEmits {
+    pub frame: u64,
+    pub list: Vec<ParticleEmit>,
+}
+
 /// The Objs of a particle effect open on its own to be worked on, an
 /// emitter each, in the effect's order: their sub-emitters feed one another
 /// by their places here as the effect's emitters do once it is played.
@@ -1129,7 +1166,6 @@ pub(crate) fn gather(
 ) -> (Vec<GpuParticleSystem>, Vec<Drawn>, Option<u32>, Vec<RapidsSpray>) {
     let query =
         world.query_ref::<(Entity, &ParticleSystem, &Transform, Option<&WorldTransform>, Option<&ParticlePlayback>)>();
-    let effects = world.resource::<ParticleEffects>();
     let graphs = world.resource::<ParticleGraphs>();
     let halving = world.resource::<ParticleHalfSize>().is_none_or(|halving| halving.0);
     let mut systems: Vec<(f32, GpuParticleSystem, Drawn)> = Vec::new();
@@ -1906,7 +1942,6 @@ pub(crate) fn lights(
     use crate::gpu::{GpuLight, LIGHT_POINT, NO_SHADOW, NO_TEXTURE};
     let query =
         world.query_ref::<(Entity, &ParticleSystem, &Transform, Option<&WorldTransform>, Option<&ParticlePlayback>)>();
-    let effects = world.resource::<ParticleEffects>();
     let mut found: Vec<(f32, GpuLight)> = Vec::new();
     for (entity, own, transform, at, playback) in query.without::<Destroying>() {
         if !sees(entity) {

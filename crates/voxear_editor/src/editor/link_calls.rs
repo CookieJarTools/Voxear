@@ -764,6 +764,8 @@ impl Editor {
             "box_model.sheet_save" | "box_model.sheet_load" => self.box_model_sheet(call, args, renderer),
             "box_model.glow" => self.box_model_glow(args, renderer),
             "particles.bake_flipbook" => self.particles_bake_flipbook(args, renderer),
+            "particles.emit" => self.particles_emit(args),
+            "particles.play" => self.particles_play(args),
             "play" => {
                 if self.is_playing() {
                     return done(json!({ "playing": true }));

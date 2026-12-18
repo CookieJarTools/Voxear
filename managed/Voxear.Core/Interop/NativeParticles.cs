@@ -61,6 +61,7 @@ internal static unsafe class NativeParticles
 	public const int DistortionStrength = 48;
 	public const int DistortionSplit = 49;
 	public const int DistortionWidth = 50;
+	public const int EmitRoom = 51;
 
 	/// <summary>
 	/// A value the effect a system plays shows: EffectValue, plus 16 for each emitter before the one it is of, plus
@@ -72,6 +73,9 @@ internal static unsafe class NativeParticles
 	/// <summary>What is asked in words, through NativeComponent's texts: the effect a system plays, read and set.</summary>
 	public const int Effect = 0;
 	public const int SetEffect = 1;
+
+	/// <summary>Particles sent out at a place, in words: the emitter, how many, then where and their speed, or nothing.</summary>
+	public const int Emit = 3;
 
 	/// <summary>
 	/// A curve or the gradient, as words: SizeCurve and the rest read it, plus Change to set it. Keys a line each,

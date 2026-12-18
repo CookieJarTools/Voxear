@@ -17,6 +17,7 @@ mod docs_pictures;
 mod docs_steps;
 mod drawer;
 mod flipbook_calls;
+mod particle_calls;
 mod framing;
 mod graph_calls;
 mod voxshade_calls;

@@ -9764,3 +9764,66 @@ fn sub_emitters_send_out_their_emitter_where_particles_are_born_die_or_strike() 
     let sparks = struck - 4;
     assert!((40..=160).contains(&sparks) && sparks % 10 == 0, "ten for each strike: {sparks}");
 }
+
+/// A playing system that sends out nothing of its own, green, with room for particles sent out at a place; and,
+/// after two frames, twenty sent out two metres to the right of it and fifteen two metres to the left, thrown up.
+/// How many are alive `frames` frames later, and the picture.
+fn emitted_at_places(frames: u32) -> Option<(u32, Vec<u8>)> {
+    use voxear_render::{ParticleEmit, ParticleEmits, ParticlePlayback, ParticleSpace, ParticleSystem, Sky};
+    let mut renderer = renderer()?;
+    let mut world = World::new();
+    world.spawn((Camera::default(), Transform::from_position(Vec3::new(0.0, 1.5, -6.0))));
+    world.insert_resource(Sky { ambient: 0.1, ..Sky::default() });
+    let cube = renderer.primitive(Primitive::Cube).unwrap();
+    let grey = MaterialDesc { base_color: [0.3, 0.3, 0.3, 1.0], ..MaterialDesc::default() };
+    let grey = renderer.add_material(&grey).unwrap();
+    let wall = Transform::new(Vec3::new(0.0, 2.0, 3.0), Quat::IDENTITY, Vec3::new(12.0, 6.0, 0.2));
+    world.spawn((MeshRenderer::new(cube, grey), wall));
+    let quiet = ParticleSystem {
+        rate: 0.0,
+        burst: 0,
+        emit_room: 64,
+        lifetime: [3.0, 3.0],
+        speed: [0.2, 0.4],
+        angle: 180.0,
+        gravity: 0.0,
+        space: ParticleSpace::World,
+        color: [0.2, 1.0, 0.3, 1.0],
+        color_end: [0.2, 1.0, 0.3, 1.0],
+        ..sparks()
+    };
+    let mut time = 10.0;
+    let playback = ParticlePlayback { started: time, stopped: None };
+    let entity = world.spawn((quiet, playback, Transform::from_position(Vec3::new(0.0, 1.0, 0.0))));
+    world.insert_resource(steady_post());
+    run(&mut renderer, &world, &mut time, 0);
+    let at = |x: f32, count: u32, velocity: Vec3| {
+        ParticleEmit { entity, emitter: 0, count, position: Vec3::new(x, 1.0, 0.0), velocity }
+    };
+    world.insert_resource(ParticleEmits { frame: 1, list: vec![at(2.0, 20, Vec3::ZERO), at(-2.0, 15, Vec3::Y)] });
+    let stats = run(&mut renderer, &world, &mut time, frames);
+    Some((stats.particles.alive, renderer.read_pixels().unwrap().2))
+}
+
+#[test]
+fn a_playing_system_sends_out_particles_at_a_place_once_each_time_it_is_asked() {
+    let Some((alive, pixels)) = emitted_at_places(20) else { return };
+    keep_image("particles emitted at places.png", &pixels);
+    assert_eq!(alive, 35, "twenty and fifteen, sent out once though the list stays");
+    // Green on both sides, none in the middle where the system itself is.
+    let all = (0..360u32).flat_map(|y| (0..640u32).map(move |x| (x, y)));
+    let green: Vec<(u32, u32)> = all.filter(|&at| rgb_at(&pixels, at)[1] > rgb_at(&pixels, at)[0] + 60).collect();
+    let (left, middle, right) = (
+        green.iter().filter(|(x, _)| *x < 240).count(),
+        green.iter().filter(|(x, _)| (290..350).contains(x)).count(),
+        green.iter().filter(|(x, _)| *x > 400).count(),
+    );
+    assert!(left > 10 && right > 10 && middle == 0, "left {left}, middle {middle}, right {right}");
+    // Those thrown up have gone higher than those that were not.
+    let rows = |pick: &dyn Fn(u32) -> bool| {
+        let rows: Vec<u32> = green.iter().filter(|(x, _)| pick(*x)).map(|(_, y)| *y).collect();
+        rows.iter().sum::<u32>() as f32 / rows.len().max(1) as f32
+    };
+    let (one, other) = (rows(&|x| x < 240), rows(&|x| x > 400));
+    assert!((one - other).abs() > 15.0, "one side thrown up: rows {one} and {other}");
+}

@@ -4614,6 +4614,11 @@ is worked out on the CPU, the same on every machine; drawing, culling and erosio
     house 3 km off put away and back when the camera goes there, a wolf beside it and a barrel near kept waiting.
 - Throughout: chunks culled against the frustum and last frame's depth, and the smallest save and network data
   (only changes from what a build or a seed makes, as commands while few and compacted deltas once many).
+  - ~~**Smallest changes:**~~ done. Block changes version 6: places as how far from the last, counts as varints, and
+    compressed only where that is smaller, so a few changes go raw, a handful of bytes each. One block dug 48 → 25
+    bytes, ten scattered 146 → 101, a room hollowed 54 → 52; a 6,924-block file 418 → 407. Saves, joins and
+    `Blocks.CaptureEdits` all take it. Tests: one block, a tunnel, scattered blocks and a room, each read back, and
+    version 5 still read.
 
 ## World building (done)
 

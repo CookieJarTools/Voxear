@@ -27,9 +27,17 @@
 //! thousands of blocks: a hand-built town of 2.5 million changed blocks
 //! went from 10 MB to 42 KB.
 //!
+//! Since version 6, after the version a byte says whether the rest is
+//! compressed: a few changes are left as they are, a handful of bytes each,
+//! as zstd's own frame would be larger than they; many are compressed. The
+//! counts are in as few bytes as they take, and each chunk's place and each
+//! link's start are how far they are from the last, so a change of one block
+//! takes twenty-five bytes where it took forty-eight.
+//!
 //! Version 4 and before were compressed with lz4 and listed each block
 //! with its place, two bytes each; version 1 had no fills, version 2 no
-//! links. All are read.
+//! links. Version 5 was always compressed and kept places and counts four
+//! bytes each. All are read.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -44,8 +52,20 @@ const MAGIC: &[u8; 8] = b"VXBLOCKS";
 /// The format this version writes. 4 is 3's, written once dungeons went into
 /// dimensions of their own: changes of an older file may lie in a dungeon
 /// that was under the land and is rock now.
-/// 5 keeps blocks one by one as runs, compressed with zstd.
-pub const VERSION: u32 = 5;
+/// 5 keeps blocks one by one as runs, compressed with zstd. 6 compresses
+/// only where that is smaller, and keeps places as how far each is from the
+/// last.
+pub const VERSION: u32 = 6;
+
+/// Version 6's byte after the version: the rest as it is, or compressed.
+const RAW: u8 = 0;
+const ZSTD: u8 = 1;
+
+/// Writes `value`, which may be below zero, in as few bytes as it takes:
+/// near zero either way, few bytes.
+fn put_signed(bytes: &mut Vec<u8>, value: i32) {
+    put_varint(bytes, ((value << 1) ^ (value >> 31)) as u32);
+}
 
 /// How hard changes are compressed: zstd's usual level, quick both ways.
 const LEVEL: i32 = 3;
@@ -524,10 +544,38 @@ impl BlockEdits {
     }
 
     pub fn to_bytes(&self) -> Vec<u8> {
+        let body = self.runs_body(true);
+        let mut bytes = MAGIC.to_vec();
+        bytes.extend(VERSION.to_le_bytes());
+        let packed = zstd::encode_all(&body[..], LEVEL).expect("compressing in memory");
+        match packed.len() < body.len() {
+            true => {
+                bytes.push(ZSTD);
+                bytes.extend(packed);
+            }
+            false => {
+                bytes.push(RAW);
+                bytes.extend(body);
+            }
+        }
+        bytes
+    }
+
+    /// The changes as runs, uncompressed: places and counts as near as
+    /// version 6 keeps them, or four bytes each as version 5 kept them.
+    fn runs_body(&self, near: bool) -> Vec<u8> {
         let mut body = Vec::new();
-        body.extend((self.chunks.len() as u32).to_le_bytes());
+        match near {
+            true => put_varint(&mut body, self.chunks.len() as u32),
+            false => body.extend((self.chunks.len() as u32).to_le_bytes()),
+        }
+        let mut last = [0i32; 3];
         for (key, change) in &self.chunks {
-            key.iter().for_each(|v| body.extend(v.to_le_bytes()));
+            match near {
+                true => (0..3).for_each(|axis| put_signed(&mut body, key[axis].wrapping_sub(last[axis]))),
+                false => key.iter().for_each(|v| body.extend(v.to_le_bytes())),
+            }
+            last = *key;
             match change {
                 ChunkChange::Blocks(changed) => {
                     body.push(0);
@@ -562,17 +610,37 @@ impl BlockEdits {
                 }
             }
         }
-        self.put_links(&mut body);
-        let mut bytes = MAGIC.to_vec();
-        bytes.extend(VERSION.to_le_bytes());
-        bytes.extend(zstd::encode_all(&body[..], LEVEL).expect("compressing in memory"));
-        bytes
+        match near {
+            true => self.put_near_links(&mut body),
+            false => self.put_links(&mut body),
+        }
+        body
     }
 
-    /// The bytes version 4 wrote, its blocks one by one and compressed with
-    /// lz4, marked as of `version` (1 to 4): for testing how older files
-    /// are read.
+    /// Each link where it is from, as how far from the last link's start,
+    /// and how far to what it drives, a byte each way; how many first.
+    fn put_near_links(&self, body: &mut Vec<u8>) {
+        let near = |(from, to): &&([i32; 3], [i32; 3])| (0..3).all(|i| (to[i] - from[i]).abs() <= 127);
+        let links: Vec<_> = self.links.iter().filter(near).collect();
+        put_varint(body, links.len() as u32);
+        let mut last = [0i32; 3];
+        for (from, to) in links {
+            (0..3).for_each(|axis| put_signed(body, from[axis].wrapping_sub(last[axis])));
+            last = *from;
+            body.extend((0..3).map(|i| (to[i] - from[i]) as i8 as u8));
+        }
+    }
+
+    /// The bytes an older version wrote: version 5's runs, always compressed
+    /// with zstd; else version 4's blocks one by one compressed with lz4,
+    /// marked as of `version` (1 to 4). For testing how older files are read.
     pub fn to_bytes_as(&self, version: u32) -> Vec<u8> {
+        if version == 5 {
+            let mut bytes = MAGIC.to_vec();
+            bytes.extend(5u32.to_le_bytes());
+            bytes.extend(zstd::encode_all(&self.runs_body(false)[..], LEVEL).expect("compressing in memory"));
+            return bytes;
+        }
         let mut body = Vec::new();
         body.extend((self.chunks.len() as u32).to_le_bytes());
         for (key, change) in &self.chunks {
@@ -624,18 +692,29 @@ impl BlockEdits {
         let version = u32::from_le_bytes(bytes[8..12].try_into().expect("four bytes"));
         ensure!((1..=VERSION).contains(&version), "block changes of version {version}, past {VERSION}");
         let body = match version {
-            5.. => zstd::decode_all(&bytes[12..]).context("its changes do not decompress")?,
+            6.. => match bytes.get(12) {
+                Some(&RAW) => bytes[13..].to_vec(),
+                Some(&ZSTD) => zstd::decode_all(&bytes[13..]).context("its changes do not decompress")?,
+                _ => bail!("block changes packed an unknown way"),
+            },
+            5 => zstd::decode_all(&bytes[12..]).context("its changes do not decompress")?,
             _ => lz4_flex::decompress_size_prepended(&bytes[12..]).context("its changes do not decompress")?,
         };
+        let near = version >= 6;
         let mut read = Reader { bytes: &body, at: 0 };
         let word = |b: &[u8]| u32::from_le_bytes(b.try_into().expect("four bytes"));
-        let count = word(read.take(4)?);
+        let count = if near { read.varint()? } else { word(read.take(4)?) };
         let mut chunks = BTreeMap::new();
+        let mut last = [0i32; 3];
         for _ in 0..count {
             let mut key = [0i32; 3];
-            for v in &mut key {
-                *v = i32::from_le_bytes(read.take(4)?.try_into().expect("four bytes"));
+            for (axis, v) in key.iter_mut().enumerate() {
+                *v = match near {
+                    true => last[axis].wrapping_add(read.signed()?),
+                    false => i32::from_le_bytes(read.take(4)?.try_into().expect("four bytes")),
+                };
             }
+            last = key;
             let change = match read.take(1)?[0] {
                 0 if version >= 5 => {
                     ChunkChange::Blocks(read.runs(false)?.into_iter().map(|(index, block, _)| (index, block)).collect())
@@ -690,12 +769,17 @@ impl BlockEdits {
         }
         let mut links = Vec::new();
         if version >= 3 {
-            let count = word(read.take(4)?);
+            let count = if near { read.varint()? } else { word(read.take(4)?) };
+            let mut last = [0i32; 3];
             for _ in 0..count {
                 let mut from = [0i32; 3];
-                for v in &mut from {
-                    *v = i32::from_le_bytes(read.take(4)?.try_into().expect("four bytes"));
+                for (axis, v) in from.iter_mut().enumerate() {
+                    *v = match near {
+                        true => last[axis].wrapping_add(read.signed()?),
+                        false => i32::from_le_bytes(read.take(4)?.try_into().expect("four bytes")),
+                    };
                 }
+                last = from;
                 let by = read.take(3)?;
                 links.push((from, std::array::from_fn(|i| from[i] + i32::from(by[i] as i8))));
             }
@@ -737,6 +821,12 @@ impl<'a> Reader<'a> {
             }
         }
         bail!("a number too long")
+    }
+
+    /// A number that may be below zero (see `put_signed`).
+    fn signed(&mut self) -> Result<i32> {
+        let value = self.varint()?;
+        Ok((value >> 1) as i32 ^ -((value & 1) as i32))
     }
 
     /// A chunk's runs, each block one by one with its fill: read where
@@ -930,6 +1020,34 @@ mod tests {
         assert!(
             matches!(BlockEdits::from_bytes(&old).unwrap().chunks[&[0, 0, 0]], ChunkChange::Blocks(ref list) if list == &[(7, AIR)])
         );
+    }
+
+    #[test]
+    fn a_few_changes_go_as_a_few_bytes_each_uncompressed_and_many_compressed_and_version_five_reads_the_same() {
+        let size = |cells: &[([i32; 3], BlockId)]| {
+            let edits = BlockEdits::of_cells(cells.iter().map(|&(at, block)| (at, block, FULL)));
+            let (now, before) = (edits.to_bytes(), edits.to_bytes_as(5));
+            assert_eq!(BlockEdits::from_bytes(&now).unwrap(), edits);
+            assert_eq!(BlockEdits::from_bytes(&before).unwrap(), edits, "version 5 read");
+            (now.len(), before.len(), now[12])
+        };
+        // A block dug, as a player does in a moment: raw, a third of what version 5 took.
+        let (one, was, packed) = size(&[([1000, 40, -2000], AIR)]);
+        assert_eq!(packed, RAW);
+        assert!(one <= 25 && one * 2 < was + 4, "one block: {one} bytes, was {was}");
+        // Ten blocks dug along a tunnel, and ten scattered over a few chunks.
+        let tunnel: Vec<_> = (0..10).map(|x| ([1000 + x, 40, -2000], AIR)).collect();
+        let (dug, was_dug, _) = size(&tunnel);
+        assert!(dug <= 27 && dug * 2 < was_dug + 4, "a tunnel: {dug} bytes, was {was_dug}");
+        let scattered: Vec<_> = (0..10).map(|i| ([i * 37, 40 + i, i * -53], 7)).collect();
+        let (spread, was_spread, _) = size(&scattered);
+        assert!(spread < was_spread, "scattered: {spread} bytes, was {was_spread}");
+        // A room of 8000 blocks hollowed: compressed, and no larger than before.
+        let room: Vec<_> = (0..20).flat_map(|y| (0..20).flat_map(move |z| (0..20).map(move |x| ([x, y, z], AIR)))).collect();
+        let (hollow, was_hollow, packed) = size(&room);
+        assert!(hollow <= was_hollow, "a room: {hollow} bytes, was {was_hollow}");
+        // Measured, for the record.
+        eprintln!("one {one}/{was}, tunnel {dug}/{was_dug}, scattered {spread}/{was_spread}, room {hollow}/{was_hollow} ({packed})");
     }
 
     #[test]

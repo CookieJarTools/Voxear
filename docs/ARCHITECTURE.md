@@ -4877,7 +4877,11 @@ world was made as (`blocks::edits`), in a `.blocks` file for the editor's and in
 so to players who join. Since version 5 a chunk's blocks one by one are kept as runs along the chunk's order (x, then
 z, then up), each its start after the last, its length and its block as varints (and its fill, for smooth ground),
 and the whole compressed with zstd: Fantasy City's 2.56 M changed blocks went from 10.3 MB (lz4, four bytes a block)
-to 42 KB, read in 3.7 ms. Versions 1–4 are still read; `BlockEdits::to_bytes_as` writes them for tests.
+to 42 KB, read in 3.7 ms. Version 6 keeps counts as varints and each chunk's place and each link's start as how far
+from the last (zigzag varints), and a byte after the version says whether the rest is compressed: zstd only where
+that is smaller, so a few changes, as a game sends while it plays, go raw. One block dug is 25 bytes where version 5
+took 48, ten scattered 101 against 146; large edits are as before (a 6,924-block file 418 → 407 bytes). Versions
+1–5 are still read; `BlockEdits::to_bytes_as` writes them for tests.
 Generated block ground (`blocks::generate`) takes a world generator's heights a column at a time, and from its
 Volume how far into the ground each block is, which pushes cliffs in and out and hollows caves; a generator with no
 Volume has the world's own overhangs and caves wired into a copy of its graph as the nodes that make them, so both

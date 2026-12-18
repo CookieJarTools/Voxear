@@ -615,6 +615,52 @@ fn a_scene_a_tool_writes_is_read_again_unless_edits_wait() {
 }
 
 #[test]
+fn a_material_variant_takes_its_parents_values_and_writes_only_its_own() {
+    let dir = hello_copy();
+    let Some((mut renderer, mut editor)) = open(dir.path()) else { return };
+    // Numbers as close as an f32 holds them, one or several.
+    let near = |value: &Value, want: &[f64]| {
+        let got: Vec<f64> = match value.as_array() {
+            Some(items) => items.iter().filter_map(Value::as_f64).collect(),
+            None => value.as_f64().into_iter().collect(),
+        };
+        got.len() == want.len() && got.iter().zip(want).all(|(got, want)| (got - want).abs() < 1e-5)
+    };
+    let made = done(&mut editor, &mut renderer, "asset.create", json!({ "kind": "Material", "folder": "Stone" }));
+    let stone = made["asset"].clone();
+    let grey = json!({ "color": [0.5, 0.5, 0.5], "roughness": 0.9, "foliage": true });
+    done(&mut editor, &mut renderer, "material.set", json!({ "asset": stone, "values": grey }));
+    let variant = done(&mut editor, &mut renderer, "material.variant", json!({ "asset": stone }))["asset"].clone();
+    let path = variant["path"].as_str().unwrap().to_string();
+    assert!(path.ends_with("Variant.material"), "named after its parent: {path}");
+    // At first all its parent's values, and none of its own.
+    let read = done(&mut editor, &mut renderer, "material.get", json!({ "asset": variant }));
+    assert!(near(&read["values"]["roughness"], &[0.9]) && read["own"] == json!([]), "{read}");
+    assert_eq!(read["parent"]["path"], stone["path"]);
+    // Its own roughness, and no foliage: only those written.
+    let changes = json!({ "roughness": 0.3, "foliage": false });
+    let read = done(&mut editor, &mut renderer, "material.set", json!({ "asset": variant, "values": changes }));
+    assert_eq!((read["own"].clone(), read["cleared"].clone()), (json!(["roughness"]), json!(["foliage"])));
+    let text = std::fs::read_to_string(dir.path().join(&path)).unwrap();
+    assert!(text.contains("parent") && !text.contains("color"), "only what differs is written:\n{text}");
+    // The parent's colour changed shows in the variant; its own roughness stays.
+    let red = json!({ "color": [0.9, 0.1, 0.1] });
+    done(&mut editor, &mut renderer, "material.set", json!({ "asset": stone, "values": red }));
+    let read = done(&mut editor, &mut renderer, "material.get", json!({ "asset": variant }));
+    let values = &read["values"];
+    let followed = near(&values["color"], &[0.9, 0.1, 0.1]) && near(&values["roughness"], &[0.3]);
+    // Foliage off, as a material leaves it out.
+    assert!(followed && values.get("foliage").is_none_or(|on| *on == json!(false)), "{values}");
+    // No material is a parent of itself, through its variants or not.
+    assert!(ask(&mut editor, &mut renderer, "material.set", json!({ "asset": stone, "parent": variant })).is_err());
+    assert!(ask(&mut editor, &mut renderer, "material.set", json!({ "asset": stone, "parent": stone })).is_err());
+    // Without a parent it keeps how it looks, written whole.
+    let read = done(&mut editor, &mut renderer, "material.set", json!({ "asset": variant, "parent": null }));
+    assert!(read.get("parent").is_none() && near(&read["values"]["color"], &[0.9, 0.1, 0.1]), "{read}");
+    assert!(read["own"].as_array().unwrap().iter().any(|key| key == "color"));
+}
+
+#[test]
 fn a_box_models_sheet_goes_out_as_a_picture_and_comes_back_painted_and_a_colour_of_it_glows() {
     let dir = hello_copy();
     let Some((mut renderer, mut editor)) = open(dir.path()) else { return };

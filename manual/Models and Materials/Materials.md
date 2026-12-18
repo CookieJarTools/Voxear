@@ -105,6 +105,21 @@ Whoever plays the game can swap a material's pictures with a [[Texture Packs|tex
 
 Click the arrow on a material's **Shader** field to draw it with another shader in place of **Standard**: one built in, such as Water, Lava or Toon, or a short file of your own that changes its colour, how light falls on it, or moves its vertices. Its properties show as fields under the material's settings. See [[Custom Shaders]].
 
+## Material variants
+
+A variant is a material that takes its values from another, its parent, and changes only some: a mossy stone that is the stone with a greener colour, or a wet road that is the road with less roughness. Change the parent and every variant changes with it, except in what the variant sets for itself.
+
+- Right-click a material in the Project panel and choose **Create Material Variant**. The variant appears beside it with all its parent's values.
+- Change any field of the variant: only that is kept as its own.
+- The **Parent** field at the top of a material's Inspector shows what it is a variant of. Pick or drop another material there to make it a variant of that one; it keeps how it looks, and keeps as its own only what differs. Clear it to make the material whole again.
+- A variant can have variants of its own, up to eight deep. A material cannot be a variant of itself, or of its own variants.
+
+From a terminal, `material.variant` makes a variant, `material.get` lists what a material comes to with what it sets itself, and `material.set` changes its values or its parent:
+
+```bash
+vox editor call material.set '{"asset": "Materials/Mossy Stone.material", "values": {"color": [0.3, 0.5, 0.2]}}'
+```
+
 ## The material file
 
 A material is a small text file:
@@ -129,6 +144,7 @@ normal_map = "c81f3e0a9b2d4c6e8f1a3b5d7e9f0a2c"
 - `color_map`, `metallic_map`, `normal_map` and `emissive_map` name pictures by their IDs, from their `.meta` files, so the link survives a picture being renamed.
 - `tint_mask` names a picture that says where an Obj's tints fall on the material: red the first, green the second, blue the third, black none (see [[Tints and Parts]]).
 - `shader` names a custom shader by its ID, and `[properties]` holds the values the material gives it. See [[Custom Shaders]].
+- `parent` names the material a variant takes its values from, by its ID. Its file then holds only what it changes, and `cleared` lists what it puts back to the default where its parent sets something, such as a map taken away.
 
 A model's own materials, with their pictures, can be written out as material files to edit. See [[Models]].
 

@@ -41,6 +41,64 @@ impl Editor {
         view.fill_materials(&mut self.ui, &materials, &remap, self.game.content.db());
     }
 
+    /// Makes a variant of the material at `material` beside it, selected
+    /// and named to be renamed.
+    pub(super) fn make_material_variant(&mut self, material: &str, renderer: &mut Renderer) -> Result<String> {
+        let guid = self.game.content.db().guid_of(material).with_context(|| format!("{material} has no GUID"))?;
+        let made = project_files::material_variant(&self.game.project.root, material, guid)?;
+        self.project_event(ProjectEvent::Changed { select: Some(made.clone()), rename: true }, renderer);
+        Ok(made)
+    }
+
+    /// Opens the object picker under `anchor` for the material the one at
+    /// `material` is a variant of.
+    pub(super) fn browse_material_parent(&mut self, material: &str, anchor: NodeId) {
+        let choices = self.asset_choices(AssetKind::Material);
+        let target = PickFor::MaterialParent { material: material.to_string() };
+        self.picker.open(&mut self.ui, (target, anchor), "Select Material", choices, "");
+    }
+
+    /// A material dragged from the Project panel onto a material's Parent.
+    pub(super) fn drop_material_parent(&mut self, material: &str, source: &DragSource, renderer: &mut Renderer) {
+        let Some(path) = self.dragged_asset(source) else { return };
+        if self.asset_kind(&path) != Some(AssetKind::Material) {
+            return self.notify("Only a material is a material's parent");
+        }
+        if let Err(error) = self.set_material_parent(material, Some(&path), renderer) {
+            self.notify(&format!("{error:#}"));
+        }
+    }
+
+    /// Makes the material at `material` a variant of the one at `parent`,
+    /// or of none: it keeps how it looks, its file writing only what
+    /// differs from its parent. Refused for itself or one of its own
+    /// variants.
+    pub(super) fn set_material_parent(
+        &mut self,
+        material: &str,
+        parent: Option<&str>,
+        renderer: &mut Renderer,
+    ) -> Result<()> {
+        let db = self.game.content.db();
+        let guid = db.guid_of(material).with_context(|| format!("{material} has no GUID"))?;
+        let parent = parent.map(|path| db.guid_of(path).with_context(|| format!("{path} has no GUID"))).transpose()?;
+        if let Some(parent) = parent {
+            anyhow::ensure!(parent != guid, "A material cannot be its own parent");
+            let own = self.game.content.material_variants(guid);
+            anyhow::ensure!(!own.contains(&parent), "A material cannot be a variant of its own variant");
+        }
+        // As it looks now, its parent's latest values in it, which the Inspector may not have caught up with.
+        let data = self.game.content.material_data(guid)?;
+        self.game.content.save_material(renderer, material, &MaterialData { parent, ..data })?;
+        self.asset_changed(renderer, material);
+        // Shown again, with its parent and the values it now takes.
+        let item = self.inspector.asset_view().map(|view| view.item().clone()).filter(|item| item.path == material);
+        if let Some(item) = item {
+            self.inspector.show_asset(&mut self.ui, &self.game, &item);
+        }
+        Ok(())
+    }
+
     /// Opens the object picker under `anchor` for a picture for a map of
     /// the material at `material`.
     pub(super) fn browse_material_map(&mut self, material: &str, map: MaterialMap, anchor: NodeId) {

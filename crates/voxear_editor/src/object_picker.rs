@@ -99,6 +99,9 @@ pub enum PickFor {
     GraphClip { graph: String, slot: crate::animation_graph_inspector::GraphClip },
     /// A map of the material at this path, for a picture.
     MaterialMap { material: String, map: voxear_engine::MaterialMap },
+    /// The parent of the material at this path, for the material it is a
+    /// variant of.
+    MaterialParent { material: String },
     /// A material of the model at this path, for the `.material` it draws with.
     Remap { model: String, part: String },
     /// A part of the model an Obj draws whole, by its node, for the material

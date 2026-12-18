@@ -307,6 +307,11 @@ pub enum AssetAction {
         map: MaterialMap,
         source: DragSource,
     },
+    /// Open the object picker under `anchor` for the material the one at
+    /// this path is a variant of.
+    BrowseParent { material: String, anchor: NodeId },
+    /// Something was dragged onto the Parent of the material at this path.
+    DropParent { material: String, source: DragSource },
     /// Open the object picker under `anchor` for the `.material` a part of
     /// the model at this path draws with.
     BrowseRemap {
@@ -436,6 +441,8 @@ struct SceneRow {
 /// A material's fields, and the values they were last saved with.
 struct MaterialFields {
     data: MaterialData,
+    /// The material it is a variant of, with its path.
+    parent: (Slot, Option<String>),
     color: [NodeId; 3],
     metallic: NodeId,
     roughness: NodeId,
@@ -1060,6 +1067,16 @@ impl AssetView {
             Some(ShaderEdit::Changed) => return Some(AssetAction::SaveMaterial(material, fields.data.clone())),
             None => {}
         }
+        let (slot, path) = &fields.parent;
+        if let Some(source) = ui.dropped_onto(slot.field) {
+            return Some(AssetAction::DropParent { material, source });
+        }
+        if ui.clicked(slot.arrow) {
+            return Some(AssetAction::BrowseParent { material, anchor: slot.field });
+        }
+        if let Some(path) = path.clone().filter(|_| ui.clicked(slot.field)) {
+            return Some(AssetAction::Ping(path));
+        }
         for (map, (slot, path)) in MaterialMap::ALL.into_iter().zip(&fields.maps) {
             let material = self.item.path.clone();
             if let Some(source) = ui.dropped_onto(slot.field) {
@@ -1578,9 +1595,22 @@ fn length(seconds: f64) -> String {
 /// A material's values, to edit.
 fn material(ui: &mut Ui, root: NodeId, file: &std::path::Path, game: &Game) -> Option<MaterialFields> {
     let text = std::fs::read_to_string(file).ok()?;
-    let data: MaterialData = toml::from_str(&text).ok()?;
     let db = game.content.db();
+    // A variant shows its parent's values where it sets none of its own.
+    let parent_text = |guid| {
+        let entry = db.get(guid).ok_or_else(|| anyhow::anyhow!("no material {guid}"))?;
+        Ok(std::fs::read_to_string(db.file(&entry.path))?)
+    };
+    let data = voxear_engine::material_variants::resolve(&text, parent_text).ok()?;
     let rows = part(ui, root, "Material", "material");
+    let parent_slot = slot(ui, rows, "Parent", "material");
+    let parent_path = data.parent.and_then(|guid| db.get(guid)).map(|entry| entry.path.clone());
+    show_slot(ui, parent_slot, parent_path.as_deref(), "Material");
+    ui.set_tooltip(
+        ui.parent(parent_slot.field).unwrap_or(parent_slot.field),
+        "The material this one is a variant of: it takes that one's values where it sets none of its own",
+        None,
+    );
     // Built once the material's own rows are, so its section follows theirs; the Shader field goes first.
     let shader_row = ui.panel(rows, Style::column());
     let (color, color_swatch) = color_row(ui, rows, "Colour");
@@ -1652,6 +1682,7 @@ fn material(ui: &mut Ui, root: NodeId, file: &std::path::Path, game: &Game) -> O
     let shader = ShaderFields::build(ui, (shader_row, root), &data, game.content.shaders(), db);
     let fields = MaterialFields {
         data,
+        parent: (parent_slot, parent_path),
         color,
         metallic,
         roughness,

@@ -1455,6 +1455,11 @@ impl Editor {
             ProjectEvent::NewDimension { folder, anchor } => self.browse_dimension_kinds(folder, anchor),
             ProjectEvent::NewDataAsset { folder, anchor } => self.browse_definitions(folder, anchor),
             ProjectEvent::MakeVoxelPrint(model) => self.make_print_of(&model, renderer),
+            ProjectEvent::MakeMaterialVariant(material) => {
+                if let Err(error) = self.make_material_variant(&material, renderer) {
+                    self.notify(&format!("Could not make a variant of {material}: {error:#}"));
+                }
+            }
             ProjectEvent::WantsParts(path) => {
                 let parts = objs::model_parts(&mut self.game, renderer, &path);
                 if parts.is_empty() {
@@ -1647,6 +1652,8 @@ impl Editor {
             AssetAction::DropMap { material, map, source } => {
                 self.drop_material_map(&material, map, &source, renderer);
             }
+            AssetAction::BrowseParent { material, anchor } => self.browse_material_parent(&material, anchor),
+            AssetAction::DropParent { material, source } => self.drop_material_parent(&material, &source, renderer),
             AssetAction::BrowseRemap { model, part, anchor } => self.browse_remap(&model, &part, anchor),
             AssetAction::DropRemap { model, part, source } => self.drop_remap(&model, &part, &source, renderer),
             AssetAction::ExtractMaterials(model) => self.extract_materials(&model, renderer),
@@ -3257,6 +3264,15 @@ impl Editor {
                 }
                 (PickFor::MaterialMap { material, map }, Chosen::Value(pick)) => {
                     self.pick_material_map(&material, map, &pick, renderer);
+                }
+                (PickFor::MaterialParent { material }, Chosen::Value(pick)) => {
+                    let parent = match pick {
+                        Pick::Asset(Some(path)) => Some(path),
+                        _ => None,
+                    };
+                    if let Err(error) = self.set_material_parent(&material, parent.as_deref(), renderer) {
+                        self.notify(&format!("{error:#}"));
+                    }
                 }
                 (PickFor::Remap { model, part }, Chosen::Value(pick)) => self.pick_remap(&model, &part, &pick, renderer),
                 (PickFor::MaterialShader { material }, Chosen::Value(pick)) => {

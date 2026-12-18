@@ -820,6 +820,18 @@ pub fn duplicate(root: &Path, path: &str) -> Result<String> {
     Ok(copy)
 }
 
+/// Makes a variant of the `.material` at `path` beside it, named after it
+/// with a name not yet taken: a material that takes all its values from
+/// `parent`, that one's GUID, until it is given its own. Returns its path.
+pub fn material_variant(root: &Path, path: &str, parent: voxear_assets::AssetGuid) -> Result<String> {
+    ensure!(path.ends_with(".material"), "only a material has variants");
+    let name = path.rsplit('/').next().unwrap_or(path);
+    let (base, extension) = split_extension(name);
+    let made = join(self::parent(path), &unique(&root.join(self::parent(path)), &format!("{base} Variant"), extension));
+    std::fs::write(root.join(&made), format!("parent = \"{parent}\"\n")).with_context(|| format!("writing {made}"))?;
+    Ok(made)
+}
+
 /// Copies files and folders from outside the project into `folder` (from
 /// the project's folder), as dropped on the Project panel, and returns their
 /// project paths. A name already taken is numbered, and a script then

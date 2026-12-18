@@ -165,6 +165,9 @@ pub enum ProjectEvent {
     /// Make Voxel Print was chosen on the model at this path: the editor
     /// makes a print of it beside it.
     MakeVoxelPrint(String),
+    /// Create Material Variant was chosen on the material at this path: the
+    /// editor makes a variant of it beside it.
+    MakeMaterialVariant(String),
 }
 
 /// A part of a model, or an Obj of a prefab, shown after it when it is
@@ -335,6 +338,7 @@ enum MenuAction {
     NewDimension,
     NewDataAsset,
     MakeVoxelPrint,
+    MakeMaterialVariant,
 }
 
 /// How long a pinged file stays lit, in seconds.
@@ -1282,6 +1286,8 @@ impl ProjectView {
                 matches!(entry, Entry::File(file) if contents.files[file].kind == FileKind::Asset(AssetKind::Scene));
             let model =
                 matches!(entry, Entry::File(file) if contents.files[file].kind == FileKind::Asset(AssetKind::Model));
+            let material =
+                matches!(entry, Entry::File(file) if contents.files[file].kind == FileKind::Asset(AssetKind::Material));
             let duplicates = matches!(entry, Entry::File(_)) && open_to_new;
             drop(contents);
             if scene {
@@ -1289,6 +1295,10 @@ impl ProjectView {
             }
             if model {
                 menu.add(MenuItem::new("Make Voxel Print").enabled(open_to_new), MenuAction::MakeVoxelPrint);
+            }
+            if material {
+                let variant = MenuItem::new("Create Material Variant").enabled(open_to_new);
+                menu.add(variant, MenuAction::MakeMaterialVariant);
             }
             menu.add(MenuItem::new("Show in Files"), MenuAction::Reveal);
             menu.add(MenuItem::new("Copy Path"), MenuAction::CopyPath);
@@ -1433,6 +1443,7 @@ impl ProjectView {
             },
             MenuAction::OpenAdditively => vec![ProjectEvent::OpenAdditively(item)],
             MenuAction::MakeVoxelPrint => vec![ProjectEvent::MakeVoxelPrint(item.path.clone())],
+            MenuAction::MakeMaterialVariant => vec![ProjectEvent::MakeMaterialVariant(item.path.clone())],
             MenuAction::Favourite => {
                 let mut contents = self.contents.borrow_mut();
                 let Some(path) = entry.and_then(|entry| contents.mark_path(entry).map(str::to_string)) else {

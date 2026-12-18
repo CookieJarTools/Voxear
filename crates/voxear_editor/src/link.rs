@@ -1994,6 +1994,33 @@ pub const CALLS: &[CallInfo] = &[
         returns: "{}",
     },
     CallInfo {
+        name: "material.get",
+        about: "A material's values as they come to, a variant's laid over its parent's; its parent; and which keys \
+                its own file writes and which it puts back to their defaults.",
+        args: &[arg("asset", ArgKind::Asset, "")],
+        changes: false,
+        returns: "{ asset, parent?, values: { color, metallic, … }, own: [key], cleared: [key] }",
+    },
+    CallInfo {
+        name: "material.set",
+        about: "Sets a material's values, as material.get gives them, and its parent: a variant writes only what \
+                differs from its parent. Shown at once wherever it and its variants are drawn.",
+        args: &[
+            arg("asset", ArgKind::Asset, ""),
+            maybe("values", ArgKind::Value, "The keys to change, as material.get's `values`."),
+            maybe("parent", ArgKind::Asset, "The material it is a variant of; null for none."),
+        ],
+        changes: true,
+        returns: "as material.get",
+    },
+    CallInfo {
+        name: "material.variant",
+        about: "Makes a variant of a material beside it, as the Project panel's Create Material Variant does.",
+        args: &[arg("asset", ArgKind::Asset, "")],
+        changes: true,
+        returns: "{ asset }",
+    },
+    CallInfo {
         name: "asset.create",
         about: "Makes a new file as the Project panel's Create menu does, with a name not yet taken.",
         args: &[

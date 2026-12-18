@@ -40,6 +40,14 @@ use crate::{
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct MaterialData {
+    /// The material this one is a variant of: it takes that one's values,
+    /// and its file writes only what it changes (see `material_variants`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent: Option<AssetGuid>,
+    /// In a variant's file, the keys its parent sets that it puts back to
+    /// their defaults. Empty once read.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cleared: Vec<String>,
     #[serde(default = "default_color")]
     pub color: [f32; 3],
     #[serde(default)]
@@ -161,6 +169,8 @@ pub enum PropertyValue {
 impl Default for MaterialData {
     fn default() -> Self {
         Self {
+            parent: None,
+            cleared: Vec::new(),
             color: default_color(),
             metallic: 0.0,
             roughness: default_roughness(),
@@ -1123,9 +1133,17 @@ impl Content {
             bail!("{path} is in a package from the package cache, which is not changed");
         }
         let file = mounts.file(path);
-        std::fs::write(&file, toml::to_string(data)?).with_context(|| format!("writing {}", file.display()))?;
+        let text = match data.parent {
+            Some(parent) => crate::material_variants::variant_text(data, &self.material_data(parent)?)?,
+            None => toml::to_string(data)?,
+        };
+        std::fs::write(&file, text).with_context(|| format!("writing {}", file.display()))?;
         let Some(guid) = self.db.guid_of(path) else { return Ok(()) };
         self.texts.remove(&guid);
+        // Its variants change with it, where they do not set their own.
+        for variant in self.material_variants(guid) {
+            self.upload_material_again(renderer, variant)?;
+        }
         // A block drawn with it may be seen through now, or no longer: worlds of blocks take their blocks up again.
         self.blocks_version += 1;
         let own = self.asset_materials.get(&AssetRef::asset(guid, None)).copied();
@@ -2534,10 +2552,35 @@ impl Content {
         handles.into_iter().try_for_each(|handle| renderer.update_material(handle, look))
     }
 
-    /// A `.material` asset's values.
+    /// A `.material` asset's values: a variant's laid over its parent's.
     pub fn material_data(&mut self, guid: AssetGuid) -> Result<MaterialData> {
         let (text, path) = self.asset_text(guid, AssetKind::Material)?;
-        toml::from_str(&text).with_context(|| format!("reading {path}"))
+        let parent_text = |parent| Ok(self.asset_text(parent, AssetKind::Material)?.0);
+        crate::material_variants::resolve(&text, parent_text).with_context(|| format!("reading {path}"))
+    }
+
+    /// The `.material` assets that are variants of the one at `guid`, and
+    /// variants of those, which change as it does.
+    pub fn material_variants(&mut self, guid: AssetGuid) -> Vec<AssetGuid> {
+        let materials: Vec<AssetGuid> =
+            self.db.entries().filter(|entry| entry.kind == AssetKind::Material).map(|entry| entry.guid).collect();
+        let parents: Vec<(AssetGuid, AssetGuid)> = materials
+            .into_iter()
+            .filter_map(|material| {
+                let text = self.asset_text(material, AssetKind::Material).ok()?.0;
+                Some((material, crate::material_variants::parent_of(&text)?))
+            })
+            .collect();
+        let mut found = vec![guid];
+        let mut at = 0;
+        while let Some(&parent) = found.get(at) {
+            let children = parents.iter().filter(|(child, of)| *of == parent && !found.contains(child));
+            let children: Vec<AssetGuid> = children.map(|(child, _)| *child).collect();
+            found.extend(children);
+            at += 1;
+        }
+        found.remove(0);
+        found
     }
 
     /// What the GPU draws the `.material` asset at `guid` with: `data`, its

@@ -14,6 +14,7 @@ pub mod dungeons;
 pub mod towns;
 mod clip_reads;
 mod content;
+pub mod material_variants;
 pub mod content_build;
 pub mod debug_texts;
 pub mod dimension_saves;

@@ -2007,6 +2007,17 @@ together (`MAX_DECALS`).
 **Shaders.** Shaders are Slang modules. A material is a Definition: a shader plus parameter values. Material
 variants inherit from a parent and override only what differs.
 
+**Material variants** *(implemented)*. A `.material` with `parent` (a GUID) writes only the keys it changes, and
+`cleared` the keys its parent sets that it puts back to their defaults, `properties.<name>` for one of a custom
+shader's properties (`material_variants`). Reading one (`Content::material_data`) lays each file's keys over its
+parent's, from the top of the chain down, a custom shader's properties merged one by one, and only then reads
+the result as a material, so everything downstream sees plain values. Writing one (`save_material`) compares its
+values with its parent's as they come to and keeps what differs. Saving a material uploads its variants again,
+found by the `parent` their files name (`material_variants`). Chose writing the differences into the file over
+keeping a flag a value: a variant reads as what it is, a parent's change reaches it with nothing to update, and
+the content build already ships a parent, as it ships every GUID a file names. A loop is refused, as are chains
+more than eight deep. Variants are of material files; a material written into a scene is whole.
+
 **Easy.**
 - A material browser with live-rendered presets: PBR lit, unlit, foliage, glass, water, skin, hair, decal, UI, and
   particle lit/unlit.

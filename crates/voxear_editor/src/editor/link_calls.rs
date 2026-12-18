@@ -771,6 +771,16 @@ impl Editor {
             "blend_shapes.set" => self.blend_shapes_set(args),
             "animator.set" | "animator.trigger" | "animator.go_to" => self.animator_call(call, args),
             "asset.create" => self.asset_create(args, renderer),
+            "material.get" => self.material_get(args),
+            "material.set" => self.material_set(args, renderer),
+            "material.variant" => {
+                let (_, path, kind) = link::resolve_project_asset(&self.game, need(args, "asset")?)?;
+                if kind != AssetKind::Material {
+                    return Err(bad(format!("{path} is not a material")));
+                }
+                let made = self.make_material_variant(&path, renderer).map_err(failed)?;
+                done(json!({ "asset": link::asset_ref(&self.game, &made) }))
+            }
             "asset.rename" | "asset.move" | "asset.duplicate" | "asset.delete" => self.asset_file(call, args, renderer),
             "box_model.sheet_save" | "box_model.sheet_load" => self.box_model_sheet(call, args, renderer),
             "box_model.glow" => self.box_model_glow(args, renderer),
@@ -2031,6 +2041,76 @@ impl Editor {
             }
         }
         done(answer)
+    }
+
+    /// A material's values as they come to, its parent, and what its own
+    /// file writes.
+    fn material_get(&mut self, args: &Json) -> Called {
+        let (guid, path, kind) = link::resolve_project_asset(&self.game, need(args, "asset")?)?;
+        if kind != AssetKind::Material {
+            return Err(bad(format!("{path} is not a material")));
+        }
+        let data = self.game.content.material_data(guid).map_err(failed)?;
+        let file = self.game.content.db().mounts().file(&path);
+        let own: toml::Table = std::fs::read_to_string(&file)
+            .ok()
+            .and_then(|text| toml::from_str(&text).ok())
+            .unwrap_or_default();
+        let cleared = own.get("cleared").cloned().map(|list| json!(list)).unwrap_or_else(|| json!([]));
+        let written: Vec<&String> = own.keys().filter(|key| *key != "parent" && *key != "cleared").collect();
+        let parent = data.parent.and_then(|parent| self.game.content.db().get(parent)).map(|entry| entry.path.clone());
+        let values = serde_json::to_value(voxear_engine::MaterialData { parent: None, ..data });
+        let mut values = values.map_err(|error| failed(error.into()))?;
+        if let Some(values) = values.as_object_mut() {
+            values.remove("cleared");
+        }
+        let asset = link::asset_ref(&self.game, &path);
+        let mut answer = json!({ "asset": asset, "values": values, "own": written, "cleared": cleared });
+        if let Some(parent) = parent {
+            answer["parent"] = link::asset_ref(&self.game, &parent);
+        }
+        done(answer)
+    }
+
+    /// Sets a material's values and its parent, and answers as `material.get`.
+    fn material_set(&mut self, args: &Json, renderer: &mut Renderer) -> Called {
+        let (guid, path, kind) = link::resolve_project_asset(&self.game, need(args, "asset")?)?;
+        if kind != AssetKind::Material {
+            return Err(bad(format!("{path} is not a material")));
+        }
+        if let Some(parent) = args.get("parent") {
+            let parent = match parent {
+                Json::Null => None,
+                reference => Some(link::resolve_project_asset(&self.game, reference)?),
+            };
+            if let Some((_, parent, kind)) = &parent
+                && *kind != AssetKind::Material
+            {
+                return Err(bad(format!("{parent} is not a material")));
+            }
+            let parent = parent.map(|(_, parent, _)| parent);
+            self.set_material_parent(&path, parent.as_deref(), renderer).map_err(|error| bad(format!("{error:#}")))?;
+        }
+        if let Some(changes) = args.get("values") {
+            let Some(changes) = changes.as_object() else { return Err(bad("values is an object of keys")) };
+            let data = self.game.content.material_data(guid).map_err(failed)?;
+            let mut values = serde_json::to_value(&data).map_err(|e| failed(e.into()))?;
+            for (key, value) in changes {
+                if key == "parent" || key == "cleared" {
+                    return Err(bad(format!("{key} is not one of a material's values; give `parent` beside them")));
+                }
+                values[key] = value.clone();
+            }
+            let data: voxear_engine::MaterialData =
+                serde_json::from_value(values).map_err(|error| bad(format!("a material's values: {error}")))?;
+            self.game.content.save_material(renderer, &path, &data).map_err(failed)?;
+            self.asset_changed(renderer, &path);
+            let item = self.inspector.asset_view().map(|view| view.item().clone()).filter(|item| item.path == path);
+            if let Some(item) = item {
+                self.inspector.show_asset(&mut self.ui, &self.game, &item);
+            }
+        }
+        self.material_get(&json!({ "asset": path }))
     }
 
     fn asset_create(&mut self, args: &Json, renderer: &mut Renderer) -> Called {

@@ -2861,7 +2861,14 @@ plain C# in a package (see Packages). They build on input and physics (M4) and, 
   either way. Manual: VoxShade's From a terminal. Tests: a pulsing glow built, wired and compiled through the
   calls, a loop and a missing port refused, a node's kind and numbers changed, a property taken out with its node,
   and a node added to a graph open in its panel.
-- VoxShade to come: material variants, and work moved
+- **Material variants ✅.** A material names its **Parent** and takes that one's values, keeping only what it
+  changes; changing the parent changes its variants, except where they set their own. The Project panel's
+  **Create Material Variant**, and the Inspector's Parent field, which keeps a material's look as it becomes a
+  variant. `material.variant`, `material.get` and `material.set` from `vox editor call`; scripts name materials as
+  before. Manual: Materials' Material variants. Tests: values laid over a parent's, written back as only what
+  differs, a chain and a loop, a custom shader's properties one by one; through the calls, a variant made, changed,
+  following its parent's change, refused as its own parent, and made whole.
+- VoxShade to come: work moved
   to the vertex stage: the shader interface hands nothing from `vertex` to `surface` yet, and the vertex output
   every pass shares (mesh shaders included) would need values of the graph's own first (see
   [ARCHITECTURE.md](ARCHITECTURE.md#materials-and-voxshade)).

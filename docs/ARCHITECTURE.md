@@ -4548,8 +4548,9 @@ for the LOD history. Plants never reach the CPU's per-instance work (glass sort,
 tracking, meshlet sums by chunk), but a frame that traces them on the CPU (a reflection probe's capture, a bake)
 gathers them as instances, as before, and `ViewOptions::plants_on_gpu` off does so always. A chunk outside the view
 is left out unless it casts shadows and the shadow it throws along the sun, as long as twice its radius over the
-sun's height (200 m at most), reaches into the view; a chunk that starts casting is noted as a change to the sun's
-kept pages, which keep plants.
+sun's height (200 m at most), reaches into the view. The sun's kept pages keep plants, so where a chunk's shadow
+falls is noted as a change to them (`Foliage::shadows_changed`) when it starts casting and when it stops: past its
+shadow distance, cut by the shadow budget, out of reach, its plants taken away, or its Foliage built again or gone.
 
 **Tracks.** Only drawn, so on the GPU: each view keeps a map of the ground round its camera (1024 texels of 6 cm a
 side), holding the world's cells modulo its size so it scrolls without copying; a compute pass clears what came

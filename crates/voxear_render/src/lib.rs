@@ -4541,7 +4541,7 @@ impl View {
         let marking = profile_marker!("Mark Still").scope();
         if caching || virtual_sun || virtual_lamps {
             self.shadow_cache.mark_still(&mut extracted, opaque_count, assets);
-            self.shadow_cache.note_plants(&self.foliage.started_casting, offset);
+            self.shadow_cache.note_plants(&self.foliage.shadows_changed, offset);
             self.shadow_cache.note_blocks(&seen_blocks);
             self.shadow_cache.note_terrains(&seen_terrains);
         } else {

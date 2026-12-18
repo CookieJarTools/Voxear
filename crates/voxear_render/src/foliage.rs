@@ -231,9 +231,21 @@ struct Chunk {
     /// Its plants among the Foliage's records, those not taken away.
     records: Range<u32>,
     /// The last gather that sent it, where its instances started then
-    /// among the plants' (`u32::MAX` when made on the CPU), and whether it
-    /// cast shadows.
+    /// among the plants' (`u32::MAX` when made on the CPU), and whether its
+    /// shadow may be in the sun's kept pages: it cast when last sent, and
+    /// has not been noted as stopping since.
     sent: (u64, u32, bool),
+}
+
+/// A chunk a gather sent: its Foliage, its place among the Foliage's
+/// chunks, whether it cast the frame before, and its jobs, or its plants
+/// among the frame's own instances.
+struct SentChunk {
+    entity: Entity,
+    place: usize,
+    was: bool,
+    jobs: Range<usize>,
+    own: Range<usize>,
 }
 
 /// A Foliage's instances, built once, kept until it changes.
@@ -269,9 +281,21 @@ struct Built {
     /// once written there.
     records: Option<(Vec<GpuPlant>, Arc<PlantSet>)>,
     block: Option<Range<u32>>,
+    /// The plants taken away as the last gather found them.
+    removed: Arc<PlantSet>,
 }
 
 impl Built {
+    /// Where the shadows of its chunks may be in the sun's kept pages, each a
+    /// sphere round where one falls along `sun`, as they no longer are once
+    /// noted: for plants taken away, a Foliage built again or gone.
+    fn shadows_kept(&mut self, sun: Option<Vec3>) -> impl Iterator<Item = [f32; 4]> + '_ {
+        self.chunks.iter_mut().filter(|chunk| chunk.sent.2).map(move |chunk| {
+            chunk.sent.2 = false;
+            shadow_reach(chunk.centre, chunk.radius, sun).0
+        })
+    }
+
     /// How many plants it keeps records of.
     fn record_count(&self) -> u64 {
         self.records.as_ref().map_or(0, |(records, _)| records.len() as u64)
@@ -378,9 +402,12 @@ pub(crate) struct FoliageCache {
     pub kinds: Vec<GpuPlantKind>,
     kind_owners: Vec<Entity>,
     pub on_gpu: bool,
-    /// Where chunks of plants started casting shadows the last gather, each a
-    /// sphere round where their shadows fall, for the sun's kept pages.
-    pub started_casting: Vec<[f32; 4]>,
+    /// Where chunks of plants started or stopped casting shadows the last
+    /// gather, each a sphere round where their shadows fall, for the sun's
+    /// kept pages: one drawn without a chunk lacks its shadow, and one drawn
+    /// with it keeps its shadow once it no longer casts, is taken away or
+    /// its Foliage goes.
+    pub shadows_changed: Vec<[f32; 4]>,
 }
 
 /// The plants of every Foliage a view drew in a frame: what the renderer
@@ -481,7 +508,9 @@ impl FoliageCache {
         self.jobs.clear();
         self.kinds.clear();
         self.kind_owners.clear();
-        self.started_casting.clear();
+        self.shadows_changed.clear();
+        // Each chunk sent, to tell once the budget has had its say whether it casts.
+        let mut sent: Vec<SentChunk> = Vec::new();
         // Each mesh's sphere, and each mesh and material's impostor, looked up once for every Foliage drawing them:
         // a world's grown plants have a Foliage to each column, all of one plant.
         let mut spheres: Vec<(MeshHandle, Option<(Vec3, f32)>)> = Vec::new();
@@ -575,7 +604,9 @@ impl FoliageCache {
                     let made = build(foliage, &plants.plants, model, look, bounds, (impostor, from), voxels, origin);
                     match entry {
                         Entry::Occupied(mut kept) => {
-                            if let Some(block) = kept.insert(made).block {
+                            let mut old = kept.insert(made);
+                            self.shadows_changed.extend(old.shadows_kept(sun));
+                            if let Some(block) = old.block {
                                 self.pool.retired.push((gather, block));
                             }
                             kept.into_mut()
@@ -589,6 +620,12 @@ impl FoliageCache {
                 .records
                 .as_ref()
                 .is_none_or(|(_, removed)| !Arc::ptr_eq(removed, &plants.removed) && **removed != *plants.removed);
+            // Plants taken away since the last gather take their shadows with them.
+            let taken = !Arc::ptr_eq(&built.removed, &plants.removed) && *built.removed != *plants.removed;
+            if taken {
+                built.removed = plants.removed.clone();
+                self.shadows_changed.extend(built.shadows_kept(sun));
+            }
             if on_gpu && stale {
                 built.make_records(&plants.plants, &plants.removed);
                 if let Some(block) = built.block.take() {
@@ -607,9 +644,16 @@ impl FoliageCache {
             };
             // Its place among this frame's kinds, once a chunk of it is sent.
             let mut kind = None;
-            for chunk in &mut built.chunks {
+            for (place, chunk) in built.chunks.iter_mut().enumerate() {
+                // One not sent, or left out, casts nothing this frame.
+                let mut unsent = |chunk: &mut Chunk| {
+                    if std::mem::take(&mut chunk.sent.2) {
+                        self.shadows_changed.push(shadow_reach(chunk.centre, chunk.radius, sun).0);
+                    }
+                };
                 let near = (chunk.centre.distance(camera) - chunk.radius).max(0.0);
                 if near > draw {
+                    unsent(chunk);
                     continue;
                 }
                 let far = chunk.centre.distance(camera) + chunk.radius;
@@ -619,13 +663,14 @@ impl FoliageCache {
                 let shadow = (!shadowless).then(|| shadow_reach(chunk.centre, chunk.radius, sun));
                 let in_view = !outside_planes(planes, chunk.centre, chunk.radius);
                 if !in_view && !shadow.is_some_and(|(_, end)| !outside_both(planes, chunk, end)) {
+                    unsent(chunk);
                     continue;
                 }
-                let (last, last_instance, last_casting) = chunk.sent;
+                let (last, last_instance, kept) = chunk.sent;
                 let sent_before = last + 1 == gather;
-                if let Some((sphere, _)) = shadow.filter(|_| !(sent_before && last_casting)) {
-                    self.started_casting.push(sphere);
-                }
+                // Whether it cast the last frame, with its shadow kept since; the budget may yet stop it casting.
+                let was = sent_before && kept;
+                let (jobs_from, own_from) = (self.jobs.len(), extracted.instances.len());
                 counts.chunks_sent += 1;
                 if on_gpu && !voxels {
                     let count = chunk.records.len() as u32;
@@ -633,6 +678,7 @@ impl FoliageCache {
                     let full = counts.sent + count > MAX_PLANTS || self.jobs.len() + pieces > MAX_PLANT_JOBS;
                     if count == 0 || full || (kind.is_none() && self.kinds.len() >= MAX_PLANT_KINDS) {
                         counts.left_out += count;
+                        unsent(chunk);
                         continue;
                     }
                     let kind = *kind.get_or_insert_with(|| {
@@ -666,12 +712,14 @@ impl FoliageCache {
                         self.jobs.push(GpuPlantJob { first, count, instance, kind, flags, _pad: [0; 3] });
                         jobs_away.push(chunk.centre.distance_squared(camera));
                     }
-                    chunk.sent = (gather, instance, !shadowless);
+                    chunk.sent = (gather, instance, kept);
                     counts.sent += count;
                     counts.casting += if shadowless { 0 } else { count };
+                    let jobs = jobs_from..self.jobs.len();
+                    sent.push(SentChunk { entity, place, was, jobs, own: own_from..own_from });
                     continue;
                 }
-                chunk.sent = (gather, u32::MAX, !shadowless);
+                chunk.sent = (gather, u32::MAX, kept);
                 let pictures = !built.impostors.is_empty() && far > picture_from;
                 // Where the whole chunk is nearer than impostors start, no plant needs looking at on its own.
                 let mixed = pictures || voxels;
@@ -703,11 +751,16 @@ impl FoliageCache {
                     let plant = Some(built.numbers[index]);
                     extracted.entities.push(Owner { entity, plant, part: None, far_side: false });
                 }
+                let own = own_from..extracted.instances.len();
+                sent.push(SentChunk { entity, place, was, jobs: jobs_from..jobs_from, own });
             }
         }
-        let pool = &mut self.pool;
+        let (pool, changed) = (&mut self.pool, &mut self.shadows_changed);
         self.built.retain(|_, built| {
             let kept = built.gathered == gather;
+            if !kept {
+                changed.extend(built.shadows_kept(sun));
+            }
             if let Some(block) = built.block.take().filter(|_| !kept) {
                 pool.retired.push((gather, block));
             }
@@ -716,6 +769,17 @@ impl FoliageCache {
         let budget = FoliageMotion::of(world).bounded().shadow_budget;
         let jobs = (self.jobs.as_mut_slice(), jobs_away.as_slice());
         counts.casting -= keep_nearest_casters(&mut extracted.instances[first..], jobs, camera, budget);
+        // Where each chunk sent starts or stops casting, the budget's say included, its shadow is drawn again.
+        let casts = |flags: u32| flags & INSTANCE_NO_SHADOW == 0;
+        for SentChunk { entity, place, was, jobs, own } in sent {
+            let casting = self.jobs[jobs].iter().any(|job| casts(job.flags))
+                || extracted.instances[own].iter().any(|plant| casts(plant.flags));
+            let chunk = &mut self.built.get_mut(&entity).expect("a chunk sent is of a Foliage kept").chunks[place];
+            if casting && !was || !casting && chunk.sent.2 {
+                self.shadows_changed.push(shadow_reach(chunk.centre, chunk.radius, sun).0);
+            }
+            chunk.sent.2 = casting;
+        }
         counts.gather_ms = started.elapsed().as_secs_f32() * 1000.0;
         self.counts = counts;
     }
@@ -915,6 +979,7 @@ fn build(
         impostor: impostor.map(|(i, _)| i),
         records: None,
         block: None,
+        removed: Arc::default(),
         voxels: Vec::new(),
         voxel_from: voxels.map_or(f32::MAX, |(.., from)| from),
         cube: voxels.map_or(0.0, |(_, cube, _)| cube * typical_scale(plants) * scale),

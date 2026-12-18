@@ -226,3 +226,109 @@ fn more_plants_than_the_objs_cap_are_drawn_on_the_gpu() {
     assert_eq!((plants.plants, plants.sent, plants.left_out), (102_400, 102_400, 0), "{plants:?}");
     assert!(plants.drawn() > 65_536, "past the 65,536 Objs a view draws: {plants:?}");
 }
+
+/// How plants stop casting their shadows in the sun's kept pages.
+#[derive(Clone, Copy, Debug)]
+enum Stop {
+    ShadowDistance,
+    Budget,
+    TakenAway,
+    FoliageGone,
+}
+
+/// Plants held still over a floor, under the sun's kept pages: once they no
+/// longer cast, by any way, the floor under them is lit again, as the pages
+/// they were drawn into are drawn again. Made on the GPU and on the CPU.
+#[test]
+fn the_shadow_of_plants_that_stop_casting_goes_from_the_suns_kept_pages() {
+    let Ok(mut renderer) = Renderer::new_offscreen(WIDTH, HEIGHT, &RendererSettings::default()) else {
+        return eprintln!("skipping: no usable GPU");
+    };
+    let mut failed = Vec::new();
+    for on_gpu in [true, false] {
+        for stop in [Stop::ShadowDistance, Stop::Budget, Stop::TakenAway, Stop::FoliageGone] {
+            let (before, after) = shadow_after_stopping(&mut renderer, on_gpu, stop);
+            if !(before < 0.6 && after > 0.9) {
+                failed.push(format!("{stop:?} on the GPU {on_gpu}: shaded {before:.2} then {after:.2}"));
+            }
+        }
+    }
+    assert!(failed.is_empty(), "the floor under the plants, against the lit floor beside it: {failed:#?}");
+}
+
+/// The floor under the plants against the lit floor beside it, while they
+/// cast and thirty frames after they stopped.
+fn shadow_after_stopping(renderer: &mut Renderer, on_gpu: bool, stop: Stop) -> (f32, f32) {
+    use voxear_render::{FoliageMotion, MeshRenderer, Sky, SunShadows};
+    let mut world = World::new();
+    let cube = renderer.primitive(Primitive::Cube).unwrap();
+    let plane = renderer.primitive(Primitive::Plane).unwrap();
+    let grey = renderer.add_material(&MaterialDesc::default()).unwrap();
+    world.spawn((MeshRenderer::new(plane, grey), Transform::new(Vec3::ZERO, Quat::IDENTITY, Vec3::splat(40.0))));
+    let foliage = Foliage {
+        mesh: cube,
+        material: grey,
+        draw_distance: 100.0,
+        fade_distance: 1.0,
+        shadow_distance: 50.0,
+        healthy_color: [1.0; 3],
+        dry_color: [1.0; 3],
+        color_spread: 8.0,
+        impostors: Impostors::Off,
+        impostor_distance: 60.0,
+        voxel_impostors: false,
+    };
+    // Nine cubes a metre across, touching, held 3 m over the floor round where the camera looks.
+    let grid: Vec<Plant> =
+        (0..9).map(|n| Plant::new([(n % 3) as f32 - 1.0, 0.0, (n / 3) as f32 - 1.0], 0.0, 1.0)).collect();
+    let grove = world.spawn((foliage, Plants::new(grid), Transform::from_position(Vec3::new(0.0, 3.0, 0.0))));
+    let looking = Vec3::new(0.0, -1.0, 1.0).normalize();
+    let camera = Transform::new(Vec3::new(0.0, 10.0, -10.0), Quat::from_rotation_arc(Vec3::Z, looking), Vec3::ONE);
+    world.spawn((Camera::default(), camera));
+    let sun = Quat::from_rotation_arc(Vec3::Z, Vec3::new(0.05, -1.0, 0.05).normalize());
+    world.spawn((Light::directional(Vec3::ONE, 3.0), Transform::new(Vec3::ZERO, sun, Vec3::ONE)));
+    world.insert_resource(Sky { ambient: 0.3, ..Sky::default() });
+    world.insert_resource(FoliageMotion { wind: 0.0, bend: 0.0, ..FoliageMotion::default() });
+    let anti_aliasing = AntiAliasing { mode: AntiAliasingMode::Off, ..AntiAliasing::default() };
+    let mut post = PostProcess { anti_aliasing, ..PostProcess::neutral() };
+    post.ambient_occlusion.enabled = false;
+    post.contact_shadows.enabled = false;
+    world.insert_resource(post);
+    let sun_shadows = Some(SunShadows::Virtual);
+    renderer.set_view_options(ViewOptions { sun_shadows, plants_on_gpu: on_gpu, ..ViewOptions::default() });
+    let mut time = 0.0;
+    // The floor straight under the plants, and lit beside them, each the mean of a patch of pixels.
+    let mut shaded = |renderer: &mut Renderer, world: &World| {
+        for _ in 0..30 {
+            time += 1.0 / 60.0;
+            renderer.render(world, time).unwrap();
+        }
+        let (_, _, pixels) = renderer.read_pixels().unwrap();
+        let patch = |cx: u32, cy: u32| {
+            let mut sum = 0u32;
+            for y in cy - 2..=cy + 2 {
+                for x in cx - 2..=cx + 2 {
+                    let i = ((y * WIDTH + x) * 4) as usize;
+                    sum += pixels[i..i + 3].iter().map(|&c| u32::from(c)).sum::<u32>();
+                }
+            }
+            sum as f32
+        };
+        // From above and behind, the plants hide the floor past them; that under them is in the middle.
+        patch(WIDTH / 2, HEIGHT / 2) / patch(WIDTH / 2 + 90, HEIGHT / 2)
+    };
+    let before = shaded(renderer, &world);
+    match stop {
+        Stop::ShadowDistance => world.get_mut::<Foliage>(grove).unwrap().shadow_distance = 0.0,
+        Stop::Budget => {
+            world.insert_resource(FoliageMotion { wind: 0.0, bend: 0.0, shadow_budget: 0, ..FoliageMotion::default() })
+        }
+        Stop::TakenAway => {
+            for number in 0..9 {
+                world.get_mut::<Plants>(grove).unwrap().remove(number);
+            }
+        }
+        Stop::FoliageGone => drop(world.despawn(grove)),
+    }
+    (before, shaded(renderer, &world))
+}

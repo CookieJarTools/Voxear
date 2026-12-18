@@ -263,10 +263,11 @@ impl ShadowCache {
         }
     }
 
-    /// Notes where chunks of a Foliage's plants started casting shadows, each
-    /// a sphere round where its shadow falls in the world, for the sun's
-    /// pages: they keep plants, and one drawn while the chunk was left out
-    /// lacks its shadow. `offset` is where the view's space has its middle.
+    /// Notes where chunks of a Foliage's plants started or stopped casting
+    /// shadows, each a sphere round where its shadow falls in the world, for
+    /// the sun's pages: they keep plants, so one drawn while the chunk was
+    /// left out lacks its shadow, and one drawn while it cast keeps it once
+    /// it no longer does. `offset` is where the view's space has its middle.
     pub fn note_plants(&mut self, spheres: &[[f32; 4]], offset: Vec3) {
         let moved = spheres.iter().map(|&[x, y, z, r]| [x - offset.x, y - offset.y, z - offset.z, r]);
         self.sun_changed.extend(moved);

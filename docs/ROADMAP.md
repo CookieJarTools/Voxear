@@ -2164,7 +2164,10 @@ Foliage shading (wrap lighting, light through the leaves, a rim of the sun's col
     were made on the GPU: all its plants' shadows, drawn into the sun's virtual pages, 0.12 ms a frame flying through
     (least 0.03), the same with no budget, as under 4,096 cast there. In the infinite-world template the swaying
     leaves' block shadows are traced in the blocks' shading, not drawn: still leaves (`bend = 0`) take 0.33 ms off the
-    flight's block shading (6.79 → 6.46 ms) and nothing off its shadow passes.
+    flight's block shading (6.79 → 6.46 ms) and nothing off its shadow passes. A chunk that stops casting, by any of
+    those or its plants taken away or its Foliage gone, has its shadow drawn out of the sun's kept pages, as one that
+    starts has it drawn in; before, the shadow stayed there until something else on those pages changed (tested on
+    the GPU, made on the GPU and on the CPU).
   - [x] Far grass from the ground's small-cube relief. A world's ground cover colours its blocks' tops past its draw
     distance as a Foliage's grown plants do (its model's colour, density by its mesh's side); as the clumps fade, that
     share of a top's small cubes (0.55 at the thickest) stand at the face in the plant's colour and the rest sink, and

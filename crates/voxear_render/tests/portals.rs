@@ -615,6 +615,7 @@ fn fields(renderer: &mut Renderer) -> (World, [Entity; 3]) {
                 leafy: false,
                 mixed: false,
                 tint: 0,
+                repeats: Default::default(),
             }
         })
         .collect();
@@ -734,6 +735,7 @@ fn timing_world(renderer: &mut Renderer) -> (World, Entity) {
                 leafy: false,
                 mixed: false,
                 tint: 0,
+                repeats: Default::default(),
             }
         })
         .collect();

@@ -11,6 +11,7 @@ Pick **Paint** along the top of the Terrain in the Inspector. Its surfaces are l
 - **Add Surface** opens the picker of the project's materials; the one you pick is added on top and picked.
 - A click picks a surface: its settings show below the list, and the brush paints it (see [[Painting]]).
 - Drag a surface by its grip to move it up or down; its cross takes it out, with what was painted of it.
+- Drop a material from the Project panel onto the list to add a surface of it on top.
 
 Each change to the list is one step to undo.
 
@@ -22,7 +23,7 @@ The surfaces stack from the bottom up. The first is the ground under the rest, w
 | --- | --- |
 | Painted | Only where it is painted |
 | Everywhere | All the ground, but where painting takes it away |
-| Rules | Where the ground's height, slope, temperature and humidity are within the ranges its rules give, and where it is painted |
+| Rules | Where the ground's height, slope, curvature, flow, temperature and humidity are within the ranges its rules give, and where it is painted |
 
 Rules follow the ground. A hill raised later is snowy at its top and rocky on its sides with no repainting, and a crater dug from a script turns its fresh walls to dirt.
 
@@ -40,6 +41,9 @@ A typical battlefield takes three: mud as the ground's surface, packed dirt **Ev
 | Fills in | With tracks, how many seconds they take to fill in again, as falling snow fills them. 0 keeps them |
 | Liquid | None, **Wet**, **Puddles** or **Lava** (see [[Wet Ground, Puddles and Lava]]) |
 | Glitter | Sparkles in the sun, as snow and sand do |
+| Tiling | **Plain** repeats its pictures every tile; **Hex** lays them in hexagons about a tile across, each moved and turned and blended into its neighbours, so no repeat lines up with another. Hex reads each picture three times |
+| Variation | How much its colour wanders over the ground, from 0 to 1: lighter and darker in patches some 20 m across, warmer and cooler in larger ones |
+| Far size | Far off, its pictures drawn again this many metres across and blended in from as many metres from the camera, all of it four times as far, so a wide field shows no small repeats. 0 for none |
 | Cover | Where it covers, as above. The ground's own surface has none |
 
 With **Rules**, its rules:
@@ -56,6 +60,11 @@ With **Rules**, its rules:
 | Temperatures | The coldest and warmest, in °C |
 | Humidity | Covers only between two humidities |
 | Humidities | The driest and wettest, from 0 for dry to 1 for wet |
+| Curvature | Covers only where the ground stands so far above or below the ground round it |
+| Curvatures | The least and most, in metres: above 0 on ridges and hilltops, below 0 in hollows and gullies |
+| Curvature size | How far round, in metres, the ground it is measured against lies: a few metres for rocks and ruts, tens for ridges |
+| Flow | Covers only where so much ground drains through |
+| Flows | The least and most, in hectares of ground uphill whose rain runs through the point: a few tenths for a gully, tens for a stream's bed. Rain is followed 64 points uphill at most, so the same tile shows the same wherever it is made |
 | Breakup | How far its edges wander, in metres or degrees, so they do not run straight along the hills' contours |
 | Breakup size | How large the wanderings are, in metres |
 
@@ -85,3 +94,9 @@ Each eases in over 3 °C and 0.08 at its edges, and wanders with the surface's *
 Each point of the ground keeps its four largest surfaces and how much of each, worked out from the covers and what was painted, and kept beside its heights in the `.heights` file. A game reads them as they are; the editor works them out again where the ground or the surfaces change. Between points, the surfaces blend, and then by their height pictures as their **Height blend** asks.
 
 A material with no height picture blends by its share alone. A surface drawn **Triplanar** blends the three directions by which way the ground faces.
+
+Past the terrain's **Basemap distance** (in its Settings, see [[Terrains]]), each surface is drawn as its pictures' average colour alone, as a basemap would show it, with no normal, height or side pictures: one read of each picture in the place of a dozen, where its detail is too small to see anyway. It eases in over the last fifth of the distance. 0, as a new terrain has it, never.
+
+### Worlds of blocks
+
+A [[Block Worlds|world of blocks]] draws its faces with the same surfaces, a picture a face, so **Tiling**, **Far size** and the basemap leave them as they are: a block's face is one picture and shows no repeat across it. Faces already vary from block to block by their biome's tints.

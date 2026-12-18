@@ -1296,7 +1296,9 @@ pub fn terrain_look(
     let material = material_of(content, renderer, data.material.as_ref())?;
     let mut surfaces = Vec::new();
     for surface in file.map_or(&[][..], |file| &file.surfaces) {
-        surfaces.push(surface_look(content, renderer, surface)?);
+        let mut look = surface_look(content, renderer, surface)?;
+        look.repeats.basemap = file.map_or(0.0, |file| file.basemap_distance);
+        surfaces.push(look);
     }
     let mut grass = Vec::new();
     for kind in file.map_or(&[][..], |file| &file.grass) {
@@ -1364,6 +1366,8 @@ pub fn surface_look(
         leafy: false,
         mixed: false,
         tint: 0,
+        // Its basemap distance is the terrain's (`terrain_look`).
+        repeats: surface.repeats(0.0),
     })
 }
 

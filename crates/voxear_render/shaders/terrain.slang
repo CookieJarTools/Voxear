@@ -447,6 +447,7 @@ bool terrainShading(VertexOut input, inout float4 base, inout float metallic, in
     spot.place = float3(local.x, input.worldPosition.y - terrain.corner.y, local.y);
     spot.dx = ddx(spot.place);
     spot.dy = ddy(spot.place);
+    spot.distance = length(input.worldPosition - push.frame->cameraPosition);
     // Dug ground is where holes are cut for it, and its walls stand up, so every surface is drawn from the sides too.
     bool dug = input.lod >= TERRAIN_DUG;
     if (!dug && terrainCut(terrain, local))

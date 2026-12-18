@@ -126,6 +126,9 @@ pub struct SurfaceLook {
     /// (`voxear_terrain::blocks::block::TINT_GRASS` or `TINT_FOLIAGE`), 0
     /// for none (see `BlockTints`).
     pub tint: u8,
+    /// What keeps its repeats from showing: hexagon tiling, colour
+    /// variation, a far span, and where it turns to its average colour.
+    pub repeats: voxear_terrain::surfaces::Repeats,
 }
 
 /// A terrain as `shaders/terrain.slang` reads it.
@@ -192,6 +195,11 @@ pub struct GpuTerrainSurface {
     pub flags: u32,
     pub tracks: f32,
     pub fills_in: f32,
+    /// One over its far span in metres (0 for none), how much its colour
+    /// wanders, and past how many metres it is its average colour (0 never).
+    pub far_scale: f32,
+    pub variation: f32,
+    pub basemap: f32,
 }
 
 const SURFACE_TRIPLANAR: u32 = 1;
@@ -203,6 +211,7 @@ const SURFACE_LEAFY: u32 = 32;
 const SURFACE_MIXED: u32 = 64;
 /// Where a block face's tint lies in its flags: two bits, 1 for the grass tint and 2 for the foliage tint.
 const SURFACE_TINT_SHIFT: u32 = 7;
+const SURFACE_HEX: u32 = 1024;
 
 /// A surface's flags for the shaders: drawn from the side, its liquid, and
 /// whether it glitters.
@@ -218,7 +227,8 @@ pub(crate) fn surface_flags(look: &SurfaceLook) -> u32 {
     let mixed = u32::from(look.mixed) * SURFACE_MIXED;
     // A face's tint, in the two bits over the rest.
     let tint = u32::from(look.tint & 3) << SURFACE_TINT_SHIFT;
-    u32::from(look.triplanar) * SURFACE_TRIPLANAR
+    let hex = u32::from(look.repeats.tiling == voxear_terrain::surfaces::Tiling::Hex) * SURFACE_HEX;
+    hex | u32::from(look.triplanar) * SURFACE_TRIPLANAR
         | liquid
         | u32::from(look.glitter) * SURFACE_GLITTER
         | leafy
@@ -917,6 +927,9 @@ pub(crate) fn gather(
                 flags: surface_flags(look),
                 tracks: look.tracks.clamp(0.0, 1.0),
                 fills_in: look.fills_in.max(0.0),
+                far_scale: if look.repeats.far_size > 0.0 { 1.0 / look.repeats.far_size.max(0.01) } else { 0.0 },
+                variation: look.repeats.variation.clamp(0.0, 1.0),
+                basemap: look.repeats.basemap.max(0.0),
             };
         }
         let surfaces_at = (SURFACES_AT + number * MAX_SURFACES * size_of::<GpuTerrainSurface>()) as u64;
@@ -1226,6 +1239,7 @@ mod tests {
             leafy: false,
             mixed: false,
             tint: 0,
+            repeats: Default::default(),
         };
         let looks = [look(7, 4.0), look(9, 2.0)];
         let mesh = proxy(&map, None, Some((&weights, &looks[..])), (0, 0), (Vec3::ZERO, 0.25));

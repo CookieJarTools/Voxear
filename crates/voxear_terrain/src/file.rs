@@ -64,6 +64,11 @@ pub struct TerrainFile {
     /// left unused.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub endless: Option<Endless>,
+    /// Past how many metres from the camera each surface is drawn as its
+    /// pictures' average colour alone, as a basemap would show it: one
+    /// sample a surface in the place of a dozen; 0 never.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub basemap_distance: f32,
 }
 
 /// How a terrain without end is made: out to how far round the camera, in
@@ -101,6 +106,7 @@ struct Written {
     holes: u32,
     grass: Vec<Grass>,
     endless: Option<Endless>,
+    basemap_distance: f32,
     heightmap: Option<String>,
     height: f32,
 }
@@ -117,6 +123,7 @@ impl Default for Written {
             holes: 0,
             grass: Vec::new(),
             endless: None,
+            basemap_distance: 0.0,
             heightmap: None,
             height: 100.0,
         }
@@ -140,6 +147,7 @@ impl From<Written> for TerrainFile {
             holes: written.holes,
             grass: written.grass,
             endless: written.endless,
+            basemap_distance: written.basemap_distance.max(0.0),
         }
     }
 }
@@ -159,6 +167,7 @@ impl Default for TerrainFile {
             holes: 0,
             grass: Vec::new(),
             endless: None,
+            basemap_distance: 0.0,
         }
     }
 }

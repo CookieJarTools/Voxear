@@ -2299,6 +2299,9 @@ pub(crate) fn gather(
                     | if blocks.covered[at >> 5] >> (at & 31) & 1 != 0 { SURFACE_COVERED } else { 0 },
                 tracks: 0.0,
                 fills_in: 0.0,
+                far_scale: 0.0,
+                variation: 0.0,
+                basemap: 0.0,
             };
         }
         let surfaces_at = (SURFACES_AT + number * MAX_BLOCK_SURFACES * size_of::<GpuTerrainSurface>()) as u64;
@@ -2777,6 +2780,7 @@ mod tests {
             leafy: false,
             mixed: false,
             tint: 0,
+            repeats: Default::default(),
         };
         // Its top drawn with surface 0, its sides with 1 and its bottom with 2.
         let looks = [look(7, 2.0), look(8, 1.0), look(9, 4.0)];

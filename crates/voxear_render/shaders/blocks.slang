@@ -759,6 +759,7 @@ bool blockCubes(
     small.place = spot.place;
     small.dx = alongU * cube;
     small.dy = alongV * cube;
+    small.distance = spot.distance;
     float2 from = float2(grid[u], grid[v]);
     int2 here = int2(floor(from));
     int2 toward = int2(across.x >= 0.0 ? 1 : -1, across.y >= 0.0 ? 1 : -1);
@@ -911,6 +912,7 @@ bool terrainShading(
     spot.place = stands - world.corner;
     spot.dx = ddx(spot.place);
     spot.dy = ddy(spot.place);
+    spot.distance = 0.0;
     TerrainLayer layer;
     if (smooth)
     {
@@ -1189,6 +1191,7 @@ float4 blockLeafLightFragment(BlockShadowOut input) : SV_Target0
         spot.place = input.place;
         spot.dx = ddx(spot.place);
         spot.dy = ddy(spot.place);
+        spot.distance = 0.0;
         float3 normal = normalize(input.normal);
         float4 tangent = float4(normalizeOr(float3(normal.y, -normal.x, 0.0), float3(1.0, 0.0, 0.0)), 1.0);
         spot = blockJoined(world, surface, spot, normal, input.surface >> 24, (input.surface >> 20) & 7);
@@ -1232,6 +1235,7 @@ void blockShadowFragment(BlockShadowOut input)
     spot.place = input.place;
     spot.dx = ddx(spot.place);
     spot.dy = ddy(spot.place);
+    spot.distance = 0.0;
     float3 normal = normalize(input.normal);
     float4 tangent = float4(normalizeOr(float3(normal.y, -normal.x, 0.0), float3(1.0, 0.0, 0.0)), 1.0);
     spot = blockJoined(world, surface, spot, normal, input.surface >> 24, (input.surface >> 20) & 7);

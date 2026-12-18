@@ -4520,12 +4520,19 @@ for the camera and each sun cascade, each vertex sliding onto the next level's g
 Heights live on the GPU in a buffer of tile slots that only changed tiles are copied into. The ground is shaded by
 the forward passes' own fragment shaders, drawn early so hills hide what is behind them; a coarse mesh a tile,
 which only rays see, gives the GI and the sea floor the ground. Surfaces: up to 32 materials, each read through the
-bindless table, so no texture arrays; each surface covers those below it by rules of height and slope with wandering
-edges, and by what was painted (a raster a surface), and each sample keeps its four largest shares (four surface
-numbers and four shares out of 255, two words) in the terrain's GPU buffer beside its heights and holes. The fragment
-shader blends the four samples round a pixel, then by the surfaces' height pictures, sampling each with gradients
-worked out before any branch; triplanar where a surface asks. Distance resampling, variants and hex tiling are to
-come. GPU culling of patches against last frame's depth, and horizon culling over the heights, come with the chunk
+bindless table, so no texture arrays; each surface covers those below it by rules of height, slope, curvature (a
+sample against the mean of eight round it a set size off) and flow (rain handed from each sample to all those below
+it round it by their drop, highest first, gathered over a tile and 64 samples past it, so a tile weighed alone
+matches it weighed whole, `surfaces::FlowTile`) with wandering edges, and by what was painted (a raster a surface),
+and each sample keeps its four largest shares (four surface numbers and four shares out of 255, two words) in the
+terrain's GPU buffer beside its heights and holes. The fragment shader blends the four samples round a pixel, then
+by the surfaces' height pictures, sampling each with gradients worked out before any branch; triplanar where a
+surface asks. Repeats (`surfaces::Repeats`): hex tiling reads a picture three times, at the corners of the skewed
+triangle round the pixel, each moved and turned by a whole-number hash of its hexagon and its normal map's bend
+turned back, weighted to the sixth power; a far span blends a second reading at a larger size in with distance;
+variation is value noise over 7, 23 and 61 m hashed by whole numbers; past the terrain's basemap distance each surface
+is its pictures' smallest mip alone. Worlds of blocks share the surfaces but leave these off, a picture a face. GPU
+culling of patches against last frame's depth, and horizon culling over the heights, come with the chunk
 culling below.
 
 **Plants.** Placed plants (trees, rocks) are a Foliage's `Plants` (`voxear_scene`), numbered by their place, kept

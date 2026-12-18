@@ -3163,8 +3163,13 @@ is worked out on the CPU, the same on every machine; drawing, culling and erosio
   each where its shares are and blended between; the ground below seen and sunlit through a hole); physics (a ball
   falls through a hole); the editor (surfaces added, painted, a hole cut and filled, each undone); shares read as
   written and worked out again when the surfaces change. Manual: Surfaces, Painting, Holes. Later: a material
-  dropped onto the surface list adds it. Still to come: distance resampling, a basemap far off, variants and hex
-  tiling against repeats; curvature and flow rules.
+  dropped onto the surface list adds it; against repeats, Hex tiling (three readings a picture, each hexagon moved
+  and turned by a whole-number hash), a far span blended in with distance, colour variation over tens of metres, and
+  a basemap distance past which each surface is its pictures' average colour, one read in the place of a dozen; rules
+  by curvature (against the ground a set size round) and by flow (hectares draining through, gathered 64 samples
+  uphill so a tile is weighed alone the same as whole). Worlds of blocks leave the repeats off, a picture a face.
+  Tests: curvature and flow rules, a tile alone against whole; GPU (plain repeats every tile, hexagons do not, the far
+  span repeats at its own size, the basemap one colour, variation wandering it).
 - ~~**Plants on terrain:**~~ done. Placed plants: a plant's place, turn, size and lean are a `Plants` component of
   its own (in `voxear_scene`), so a server with no renderer has them; the Foliage's Paint tool paints its plant
   onto whatever is below the brush, terrain or mesh, to a density, between two sizes, leaning with the ground as

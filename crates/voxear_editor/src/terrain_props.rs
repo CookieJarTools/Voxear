@@ -36,7 +36,7 @@ use voxear_terrain::{
     noise::NoiseStyle,
     raster::Rasters,
     grass::{Grass, GrassCover, MAX_GRASS},
-    surfaces::{Biome, Cover, Liquid, MAX_SURFACES, Surface},
+    surfaces::{Biome, Cover, Liquid, MAX_SURFACES, Surface, Tiling},
 };
 
 use crate::{
@@ -219,6 +219,20 @@ pub enum TerrainField {
     Cover,
     Breakup,
     BreakupSize,
+    /// What keeps the picked surface's repeats from showing: its tiling,
+    /// how much its colour wanders, and the span it is drawn at far off.
+    Tiling,
+    Variation,
+    FarSize,
+    /// Its rules by curvature and by how much ground drains through, each
+    /// switched on or off, with the size its curvature is measured over.
+    CurvatureMask,
+    Curvatures,
+    CurvatureSize,
+    FlowMask,
+    Flows,
+    /// Past how far each surface is drawn as its average colour.
+    Basemap,
     /// Add Surface's picker: a new surface of the material picked.
     NewSurface,
     /// What a picture or mesh dropped on the list of layers is taken by: a
@@ -306,7 +320,7 @@ fn surface_fields(at: usize, surface: &Surface) -> Vec<TerrainField> {
     if surface.tracks > 0.0 {
         fields.push(F::FillsIn);
     }
-    fields.extend([F::Liquid, F::Glitter]);
+    fields.extend([F::Liquid, F::Glitter, F::Tiling, F::Variation, F::FarSize]);
     if at == 0 {
         return fields;
     }
@@ -320,6 +334,14 @@ fn surface_fields(at: usize, surface: &Surface) -> Vec<TerrainField> {
         fields.push(F::HumidityMask);
         if surface.humidity.is_some() {
             fields.push(F::Humidities);
+        }
+        fields.push(F::CurvatureMask);
+        if surface.curvature.is_some() {
+            fields.extend([F::Curvatures, F::CurvatureSize]);
+        }
+        fields.push(F::FlowMask);
+        if surface.flow.is_some() {
+            fields.push(F::Flows);
         }
         fields.push(F::Breakup);
         if surface.breakup > 0.0 {
@@ -342,6 +364,9 @@ pub fn props(world: &World, entity: Entity) -> Vec<Prop> {
                 }
             }
             fields.extend([F::Material, F::TextureSize, F::Detail, F::Shadows]);
+            if world.get::<TerrainAsset>(entity).is_some() {
+                fields.push(F::Basemap);
+            }
             fields
         }
         TerrainTool::Layers => match picked(world, entity) {
@@ -494,6 +519,15 @@ pub fn label(field: TerrainField) -> &'static str {
         F::Humidities => "Humidities",
         F::Breakup => "Breakup",
         F::BreakupSize => "Breakup size",
+        F::Tiling => "Tiling",
+        F::Variation => "Variation",
+        F::FarSize => "Far size",
+        F::CurvatureMask => "Curvature",
+        F::Curvatures => "Curvatures",
+        F::CurvatureSize => "Curvature size",
+        F::FlowMask => "Flow",
+        F::Flows => "Flows",
+        F::Basemap => "Basemap distance",
         F::GrassMesh | F::NewGrass => "Mesh",
         F::GrassMaterial => "Material",
         F::GrassDensity => "Density",
@@ -528,6 +562,8 @@ pub fn unit(world: &World, entity: Entity, field: TerrainField) -> Option<&'stat
             Some("m")
         }
         F::TileSize | F::BreakupSize | F::GrassDistance => Some("m"),
+        F::FarSize | F::Curvatures | F::CurvatureSize | F::Basemap => Some("m"),
+        F::Flows => Some("ha"),
         F::GrassDensity => Some("per m²"),
         F::GrassSteepest => Some("°"),
         F::FillsIn | F::GrassSpringsBack => Some("s"),
@@ -606,6 +642,7 @@ pub fn get(game: &Game, entity: Entity, field: TerrainField) -> Option<Value> {
             Value::Choice(at, RESOLUTIONS.iter().map(|r| r.to_string()).collect())
         }
         F::Base => Value::Number(asset()?.file.base),
+        F::Basemap => Value::Number(asset()?.file.basemap_distance),
         F::Material => {
             let look = world.get::<TerrainLook>(entity)?;
             Value::Asset(match game.content.material_source(look.material)? {
@@ -650,6 +687,18 @@ pub fn get(game: &Game, entity: Entity, field: TerrainField) -> Option<Value> {
         }
         F::Breakup => Value::Number(surface()?.breakup),
         F::BreakupSize => Value::Number(surface()?.breakup_size),
+        F::Tiling => {
+            let tiling = surface()?.tiling;
+            let at = Tiling::ALL.iter().position(|&t| t == tiling).unwrap_or_default();
+            choice(at, Tiling::ALL.map(Tiling::name).to_vec())
+        }
+        F::Variation => Value::Number(surface()?.variation),
+        F::FarSize => Value::Number(surface()?.far_size),
+        F::CurvatureMask => Value::Toggle(surface()?.curvature.is_some()),
+        F::Curvatures => Value::Vector(surface()?.curvature?.to_vec()),
+        F::CurvatureSize => Value::Number(surface()?.curvature_size),
+        F::FlowMask => Value::Toggle(surface()?.flow.is_some()),
+        F::Flows => Value::Vector(surface()?.flow?.to_vec()),
         F::Biome => {
             // Any, each biome, and its own ranges where they are none's.
             let surface = surface()?;
@@ -825,6 +874,14 @@ pub fn set(game: &mut Game, entity: Entity, field: TerrainField, value: Value) -
             let Some(size) = number(&value) else { return false };
             return reshape(game, entity, |file| file.size = size.clamp(1.0, 100_000.0));
         }
+        F::Basemap => {
+            let Some(distance) = number(&value) else { return false };
+            let changed = change(world, entity, |asset: &mut TerrainAsset| {
+                asset.file.basemap_distance = distance.clamp(0.0, 1_000_000.0);
+            });
+            restyle(game, entity);
+            return changed;
+        }
         F::Resolution => {
             let Value::Choice(at, _) = value else { return false };
             let Some(&resolution) = RESOLUTIONS.get(at) else { return false };
@@ -864,6 +921,14 @@ pub fn set(game: &mut Game, entity: Entity, field: TerrainField, value: Value) -
         | F::Cover
         | F::Breakup
         | F::BreakupSize
+        | F::Tiling
+        | F::Variation
+        | F::FarSize
+        | F::CurvatureMask
+        | F::Curvatures
+        | F::CurvatureSize
+        | F::FlowMask
+        | F::Flows
         | F::Biome
         | F::TemperatureMask
         | F::Temperatures
@@ -943,6 +1008,18 @@ fn set_surface(surface: &mut Surface, field: TerrainField, value: &Value) {
         (F::Cover, Value::Choice(at, _)) => surface.cover = Cover::ALL[(*at).min(Cover::ALL.len() - 1)],
         (F::Breakup, v) => surface.breakup = number(v).unwrap_or(surface.breakup).max(0.0),
         (F::BreakupSize, v) => surface.breakup_size = number(v).unwrap_or(surface.breakup_size).max(0.1),
+        (F::Tiling, Value::Choice(at, _)) => surface.tiling = Tiling::ALL[(*at).min(Tiling::ALL.len() - 1)],
+        (F::Variation, v) => surface.variation = number(v).unwrap_or(surface.variation).clamp(0.0, 1.0),
+        (F::FarSize, v) => surface.far_size = number(v).unwrap_or(surface.far_size).clamp(0.0, 10_000.0),
+        // A ridge's top to start with, standing half a metre over what is round it.
+        (F::CurvatureMask, Value::Toggle(on)) => {
+            surface.curvature = on.then_some(surface.curvature.unwrap_or([0.5, 100.0]));
+        }
+        (F::Curvatures, v) => surface.curvature = pair(v).map(|[a, b]| [a.min(b), a.max(b)]),
+        (F::CurvatureSize, v) => surface.curvature_size = number(v).unwrap_or(surface.curvature_size).max(0.1),
+        // Gullies a hectare drains through, to start with.
+        (F::FlowMask, Value::Toggle(on)) => surface.flow = on.then_some(surface.flow.unwrap_or([1.0, 1_000_000.0])),
+        (F::Flows, v) => surface.flow = pair(v).map(|[a, b]| [a.min(b).max(0.0), a.max(b).max(0.0)]),
         (F::Biome, Value::Choice(at, _)) => match at.checked_sub(1).and_then(|at| Biome::ALL.get(at)) {
             Some(biome) => (surface.temperature, surface.humidity) = biome.ranges(),
             // Any: its climate left alone; Custom: as it is.
@@ -1222,6 +1299,7 @@ fn restyle(game: &mut Game, entity: Entity) {
             leafy: false,
             mixed: false,
             tint: 0,
+            repeats: surface.repeats(file.basemap_distance),
         });
     }
     look.surfaces = surfaces.into();

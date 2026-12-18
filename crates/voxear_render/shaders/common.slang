@@ -2083,6 +2083,11 @@ struct TerrainSurface
     // How far tracks press into it, as a share of their depth, and the seconds they take to fill in again (0 never).
     float tracks;
     float fillsIn;
+    // Far off, one over the larger span its pictures are drawn again at and blended in (0 for none); how much its
+    // colour wanders, 0 to 1; and past how many metres it is drawn as its pictures' average colour (0 never).
+    float farScale;
+    float variation;
+    float basemap;
 };
 
 static const uint TERRAIN_HOLE_WORDS = (TERRAIN_TILE_LEN + 31) / 32;
@@ -2291,6 +2296,8 @@ static const uint TERRAIN_SURFACE_MIXED = 64;
 static const uint TERRAIN_SURFACE_TINT_SHIFT = 7;
 // A world of blocks' surface the plants on it colour far off, where they are not drawn (blockCovered in blocks.slang).
 static const uint TERRAIN_SURFACE_COVERED = 512;
+// A surface's pictures laid in hexagons, each moved and turned (terrainLaid in terrain_ground.slang).
+static const uint TERRAIN_SURFACE_HEX = 1024;
 
 // A patch: its corner in the terrain's space, how wide, and level | terrain << 8.
 struct TerrainPatch

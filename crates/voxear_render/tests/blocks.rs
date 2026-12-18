@@ -89,6 +89,7 @@ fn a_field_of_blocks_is_drawn_in_its_blocks_colours_shaded_at_a_pillars_foot_and
                 leafy: false,
                 mixed: false,
                 tint: 0,
+                repeats: Default::default(),
             }
         })
         .collect();
@@ -173,6 +174,7 @@ fn torchlit_field(
                 leafy: false,
                 mixed: false,
                 tint: 0,
+                repeats: Default::default(),
             }
         })
         .collect();
@@ -371,6 +373,7 @@ fn a_chunk_dug_out_to_air_stops_being_drawn_while_far_chunks_still_stream_in() {
                 leafy: false,
                 mixed: false,
                 tint: 0,
+                repeats: Default::default(),
             }
         })
         .collect();
@@ -454,6 +457,7 @@ fn a_coarser_chunk_of_a_world_without_end_is_drawn_twice_as_large() {
                 leafy: false,
                 mixed: false,
                 tint: 0,
+                repeats: Default::default(),
             }
         })
         .collect();
@@ -540,6 +544,7 @@ fn a_world_drawn_smooth_is_a_round_hill_its_top_and_sides_blended_with_no_gaps_b
                 leafy: false,
                 mixed: false,
                 tint: 0,
+                repeats: Default::default(),
             }
         })
         .collect();
@@ -634,6 +639,7 @@ fn hollow_ball_render(gi: bool) -> Option<Vec<u8>> {
             leafy: false,
             mixed: false,
             tint: 0,
+            repeats: Default::default(),
         })
         .collect();
     let mut world = World::new();
@@ -714,6 +720,7 @@ fn bounce_off_floor_render(floor: [f32; 3]) -> Option<Vec<u8>> {
         leafy: false,
         mixed: false,
         tint: 0,
+        repeats: Default::default(),
     };
     let surfaces = [surface(floor), surface([0.9; 3])];
     // Where a face has no surface of its own: grey, as every face bounced before its surface's colour did.
@@ -819,6 +826,7 @@ fn water_blocks_are_drawn_over_the_ground_under_them_which_shows_through_tinted(
                 leafy: false,
                 mixed: false,
                 tint: 0,
+                repeats: Default::default(),
             }
         })
         .collect();
@@ -906,6 +914,7 @@ fn flowing_water_is_drawn_as_high_as_it_stands_lower_the_further_it_runs() {
                 leafy: false,
                 mixed: false,
                 tint: 0,
+                repeats: Default::default(),
             }
         })
         .collect();
@@ -988,6 +997,7 @@ fn pond(renderer: &mut Renderer, pillars: &[[i32; 2]]) -> World {
                 leafy: false,
                 mixed: false,
                 tint: 0,
+                repeats: Default::default(),
             }
         })
         .collect();
@@ -1119,6 +1129,7 @@ fn waterfall(renderer: &mut Renderer) -> World {
                 leafy: false,
                 mixed: false,
                 tint: 0,
+                repeats: Default::default(),
             }
         })
         .collect();
@@ -1294,6 +1305,7 @@ fn a_smooth_world_without_end_runs_to_the_horizon_with_no_gaps_where_its_rings_m
                 leafy: false,
                 mixed: false,
                 tint: 0,
+                repeats: Default::default(),
             }
         })
         .collect();
@@ -1382,6 +1394,7 @@ fn mountains_stand_on_the_horizon_sixteen_kilometres_off_with_no_gaps_where_the_
                 leafy: false,
                 mixed: false,
                 tint: 0,
+                repeats: Default::default(),
             }
         })
         .collect();
@@ -1522,6 +1535,7 @@ fn a_generated_worlds_biomes_show_as_different_country_snow_forest_grass_desert_
                 leafy: false,
                 mixed: false,
                 tint: 0,
+                repeats: Default::default(),
             }
         })
         .collect();
@@ -1679,6 +1693,7 @@ fn a_generated_world_builds_a_wood_of_grown_trees_and_huts_standing_level_on_its
                 leafy: false,
                 mixed: false,
                 tint: 0,
+                repeats: Default::default(),
             }
         })
         .collect();
@@ -1902,6 +1917,7 @@ fn a_generated_world_builds_a_village_of_houses_round_a_well_with_paths_from_the
                 leafy: false,
                 mixed: false,
                 tint: 0,
+                repeats: Default::default(),
             }
         })
         .collect();
@@ -2062,6 +2078,7 @@ fn towns_are_joined_by_roads_that_follow_the_ground_and_cross_water_on_bridges()
                 leafy: false,
                 mixed: false,
                 tint: 0,
+                repeats: Default::default(),
             }
         })
         .collect();
@@ -2190,6 +2207,7 @@ fn generated_view_with(
                 leafy: false,
                 mixed: false,
                 tint: look.tint,
+                repeats: Default::default(),
             }
         })
         .collect();
@@ -2842,6 +2860,7 @@ fn small_cubes_render(voxels: voxear_render::BlockVoxels, eye: Vec3, towards: Ve
                 leafy: false,
                 mixed: false,
                 tint: 0,
+                repeats: Default::default(),
             }
         })
         .collect();
@@ -2951,6 +2970,7 @@ fn meadow_render(renderer: &mut Renderer, amount: f32, voxels: voxear_render::Bl
                 leafy: false,
                 mixed: false,
                 tint: 0,
+                repeats: Default::default(),
             }
         })
         .collect();
@@ -3075,6 +3095,7 @@ fn leaves_render(sways: bool, wind: Option<f32>) -> Option<[Vec<u8>; 2]> {
                 leafy: false,
                 mixed: false,
                 tint: 0,
+                repeats: Default::default(),
             }
         })
         .collect();
@@ -3184,6 +3205,7 @@ fn pushed_leaves_render(pusher: Option<Vec3>, motion: Option<voxear_render::Foli
                 leafy: false,
                 mixed: false,
                 tint: 0,
+                repeats: Default::default(),
             }
         })
         .collect();
@@ -3356,6 +3378,7 @@ fn tree_render(look: TreeLook, eye: Vec3, towards: Vec3) -> Option<([Vec<u8>; 2]
                 leafy: face.leafy,
                 mixed: face.mixed,
                 tint: 0,
+                repeats: Default::default(),
             }
         })
         .collect();
@@ -3615,6 +3638,7 @@ fn plant_render(
                 leafy: face.leafy,
                 mixed: face.mixed,
                 tint: 0,
+                repeats: Default::default(),
             }
         })
         .collect();
@@ -3768,6 +3792,7 @@ fn a_sapling_stands_crossed_on_the_ground_and_grows_into_its_tree_stage_by_stage
                 leafy: face.leafy,
                 mixed: face.mixed,
                 tint: 0,
+                repeats: Default::default(),
             }
         })
         .collect();
@@ -3948,6 +3973,7 @@ fn sealed_room_render(kept: bool, lamp: bool, gi: bool) -> Option<Vec<u8>> {
                 leafy: false,
                 mixed: false,
                 tint: 0,
+                repeats: Default::default(),
             }
         })
         .collect();
@@ -4189,6 +4215,7 @@ fn creeping_wall_render() -> Option<Vec<u8>> {
                 leafy: false,
                 mixed: look.mixed,
                 tint: 0,
+                repeats: Default::default(),
             }
         })
         .collect();
@@ -4272,6 +4299,7 @@ fn flowers_on_grass(renderer: &mut Renderer, cover: bool) -> (usize, usize, usiz
                 leafy: false,
                 mixed: false,
                 tint: 0,
+                repeats: Default::default(),
             }
         })
         .collect();

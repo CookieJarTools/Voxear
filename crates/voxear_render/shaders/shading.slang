@@ -1250,6 +1250,7 @@ bool groundUnder(float3 world, float3 dx, float3 dy, out float height, out Terra
         spot.place = float3(local.x, height - terrain.corner.y, local.y);
         spot.dx = dx;
         spot.dy = dy;
+        spot.distance = 0.0;
         float4 tangent = float4(1.0, 0.0, 0.0, 1.0);
         if (terrain.surfaceCount == 0)
         {
@@ -1260,6 +1261,9 @@ bool groundUnder(float3 world, float3 dx, float3 dy, out float height, out Terra
             plain.flags = 0;
             plain.tracks = 0.0;
             plain.fillsIn = 0.0;
+            plain.farScale = 0.0;
+            plain.variation = 0.0;
+            plain.basemap = 0.0;
             look = terrainLayerAt(plain, spot, ground, tangent);
             return true;
         }

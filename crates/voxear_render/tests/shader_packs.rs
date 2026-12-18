@@ -478,6 +478,7 @@ fn blocks_at_evening(
                 leafy: look.color == [0.22, 0.48, 0.18],
                 mixed: false,
                 tint: 0,
+                repeats: Default::default(),
             }
         })
         .collect();
@@ -1153,6 +1154,7 @@ fn pond_in_the_sea(renderer: &mut Renderer) -> World {
                 leafy: false,
                 mixed: false,
                 tint: 0,
+                repeats: Default::default(),
             }
         })
         .collect();

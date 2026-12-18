@@ -222,6 +222,7 @@ fn scene(
                 leafy: false,
                 mixed: false,
                 tint: 0,
+                repeats: Default::default(),
             }
         })
         .collect();

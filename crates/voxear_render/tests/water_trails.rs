@@ -97,6 +97,7 @@ fn pond(renderer: &mut Renderer) -> World {
                 leafy: false,
                 mixed: false,
                 tint: 0,
+                repeats: Default::default(),
             }
         })
         .collect();

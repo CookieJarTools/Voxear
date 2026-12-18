@@ -271,6 +271,7 @@ fn thirty_two_surfaces_are_drawn_each_where_its_shares_put_it_and_blended_betwee
             leafy: false,
             mixed: false,
             tint: 0,
+            repeats: Default::default(),
         });
     }
     // 128 m across in stripes 4 m wide along x, each all of one surface.
@@ -438,6 +439,7 @@ fn a_track_maker_presses_a_track_into_snow_that_stays_until_it_fills_in() {
             leafy: false,
             mixed: false,
             tint: 0,
+            repeats: Default::default(),
         }
     };
     let surfaces = vec![look([0.3, 0.2, 0.1], 0.0), look([0.9, 0.9, 0.9], 1.0)];
@@ -609,6 +611,7 @@ fn wet_ground_puddles_lava_and_glitter_each_change_how_their_surface_looks() {
             leafy: false,
             mixed: false,
             tint: 0,
+            repeats: Default::default(),
         }
     };
     let mud = [0.5, 0.4, 0.3];
@@ -715,6 +718,7 @@ fn a_model_whose_material_blends_into_the_ground_takes_the_grounds_look_at_its_f
         leafy: false,
         mixed: false,
         tint: 0,
+        repeats: Default::default(),
     };
     let weights = Weights::from_tiles(1, 1, vec![Arc::new(WeightTile::all(0))]);
     let terrain = Terrain { weights: Some(Arc::new(weights)), ..Terrain::new(Heightmap::flat(1, 1, 0.5, 0.0)) };
@@ -778,6 +782,7 @@ fn ground_dug_out_of_a_terrain_is_drawn_in_its_dug_surface_with_no_gap_at_its_ri
             leafy: false,
             mixed: false,
             tint: 0,
+            repeats: Default::default(),
         }
     };
     // Green grass over the field, and brown earth for what digging bares.
@@ -950,4 +955,109 @@ fn a_terrain_without_ends_window_moved_under_the_camera_draws_the_same_ground() 
         .collect();
     let (darkest, brightest) = (values.iter().min().unwrap(), values.iter().max().unwrap());
     assert!(brightest - darkest > 60, "shaded by its slopes: from {darkest} to {brightest}");
+}
+
+/// Flat ground 128 m across all of one surface whose picture is a gradient,
+/// red along it and green down it, 4 m across, laid with `repeats`, seen
+/// unlit from 70 m straight up.
+fn repeated_surface(renderer: &mut Renderer, repeats: voxear_terrain::surfaces::Repeats) -> Vec<u8> {
+    use std::sync::Arc;
+    use voxear_render::SurfaceLook;
+    use voxear_terrain::surfaces::{WeightTile, Weights};
+    let mut world = World::new();
+    let rgba: Vec<u8> = (0..64 * 64).flat_map(|i| [(i % 64 * 4) as u8, (i / 64 * 4) as u8, 128, 255]).collect();
+    let source = voxear_render::TextureSource { name: "gradient", width: 64, height: 64, rgba: &rgba, srgb: false };
+    let picture = renderer.add_texture(&source).unwrap();
+    let desc = MaterialDesc { base_color_texture: Some(picture), ..MaterialDesc::default() };
+    let material = renderer.add_material(&desc).unwrap();
+    let surface = SurfaceLook {
+        material,
+        size: 4.0,
+        sharpness: 0.0,
+        triplanar: false,
+        tracks: 0.0,
+        fills_in: 0.0,
+        liquid: voxear_terrain::surfaces::Liquid::None,
+        glitter: false,
+        leafy: false,
+        mixed: false,
+        tint: 0,
+        repeats,
+    };
+    let weights = Weights::from_tiles(1, 1, vec![Arc::new(WeightTile::all(0))]);
+    let terrain = Terrain { weights: Some(Arc::new(weights)), ..Terrain::new(Heightmap::flat(1, 1, 0.5, 0.0)) };
+    let look = TerrainLook { surfaces: Arc::from([surface]), ..TerrainLook::new(material, 4.0) };
+    world.spawn((terrain, look, Transform::default()));
+    look_down(&mut world, 70.0);
+    renderer.set_view_options(ViewOptions { debug_view: voxear_render::DEBUG_VIEW_UNLIT, ..ViewOptions::default() });
+    render(renderer, &world, 3)
+}
+
+/// Over a grid of places on the ground in view, how much the colour differs
+/// on average from the colour `by` metres along x.
+fn differs_along(pixels: &[u8], by: f32) -> f32 {
+    let mut total = 0;
+    let mut count = 0;
+    for i in 0..15 {
+        for j in 0..10 {
+            let (x, z) = (24.3 + i as f32 * 3.7, 34.1 + j as f32 * 6.3);
+            let (a, b) = (from_above(70.0, x, z), from_above(70.0, x + by, z));
+            let (a, b) = (rgb_at(pixels, a.0, a.1), rgb_at(pixels, b.0, b.1));
+            total += (0..3).map(|c| (a[c] - b[c]).abs()).sum::<i32>();
+            count += 1;
+        }
+    }
+    total as f32 / count as f32
+}
+
+/// How far apart the colours over the ground in view are, the widest
+/// channel's highest less its lowest.
+fn colour_range(pixels: &[u8]) -> i32 {
+    let mut seen = Vec::new();
+    for i in 0..15 {
+        for j in 0..10 {
+            let (x, y) = from_above(70.0, 24.3 + i as f32 * 5.1, 34.1 + j as f32 * 6.3);
+            seen.push(rgb_at(pixels, x, y));
+        }
+    }
+    (0..3).map(|c| seen.iter().map(|s| s[c]).max().unwrap() - seen.iter().map(|s| s[c]).min().unwrap()).max().unwrap()
+}
+
+#[test]
+fn hex_tiling_far_spans_a_basemap_and_variation_keep_a_surfaces_repeats_from_showing() {
+    use voxear_terrain::surfaces::{Repeats, Tiling};
+    let Some(mut renderer) = renderer() else { return };
+    let plain = repeated_surface(&mut renderer, Repeats::default());
+    keep_image("terrain repeats plain.png", &plain);
+    // Laid plainly, the picture comes round again every 4 m.
+    let (again, between) = (differs_along(&plain, 4.0), differs_along(&plain, 2.0));
+    assert!(again < 12.0 && between > 40.0, "plain repeats every 4 m: {again} at 4 m, {between} at 2");
+
+    // In hexagons, each moved and turned, it does not.
+    let hex = repeated_surface(&mut renderer, Repeats { tiling: Tiling::Hex, ..Repeats::default() });
+    keep_image("terrain repeats hex.png", &hex);
+    let hexed = differs_along(&hex, 4.0);
+    assert!(hexed > again * 3.0 && hexed > 25.0, "hexagons break the repeat: {hexed} against {again}");
+
+    // A far span of 16 m: all of it from 64 m off, so the whole ground seen from 70 m up repeats every 16 m.
+    let far = repeated_surface(&mut renderer, Repeats { far_size: 16.0, ..Repeats::default() });
+    keep_image("terrain repeats far.png", &far);
+    let (at_four, at_sixteen) = (differs_along(&far, 4.0), differs_along(&far, 16.0));
+    assert!(at_four > 25.0 && at_sixteen < 12.0, "repeats every 16 m: {at_four} at 4 m, {at_sixteen} at 16");
+
+    // Past a basemap distance of 10 m, the picture's average colour alone: the ground one colour.
+    let basemap = repeated_surface(&mut renderer, Repeats { basemap: 10.0, ..Repeats::default() });
+    keep_image("terrain repeats basemap.png", &basemap);
+    let (flat, busy) = (colour_range(&basemap), colour_range(&plain));
+    assert!(flat <= 3 && busy > 150, "one colour far off: {flat} against {busy}");
+    let (x, y) = from_above(70.0, 64.0, 64.0);
+    let middle = rgb_at(&basemap, x, y);
+    // The gradient's average, about half way along red and green (brighter as the screen shows a half).
+    assert!((100..215).contains(&middle[0]) && (middle[0] - middle[1]).abs() < 8, "its average: {middle:?}");
+
+    // Varied, that colour wanders lighter and darker, warmer and cooler, over tens of metres.
+    let varied = repeated_surface(&mut renderer, Repeats { basemap: 10.0, variation: 1.0, ..Repeats::default() });
+    keep_image("terrain repeats varied.png", &varied);
+    let wandered = colour_range(&varied);
+    assert!(wandered > 20 && differs_along(&varied, 1.0) < 6.0, "wanders slowly: {wandered}");
 }

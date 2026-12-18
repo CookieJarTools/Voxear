@@ -1537,8 +1537,9 @@ pub fn making(content: &mut Content, asset: &BlockWorldAsset) -> Option<voxear_t
     // Its file as its blocks are now, so a block saved since makes it anew; a block it comes to hold changes
     // its faces alone, and nothing made is made again.
     let (file, faces) = ground_of(&asset.drawn);
-    // Its far view kept in the project's own folder of what is made, so ground seen once comes back at once.
-    let far_folder = Some(content.db().root().join(".voxear").join("FarView").join(asset.guid.to_string()));
+    // Its far view kept in the project's own folder of what is made (a built game's beside its saves), so ground seen
+    // once comes back at once.
+    let far_folder = content.far_view_folder().map(|folder| folder.join(asset.guid.to_string()));
     // Its painted maps, read by its generator and its biomes (see `voxear_terrain::generate::painted`).
     let mut generate = generate;
     if let Some(painted) = content.painted(asset.guid, false) {

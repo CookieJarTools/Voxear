@@ -167,6 +167,38 @@ impl Editor {
         done(json!({ "biomes": biomes }))
     }
 
+    /// Starts or stops profiling generators node by node, and what was
+    /// counted for one: the slowest node first.
+    pub(super) fn generator_profile(&mut self, args: &Json) -> Called {
+        use voxear_terrain::generate::profile;
+        if let Some(on) = link::opt_bool(args, "on") {
+            self.generator.set_profiling(on);
+        }
+        let GraphFile::WorldGen(path) = self.graph_file(args)? else {
+            return Err(bad("give a .worldgen".to_string()));
+        };
+        let world = match self.generator.world().filter(|_| self.generator.path() == Some(path.as_str())) {
+            Some(open) => open.clone(),
+            None => self.read_world_gen(&path)?,
+        };
+        let times = profile::times(world.graph());
+        let whole: f64 = times.iter().map(|(_, time)| time.seconds).sum();
+        let nodes: Vec<Json> = times
+            .iter()
+            .map(|(node, time)| {
+                let title = world.graph().node(*node).map_or("", |found| found.kind.title());
+                json!({
+                    "node": node.0,
+                    "title": title,
+                    "ms": time.seconds * 1000.0,
+                    "places": time.places,
+                    "share": time.seconds / whole.max(1e-12),
+                })
+            })
+            .collect();
+        done(json!({ "on": profile::is_on(), "ms": whole * 1000.0, "nodes": nodes }))
+    }
+
     /// The graph a call's `asset` names.
     fn graph_file(&self, args: &Json) -> Result<GraphFile, LinkError> {
         let (_, path, kind) = link::resolve_project_asset(&self.game, need(args, "asset")?)?;

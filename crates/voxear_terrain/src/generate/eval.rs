@@ -8,7 +8,11 @@
 
 use std::{cell::Cell, sync::Arc};
 
-use super::compile::{Kernel, V};
+use super::{
+    compile::{Kernel, V},
+    graph::NodeId,
+    profile,
+};
 
 /// How many places are worked out at a time.
 pub(crate) const BLOCK: usize = 512;
@@ -77,6 +81,10 @@ pub(crate) struct Program {
     pub steps: Vec<Step>,
     pub outputs: Vec<V>,
     pub hash: u64,
+    /// The node each step was compiled for, where one was, and the graph
+    /// they are of (see `profile::fingerprint`): what a profile counts.
+    pub owners: Vec<Option<NodeId>>,
+    pub graph: u64,
 }
 
 thread_local! {
@@ -106,8 +114,10 @@ impl Program {
         }
         let mut moved = vec![0 as V; self.steps.len()];
         let mut steps = Vec::new();
+        let mut owners = Vec::new();
         for (at, step) in self.steps.iter().enumerate().filter(|(at, _)| needed[*at]) {
             moved[at] = steps.len() as V;
+            owners.push(self.owners.get(at).copied().flatten());
             steps.push(match step {
                 Step::Given(given) => Step::Given(*given),
                 Step::Run { kernel, inputs } => Step::Run {
@@ -116,7 +126,8 @@ impl Program {
                 },
             });
         }
-        Program { steps, outputs: outputs.iter().map(|&output| moved[output as usize]).collect(), hash: self.hash }
+        let outputs = outputs.iter().map(|&output| moved[output as usize]).collect();
+        Program { steps, outputs, hash: self.hash, owners, graph: self.graph }
     }
 
     /// Runs it over `count` places, filling each of `outs` with one of what
@@ -135,13 +146,14 @@ impl Program {
             rows.resize_with(self.steps.len(), || vec![0.0; BLOCK]);
         }
         let mut made = vec![false; self.steps.len()];
+        let profiling = profile::is_on();
         let mut start = 0;
         while start < count {
             let len = (count - start).min(BLOCK);
             made.fill(false);
             let block = Block { given: &given, start, len };
             for &row in &self.outputs {
-                self.make(row as usize, &mut rows, &mut made, &block);
+                self.make(row as usize, &mut rows, &mut made, &block, profiling);
             }
             for (out, &row) in outs.iter_mut().zip(&self.outputs) {
                 out[start..start + len].copy_from_slice(&rows[row as usize][..len]);
@@ -149,11 +161,14 @@ impl Program {
             start += len;
         }
         ROWS.set(rows);
+        if profiling {
+            profile::flush();
+        }
     }
 
     /// Makes row `at` for `block`, and first each row it reads that is not
     /// made yet.
-    fn make(&self, at: usize, rows: &mut [Vec<f32>], made: &mut [bool], block: &Block) {
+    fn make(&self, at: usize, rows: &mut [Vec<f32>], made: &mut [bool], block: &Block, profiling: bool) {
         if made[at] {
             return;
         }
@@ -183,7 +198,7 @@ impl Program {
         if let Some(pass) = kernel.passes()
             && let (Some(&low), Some(&high), Some(&by)) = (inputs.get(pass.low), inputs.get(pass.high), inputs.get(pass.by))
         {
-            self.make(by as usize, rows, made, block);
+            self.make(by as usize, rows, made, block, profiling);
             let by = &rows[by as usize][..len];
             let through = if by.iter().all(|&value| value <= 0.0) {
                 Some(low as usize)
@@ -193,7 +208,7 @@ impl Program {
                 None
             };
             if let Some(through) = through {
-                self.make(through, rows, made, block);
+                self.make(through, rows, made, block, profiling);
                 let row = std::mem::take(&mut rows[through]);
                 rows[at][..len].copy_from_slice(&row[..len]);
                 rows[through] = row;
@@ -201,14 +216,19 @@ impl Program {
             }
         }
         for &input in inputs {
-            self.make(input as usize, rows, made, block);
+            self.make(input as usize, rows, made, block, profiling);
         }
         let mut out = std::mem::take(&mut rows[at]);
         let mut read: [&[f32]; MOST_INPUTS] = [&[]; MOST_INPUTS];
         for (slot, &input) in read.iter_mut().zip(inputs) {
             *slot = &rows[input as usize][..len];
         }
+        let owner = self.owners.get(at).copied().flatten().filter(|_| profiling);
+        let started = owner.map(|_| std::time::Instant::now());
         kernel.run(&read[..inputs.len().min(MOST_INPUTS)], &mut out[..len]);
+        if let (Some(node), Some(started)) = (owner, started) {
+            profile::add(self.graph, node, started.elapsed().as_secs_f64(), len);
+        }
         rows[at] = out;
     }
 }

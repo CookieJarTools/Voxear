@@ -4555,14 +4555,25 @@ is worked out on the CPU, the same on every machine; drawing, culling and erosio
     columns being made. The Realm (51 km) baked in 65 minutes into 232 MB (levels 7–4 in 3 minutes, 57 MB); from a
     spot never visited, the land shows to the horizon within seconds where unbaked it showed nothing past its own
     blocks after a minute. Tests: a bake whole, again finding all, stopped; streaming the coarsest first; the editor's
-    calls baking, finding all and stopping; a quick job not waiting behind long ones. Not done: shipping a bake with
-    a game build, rings 1–2 baked.
+    calls baking, finding all and stopping; a quick job not waiting behind long ones. A bake now ships with a game
+    build and takes in rings 1–2 (stage 5).
   - ~~**Stage 3, structure sites by region:**~~ done (measured first: rings from runs would have saved nothing, as
     the time went to structures). Each structure's kept sites are worked out once for 8×8 chunk columns and kept;
     every column, far tile and map tile builds only those reaching it; the site checks' key no longer writes out the
     whole generator. On the Realm a near column went from 474 to 38 ms and a ring-1 tile's structures from 561 to 13
     ms; its near ground is drawn in 10 s and rings 1–2 in about a minute, where they took over two. Test: every
     column across a region's corner built one column at a time and from regions, the same block for block.
+  - ~~**Stage 5, generator profiling and a bake shipped:**~~ done. The Generator panel's **Profile** times each node
+    as the world is made and writes its time and share on it, twice a second; `generator.profile` starts, stops and
+    lists the nodes, the slowest first. Each compiled step remembers the node it was compiled for, and a run times
+    its steps only while profiling is on, so a run costs nothing more otherwise. A game build copies each streamed
+    world's last bake (its levels baked whole, not what was only kept as seen) into the build's `FarView`; a built
+    game keeps its own far view beside its saves and reads the shipped bake where it keeps none, never writing into
+    the build. `blocks.bake_far from=1` bakes rings 1 and 2 as their columns' blocks with what is built into them,
+    as streaming keeps them; the palette's bake still starts at 3, as rings 1–2 of a 51 km world are about 2.7 GB.
+    Tests: a graph's nodes timed and none after stopping; the call listing them slowest first; rings 1–2 baked
+    the same as streaming makes them; a shipped bake read and never written; a build copying only the last bake's
+    whole levels. Not measured: a large world's generator profiled node by node.
   - ~~**Stage 6, threads by machine:**~~ done. A preset's terrain threads are a share of the cores (Low a quarter,
     Medium half, High all but two, Ultra all but one, two at the least), columns at once following them; terrain and
     bake threads run at a lower priority than the game's. On a 24-thread machine Medium makes terrain on 12 threads

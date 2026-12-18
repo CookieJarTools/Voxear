@@ -1806,6 +1806,34 @@ fn texts_of(ui: &voxear_ui::Ui, node: voxear_ui::NodeId) -> Vec<String> {
 }
 
 #[test]
+fn a_tool_profiles_a_generator_node_by_node_the_slowest_first() {
+    let dir = hello_copy();
+    let Some((mut renderer, mut editor)) = open(dir.path()) else { return };
+    let made = done(&mut editor, &mut renderer, "asset.create", json!({ "kind": "World Generator" }));
+    let asset = made["asset"].clone();
+    let path = dir.path().join(asset["path"].as_str().unwrap());
+    let started = done(&mut editor, &mut renderer, "generator.profile", json!({ "asset": asset, "on": true }));
+    assert_eq!((started["on"].as_bool(), started["nodes"].as_array().map(Vec::len)), (Some(true), Some(0)));
+    // Its ground made while counting, as a world streaming from it would make it.
+    let world = voxear_terrain::generate::WorldGen::parse(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    let xs: Vec<f32> = (0..2048).map(|at| at as f32 * 3.0).collect();
+    let mut heights = vec![0.0; xs.len()];
+    world.heights(&xs, &xs, &mut heights);
+    let stopped = done(&mut editor, &mut renderer, "generator.profile", json!({ "asset": asset, "on": false }));
+    assert_eq!(stopped["on"].as_bool(), Some(false));
+    let nodes = stopped["nodes"].as_array().unwrap();
+    assert!(!nodes.is_empty(), "{stopped}");
+    let ms: Vec<f64> = nodes.iter().map(|node| node["ms"].as_f64().unwrap()).collect();
+    assert!(ms.windows(2).all(|pair| pair[0] >= pair[1]), "slowest first: {ms:?}");
+    let shares: f64 = nodes.iter().map(|node| node["share"].as_f64().unwrap()).sum();
+    assert!((shares - 1.0).abs() < 1e-6 && nodes.iter().all(|node| node["places"].as_u64() >= Some(2048)));
+    assert!(nodes.iter().all(|node| !node["title"].as_str().unwrap().is_empty()));
+    // Stopped, the times stay to be read.
+    let again = done(&mut editor, &mut renderer, "generator.profile", json!({ "asset": asset }));
+    assert_eq!(again["nodes"], stopped["nodes"]);
+}
+
+#[test]
 fn a_tool_adds_changes_and_takes_out_a_graphs_comments_and_a_world_without_land_is_told_so() {
     let dir = hello_copy();
     let Some((mut renderer, mut editor)) = open(dir.path()) else { return };

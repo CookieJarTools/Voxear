@@ -357,6 +357,8 @@ pub fn build_mounted(
         compile_shader_packs(&db, output)?;
         progress(usage.len(), usage.len(), "baked voxel columns")?;
         copy_baked_columns(root, output).context("copying the baked Voxel Volume columns")?;
+        progress(usage.len(), usage.len(), "baked far views")?;
+        copy_far_view_bakes(root, output).context("copying the Block Worlds' baked far views")?;
     }
     catalog.write(output)?;
     remove_stale(output, &catalog)?;
@@ -703,6 +705,43 @@ fn copy_baked_columns(root: &Path, output: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Where a build keeps the streamed Block Worlds' far views baked in the
+/// project (`.voxear/FarView`), and a built game its own beside its saves.
+pub const FAR_VIEW_FOLDER: &str = "FarView";
+
+/// Copies each streamed Block World's far view baked in the project into
+/// `output`'s [`FAR_VIEW_FOLDER`], for the game to read in place of making
+/// it: of each world the bake last made, and of it only the levels baked
+/// whole. What an earlier build copied is taken out first.
+fn copy_far_view_bakes(root: &Path, output: &Path) -> Result<()> {
+    use voxear_terrain::blocks::kept;
+    let into = output.join(FAR_VIEW_FOLDER);
+    if into.is_dir() {
+        std::fs::remove_dir_all(&into).with_context(|| format!("removing {}", into.display()))?;
+    }
+    let worlds = std::fs::read_dir(root.join(".voxear").join(FAR_VIEW_FOLDER)).into_iter().flatten().flatten();
+    for world in worlds.map(|entry| entry.path()).filter(|path| path.is_dir()) {
+        // Each folder is the world's ground made one way: the one last baked into is the world as it is now.
+        let when = |folder: &PathBuf| std::fs::metadata(folder.join("baked")).and_then(|m| m.modified()).ok();
+        let folders = std::fs::read_dir(&world).into_iter().flatten().flatten().map(|entry| entry.path());
+        let Some((_, folder)) = folders.filter_map(|folder| Some((when(&folder)?, folder))).max() else { continue };
+        let levels = kept::baked_levels(&folder);
+        let to = into.join(world.file_name().unwrap_or_default()).join(folder.file_name().unwrap_or_default());
+        std::fs::create_dir_all(&to)?;
+        for entry in std::fs::read_dir(&folder)? {
+            let from = entry?.path();
+            let name = from.file_name().and_then(|name| name.to_str()).unwrap_or_default();
+            // Built columns of a level baked whole, `b<level>_<x>_<z>.kept`, and the note of which levels those are.
+            let level = name.strip_prefix('b').and_then(|rest| rest.split('_').next()?.parse::<u32>().ok());
+            let baked = level.is_some_and(|level| level < 32 && levels & (1 << level) != 0);
+            if baked && name.ends_with(".kept") || name == "baked" {
+                std::fs::copy(&from, to.join(name)).with_context(|| format!("copying {}", from.display()))?;
+            }
+        }
+    }
+    Ok(())
+}
+
 fn remove_stale(output: &Path, catalog: &Catalog) -> Result<()> {
     for entry in std::fs::read_dir(output)? {
         let path = entry?.path();
@@ -1039,6 +1078,38 @@ mod tests {
     use voxear_assets::AssetGuid;
 
     use super::{glob, plan_bundles};
+
+    #[test]
+    fn a_build_ships_each_worlds_last_far_view_bake_with_only_its_levels_baked_whole() {
+        use voxear_terrain::blocks::kept::{self, Kind};
+        let root = std::env::temp_dir().join(format!("voxear-ship-far-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let world = root.join(".voxear").join(super::FAR_VIEW_FOLDER).join("a-world");
+        let (old, new) = (world.join("1111111111111111"), world.join("2222222222222222"));
+        kept::write(&old, Kind::Built, 5, [0, 0], 1, b"old");
+        kept::mark_baked(&old, 5);
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        // The bake last made: levels 4 and 5 whole, level 2 kept only as it was seen, bare ground beside.
+        for level in [2, 4, 5] {
+            kept::write(&new, Kind::Built, level, [0, 0], 1, b"built");
+        }
+        kept::write(&new, Kind::Ground, 4, [0, 0], 1, b"ground");
+        kept::mark_baked(&new, 4);
+        kept::mark_baked(&new, 5);
+        let output = root.join("Build");
+        std::fs::create_dir_all(output.join(super::FAR_VIEW_FOLDER).join("gone")).unwrap();
+        super::copy_far_view_bakes(&root, &output).unwrap();
+        let shipped = output.join(super::FAR_VIEW_FOLDER);
+        let mut names: Vec<String> = std::fs::read_dir(shipped.join("a-world").join("2222222222222222"))
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        assert_eq!(names, ["b4_0_0.kept", "b5_0_0.kept", "baked"]);
+        assert!(!shipped.join("a-world").join("1111111111111111").exists(), "only the last bake");
+        assert!(!shipped.join("gone").exists(), "what an earlier build copied is taken out");
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     #[test]
     fn large_groups_split_and_tiny_bundles_merge_into_covering_ones() {

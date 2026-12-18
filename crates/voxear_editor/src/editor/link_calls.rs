@@ -381,6 +381,7 @@ impl Editor {
             }
             "paint.map" => self.paint_map(args),
             "graph.comments" => self.graph_comments(args),
+            "generator.profile" => self.generator_profile(args),
             "voxshade.read" => self.voxshade_read(args),
             "voxshade.kinds" => self.voxshade_kinds(),
             "voxshade.write"

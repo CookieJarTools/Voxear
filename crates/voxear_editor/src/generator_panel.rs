@@ -182,6 +182,10 @@ pub struct GeneratorPanel {
     name: NodeId,
     add: NodeId,
     frame: NodeId,
+    /// Starts and stops profiling the generators node by node; and when the
+    /// times on the nodes were last read.
+    profile: NodeId,
+    profiled: Option<Instant>,
     zoom: NodeId,
     canvas: GraphCanvas,
     /// The ground in 3D: the frame that takes drags and the wheel, its image, and the note of how
@@ -225,7 +229,9 @@ impl GeneratorPanel {
             ui.add_class(button, "console-button");
             button
         };
-        let (add, frame) = (button(ui, "Add Node"), button(ui, "Frame"));
+        let (add, frame, profile) = (button(ui, "Add Node"), button(ui, "Frame"), button(ui, "Profile"));
+        let tip = "Times each node as the world is made, and shows each one's time and share on it";
+        ui.set_tooltip(profile, tip, None);
         let zoom = ui.add_label(bar, "");
         ui.add_class(zoom, "profiler-summary");
         let line = ui.panel(body, Style::default());
@@ -259,6 +265,8 @@ impl GeneratorPanel {
             name,
             add,
             frame,
+            profile,
+            profiled: None,
             zoom,
             canvas,
             ground_frame,
@@ -273,6 +281,17 @@ impl GeneratorPanel {
             hold_active: false,
             showing: None,
             pending: Vec::new(),
+        }
+    }
+
+    /// Starts profiling the generators node by node, from nothing, or stops,
+    /// keeping the times on the nodes.
+    pub fn set_profiling(&mut self, on: bool) {
+        use voxear_terrain::generate::profile;
+        if on { profile::start() } else { profile::stop() }
+        self.profiled = None;
+        if let Some(open) = self.open.as_mut() {
+            open.stale = true;
         }
     }
 
@@ -544,6 +563,23 @@ impl GeneratorPanel {
         if ui.clicked(self.frame) {
             self.canvas.key(CanvasKey::Frame);
         }
+        if ui.clicked(self.profile) {
+            let on = !voxear_terrain::generate::profile::is_on();
+            self.set_profiling(on);
+        }
+        let label = if voxear_terrain::generate::profile::is_on() { "Stop Profile" } else { "Profile" };
+        if ui.text(self.profile) != label {
+            ui.set_text(self.profile, label);
+        }
+        // While profiling, the nodes' times are read again twice a second.
+        if voxear_terrain::generate::profile::is_on()
+            && self.profiled.is_none_or(|read| read.elapsed() >= Duration::from_millis(500))
+        {
+            self.profiled = Some(Instant::now());
+            if let Some(open) = self.open.as_mut() {
+                open.stale = true;
+            }
+        }
         let zoom = format!("{:.0}%", self.canvas.view().zoom() * 100.0);
         if ui.text(self.zoom) != zoom {
             ui.set_text(self.zoom, &zoom);
@@ -795,15 +831,23 @@ fn describe(world: &WorldGen, previews: &Previews) -> CanvasGraph {
             Fault::NoGround(node) => faults.push((node, "No height wired in to cool by")),
         }
     }
+    // Where it was profiled, each node's time and its share of the graph's.
+    let times = voxear_terrain::generate::profile::times(graph);
+    let whole: f64 = times.iter().map(|(_, time)| time.seconds).sum();
+    let timed = |node: GraphNode| {
+        let (_, time) = times.iter().find(|(at, _)| *at == node)?;
+        Some(format!("{:.1} ms, {:.0}%", time.seconds * 1000.0, time.seconds / whole.max(1e-12) * 100.0))
+    };
     let nodes = graph
         .nodes
         .iter()
         .map(|node| {
             let thumb = previews.thumb(node.id, 0);
             let fault = faults.iter().find(|(at, _)| *at == node.id).map_or("", |(_, fault)| fault);
+            let range = thumb.map_or(String::new(), |thumb| format!("{} to {}", short(thumb.low), short(thumb.high)));
             CanvasNode {
                 picture: thumb.map(|thumb| thumb.image),
-                detail: thumb.map_or(String::new(), |thumb| format!("{} to {}", short(thumb.low), short(thumb.high))),
+                detail: timed(node.id).unwrap_or(range),
                 fault: fault.to_string(),
                 ..describe_node(node)
             }

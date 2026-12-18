@@ -200,6 +200,10 @@ A streamed world makes its far view as the camera first comes near, and a world 
 
 Once a ring is baked, the world reads its columns before any others, the coarsest first, so the horizon is there within a second or two of the world loading, and the finer rings and the world's own blocks fill in under it. What you build shows in a baked ring as it does in any. A bake is kept with the far view in `.voxear/FarView`, and is made again only where what it was made from changes, as the rest of the far view is.
 
+The palette's bake starts at ring 3, the first of the far view. `from=1` bakes rings 1 and 2 as well, as their blocks with their trees and structures, so the ground just past the world's own blocks is read too. They take far more room: about 175 MB for rings 3 and 4 of a 51 km world, and about 2.7 GB for rings 1 and 2.
+
+**A game's build takes the bake with it.** Each world's last bake is copied into the build, only the rings baked whole, so players see the horizon at once the first time they play. A built game keeps what it makes of the far view beside its saves, and reads the bake where it has made nothing of its own. Bake again before building after changing a world's ground: a bake made from other ground is not read.
+
 ```
 vox editor call blocks.bake_far from=3
 vox editor call blocks.bake_far_status

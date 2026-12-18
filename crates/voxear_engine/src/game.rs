@@ -506,6 +506,8 @@ impl Game {
         };
         voxear_render::voxel_columns::keep_columns_in(columns);
         voxear_render::voxel_columns::read_columns_from(self.content.built_voxel_columns());
+        // Streamed Block Worlds' far views the same way: what the build baked read where the game kept none.
+        voxear_terrain::blocks::kept::read_shipped_from(self.content.far_view_folder(), self.content.built_far_views());
         // A game reads its volumes' columns from the bake: the GPU holds the edits and prints only where columns are
         // made from them, as where players change the ground. The editor holds them all, so an edit shows at once.
         if let Some(renderer) = renderer.as_deref_mut() {

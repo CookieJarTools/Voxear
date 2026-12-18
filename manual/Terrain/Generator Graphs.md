@@ -29,7 +29,7 @@ The panel has the graph on its canvas, and beside it the ground the whole graph 
 | F | Show the picked nodes, or the whole graph with none picked |
 | Ctrl+Z, Ctrl+Y | Undo and redo |
 
-**Add Node** and **Frame** above the canvas do what Space and F do.
+**Add Node** and **Frame** above the canvas do what Space and F do. **Profile** times the nodes (see [Finding a slow node](#finding-a-slow-node)).
 
 ## Comments
 
@@ -112,6 +112,17 @@ A graph with something wrong still makes ground, and says what is wrong. A node 
 | No height wired in to cool by | A Climate that shapes the ground has nothing in its own Height input. Wire the height it should cool by into it |
 | A wire leads back round to it | Only a file changed by hand can hold a loop. Pull the wire off |
 | A wire comes from a node that is gone. | Only a file changed by hand names a node it does not have. Wire the input again, or pull its wire off |
+
+## Finding a slow node
+
+When ground is slow to come in, **Profile** above the canvas finds which node it waits on. Press it, play or move round the level so ground is made, and each node shows, under its picture, how long it has taken in all and its share of the graph's time: `42.0 ms, 61%`. The times count up twice a second until **Stop Profile**, and stay on the nodes after it. Pressing **Profile** again starts from nothing.
+
+- A node's time is its own: what it took, not what the nodes wired into it took.
+- A part two nodes have in common, such as one noise read by both, counts to the first.
+- Every generator the editor runs is counted while it is on, the previews' too, each on its own graph's nodes.
+- Structures, rivers and what a Block World builds over the ground are not nodes and are not counted.
+
+From a terminal, `vox editor call generator.profile asset=Worlds/Island.worldgen on=true` starts it, and the same call with `on=false` stops it and lists the nodes, the slowest first.
 
 ## Saving, undo and the level's ground
 

@@ -212,6 +212,10 @@ pub(crate) struct Compiler<'a> {
     /// is hollowed out of the ground there.
     hollows: Vec<V>,
     steps: Vec<Step>,
+    /// The node each step was compiled for, where one was.
+    owners: Vec<Option<NodeId>>,
+    /// The nodes being compiled, the one asked for last at the end.
+    compiling: Vec<NodeId>,
     /// Each step's key, in order: what its hash is made from.
     keys: Vec<Vec<u8>>,
     shared: HashMap<Vec<u8>, V>,
@@ -254,6 +258,8 @@ impl<'a> Compiler<'a> {
             stands: Vec::new(),
             hollows: Vec::new(),
             steps: Vec::new(),
+            owners: Vec::new(),
+            compiling: Vec::new(),
             keys: Vec::new(),
             shared: HashMap::new(),
             made: HashMap::new(),
@@ -271,6 +277,7 @@ impl<'a> Compiler<'a> {
         }
         let row = self.steps.len() as V;
         self.steps.push(step);
+        self.owners.push(self.compiling.last().copied());
         self.keys.push(key.clone());
         self.shared.insert(key, row);
         row
@@ -482,7 +489,9 @@ impl<'a> Compiler<'a> {
             return self.constant(0.0);
         }
         self.making_volumes.push(making);
+        self.compiling.push(node);
         let row = found.kind.compile_volume(self, node, port, at);
+        self.compiling.pop();
         self.making_volumes.pop();
         self.volumes.insert(asked, row);
         row
@@ -586,7 +595,9 @@ impl<'a> Compiler<'a> {
             return self.constant(0.0);
         };
         self.making.push(asked);
+        self.compiling.push(node);
         let row = found.kind.compile(self, node, port, at);
+        self.compiling.pop();
         self.making.pop();
         self.made.insert(asked, row);
         row
@@ -608,7 +619,9 @@ impl<'a> Compiler<'a> {
             bytes.extend(output.to_le_bytes());
         }
         let hash = crate::layers::stable_hash(&bytes);
-        (Program { steps: self.steps, outputs: outputs.to_vec(), hash }, self.faults)
+        let graph = super::profile::fingerprint(self.graph);
+        let program = Program { steps: self.steps, outputs: outputs.to_vec(), hash, owners: self.owners, graph };
+        (program, self.faults)
     }
 }
 

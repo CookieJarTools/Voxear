@@ -221,6 +221,7 @@ An error has a `kind` a script can test for: `no_such_obj`, `no_such_component`,
 | `distortion.play`, `distortion.pulse` | Play a [[Distortion]] preset at a place, and lay a quick bend over the whole screen |
 | `crowds.get` | Read the crowd's settings, how many are in each tier and kept as records far off, and how many are posed a frame |
 | `graph.comments`, `graph.comment.add`, `graph.comment.set`, `graph.comment.remove` | Read and change the comments of a generator's graph or a VoxShade shader |
+| `generator.profile` | Time a World Generator node by node as the world is made: `on=true` starts, `on=false` stops, and each call gives the nodes' times, the slowest first |
 | `reflection_probe.capture`, `reflection_probes.bake` | Capture a Reflection Probe again, and bake the open level's probes beside it |
 | `reverb_probes.bake` | Bake the open level's Reverb Probes beside it |
 | `audio.rays` | Read ray-traced audio in the running game, or set it there: on, quality and budget |

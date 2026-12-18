@@ -53,6 +53,7 @@ use super::{
     mesh::ChunkMesh,
     mesh_lit,
 };
+use super::structure::BuiltLink;
 use crate::generate::WorldGen;
 
 /// How many chunk columns are made at once in the background, at most,
@@ -306,7 +307,8 @@ pub fn bake(
     baking: &Baking,
 ) -> Result<usize, String> {
     let folder = making.far_tiles().ok_or("the world has no folder to keep its far view in")?;
-    let levels: Vec<u32> = (from.max(FAR_FROM)..MOST_LEVELS).rev().collect();
+    // Rings 1 and 2 as their columns' blocks, as streaming keeps them; from 3 out, the far view's tiles.
+    let levels: Vec<u32> = (from.max(1)..MOST_LEVELS).rev().collect();
     // A level's tiles over the area, and one more round it, where the world's edge lies.
     let tiles_of = |level: u32| -> Vec<[i32; 2]> {
         let span = i64::from(CHUNK) << level;
@@ -336,7 +338,13 @@ pub fn bake(
                         }
                         let Some(&at) = tiles.get(next.fetch_add(1, Ordering::Relaxed)) else { return };
                         let stamp = making.kept_stamp(level, at);
-                        if !super::kept::has(&folder, super::kept::Kind::Built, level, at, stamp) {
+                        let kept = super::kept::has(&folder, super::kept::Kind::Built, level, at, stamp);
+                        if !kept && level < FAR_FROM {
+                            let (chunks, _) = column_built(making, level, at);
+                            let bytes = super::kept::chunks_to_bytes(&chunks);
+                            super::kept::write(&folder, super::kept::Kind::Built, level, at, stamp, &bytes);
+                            made.fetch_add(1, Ordering::Relaxed);
+                        } else if !kept {
                             // Built alone: its bare ground kept too would be as large again, for a bake that
                             // covers the whole world.
                             let mut tile = far_tile_kept(making, None, level, at);
@@ -355,6 +363,27 @@ pub fn bake(
         }
     }
     Ok(baked)
+}
+
+/// A column of `level` nearer than the far view's tiles as streaming makes
+/// it, from the generator, with what is built into its ring put into its
+/// chunks; and the links of the structures built into it.
+fn column_built(making: &BlockMaking, level: u32, at: [i32; 2]) -> (Vec<([i32; 3], Chunk)>, Vec<BuiltLink>) {
+    // What is built into a ring this near is built into the tile its ground would be, and put into its chunks: the
+    // tile made from what its chunks asked of the generator.
+    let builds = level > 0 && making.built_from().is_some_and(|first| first <= level);
+    let (file, generate, world) = (&making.file, &making.generate, &making.world);
+    let mut asked = None;
+    let (mut chunks, links) = super::structure::collecting_links(|| {
+        column_chunks_asking(file, generate, world, level, at, builds.then_some(&mut asked))
+    });
+    if builds {
+        let bare = far_tile_from(file, generate, world, level, at, asked);
+        let mut built = bare.clone();
+        making.build_into(level, &mut built);
+        put_built(&mut chunks, &bare, &built);
+    }
+    (chunks, links)
 }
 
 /// Whether two files are alike, as `==` says, but quickly where they hold
@@ -1302,7 +1331,7 @@ impl BlockStreamer {
         // The levels baked whole over the world: each column of them is read, not made, so they come first, the
         // coarsest first, and the horizon is there at once.
         let baked = self.far_tiles.as_deref().map_or(0, super::kept::baked_levels);
-        let is_baked = move |level: u32| level >= FAR_FROM && level != FINE && level < 32 && baked & (1 << level) != 0;
+        let is_baked = move |level: u32| level >= 1 && level != FINE && level < 32 && baked & (1 << level) != 0;
         for (level, window) in windows.iter().enumerate() {
             let level = level as u32;
             let size = column * (1u32 << level) as f32;
@@ -1559,22 +1588,9 @@ impl BlockStreamer {
                         }
                         chunks
                     } else {
-                        // What is built into a ring this near is built into the tile its ground would be, and put
-                        // into its chunks: the tile made from what its chunks asked of the generator.
-                        let builds = level > 0 && making.built_from().is_some_and(|first| first <= level);
-                        let (file, generate, world) = (&making.file, &making.generate, &making.world);
-                        let mut asked = None;
-                        let (mut chunks, built_links) = super::structure::collecting_links(|| {
-                            column_chunks_asking(file, generate, world, level, at, builds.then_some(&mut asked))
-                        });
+                        let (chunks, built_links) = column_built(&making, level, at);
                         if linked {
                             links = built_links;
-                        }
-                        if builds {
-                            let bare = far_tile_from(file, generate, world, level, at, asked);
-                            let mut built = bare.clone();
-                            making.build_into(level, &mut built);
-                            put_built(&mut chunks, &bare, &built);
                         }
                         write(&super::kept::chunks_to_bytes(&chunks));
                         chunks
@@ -2369,6 +2385,20 @@ mod tests {
         }
         // Again: everything found baked, nothing made.
         assert_eq!(bake(&making, 3, area, 4, &Baking::default()), Ok(0));
+        // Rings 1 and 2 too, as their columns' blocks with what is built into them, as streaming keeps them.
+        let near = bake(&making, 1, area, 4, &Baking::default()).unwrap();
+        let ring = |level: u32| {
+            let span = i64::from(CHUNK) << level;
+            ((256 + span - 1) / span + 2).pow(2) as usize
+        };
+        assert_eq!(near, ring(1) + ring(2), "only rings 1 and 2 made");
+        assert_eq!(kept::baked_levels(&tiles), (1..MOST_LEVELS).fold(0, |bits, level| bits | 1 << level));
+        for level in 1..3 {
+            let stamp = making.kept_stamp(level, [0, 0]);
+            let bytes = kept::read(&tiles, kept::Kind::Built, level, [0, 0], stamp).expect("baked");
+            let (made, _) = column_built(&making, level, [0, 0]);
+            assert_eq!(kept::chunks_from_bytes(&bytes).unwrap(), made, "level {level} as streaming makes it");
+        }
         // Streamed one at a time: the baked levels come first, the coarsest first.
         let mut world = BlockWorld::made(BlockMap::default(), &making.faces, 2.0, false);
         let (mut base, mut pending) = (Arc::new(BlockMap::default()), Arc::new(BlockEdits::default()));

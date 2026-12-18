@@ -43,6 +43,7 @@ pub mod regions;
 pub mod strata;
 mod landmass;
 pub mod nodes;
+pub mod profile;
 pub mod painted;
 mod starters;
 pub mod structures;

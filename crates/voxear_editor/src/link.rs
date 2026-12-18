@@ -914,6 +914,16 @@ pub const CALLS: &[CallInfo] = &[
         returns: "{ size, metres, voxels_per_metre, solid, colours, bytes, settings }",
     },
     CallInfo {
+        name: "generator.profile",
+        about: "Times a World Generator node by node as the world is made, as the Generator panel's Profile does: `on` starts counting from nothing or stops, and the call gives what was counted for `asset`'s nodes, the slowest first, each with its time, the places it ran over and its share of the whole. A node's time is its own, not that of the nodes it reads; a part two nodes share counts to the first.",
+        args: &[
+            arg("asset", ArgKind::Asset, "A .worldgen."),
+            maybe("on", ArgKind::Toggle, "True to start counting from nothing, false to stop; left out, counting goes on as it was."),
+        ],
+        changes: false,
+        returns: "{ on, ms, nodes: [{ node, title, ms, places, share }] }",
+    },
+    CallInfo {
         name: "graph.comments",
         about: "The comments of a graph, a generator (.worldgen) or a VoxShade shader (.voxshade): each its number, its top left corner and size on the canvas, its title and its text.",
         args: &[arg("asset", ArgKind::Asset, "A .worldgen or a .voxshade.")],
@@ -1259,10 +1269,10 @@ pub const CALLS: &[CallInfo] = &[
     },
     CallInfo {
         name: "blocks.bake_far",
-        about: "Starts baking a streamed Block World's far view in the background: every tile of each level from `from` out to the coarsest, over the whole world where it has a set size, or `reach` metres round where it is seen from where it has none, with the trees and structures streaming builds on them, kept in the project's .voxear/FarView. Streaming reads them as they are kept, the coarsest first. A bake stopped and started again goes on where it was. Ask how far it has got with blocks.bake_far_status.",
+        about: "Starts baking a streamed Block World's far view in the background: every tile of each level from `from` out to the coarsest, over the whole world where it has a set size, or `reach` metres round where it is seen from where it has none, with the trees and structures streaming builds on them, kept in the project's .voxear/FarView. Streaming reads them as they are kept, the coarsest first, and a game's build takes them with it. A bake stopped and started again goes on where it was. Ask how far it has got with blocks.bake_far_status.",
         args: &[
             maybe("obj", ArgKind::Obj, "The Block World; the selected one or the first streamed one when left out."),
-            maybe("from", ArgKind::Whole, "The finest level baked, 3 (the far view's first) when left out."),
+            maybe("from", ArgKind::Whole, "The finest level baked, 3 (the far view's first) when left out; 1 or 2 bakes the nearer rings as their blocks too."),
             maybe("reach", ArgKind::Number, "For a world without end, how far round to bake, in metres; 16384 when left out."),
         ],
         changes: false,

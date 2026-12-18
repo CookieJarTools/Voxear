@@ -4592,6 +4592,11 @@ over up to 512 places at a time (`generate::eval`), each place worked out by its
 gets the bits each point gets alone. Places are rows too, so a node that reads its input elsewhere compiles what is
 behind it again at the rows it made. A generator is never changed, only replaced, and carries a hash of everything
 that decides its ground: one saved with only a node moved keeps its place in `Content`, and nothing is made again.
+Each step remembers the node it was compiled for (`Program::owners`, the first that asked for a step two share), and
+the program its graph's fingerprint (`profile::fingerprint`: nodes' numbers and kinds and the wires, not values or
+places). While `generate::profile` is on, `make` times each kernel run and adds it to the node on the thread, put
+into a shared table at the end of each `run`; `profile::times` reads a graph's nodes, the slowest first. Off, a run
+checks one flag. The Generator panel's Profile writes each node's time and share as its detail; `generator.profile`.
 Only sums, products, divisions, square roots and `floor`, so the same seed makes the same bits on every machine.
 The node library beside the Landmass: sources (Noise, Cells, Falloff, Constant), shape (Curve, Terrace, Clamp, Math,
 Blend, Warp, Smooth), masks (height, slope, curvature, climate) and Gullies. A node that needs the ground round a
@@ -4904,9 +4909,14 @@ read back costs 0.5 ms for the world's own blocks and 10–21 ms for the rest, i
 whole Medium view came back in 12 s (2 minutes cold reached its first ring) and took 8.4 MB.
 **Baked far view** (`stream::bake`, `bake_area`, `Baking`; `kept::has`, `mark_baked`, `baked_levels`;
 `voxear_engine::blocks::start_far_bake`, `FarBake`; editor `far_bakes`). A bake walks every tile of each level from
-the coarsest down to `from` (3 at least) over a world of a set size and a tile round it, or `reach` metres round where
+the coarsest down to `from` (1 at least) over a world of a set size and a tile round it, or `reach` metres round where
 a world without end is seen from, on threads of its own, passing over tiles kept already from the same stamp; each
-tile is made as streaming makes it (`far_tile_kept`, `build_into`) and kept as `Kind::Built`. The engine makes the
+tile is made as streaming makes it (`far_tile_kept`, `build_into`; rings 1–2 as their columns' chunks, `column_built`,
+the same function streaming calls) and kept as `Kind::Built`. A game build copies each world's last baked folder,
+only its `b<level>` region files of levels baked whole and its `baked` note, into the build's `FarView`
+(`content_build::copy_far_view_bakes`); a built game keeps its far view beside its saves
+(`Content::far_view_folder`) and `kept::read_shipped_from` has `read`, `has` and `baked_levels` look in the shipped
+folder of the same relative path where the game's own keeps nothing. Nothing is ever written there. The engine makes the
 `BlockMaking` for it as streaming does (`streamed_making`: the file and generator, the woods of the plants it grows,
 the layers of its scene), so the stamps match and streaming reads what was baked. A level finished is written to a
 `baked` file in the folder of kept columns, read again only when its time changes; `ask` puts every column of a

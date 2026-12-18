@@ -126,10 +126,36 @@ fn catch_up(index: &mut Index, file: &mut File, length: u64) -> Result<()> {
     Ok(())
 }
 
+/// Where a built game's bake was shipped: the folder its own columns are
+/// kept in, and the folders of its build that hold a bake, topmost first.
+static SHIPPED: Mutex<Option<(PathBuf, Vec<PathBuf>)>> = Mutex::new(None);
+
+/// Has columns not kept under `kept` read from `shipped` too: a built game's
+/// far view baked when it was built, in folders laid out as `kept` is, read
+/// where it keeps nothing of its own and never written. None to read none.
+pub fn read_shipped_from(kept: Option<PathBuf>, shipped: Vec<PathBuf>) {
+    let mut set = SHIPPED.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    *set = kept.filter(|_| !shipped.is_empty()).map(|kept| (kept, shipped));
+}
+
+/// The folders shipped with a build that stand for `folder`, topmost first.
+fn shipped_for(folder: &Path) -> Vec<PathBuf> {
+    let set = SHIPPED.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let Some((kept, shipped)) = set.as_ref() else { return Vec::new() };
+    let Ok(within) = folder.strip_prefix(kept) else { return Vec::new() };
+    shipped.iter().map(|root| root.join(within)).collect()
+}
+
 /// The bytes kept for column `at` of `level` of `kind` in `folder`, where
 /// they were kept made from `stamp`; none where they were not, or were made
-/// from something else, or cannot be read.
+/// from something else, or cannot be read. Read from a shipped bake (see
+/// [`read_shipped_from`]) where `folder` keeps none.
 pub fn read(folder: &Path, kind: Kind, level: u32, at: [i32; 2], stamp: u64) -> Option<Vec<u8>> {
+    let own = read_own(folder, kind, level, at, stamp);
+    own.or_else(|| shipped_for(folder).iter().find_map(|shipped| read_own(shipped, kind, level, at, stamp)))
+}
+
+fn read_own(folder: &Path, kind: Kind, level: u32, at: [i32; 2], stamp: u64) -> Option<Vec<u8>> {
     let path = region_file(folder, kind, level, at);
     let index = index_of(&path);
     let mut index = index.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -152,6 +178,11 @@ pub fn read(folder: &Path, kind: Kind, level: u32, at: [i32; 2], stamp: u64) -> 
 /// Whether column `at` of `level` of `kind` is kept in `folder`, made from
 /// `stamp`: as [`read`] would find it, without reading it.
 pub fn has(folder: &Path, kind: Kind, level: u32, at: [i32; 2], stamp: u64) -> bool {
+    has_own(folder, kind, level, at, stamp)
+        || shipped_for(folder).iter().any(|shipped| has_own(shipped, kind, level, at, stamp))
+}
+
+fn has_own(folder: &Path, kind: Kind, level: u32, at: [i32; 2], stamp: u64) -> bool {
     let path = region_file(folder, kind, level, at);
     let index = index_of(&path);
     let mut index = index.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -167,7 +198,7 @@ const BAKED: &str = "baked";
 
 /// Notes in `folder` that level `level` is baked whole over the world.
 pub fn mark_baked(folder: &Path, level: u32) {
-    let mut levels = baked_levels(folder);
+    let mut levels = baked_own(folder);
     levels |= 1 << level.min(31);
     let text: String = (0..32).filter(|level| levels & (1 << level) != 0).map(|level| format!("{level}\n")).collect();
     let _ = std::fs::create_dir_all(folder);
@@ -177,9 +208,15 @@ pub fn mark_baked(folder: &Path, level: u32) {
     }
 }
 
-/// The levels baked whole in `folder`, a bit each: read again only when its
-/// file changes, so asking every frame costs a look at the file's time.
+/// The levels baked whole in `folder`, a bit each, or in a bake shipped for
+/// it: read again only when its file changes, so asking every frame costs a
+/// look at the file's time.
 pub fn baked_levels(folder: &Path) -> u32 {
+    let shipped = shipped_for(folder);
+    shipped.iter().fold(baked_own(folder), |levels, shipped| levels | baked_own(shipped))
+}
+
+fn baked_own(folder: &Path) -> u32 {
     type Seen = Mutex<HashMap<PathBuf, (std::time::SystemTime, u32)>>;
     static SEEN: OnceLock<Seen> = OnceLock::new();
     let path = folder.join(BAKED);
@@ -345,6 +382,32 @@ mod tests {
         assert_eq!(region_file(&folder, Kind::Built, 2, [3, -4]), region_file(&folder, Kind::Built, 2, [4, -4]));
         assert_ne!(region_file(&folder, Kind::Built, 2, [3, -4]), region_file(&folder, Kind::Built, 2, [8, -4]));
         let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[test]
+    fn a_bake_shipped_with_a_build_is_read_where_the_games_own_folder_keeps_nothing_and_never_written() {
+        let (own, shipped) = (folder("own"), folder("shipped"));
+        let hashed = |root: &PathBuf| root.join("world").join("0123456789abcdef");
+        let (world, built) = (hashed(&own), hashed(&shipped));
+        write(&built, Kind::Built, 4, [1, 1], 9, b"shipped");
+        mark_baked(&built, 4);
+        // Not read from the build until it is said to be shipped for the game's folder.
+        assert_eq!(read(&world, Kind::Built, 4, [1, 1], 9), None);
+        read_shipped_from(Some(own.clone()), vec![shipped.clone()]);
+        assert_eq!(read(&world, Kind::Built, 4, [1, 1], 9).as_deref(), Some(&b"shipped"[..]));
+        assert!(has(&world, Kind::Built, 4, [1, 1], 9) && !has(&world, Kind::Built, 4, [1, 1], 10));
+        assert_eq!(baked_levels(&world), 1 << 4, "its levels baked are the shipped bake's");
+        // What the game keeps of its own comes first; the build is never written into.
+        write(&world, Kind::Built, 4, [1, 1], 9, b"own");
+        mark_baked(&world, 5);
+        assert_eq!(read(&world, Kind::Built, 4, [1, 1], 9).as_deref(), Some(&b"own"[..]));
+        assert_eq!(baked_levels(&world), 1 << 4 | 1 << 5);
+        assert_eq!(baked_levels(&built), 1 << 4);
+        // A folder not under the game's own reads nothing shipped.
+        let elsewhere = folder("elsewhere").join("world").join("0123456789abcdef");
+        assert_eq!(read(&elsewhere, Kind::Built, 4, [1, 1], 9), None);
+        read_shipped_from(None, Vec::new());
+        let _ = (std::fs::remove_dir_all(&own), std::fs::remove_dir_all(&shipped));
     }
 
     #[test]

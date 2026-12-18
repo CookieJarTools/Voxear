@@ -1045,6 +1045,25 @@ impl Content {
         folders.filter(|dir| dir.is_dir()).collect()
     }
 
+    /// The folders of built content its build copied streamed Block Worlds'
+    /// baked far views into, topmost first; none for content read from the
+    /// project's folder.
+    pub fn built_far_views(&self) -> Vec<std::path::PathBuf> {
+        let Source::Bundles(_, layers) = &self.source else { return Vec::new() };
+        let folders = layers.iter().rev().map(|(dir, _)| dir.join(crate::content_build::FAR_VIEW_FOLDER));
+        folders.filter(|dir| dir.is_dir()).collect()
+    }
+
+    /// Where streamed Block Worlds keep their far views, each in a folder by
+    /// its GUID: a built game's beside its saves, reading what its build
+    /// baked (see [`Content::built_far_views`]); else the project's own.
+    pub fn far_view_folder(&self) -> Option<std::path::PathBuf> {
+        match self.is_built() {
+            true => voxear_scripting::saves_folder().map(|saves| saves.join(crate::content_build::FAR_VIEW_FOLDER)),
+            false => Some(self.db().root().join(".voxear").join(crate::content_build::FAR_VIEW_FOLDER)),
+        }
+    }
+
     /// Whether the content is read from a build, not the project's folder.
     pub fn is_built(&self) -> bool {
         matches!(self.source, Source::Bundles(..))

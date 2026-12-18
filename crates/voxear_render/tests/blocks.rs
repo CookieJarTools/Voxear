@@ -2592,20 +2592,23 @@ fn a_generated_river_runs_between_its_banks_and_pours_over_a_waterfall_into_a_po
             })
             .count()
     };
-    // A river through rolling hills, from over its bank 30 m off, looking down at it.
+    // A river through rolling hills, from over its bank 30 m off, looking down at it: 14 m over its water, or higher
+    // where its valley's side stands higher, so the eye is never in the ground.
     let hills = preset("Rolling Hills");
     let (xs, zs): (Vec<f32>, Vec<f32>) = (0..200 * 200).map(|at| ((at % 200) as f32 * 8.0, (at / 200) as f32 * 8.0)).unzip();
     let (level, _) = hills.water(&xs, &zs).unwrap();
     let flowing = |at: usize| hills.current(xs[at], zs[at]).is_some_and(|[x, z]| x * x + z * z > 0.1);
     let river = (0..xs.len()).find(|&at| level[at] > 2.0 && flowing(at)).expect("a river");
     let corner = [xs[river] - 128.0, zs[river] - 128.0];
-    let eye = Vec3::new(107.0, level[river] + 14.0, 107.0);
+    let ground = hills.height_at(corner[0] + 107.0, corner[1] + 107.0);
+    let eye = Vec3::new(107.0, (level[river] + 14.0).max(ground + 6.0), 107.0);
+    let down = (eye.y - level[river]).atan2(21.0 * std::f32::consts::SQRT_2);
     let (pixels, _) = generated_view(
         &mut renderer,
         &hills,
         (1.0, 256, corner),
         std::slice::from_ref(&grass),
-        (eye, 0.785, 0.42),
+        (eye, 0.785, down),
         "blocks river.png",
     );
     assert!(water(&pixels) > 2000, "{} pixels of the river", water(&pixels));

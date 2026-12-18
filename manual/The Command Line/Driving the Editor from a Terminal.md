@@ -213,6 +213,7 @@ An error has a `kind` a script can test for: `no_such_obj`, `no_such_component`,
 | `route.set_points`, `route.lay_sea`, `routes.find`, `routes.nearest` | Set a Route's points, lay a sea route between its ends over deep water, and find the way along routes of a kind or the nearest place on one (see [[Routes]]) |
 | `place.prefab`, `place.line_up`, `place.scatter`, `place.brush` | Make prefabs on the ground: one, facing the road nearest with `face_road`; lined up along a Road; scattered over an outline or an Area Fill; or a stroke of the Prefab Brush, each call one step to undo (see [[Placing Prefabs]]) |
 | `navigation.bake` | Bake the open level's nav mesh from its still colliders, for agents on levels of models |
+| `far_meshes.bake`, `far_meshes.set`, `far_meshes.status` | Merge the open level's still models into far meshes beside it, change its `[far_meshes]` settings, or read them and what is baked |
 | `navigation.path`, `navigation.nearest` | Find the way from one place to another as a Nav Agent would, and the nearest place to stand to a point |
 | `nav_agent.set_destination` | Send an Obj's Nav Agent somewhere, or stop it |
 | `camera_rig.shake` | Shake a Camera Rig, or every one, while playing |

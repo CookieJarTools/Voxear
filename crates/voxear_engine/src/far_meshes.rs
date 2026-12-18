@@ -126,7 +126,7 @@ pub fn bake(levels: &Levels, world: &World, renderer: &Renderer, settings: &FarM
     drawn.sort_by_key(|(entity, ..)| places.get(entity).map(|place| (place.scene.to_u128(), place.obj.ids().to_vec())));
     for (entity, model, transform, placed) in drawn {
         let Some(place) = places.get(&entity) else { continue };
-        if !merged(world, entity, model, &grouped) {
+        if !merged(world, entity, &grouped) {
             continue;
         }
         let matrix = placed.map_or_else(
@@ -178,8 +178,9 @@ fn file_cell(cell: BakedCell, objs: &[ObjPlace]) -> FarFileCell {
 
 /// Whether an Obj's model is merged: it wants to be, is on and shown, and
 /// neither it nor any Obj above it moves or is in a LOD Group's level.
-fn merged(world: &World, entity: Entity, model: &ModelRenderer, grouped: &voxear_ecs::EntitySet) -> bool {
-    if model.animation.is_some() || world.get::<ModelSource>(entity).is_some_and(|source| !source.0.far_mesh) {
+fn merged(world: &World, entity: Entity, grouped: &voxear_ecs::EntitySet) -> bool {
+    // A model with bones moves only where something poses it: an Animator or a pose, looked for below.
+    if world.get::<ModelSource>(entity).is_some_and(|source| !source.0.far_mesh) {
         return false;
     }
     if !voxear_scene::is_active(world, entity) {

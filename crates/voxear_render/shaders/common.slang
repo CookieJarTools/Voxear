@@ -1927,6 +1927,38 @@ struct Force
 // What a frame's simulation of particles reads besides its systems (GpuParticleSim in src/gpu.rs): the time and how
 // long since last frame, how many chunks of the pool it steps, how many forces there are, the wind, where the
 // world's middle is from the level's, as Frame::origin, and the forces.
+// A collider particles that meet the ground bounce off (src/particle_ground.rs): its middle and its turn, in the
+// world; and as big as its kind says: a box's half sizes, a ball's radius in x, a capsule's radius in x and half
+// the length of its straight middle, along its y, in y.
+static const uint PARTICLE_COLLIDER_BOX = 0;
+static const uint PARTICLE_COLLIDER_SPHERE = 1;
+static const uint PARTICLE_COLLIDER_CAPSULE = 2;
+static const uint MAX_PARTICLE_COLLIDERS = 64;
+struct ParticleCollider
+{
+    float3 centre;
+    uint kind;
+    float4 turn;
+    float3 half;
+    float pad;
+};
+
+// A particle of a system that meets the scene by rays, as its step leaves it for the rays' pass
+// (particle_rays.slang): where it was in the world before the step, its place in the pool, and which of the step's
+// systems it is of. Counted in particleCounters[2], at most PARTICLE_RAYS a frame.
+static const uint PARTICLE_RAYS = 65536;
+struct ParticleRay
+{
+    float3 from;
+    uint particle;
+    uint system;
+    uint3 pad;
+};
+
+// The blocks round the camera particles that meet the ground land on: PARTICLE_BLOCKS a side, a bit a block,
+// x first, then z, then y.
+static const uint PARTICLE_BLOCKS = 64;
+
 struct ParticleSim
 {
     float time;
@@ -1936,6 +1968,19 @@ struct ParticleSim
     Wind wind;
     float4 origin;
     Force forces[MAX_FORCES];
+    // The colliders particles that meet the ground bounce off, the nearest; how many of rays may be written this
+    // frame; and 1 when the blocks round the camera are kept in blocks.
+    uint colliderCount;
+    uint rayRoom;
+    uint hasBlocks;
+    uint pad;
+    uint* blocks;
+    ParticleRay* rays;
+    // The first block kept, counted from its world's corner, and where that corner is in the world, with how large
+    // a block is in w.
+    int4 blockCorner;
+    float4 blockPlace;
+    ParticleCollider colliders[MAX_PARTICLE_COLLIDERS];
 };
 
 // A terrain as its patches are drawn (src/terrain.rs, shaders/terrain.slang).

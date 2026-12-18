@@ -6772,6 +6772,92 @@ fn sparks_with_hit_events_tell_where_they_struck_the_floor_and_others_tell_nothi
     assert!(renderer.take_particle_hits().len() < hits.len(), "taken once");
 }
 
+/// The strikes sparks with `collision` make over two seconds, falling from 3 m over each of: a heightmap Terrain
+/// 1 m high, a world of blocks whose top is 2 m high, a box collider listed for them whose top is 1.5 m high, and a
+/// grey slab drawn with no collider whose top is 0.5 m high; all of it behind the camera, out of its view.
+fn strikes_out_of_view(collision: voxear_render::ParticleCollision) -> Option<Vec<voxear_render::ParticleHit>> {
+    use voxear_render::{
+        ParticleCollider, ParticleColliderShape, ParticleColliders, ParticlePlayback, ParticleSystem, Sky, TerrainLook,
+    };
+    use voxear_terrain::blocks::{BlockFaces, BlockMap, BlockWorld};
+    let mut renderer = renderer()?;
+    let mut world = World::new();
+    world.spawn((Camera::default(), Transform::from_position(Vec3::new(0.0, 1.5, 30.0))));
+    world.insert_resource(Sky { ambient: 0.1, ..Sky::default() });
+    let grey = renderer.add_material(&MaterialDesc::default()).unwrap();
+    // A terrain under the first, from x -40 to 0.
+    let heights = voxear_terrain::Heightmap::flat(1, 1, 40.0 / 256.0, 1.0);
+    let terrain = voxear_terrain::Terrain::new(heights);
+    world.spawn((terrain, TerrainLook::new(grey, 4.0), Transform::from_position(Vec3::new(-40.0, 0.0, -20.0))));
+    // Blocks under the second, round x 10.
+    let mut blocks = BlockMap::default();
+    for x in 6..14 {
+        for z in -4..4 {
+            blocks.set([x, 1, z], 1);
+        }
+    }
+    world.spawn((BlockWorld::new(blocks, &[BlockFaces::new(0, 0, 0); 2], 1.0), Transform::default()));
+    // A box collider under the third, round x 20.
+    let crate_top = ParticleCollider {
+        shape: ParticleColliderShape::Box,
+        centre: Vec3::new(20.0, 0.75, 0.0),
+        turn: Quat::IDENTITY,
+        half: Vec3::new(3.0, 0.75, 3.0),
+    };
+    world.insert_resource(ParticleColliders(vec![crate_top]));
+    // A slab drawn under the fourth, round x 30.
+    let cube = renderer.primitive(Primitive::Cube).unwrap();
+    let slab = Transform::new(Vec3::new(30.0, 0.0, 0.0), Quat::IDENTITY, Vec3::new(6.0, 1.0, 6.0));
+    world.spawn((MeshRenderer::new(cube, grey), slab));
+    let mut time = 10.0;
+    let falling = ParticleSystem {
+        rate: 100.0,
+        speed: [0.2, 0.5],
+        angle: 90.0,
+        lifetime: [2.0, 2.0],
+        collision,
+        bounce: 0.1,
+        hit_events: true,
+        ..sparks()
+    };
+    for x in [-10.0, 10.0, 20.0, 30.0] {
+        let playback = ParticlePlayback { started: time, stopped: None };
+        world.spawn((falling, playback, Transform::from_position(Vec3::new(x, 3.0, 0.0))));
+    }
+    world.insert_resource(steady_post());
+    let mut hits = Vec::new();
+    for _ in 0..120 {
+        run(&mut renderer, &world, &mut time, 0);
+        hits.extend(renderer.take_particle_hits());
+    }
+    Some(hits)
+}
+
+#[test]
+fn particles_meet_the_ground_and_colliders_out_of_view_and_rays_meet_what_is_drawn() {
+    use voxear_render::ParticleCollision;
+    let Some(depth) = strikes_out_of_view(ParticleCollision::Depth) else { return };
+    assert!(depth.is_empty(), "by the depth, nothing out of view stops them: {} strikes", depth.len());
+    // Over each, the strikes of the sparks set out over it, and how many are on its top, facing up.
+    let over = |hits: &[voxear_render::ParticleHit], x: f32, top: f32| {
+        let near: Vec<_> = hits.iter().filter(|hit| (hit.position.x - x).abs() < 4.0).collect();
+        let on = near.iter().filter(|hit| (hit.position.y - top).abs() < 0.2 && hit.normal.y > 0.9).count();
+        (near.len(), on)
+    };
+    let ground = strikes_out_of_view(ParticleCollision::Ground).unwrap();
+    for (what, x, top) in [("terrain", -10.0, 1.0), ("blocks", 10.0, 2.0), ("collider", 20.0, 1.5)] {
+        let (struck, on) = over(&ground, x, top);
+        assert!(struck > 20 && on * 10 >= struck * 9, "on the {what}'s top: {on} of {struck}");
+    }
+    assert_eq!(over(&ground, 30.0, 0.5).0, 0, "a slab with no collider is not ground");
+    let rays = strikes_out_of_view(ParticleCollision::Rays).unwrap();
+    for (what, x, top) in [("terrain", -10.0, 1.0), ("slab", 30.0, 0.5)] {
+        let (struck, on) = over(&rays, x, top);
+        assert!(struck > 20 && on * 10 >= struck * 9, "rays meet the {what}'s top: {on} of {struck}");
+    }
+    assert_eq!(over(&rays, 20.0, 1.5).0, 0, "a collider drawn as nothing is not met by rays");
+}
+
 /// A fat column of smoke, `smoke` puffs a second, with a post standing in front of it, its soft particles drawn at
 /// half size or not; or with none, the post alone. With the picture, the least of sixty frames' time drawing
 /// particles, in milliseconds, and which of the half-size passes ran.

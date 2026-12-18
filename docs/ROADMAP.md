@@ -2918,6 +2918,17 @@ plain C# in a package (see Packages). They build on input and physics (M4) and, 
   `LifeLost`, `Forces`. `samples/Effects` has sparks bouncing down steps and a whirl in its dust. The manual's
   Force Fields. Tests: fields and blasts gathered without a GPU; on one, sparks landing, dying and bouncing on
   a floor, a field pulling either way, and a blast.
+- **Particle collision out of view ✅.** **Collision** has two more kinds beside Depth. **Ground** lands particles
+  on the ground and what stands on it, in view or not: heightmap Terrains by the heights the GPU already holds, the
+  blocks of a world of cubes within 32 blocks of the camera (`particle_ground`, a bit a block, read again only as
+  the camera goes on or a chunk changes), and the 64 Box, Sphere and Capsule colliders nearest the systems that
+  use it, which the engine lists each frame (`ParticleColliders`, `particles::list_colliders`). **Rays** traces
+  each particle's way each step through the scene the GI traces, by the GPU's rays or in software, meshes and
+  all, for at most 65,536 particles a frame (`shaders/particle_rays.slang`). Both bounce, slide, lose life and
+  tell hits as depth collision does. C# `ParticleCollision.Ground` and `Rays`; the Inspector's Collision; the
+  manual's Collision. Tests: the blocks kept and read again, the colliders listed without a GPU; on one, sparks
+  behind the camera striking a terrain, blocks and a collider by Ground and a terrain and a slab by Rays, and
+  none by Depth.
 - **Particle effects, textures and starters ✅.** A Particle System's **Effect** plays an effect in place of its
   own settings: several emitters, each a Particle System's settings with a name, played together, each a system
   of its own to the renderer and the simulation (`voxear_render::effects`). Eleven starters are built in (Fire,
@@ -3041,7 +3052,6 @@ plain C# in a package (see Packages). They build on input and physics (M4) and, 
   Lighting page. Manual: Distortion. Tests: the shapes, presets and pulses, the settings, and on a GPU each kind
   bending a picture.
 - Particles, still to come, in this order (the design is in [ARCHITECTURE.md](ARCHITECTURE.md#particles)):
-  - collision with what is out of view: the ground and colliders, and the scene's rays
   - sub-emitters and events; values an effect shows on the Particle System that plays it
   - particles in the fog volume, flipbooks blended by motion vectors, and anti-aliasing told about
     fast flat particles; a picture along a ribbon; a mesh's LODs and shadows for

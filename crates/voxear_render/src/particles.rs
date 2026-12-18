@@ -116,10 +116,20 @@ pub enum ParticleCollision {
     /// sparks, rain and debris in front of the player. What is out of view
     /// or hidden behind something stops nothing.
     Depth,
+    /// The ground and the colliders on it, in view or not: heightmap
+    /// Terrains, the blocks of a world of blocks round the camera, and the
+    /// nearest Box, Sphere and Capsule colliders. For what falls behind
+    /// the player or round a corner: shell cases, rubble, rain.
+    Ground,
+    /// The scene's triangles, by a ray along each particle's way each step:
+    /// everything drawn, in view or not, meshes too. The dearest, and
+    /// capped at [`crate::MAX_PARTICLE_RAYS`] particles a frame among every
+    /// system; those past it meet nothing that frame.
+    Rays,
 }
 
 impl ParticleCollision {
-    pub const ALL: [Self; 2] = [Self::Off, Self::Depth];
+    pub const ALL: [Self; 4] = [Self::Off, Self::Depth, Self::Ground, Self::Rays];
 
     fn is_off(&self) -> bool {
         *self == Self::Off
@@ -130,6 +140,8 @@ impl ParticleCollision {
         match self {
             Self::Off => "Off",
             Self::Depth => "Depth",
+            Self::Ground => "Ground",
+            Self::Rays => "Rays",
         }
     }
 }
@@ -1031,6 +1043,12 @@ pub struct Step {
     /// own, the copy, and the copy as the frame's graph knows it.
     pub hits_address: u64,
     pub hits: Option<(vk::Buffer, vk::Buffer, BufferId)>,
+    /// How many workgroups the rays' pass runs for the particles that meet
+    /// the scene by rays, 0 for none; and the pipeline that traces them,
+    /// by the GPU's rays or in software, as the view traces its scene,
+    /// none where it traces none this frame.
+    pub rays: u32,
+    pub rays_pipeline: Option<vk::Pipeline>,
 }
 
 /// What the particles' pass draws into and reads.
@@ -1273,6 +1291,12 @@ fn record_step(
         after((S::ALL_TRANSFER, A::TRANSFER_WRITE), stepping);
         bind(ctx, pipeline, vk::PipelineBindPoint::COMPUTE, &push);
         unsafe { ctx.gpu.device.cmd_dispatch(ctx.cmd, step.groups, 1, 1) };
+        // Those that meet the scene by rays, each from where the step found it to where it left it.
+        if let (Some(rays), true) = (step.rays_pipeline, step.rays > 0) {
+            after(stepping, stepping);
+            bind(ctx, rays, vk::PipelineBindPoint::COMPUTE, &push);
+            unsafe { ctx.gpu.device.cmd_dispatch(ctx.cmd, step.rays, 1, 1) };
+        }
         after(stepping, (S::ALL_TRANSFER, A::TRANSFER_READ));
         let region = vk::BufferCopy { src_offset: 0, dst_offset: 0, size };
         unsafe { ctx.gpu.device.cmd_copy_buffer(ctx.cmd, step.counters, step.counted, &[region]) };
@@ -1321,6 +1345,10 @@ const HEAT: u32 = 131072;
 /// Its particles are drawn in the order its place in the view's order list
 /// says, the farthest first.
 const SORTED: u32 = 262144;
+/// Its particles meet the ground and the colliders round it (see
+/// `particle_ground`), or the scene's triangles by rays.
+pub(crate) const COLLIDE_GROUND: u32 = 1 << 19;
+pub(crate) const COLLIDE_RAYS: u32 = 1 << 20;
 /// Its room in the pool holds none of its own particles yet: only for the
 /// pass that steps them.
 pub(crate) const FRESH: u32 = 32;
@@ -1342,6 +1370,8 @@ pub(crate) fn gpu(
         (system.is_simulated(), SIMULATED),
         (system.space == ParticleSpace::World, WORLD),
         (system.collision == ParticleCollision::Depth, COLLIDE),
+        (system.collision == ParticleCollision::Ground, COLLIDE_GROUND),
+        (system.collision == ParticleCollision::Rays, COLLIDE_RAYS),
         (system.animate, ANIMATE),
         (system.mesh.is_some(), MESH),
         (system.hit_events && system.collision != ParticleCollision::Off, HITS),

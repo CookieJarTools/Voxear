@@ -38,7 +38,7 @@ use voxear_scene::{Destroying, Transform, WorldOrigin, WorldTransform};
 
 use crate::{
     effects::ParticleEffects,
-    gpu::{GpuParticle, GpuParticleHit, GpuParticleSim, GpuParticleSystem},
+    gpu::{GpuParticle, GpuParticleHit, GpuParticleRay, GpuParticleSim, GpuParticleSystem},
     graph::{BufferId, FrameGraph},
     particles::{self, ParticlePlayback, ParticleSpace, ParticleSystem, Placed, PlacedSystems, Step},
 };
@@ -77,6 +77,11 @@ pub struct ParticleHit {
     pub normal: Vec3,
     pub speed: f32,
 }
+
+/// The most particles that meet the scene by rays in a frame, among every
+/// system (`PARTICLE_RAYS` in the shaders); those past it meet nothing that
+/// frame.
+pub const MAX_RAYS: u32 = 65536;
 
 /// How many chunks the pool starts with.
 const FIRST_CHUNKS: u32 = 64;
@@ -234,6 +239,10 @@ struct SimBuffers {
     hits: Buffer,
     stepped: Vec<(Entity, u32)>,
     reporting: bool,
+    /// The blocks round the camera particles land on, and which of their
+    /// versions it holds.
+    blocks: Buffer,
+    blocks_version: u64,
     /// How many chunks `chunks` has room for.
     room: u32,
 }
@@ -250,6 +259,13 @@ pub(crate) struct ParticleSim {
     hits: Option<Buffer>,
     /// Strikes read back and not yet taken.
     heard: Vec<ParticleHit>,
+    /// Where particles that meet the scene by rays are written for the
+    /// rays' pass, in the GPU's own memory; none until a system does; and
+    /// how many may be this frame.
+    rays: Option<Buffer>,
+    ray_room: u32,
+    /// The blocks round the camera, for particles that meet the ground.
+    blocks: crate::particle_ground::KeptBlocks,
     spans: Spans,
     kept: HashMap<(Entity, u32), Kept>,
     buffers: Vec<Option<SimBuffers>>,
@@ -272,6 +288,9 @@ impl ParticleSim {
             counters: None,
             hits: None,
             heard: Vec::new(),
+            rays: None,
+            ray_room: 0,
+            blocks: crate::particle_ground::KeptBlocks::default(),
             spans: Spans::default(),
             kept: HashMap::new(),
             buffers: (0..slots).map(|_| None).collect(),
@@ -307,14 +326,15 @@ impl ParticleSim {
     }
 
     /// Works out this frame's step for frame slot `slot`, at `time` by the
-    /// particles' time: which systems are simulated, room for the new
-    /// ones, what each sends out, and which chunks of the pool are stepped.
+    /// particles' time, the main view's camera at `camera`: which systems
+    /// are simulated, room for the new ones, what each sends out, which
+    /// chunks of the pool are stepped, and what those that collide meet.
     pub fn prepare(
         &mut self,
         gpu: &Gpu,
         frames: &mut Frames,
         world: &World,
-        time: f32,
+        (time, camera): (f32, Option<Vec3>),
         (frame, slot): (u64, usize),
     ) -> Result<()> {
         // How long since the last step, by the particles' own time: none while it stands still, or goes back.
@@ -486,7 +506,31 @@ impl ParticleSim {
         }
         self.fit_pool(gpu, frames)?;
         let reporting = systems.iter().any(|system| system.flags & particles::HITS != 0);
+        // Systems that meet the ground land on the blocks round the camera; those that meet the scene by rays have
+        // room for a ray each, up to the most a frame.
+        let grounded = systems.iter().any(|system| system.flags & particles::COLLIDE_GROUND != 0);
+        if grounded {
+            self.blocks.update(world, camera);
+        }
+        let traced: u32 = systems.iter().filter(|system| system.flags & particles::COLLIDE_RAYS != 0).map(|system| system.capacity).sum();
+        self.ray_room = traced.min(MAX_RAYS);
+        if self.ray_room > 0 && self.rays.is_none() {
+            let size = u64::from(MAX_RAYS) * size_of::<GpuParticleRay>() as u64;
+            let usage = vk::BufferUsageFlags::STORAGE_BUFFER;
+            self.rays = Some(gpu.create_buffer("particle rays", size, usage, MemoryLocation::GpuOnly)?);
+        }
+        let (rays_address, ray_room) = (self.rays.as_ref().map_or(0, |rays| rays.address), self.ray_room);
+        let kept_blocks = grounded && self.blocks.kept;
+        let (blocks_version, blocks_corner, blocks_place) = (self.blocks.version, self.blocks.corner, self.blocks.place);
+        let blocks_bits = kept_blocks.then(|| self.blocks.bits.clone());
         let buffers = self.fit_buffers(gpu, frames, slot, chunks.len() as u32)?;
+        if let Some(bits) = blocks_bits
+            && buffers.blocks_version != blocks_version
+        {
+            buffers.blocks.write(0, &bits);
+            buffers.blocks_version = blocks_version;
+        }
+        let blocks_address = buffers.blocks.address;
         buffers.systems.write(0, &systems);
         buffers.chunks.write(0, &chunks);
         (buffers.stepped, buffers.reporting) = (keys, reporting);
@@ -501,6 +545,21 @@ impl ParticleSim {
         let forces = crate::forces::gather(world, time);
         header.force_count = forces.len() as u32;
         header.forces[..forces.len()].copy_from_slice(&forces);
+        if grounded {
+            let colliders = world.resource::<crate::particle_ground::ParticleColliders>();
+            let colliders = colliders.map_or(&[][..], |colliders| &colliders.0[..]);
+            let colliders = &colliders[..colliders.len().min(crate::particle_ground::MAX_COLLIDERS)];
+            header.collider_count = colliders.len() as u32;
+            for (to, from) in header.colliders.iter_mut().zip(colliders) {
+                *to = from.gpu();
+            }
+            header.has_blocks = u32::from(kept_blocks);
+            header.blocks = blocks_address;
+            header.block_corner = [blocks_corner.x, blocks_corner.y, blocks_corner.z, 0];
+            header.block_place = blocks_place;
+        }
+        header.ray_room = ray_room;
+        header.rays = rays_address;
         buffers.frame.write(0, &[header]);
         Ok(())
     }
@@ -542,7 +601,7 @@ impl ParticleSim {
     fn fit_buffers(&mut self, gpu: &Gpu, frames: &mut Frames, slot: usize, chunks: u32) -> Result<&mut SimBuffers> {
         if self.buffers[slot].as_ref().is_some_and(|buffers| buffers.room < chunks) {
             let old = self.buffers[slot].take().expect("checked above");
-            for buffer in [old.systems, old.chunks, old.frame, old.counted, old.hits] {
+            for buffer in [old.systems, old.chunks, old.frame, old.counted, old.hits, old.blocks] {
                 frames.retire(Retired::Buffer(buffer));
             }
         }
@@ -576,6 +635,13 @@ impl ParticleSim {
                 )?,
                 stepped: Vec::new(),
                 reporting: false,
+                blocks: gpu.create_buffer(
+                    &named("ground blocks"),
+                    (crate::particle_ground::BLOCK_WORDS * 4) as u64,
+                    storage,
+                    host,
+                )?,
+                blocks_version: 0,
                 room,
             });
         }
@@ -603,6 +669,8 @@ impl ParticleSim {
             counted_id: fg.import_buffer(&buffers.counted),
             hits: buffers.reporting.then(|| (hits.handle, buffers.hits.handle, fg.import_buffer(&buffers.hits))),
             hits_address: hits.address,
+            rays: self.ray_room.div_ceil(64),
+            rays_pipeline: None,
             systems: buffers.systems.address,
             chunks: buffers.chunks.address,
             frame: buffers.frame.address,
@@ -613,11 +681,11 @@ impl ParticleSim {
     /// Frees the pool and every frame's buffers.
     pub fn destroy(&mut self, gpu: &Gpu) {
         for buffers in self.buffers.iter_mut().filter_map(Option::take) {
-            for buffer in [buffers.systems, buffers.chunks, buffers.frame, buffers.counted, buffers.hits] {
+            for buffer in [buffers.systems, buffers.chunks, buffers.frame, buffers.counted, buffers.hits, buffers.blocks] {
                 gpu.destroy_buffer(buffer);
             }
         }
-        for buffer in [self.counters.take(), self.hits.take()].into_iter().flatten() {
+        for buffer in [self.counters.take(), self.hits.take(), self.rays.take()].into_iter().flatten() {
             gpu.destroy_buffer(buffer);
         }
         if let Some(pool) = self.pool.take() {

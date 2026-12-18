@@ -42,6 +42,10 @@ static const uint PARTICLES_DISTORTS = 65536;
 static const uint PARTICLES_HEAT = 131072;
 // Its particles drawn in the order the view's order list keeps for it, the farthest first.
 static const uint PARTICLES_SORTED = 262144;
+// Its particles meet the ground and the colliders round it, in view or not (meetGround in particle_sim.slang); or
+// the scene's triangles, by a ray along each one's way (particle_rays.slang).
+static const uint PARTICLES_COLLIDE_GROUND = 1u << 19;
+static const uint PARTICLES_COLLIDE_RAYS = 1u << 20;
 // How fast a simulated mesh particle must be going, in metres a second, to tumble at its system's full Spin: slower,
 // it turns less, and at rest not at all. How far it has turned is kept in the low half of its number
 // (PARTICLE_TURNED), in 65536ths of a turn, which leaves the high half to pick its random numbers.

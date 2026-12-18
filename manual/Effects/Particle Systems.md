@@ -106,7 +106,11 @@ These settings let the air and the world take hold of particles once they're out
 
 ## Collision
 
-Set **Collision** to **Depth** and particles land on what's in front of the camera, rather than passing through it: sparks bounce down steps, rain stops at the ground, debris piles against a wall.
+Set **Collision** and particles land on what they meet, rather than passing through it: sparks bounce down steps, rain stops at the ground, debris piles against a wall. There are three ways of meeting things, from the cheapest:
+
+- **Depth**: what's in front of the camera, by what the main camera sees.
+- **Ground**: the ground and the colliders on it, in view or not. That's heightmap Terrains, the blocks of a world of blocks within 32 blocks of the camera, and the 64 Box, Sphere and Capsule colliders nearest the systems that meet the ground. A shell case that falls behind the player still lands.
+- **Rays**: everything drawn, in view or not, meshes and all, by a ray along each particle's way each frame. The dearest: 65,536 particles a frame among every system that uses it, and the rest meet nothing that frame.
 
 - **Bounce**: how much of its speed into a surface a particle keeps, away from it. 0 stops dead, and 1 bounces as fast as it came.
 - **Friction**: how much of its speed along the surface it loses each time it lands. 0 slides on, and 1 stops where it lands.
@@ -115,7 +119,7 @@ Set **Collision** to **Depth** and particles land on what's in front of the came
 
 **Sheltered** keeps a system's particles out from under roofs, with or without Collision: a particle under anything that would keep rain off, a roof of blocks, a tree or a collider that does not move, is not drawn, so rain and snow end on the roof and never fall indoors. It goes by what is over the fifty metres round the camera, where that is known. The weather's own rain and snow are sheltered.
 
-Depth collision reads what the main camera sees, which costs next to nothing. The price is that particles only meet what's in view: one that falls behind a wall, or off the edge of the screen, meets nothing there. That suits sparks, rain and debris in front of the player. Particles are for looks: nothing they hit feels it, so anything that must hurt or push is a physics body with a Particle System on it.
+Depth collision reads what the main camera sees, which costs next to nothing. The price is that particles only meet what's in view: one that falls behind a wall, or off the edge of the screen, meets nothing there. That suits sparks, rain and debris in front of the player. Ground collision costs a little more for each particle and works out of view, but a mesh's collider isn't among what it meets, nor anything without a collider: for those, use Rays. Particles are for looks: nothing they hit feels it, so anything that must hurt or push is a physics body with a Particle System on it.
 
 ## Forces
 

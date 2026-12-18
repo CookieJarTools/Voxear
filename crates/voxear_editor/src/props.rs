@@ -8230,6 +8230,12 @@ mod tests {
         assert_eq!(world.get::<ParticleSystem>(entity).unwrap().bounce, 1.0, "never faster than it came");
         let simulated = get_particle(&world, entity, Prop::ParticleSimulated);
         assert_eq!(simulated, Some(Value::Fixed("Space, Turbulence, Collision".into())));
+        // The ground and the scene's rays, past the depth, by their names in the menu.
+        let Some(Value::Choice(_, names)) = get_particle(&world, entity, Prop::ParticleCollision) else { panic!() };
+        assert_eq!(names, ["Off", "Depth", "Ground", "Rays"]);
+        assert!(set_component(&mut world, entity, &Prop::ParticleCollision, Value::Choice(3, Vec::new())));
+        assert_eq!(world.get::<ParticleSystem>(entity).unwrap().collision, ParticleCollision::Rays);
+        assert!(shown(&world).contains(&Prop::ParticleBounce));
     }
 
     fn get_particle(world: &World, entity: Entity, prop: Prop) -> Option<Value> {

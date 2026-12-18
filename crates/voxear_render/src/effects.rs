@@ -603,7 +603,7 @@ pub struct ParticleEffects(pub HashMap<AssetGuid, Arc<ParticleEffect>>);
 
 /// The systems `system` runs: its effect's emitters, when it names one, or
 /// itself; none while its effect is not read yet.
-pub(crate) fn emitters<'a>(
+pub fn emitters<'a>(
     library: Option<&'a ParticleEffects>,
     system: &'a ParticleSystem,
 ) -> impl Iterator<Item = &'a ParticleSystem> {

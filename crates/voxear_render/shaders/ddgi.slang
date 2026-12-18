@@ -877,4 +877,5 @@ void probeCaptureMain(uint3 id : SV_DispatchThreadID)
 }
 
 #include "sound_rays.slang"
+#include "particle_rays.slang"
 #include "light_bake.slang"

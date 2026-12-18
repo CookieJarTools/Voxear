@@ -19,6 +19,11 @@
 // depth, is put back on it and bounces off, as much as the system says. What
 // the view cannot see, behind it or hidden, stops nothing.
 //
+// A system that meets the ground meets it in view or not: the heightmap terrains the view draws, the blocks of a world
+// of blocks round the camera and the colliders nearest the systems that meet them, as the CPU lists them. One that
+// meets the scene by rays is moved here as any is, then left for the rays' pass (particle_rays.slang), which traces
+// its way through the scene and puts it back where that met anything.
+//
 // A system that reports its hits writes each strike out, where it struck and how hard, for the CPU to read back a
 // few frames later and tell scripts of; the first PARTICLE_MAX_HITS a frame, among every system.
 //
@@ -35,6 +40,7 @@
 #include "particle_motion.slang"
 #include "wind.slang"
 #include "particle_custom.slang"
+#include "terrain_ground.slang"
 
 // How fast a particle takes up the wind's speed, each second, at Wind 1.
 static const float WIND_PULL = 2.0;
@@ -173,6 +179,184 @@ bool meetScene(Frame* frame, float radius, float bounce, float friction, float s
     float3 sliding = velocity - facing * dot(velocity, facing);
     velocity -= sliding * friction;
     // Falling onto it for a frame, as one resting on it does, is no strike.
+    struck = -into;
+    return struck > PARTICLE_GRAVITY * step * 2.0 + 0.1;
+}
+
+// Turns `v` by the quaternion `q`.
+float3 particleTurn(float4 q, float3 v)
+{
+    float3 t = 2.0 * cross(q.xyz, v);
+    return v + q.w * t + cross(q.xyz, t);
+}
+
+// How far `at` is outside collider `collider`, less than nothing inside it, and which way its outside faces from the
+// nearest place on it.
+float colliderDistance(ParticleCollider collider, float3 at, out float3 facing)
+{
+    float4 back = float4(-collider.turn.xyz, collider.turn.w);
+    float3 p = particleTurn(back, at - collider.centre);
+    float3 local = float3(0.0, 1.0, 0.0);
+    float distance;
+    if (collider.kind == PARTICLE_COLLIDER_SPHERE)
+    {
+        distance = length(p) - collider.half.x;
+        local = normalizeOr(p, local);
+    }
+    else if (collider.kind == PARTICLE_COLLIDER_CAPSULE)
+    {
+        float3 axis = float3(0.0, clamp(p.y, -collider.half.y, collider.half.y), 0.0);
+        distance = length(p - axis) - collider.half.x;
+        local = normalizeOr(p - axis, local);
+    }
+    else
+    {
+        float3 q = abs(p) - collider.half;
+        float outside = length(max(q, 0.0));
+        float inside = min(max(q.x, max(q.y, q.z)), 0.0);
+        distance = outside + inside;
+        if (outside > 0.0)
+        {
+            local = normalizeOr(sign(p) * max(q, 0.0), local);
+        }
+        else
+        {
+            // Inside: out through the nearest face.
+            local = q.x > q.y && q.x > q.z ? float3(sign(p.x), 0.0, 0.0)
+                : (q.y > q.z ? float3(0.0, sign(p.y), 0.0) : float3(0.0, 0.0, sign(p.z)));
+        }
+    }
+    facing = particleTurn(collider.turn, local);
+    return distance;
+}
+
+// Whether the block `block`, counted from its world's corner, is one of those kept round the camera that stop
+// particles.
+bool groundBlock(ParticleSim* sim, int3 block)
+{
+    int3 at = block - sim->blockCorner.xyz;
+    if (any(at < 0) || any(at >= int(PARTICLE_BLOCKS)))
+    {
+        return false;
+    }
+    uint index = (uint(at.y) * PARTICLE_BLOCKS + uint(at.z)) * PARTICLE_BLOCKS + uint(at.x);
+    return (sim->blocks[index >> 5] & (1u << (index & 31u))) != 0;
+}
+
+// What a particle `radius` wide at `position` in the world, going at `velocity`, has come into of the ground round
+// it, the deepest: how far in, along the way out, `facing`. False where it touches none of it. Within `reach` of
+// the outside only: one far inside is in a cave under a terrain or behind a wall, not in it.
+bool groundContact(ParticleSim* sim, float radius, float reach, float3 position, float3 velocity, out float3 facing, out float depth)
+{
+    facing = float3(0.0, 1.0, 0.0);
+    depth = 0.0;
+    // Heightmap terrains, by the heights the view draws.
+    for (uint i = 0; i < MAX_TERRAINS; i++)
+    {
+        Terrain terrain = buffers()->terrains[i];
+        if (terrain.tiles.x == 0)
+        {
+            break;
+        }
+        float2 local = position.xz - terrain.corner.xz;
+        float2 size = float2(terrain.tiles * TERRAIN_TILE_QUADS) * terrain.spacing;
+        if (any(local < 0.0) || any(local > size) || terrainCut(terrain, local))
+        {
+            continue;
+        }
+        float w = terrain.spacing;
+        float height = terrain.corner.y + terrainHeight(terrain, local);
+        float slopeX = terrainHeight(terrain, local + float2(w, 0.0)) - terrainHeight(terrain, local - float2(w, 0.0));
+        float slopeZ = terrainHeight(terrain, local + float2(0.0, w)) - terrainHeight(terrain, local - float2(0.0, w));
+        float3 up = normalize(float3(-slopeX, 2.0 * w, -slopeZ));
+        float above = (position.y - height) * up.y;
+        float into = radius - above;
+        if (into > depth && above > -reach)
+        {
+            facing = up;
+            depth = into;
+        }
+    }
+    // The blocks kept round the camera: the faces it reaches across, along each way it is going.
+    if (sim->hasBlocks != 0)
+    {
+        float size = sim->blockPlace.w;
+        float3 q = (position - sim->blockPlace.xyz) / size;
+        int3 cell = int3(floor(q));
+        float r = radius / size;
+        for (uint axis = 0; axis < 3; axis++)
+        {
+            float going = velocity[axis];
+            // Resting on a floor goes down a little each step; one still is tested below it.
+            float way = abs(going) > 1e-5 ? sign(going) : (axis == 1 ? -1.0 : 0.0);
+            if (way == 0.0)
+            {
+                continue;
+            }
+            float3 probe = q;
+            probe[axis] += way * r;
+            int3 reached = int3(floor(probe));
+            if (all(reached == cell) || !groundBlock(sim, reached) || groundBlock(sim, cell))
+            {
+                continue;
+            }
+            float face = way > 0.0 ? floor(probe[axis]) : floor(probe[axis]) + 1.0;
+            float into = (r - abs(face - q[axis])) * size;
+            if (into > depth)
+            {
+                float3 away = 0.0;
+                away[axis] = -way;
+                facing = away;
+                depth = into;
+            }
+        }
+        // Come right into a block, as one too fast for a step does: back out of its top, where that is open.
+        if (groundBlock(sim, cell) && !groundBlock(sim, cell + int3(0, 1, 0)))
+        {
+            float into = ((float(cell.y) + 1.0 - q.y) * size) + radius;
+            if (into > depth && into < reach + radius)
+            {
+                facing = float3(0.0, 1.0, 0.0);
+                depth = into;
+            }
+        }
+    }
+    // The colliders nearest the systems that meet them.
+    for (uint c = 0; c < sim->colliderCount; c++)
+    {
+        float3 away;
+        float distance = colliderDistance(sim->colliders[c], position, away);
+        float into = radius - distance;
+        if (into > depth && distance > -reach)
+        {
+            facing = away;
+            depth = into;
+        }
+    }
+    return depth > 0.0;
+}
+
+// A particle `radius` wide at `position` in the world, going at `velocity`, against the ground and the colliders
+// round it, in view or not: put back out of what it has come into and sent off it, as meetScene sends one off what
+// the view sees. True when it struck it, with the way it faces and how fast the particle went into it.
+bool meetGround(ParticleSim* sim, float radius, float bounce, float friction, float step, inout float3 position, inout float3 velocity, out float3 facing, out float struck)
+{
+    struck = 0.0;
+    float reach = radius + length(velocity) * step * 1.5 + 0.1;
+    float depth;
+    if (!groundContact(sim, radius, reach, position, velocity, facing, depth))
+    {
+        return false;
+    }
+    position += facing * depth;
+    float into = dot(velocity, facing);
+    if (into >= 0.0)
+    {
+        return false;
+    }
+    velocity -= facing * into * (1.0 + bounce);
+    float3 sliding = velocity - facing * dot(velocity, facing);
+    velocity -= sliding * friction;
     struck = -into;
     return struck > PARTICLE_GRAVITY * step * 2.0 + 0.1;
 }
@@ -392,7 +576,7 @@ void simulateMain(uint3 id : SV_DispatchThreadID)
         velocity *= exp(-drag * step);
         float pace = speedKeys > 0 ? curveAt(system->speedCurve, speedKeys, particle.age / particle.life) : 1.0;
         particle.position += (velocity * pace + carried) * step;
-        if ((flags & PARTICLES_COLLIDE) != 0)
+        if ((flags & (PARTICLES_COLLIDE | PARTICLES_COLLIDE_GROUND)) != 0)
         {
             // In the world, where the view's depth is; then back to where the particle is kept.
             float3 at = particle.position;
@@ -405,7 +589,10 @@ void simulateMain(uint3 id : SV_DispatchThreadID)
             float radius = (system->size.x + system->size.y) * 0.25;
             float3 facing;
             float struck;
-            if (meetScene(push.frame, radius, system->bounce, system->friction, step, at, going, facing, struck))
+            bool met = (flags & PARTICLES_COLLIDE) != 0
+                ? meetScene(push.frame, radius, system->bounce, system->friction, step, at, going, facing, struck)
+                : meetGround(sim, radius, system->bounce, system->friction, step, at, going, facing, struck);
+            if (met)
             {
                 particle.life = particle.age + (particle.life - particle.age) * (1.0 - system->lifeLost);
                 if ((flags & PARTICLES_HITS) != 0)
@@ -429,6 +616,21 @@ void simulateMain(uint3 id : SV_DispatchThreadID)
             velocity = going;
         }
         particle.velocity = velocity;
+        if ((flags & PARTICLES_COLLIDE_RAYS) != 0)
+        {
+            // Its way this step, from where it was, for the rays' pass to trace: as many as there is room for.
+            uint written;
+            InterlockedAdd(buffers()->particleCounters[2], 1u, written);
+            if (written < sim->rayRoom)
+            {
+                ParticleRay ray;
+                ray.from = inWorld ? before : transform(system->model, float4(before, 1.0)).xyz;
+                ray.particle = system->poolFirst + slot;
+                ray.system = work.x;
+                ray.pad = 0;
+                sim->rays[written] = ray;
+            }
+        }
         if ((flags & PARTICLES_MESH) != 0)
         {
             // Tumbling on as fast as it is going, so one that has come to rest lies still.

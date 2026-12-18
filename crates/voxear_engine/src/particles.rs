@@ -503,6 +503,84 @@ pub fn start(world: &mut World, engine: f64) {
     }
 }
 
+/// Lists the colliders the particles of systems that meet the ground
+/// bounce off this frame (`voxear_render::ParticleColliders`): every Box,
+/// Sphere and Capsule collider that is not a trigger or a character's, the
+/// nearest to any such system first, at most
+/// `voxear_render::MAX_PARTICLE_COLLIDERS`. A mesh's is left to the
+/// scene's rays. None while no system meets the ground.
+pub fn list_colliders(world: &mut World) {
+    use voxear_physics::scene::{CharacterController, Collider, ColliderShape};
+    use voxear_render::{ParticleCollider, ParticleColliderShape, ParticleColliders};
+    use voxear_scene::{Destroying, WorldTransform};
+    let effects = world.resource::<voxear_render::ParticleEffects>();
+    let grounded: Vec<(Vec3, f32)> = world
+        .query_ref::<(&ParticleSystem, &Transform, Option<&WorldTransform>)>()
+        .without::<Destroying>()
+        .into_iter()
+        .flat_map(|(own, local, placed)| {
+            let at = placed.map_or(local.position, |placed| placed.0.w_axis.truncate());
+            voxear_render::emitters(effects, own)
+                .filter(|system| system.collision == ParticleCollision::Ground)
+                .map(move |system| (at, reach(system)))
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    if grounded.is_empty() {
+        if world.resource::<ParticleColliders>().is_some_and(|colliders| !colliders.0.is_empty()) {
+            world.insert_resource(ParticleColliders::default());
+        }
+        return;
+    }
+    let mut found: Vec<(f32, ParticleCollider)> = Vec::new();
+    let colliders = world.query_ref::<(Entity, &Collider, &Transform, Option<&WorldTransform>)>();
+    for (entity, collider, local, placed) in colliders.without::<Destroying>() {
+        if collider.trigger || collider.shape == ColliderShape::Mesh || world.has::<CharacterController>(entity) {
+            continue;
+        }
+        let (scale, turn, position) = match placed {
+            Some(placed) => placed.0.to_scale_rotation_translation(),
+            None => (local.scale, local.rotation, local.position),
+        };
+        let scale = scale.abs();
+        let centre = position + turn * (Vec3::from(collider.center) * scale);
+        let (shape, half) = match collider.shape {
+            ColliderShape::Sphere => {
+                (ParticleColliderShape::Sphere, Vec3::new(collider.radius * scale.max_element(), 0.0, 0.0))
+            }
+            ColliderShape::Capsule => {
+                let radius = collider.radius * scale.x.max(scale.z);
+                let middle = (collider.height * scale.y * 0.5 - radius).max(0.0);
+                (ParticleColliderShape::Capsule, Vec3::new(radius, middle, 0.0))
+            }
+            _ => (ParticleColliderShape::Box, Vec3::from(collider.size) * scale * 0.5),
+        };
+        let made = ParticleCollider { shape, centre, turn, half };
+        // How far its outside is from the nearest system's reach.
+        let away = grounded
+            .iter()
+            .map(|&(at, reach)| at.distance(centre) - reach - made.reach())
+            .fold(f32::INFINITY, f32::min);
+        found.push((away, made));
+    }
+    found.sort_by(|a, b| a.0.total_cmp(&b.0));
+    found.truncate(voxear_render::MAX_PARTICLE_COLLIDERS);
+    let listed = ParticleColliders(found.into_iter().map(|(_, collider)| collider).collect());
+    if world.resource::<ParticleColliders>() != Some(&listed) {
+        world.insert_resource(listed);
+    }
+}
+
+/// How far from its Obj a system's particles may go, about: as fast as the
+/// fastest sets out, for as long as the longest lives, and as far as
+/// gravity takes it in that time.
+fn reach(system: &ParticleSystem) -> f32 {
+    let life = system.lifetime[0].max(system.lifetime[1]).max(0.0);
+    let fastest = system.speed[0].abs().max(system.speed[1].abs());
+    let fall = 0.5 * 9.81 * system.gravity.abs() * life * life;
+    (fastest * life + fall).min(200.0) + system.radius.max(0.0)
+}
+
 /// Reads value `what` of `entity`'s Particle System, or with `written`,
 /// writes it: `None` when it has none, or is gone.
 fn values(world: &mut World, entity: Entity, what: i32, written: Option<[f32; 4]>) -> Option<[f32; 4]> {
@@ -903,5 +981,42 @@ mod tests {
         let field = *world.get::<ForceField>(obj).unwrap();
         assert_eq!((field.kind, field.radius), (ForceKind::Vortex, 0.0));
         assert_eq!(field_values(&mut world, obj, FIELD_KIND, None), Some([2.0, 0.0, 0.0, 0.0]));
+    }
+
+    #[test]
+    fn systems_that_meet_the_ground_get_the_nearest_colliders_but_not_triggers_meshes_or_characters() {
+        use voxear_physics::scene::{CharacterController, Collider, ColliderShape};
+        use voxear_render::{ParticleColliderShape, ParticleColliders};
+        let mut world = World::new();
+        let crate_at = |x: f32| Transform::from_position(Vec3::new(x, 0.0, 0.0));
+        let near = world.spawn((Collider { size: [2.0, 1.0, 2.0], ..Collider::default() }, crate_at(3.0)));
+        let ball = Collider { shape: ColliderShape::Sphere, radius: 0.5, ..Collider::default() };
+        world.spawn((ball, Transform::new(Vec3::new(-6.0, 0.0, 0.0), Quat::IDENTITY, Vec3::splat(2.0))));
+        world.spawn((Collider { trigger: true, ..Collider::default() }, crate_at(1.0)));
+        world.spawn((Collider { shape: ColliderShape::Mesh, ..Collider::default() }, crate_at(1.0)));
+        world.spawn((Collider::default(), CharacterController::default(), crate_at(1.0)));
+        for x in 0..80 {
+            world.spawn((Collider::default(), crate_at(500.0 + x as f32)));
+        }
+        list_colliders(&mut world);
+        assert!(world.resource::<ParticleColliders>().is_none_or(|listed| listed.0.is_empty()), "none meets the ground");
+        let shells = ParticleSystem { collision: ParticleCollision::Ground, ..ParticleSystem::default() };
+        world.spawn((shells, Transform::default()));
+        list_colliders(&mut world);
+        let listed = world.resource::<ParticleColliders>().unwrap().0.clone();
+        assert_eq!(listed.len(), voxear_render::MAX_PARTICLE_COLLIDERS, "the nearest, as many as there is room for");
+        assert_eq!(listed[0].centre, Vec3::new(3.0, 0.0, 0.0), "the crate first");
+        assert_eq!((listed[0].shape, listed[0].half), (ParticleColliderShape::Box, Vec3::new(1.0, 0.5, 1.0)));
+        assert_eq!((listed[1].shape, listed[1].half.x), (ParticleColliderShape::Sphere, 1.0), "scaled with its Obj");
+        assert!(listed[2..].iter().all(|collider| collider.centre.x >= 500.0), "no trigger, mesh or character");
+        world.despawn(near);
+        list_colliders(&mut world);
+        assert_eq!(world.resource::<ParticleColliders>().unwrap().0[0].shape, ParticleColliderShape::Sphere);
+        // Collision is a choice scripts make by number, in the engine's order.
+        let obj = world.spawn((ParticleSystem::default(),));
+        values(&mut world, obj, COLLISION, Some([3.0, 0.0, 0.0, 0.0]));
+        assert_eq!(world.get::<ParticleSystem>(obj).unwrap().collision, ParticleCollision::Rays);
+        assert_eq!(values(&mut world, obj, COLLISION, Some([2.0, 0.0, 0.0, 0.0])), Some([2.0, 0.0, 0.0, 0.0]));
+        assert_eq!(values(&mut world, obj, COLLISION, None), Some([2.0, 0.0, 0.0, 0.0]), "Ground");
     }
 }

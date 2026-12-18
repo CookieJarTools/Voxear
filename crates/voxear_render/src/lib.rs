@@ -58,6 +58,7 @@ mod impostors;
 mod effects;
 mod forces;
 mod particle_meshes;
+mod particle_ground;
 mod particle_sim;
 mod particles;
 mod passes;
@@ -219,11 +220,12 @@ pub use impostors::Impostor;
 pub use model_renderer::{MOST_INSTANCE_GLOW, ModelPart, ModelRenderer, NO_TINT, TINTS, TintSlot};
 pub use seasons::{Leaves, Season, SeasonLook, Seasons};
 pub use effects::{
-    BuiltinTexture, EffectRef, Emitter, MAX_EMITTERS, ends_after as particles_end_after, longest_life as particles_longest_life, ParticleEffect, ParticleEffects, ParticlePictures, ParticleTexture, Starter,
+    BuiltinTexture, EffectRef, Emitter, MAX_EMITTERS, emitters, ends_after as particles_end_after, longest_life as particles_longest_life, ParticleEffect, ParticleEffects, ParticlePictures, ParticleTexture, Starter,
 };
 pub use forces::{BLAST_TIME, Blast, ForceField, ForceKind, MAX_FORCES, ParticleBlasts};
 pub use particle_meshes::{BuiltinMesh, ParticleMesh, ParticleMeshes};
-pub use particle_sim::{DEFAULT_PARTICLE_BUDGET, MAX_HITS as MAX_PARTICLE_HITS, MAX_PARTICLE_BUDGET, ParticleBudget, ParticleCounts, ParticleHit};
+pub use particle_ground::{MAX_COLLIDERS as MAX_PARTICLE_COLLIDERS, ParticleCollider, ParticleColliderShape, ParticleColliders};
+pub use particle_sim::{DEFAULT_PARTICLE_BUDGET, MAX_HITS as MAX_PARTICLE_HITS, MAX_PARTICLE_BUDGET, MAX_RAYS as MAX_PARTICLE_RAYS, ParticleBudget, ParticleCounts, ParticleHit};
 pub use particles::{
     MAX_PARTICLE_LIGHTS, EmitShape, ParticleBlend, ParticleCollision, ParticleGraphInfo, ParticleGraphs, ParticlePlayback, ParticleSpace, ParticleSystem, ParticleTime,
     ParticleDistortion, ParticleHalfSize, ParticleSorting, ParticleTrails, MOST_SORTED, SORTED_SYSTEMS,
@@ -2924,7 +2926,8 @@ impl Renderer {
         self.voxels.bake_step(&self.gpu, &mut self.frames, world, made, VOXEL_BAKE_SHARE);
         // Every simulated particle's step, for all the views.
         let stepping = (particles::time_of(world, time), (frame_index, frame.slot));
-        self.particle_sim.prepare(&self.gpu, &mut self.frames, world, stepping.0, stepping.1)?;
+        let camera = self.views.first().and_then(|view| view.prev_camera).map(|(at, _)| at);
+        self.particle_sim.prepare(&self.gpu, &mut self.frames, world, (stepping.0, camera), stepping.1)?;
         self.stats.particles = self.particle_sim.counts();
         self.stats.mesh_pool = self.assets.as_ref().expect("assets live until drop").pool_use();
 
@@ -5124,6 +5127,28 @@ impl View {
             None => None,
         });
         let bake_dispatches = bake.map_or(0, |(bake, _)| bake.dispatches.len());
+        // The first camera's own view traces the rays of particles that meet the scene by them, through the scene
+        // its GI or reflections trace, or one built for them.
+        let tracing_particles =
+            setup.particle_step.is_some_and(|step| step.rays > 0) && self.number == 0 && portal.is_none();
+        if tracing_particles && traced_by.is_none() {
+            if setup.software_rays || pipelines.particle_rays.is_none() {
+                let hierarchy = &mut self.scene_hierarchies[slot];
+                scene_hierarchy = Self::trace_scene(hierarchy, (gpu, assets), traced, slot)?;
+                traced_by = Some(true);
+            } else {
+                let top_level = (&mut self.top_levels[slot], &mut self.top_level_built[slot], self.number);
+                if let Some(scene) = Self::build_scene(top_level, fg, (gpu, bindless, assets), traced, slot)? {
+                    frame_data.ddgi.scene = scene;
+                    traced_by = Some(false);
+                }
+            }
+        }
+        let particle_rays = match traced_by.filter(|_| tracing_particles) {
+            Some(false) => pipelines.particle_rays,
+            Some(true) => Some(pipelines.particle_rays_software),
+            None => None,
+        };
         let panes = match wireframe || portal.is_some() {
             true => Vec::new(),
             false => glass::panes(&extracted.instances[..instance_count], opaque_count, assets),
@@ -5334,7 +5359,10 @@ impl View {
         frame_data.meshlet_flags = cones | runs | culling;
         buffers.frame.write(0, &[frame_data]);
         // The first view steps the simulated particles, for every view.
-        let particle_step = setup.particle_step.filter(|_| self.number == 0);
+        let particle_step = setup
+            .particle_step
+            .filter(|_| self.number == 0)
+            .map(|step| particles::Step { rays_pipeline: particle_rays, ..step });
         buffers.pointers.write(
             0,
             &[GpuBuffers {

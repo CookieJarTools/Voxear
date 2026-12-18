@@ -637,6 +637,7 @@ impl Engine {
         {
             profile_scope!("Effects");
             crate::particles::start(&mut self.world, self.time.elapsed);
+            crate::particles::list_colliders(&mut self.world);
             crate::smoke::fill_smokes(&mut self.world, self.time.elapsed);
             crate::mist::trail_mists(&mut self.world, self.time.elapsed);
             crate::distortion::start(&mut self.world, self.time.elapsed);

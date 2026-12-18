@@ -3868,7 +3868,7 @@ poses, previews, reimports or cooks a model does a box model with no path of its
   hanging a bone elsewhere keeps them. The Model window keys them on a timeline (`model_timeline`) with the
   model drawn posed on the CPU (`clip_matrices`, `mesh_posed`), as its Motion mode draws it.
 
-## Particles *(the stateless and simulated paths, particle graphs, depth collision, forces, effects, lit smoke, lights, trails, meshes and half-size drawing implemented; the rest planned)*
+## Particles *(the stateless and simulated paths, particle graphs, depth, ground and ray collision, forces, effects, lit smoke, lights, trails, meshes and half-size drawing implemented; the rest planned)*
 
 A Particle System runs one of three ways, whichever its settings need. The engine chooses, the Inspector says
 which and why, and all three are drawn by the same code, so an effect looks the same as it moves from one to the
@@ -3922,6 +3922,26 @@ sorting).
   losing its Friction along it. The surface's facing is the cross of the steps to the pixel beside it and the
   one above or below, whichever of each pair is nearer, so an edge does not tilt it. A particle far behind the
   surface is behind a wall, not in it, and is left alone; what is out of view or hidden stops nothing.
+- **Ground collision** *(implemented)*: the ground and the colliders on it, in view or not
+  (`voxear_render::particle_ground`). Three sources, each the deepest it has come into winning: heightmap Terrains,
+  read in the step from the heights the view already draws (`terrainHeight`), facing as their slopes say; the
+  blocks of the first world of cubes round the camera, 64 a side, a bit a block, read on the CPU from its chunks and
+  sent up again only when the camera has gone eight blocks from their middle or a chunk they came from has changed
+  (compared by its `Arc`), a particle crossing a block's face along each way it is going put back before it; and
+  up to 64 Box, Sphere and Capsule colliders, which the engine lists each frame as a resource of the world
+  (`ParticleColliders`, `voxear_engine::particles::list_colliders`), the nearest the reach of any system that meets
+  the ground first, as the renderer knows nothing of physics. Chose the ground's own data over physics queries: the
+  GPU already has the terrain's heights, a block is a bit, and an analytic shape is a few instructions, where Jolt
+  is on the CPU and the particles are not. A mesh's collider is not among them; rays meet meshes. A particle well
+  inside any of them, by more than it moves in a step, is in a cave or behind a wall and is left alone.
+- **Ray collision** *(implemented)*: the scene's triangles, by the GI's own tracing (`shaders/particle_rays.slang`,
+  included in `ddgi.slang` so it is built for the GPU's ray queries and in software, as the sound rays are). The
+  step moves a particle of such a system as any, then writes where it set out from into a list of at most 65,536
+  a frame among every system (`PARTICLE_RAYS`, counted in the third counter), and a second dispatch in the same
+  pass traces each from there to where the step left it, and on by its radius: one that met a triangle is put back
+  on its near side and sent off it, its hit told as a depth strike is. The view traces its scene for it if nothing
+  else did that frame (`traced_by`). Chose a pass of its own over tracing in the step: the step is compiled with
+  the project's particle graphs, and tracing in it would mean a hardware and a software build of each.
 - **Forces** *(implemented)*: up to 16 a frame, in the step's own header: the world's Force Fields
   (`voxear_render::forces`), each an acceleration at its middle falling to nothing at its radius, toward it,
   away from it, round its axis (with half as much inward, so particles circle rather than fly off) or along
@@ -4146,9 +4166,7 @@ in sRGB both ways, as colours do.
 
 **Planned, in the order it is built.**
 
-- **Physics.** Two more levels of collision beside depth: the terrain's heights and the nearest colliders,
-  which work off screen; and the scene's rays, hardware or software, capped per frame, for what must land
-  behind things. Particles stay visual only: gameplay gets hit events a frame or two late for sounds and
+- **Physics.** Particles stay visual only: gameplay gets hit events a frame or two late for sounds and
   marks, effects start on every machine by RPC with a seed, and a server simulates none.
 - **More in an effect.** Sub-emitters and events, and values an effect shows on the Particle System that plays
   it.

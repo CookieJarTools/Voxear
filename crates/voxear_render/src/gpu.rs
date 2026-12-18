@@ -1783,7 +1783,7 @@ pub struct GpuParticle {
 /// last frame, how many chunks of the pool it steps, the wind, where the
 /// world's middle is, as `GpuFrame::origin`, and the forces on particles.
 #[repr(C)]
-#[derive(Clone, Copy, Debug, Default, bytemuck::Pod, bytemuck::Zeroable)]
+#[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct GpuParticleSim {
     pub time: f32,
     pub delta_time: f32,
@@ -1793,6 +1793,52 @@ pub struct GpuParticleSim {
     pub wind: GpuWind,
     pub origin: [f32; 4],
     pub forces: [crate::forces::GpuForce; crate::forces::MAX_FORCES],
+    /// The colliders particles that meet the ground bounce off, how many
+    /// particles' rays may be written this frame, and 1 when the blocks
+    /// round the camera are kept (see `particle_ground`).
+    pub collider_count: u32,
+    pub ray_room: u32,
+    pub has_blocks: u32,
+    pub _pad: u32,
+    /// The blocks round the camera, a bit each, and where particles' rays
+    /// are written for the rays' pass.
+    pub blocks: u64,
+    pub rays: u64,
+    /// The first block kept, from its world's corner, and that corner in
+    /// the world, with how large a block is last.
+    pub block_corner: [i32; 4],
+    pub block_place: [f32; 4],
+    pub colliders: [GpuParticleCollider; crate::particle_ground::MAX_COLLIDERS],
+}
+
+impl Default for GpuParticleSim {
+    fn default() -> Self {
+        bytemuck::Zeroable::zeroed()
+    }
+}
+
+/// A collider particles that meet the ground bounce off, as
+/// `ParticleCollider` in `shaders/common.slang`: its middle, its kind, its
+/// turn and how big it is.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct GpuParticleCollider {
+    pub centre: [f32; 3],
+    pub kind: u32,
+    pub turn: [f32; 4],
+    pub half: [f32; 3],
+    pub _pad: f32,
+}
+
+/// A particle that meets the scene by rays, as its step writes it for the
+/// rays' pass (`ParticleRay` in `shaders/common.slang`).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct GpuParticleRay {
+    pub from: [f32; 3],
+    pub particle: u32,
+    pub system: u32,
+    pub _pad: [u32; 3],
 }
 
 /// A line of debug draw (see `voxear_core::debug_draw`), its colour sRGB.
@@ -2049,7 +2095,11 @@ mod tests {
         assert_eq!(size_of::<GpuMist>(), 64);
         assert_eq!(size_of::<GpuParticleSystem>(), 64 + 16 * 9 + 64 * 3 + 128 + 16 + 64 + 16 * 10 + 16 + 128);
         assert_eq!(size_of::<GpuParticle>(), 36);
-        assert_eq!(size_of::<GpuParticleSim>(), 16 + 32 + 16 + 48 * crate::forces::MAX_FORCES);
+        assert_eq!(
+            size_of::<GpuParticleSim>(),
+            16 + 32 + 16 + 48 * crate::forces::MAX_FORCES + 16 + 16 + 32 + 48 * crate::particle_ground::MAX_COLLIDERS
+        );
+        assert_eq!(size_of::<GpuParticleRay>(), 32);
         assert_eq!(size_of::<GpuDebugLine>(), 48);
         assert_eq!(size_of::<GpuDebugTriangle>(), 64);
         assert_eq!(size_of::<GpuPrintGhost>(), 128);

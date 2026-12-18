@@ -440,6 +440,10 @@ pub struct Pipelines {
     pub sound_reverb: Option<vk::Pipeline>,
     pub sound_occlusion_software: vk::Pipeline,
     pub sound_reverb_software: vk::Pipeline,
+    /// Particles that meet the scene by rays (`shaders/particle_rays.slang`),
+    /// by the GPU's rays where it has them, and in software.
+    pub particle_rays: Option<vk::Pipeline>,
+    pub particle_rays_software: vk::Pipeline,
     /// A lighting bake's texels and probes, by the GPU's rays where it has
     /// them, and in software (`shaders/light_bake.slang`).
     pub light_bake: Option<[vk::Pipeline; 3]>,
@@ -758,6 +762,11 @@ impl Pipelines {
                 None => None,
             },
             sound_occlusion_software: maker.compute("Sound occlusion", ddgi_software, c"soundOcclusionMain")?,
+            particle_rays_software: maker.compute("Particle rays", ddgi_software, c"particleRaysMain")?,
+            particle_rays: match &ddgi {
+                Some(module) => Some(maker.compute("Particle rays", module, c"particleRaysMain")?),
+                None => None,
+            },
             sound_reverb_software: maker.compute("Sound reverb", ddgi_software, c"soundReverbMain")?,
             sound_occlusion: match &ddgi {
                 Some(module) => Some(maker.compute("Sound occlusion", module, c"soundOcclusionMain")?),
@@ -1911,8 +1920,8 @@ impl Pipelines {
         let traced = self.ddgi.into_iter().flatten().chain(self.ddgi_software).chain(self.ray_reflections);
         let encode = self.encode.iter().map(|(_, pipeline)| *pipeline);
         let probes = [self.nearest_pyramid, self.probe_capture_software, self.probe_downsample, self.probe_filter];
-        let sounds = [self.sound_occlusion_software, self.sound_reverb_software];
-        let traced = traced.chain(self.probe_capture).chain(probes).chain(self.sound_occlusion).chain(self.sound_reverb).chain(sounds);
+        let sounds = [self.sound_occlusion_software, self.sound_reverb_software, self.particle_rays_software];
+        let traced = traced.chain(self.probe_capture).chain(probes).chain(self.sound_occlusion).chain(self.sound_reverb).chain(self.particle_rays).chain(sounds);
         if let Some(fsr3) = &self.fsr3 {
             fsr3.destroy(gpu);
         }

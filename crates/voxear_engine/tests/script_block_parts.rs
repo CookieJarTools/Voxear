@@ -26,6 +26,7 @@ public sealed class Keeper : Behaviour
 	private readonly Vector3 stair = new(12.5f, 8.5f, 4.5f);
 	private readonly Vector3 shelf = new(14.5f, 8.5f, 4.5f);
 	private readonly Vector3 pool = new(16.5f, 8.5f, 4.5f);
+	private readonly Vector3 chest = new(18.5f, 8.5f, 4.5f);
 
 	protected override void Start()
 	{
@@ -44,7 +45,12 @@ public sealed class Keeper : Behaviour
 		frame++;
 		switch (frame)
 		{
+			case 1:
+				Blocks.Set(chest, Block.Load("Blocks/Chest.block"));
+				Log.Info($"chest model now {Blocks.ModelAt(chest).IsValid}");
+				break;
 			case 2:
+				Log.Info($"chest model {Blocks.ModelAt(chest).IsValid}, shelf model {Blocks.ModelAt(shelf).IsValid}");
 				Build();
 				break;
 			case 3:
@@ -141,6 +147,13 @@ fn scripts_put_down_use_and_link_blocks_of_parts_and_their_states_come_back() {
     std::fs::write(dir.path().join("Blocks/Stairs.block"), "color = [0.6, 0.6, 0.6]\nshape = \"stairs\"\n").unwrap();
     std::fs::write(dir.path().join("Blocks/Water.block"), "color = [0.04, 0.46, 0.33]\nliquid = \"water\"\n").unwrap();
     std::fs::write(dir.path().join("Blocks/Shelf.block"), "color = [0.6, 0.45, 0.3]\nholds = true\n").unwrap();
+    let chest = "color = [0.6, 0.4, 0.2]\nmodel = \"Models/Chest.boxmodel\"\n";
+    std::fs::write(dir.path().join("Blocks/Chest.block"), chest).unwrap();
+    std::fs::create_dir_all(dir.path().join("Models")).unwrap();
+    let mut model = voxear_render::BoxModel::default();
+    let body = model.add_bone("Body", None, voxear_core::math::Vec3::ZERO);
+    model.add_box(body, voxear_core::math::Vec3::new(-7.0, 0.0, -7.0), [14, 10, 14], [0, 0]);
+    std::fs::write(dir.path().join("Models/Chest.boxmodel"), model.to_text()).unwrap();
     std::fs::create_dir_all(dir.path().join("Items")).unwrap();
     std::fs::write(dir.path().join("Items/Book.asset"), "type = \"Voxear.Item\"\n").unwrap();
     let scene = dir.path().join("Scenes/Environment.scene");
@@ -157,6 +170,8 @@ fn scripts_put_down_use_and_link_blocks_of_parts_and_their_states_come_back() {
     }
     let lines: Vec<String> = log.lock().unwrap().lines.iter().map(|line| line.message.clone()).collect();
     let said = |text: &str| lines.iter().any(|line| line == text);
+    assert!(said("chest model now False"), "a block's model is drawn from the next frame: {lines:?}");
+    assert!(said("chest model True, shelf model False"), "{lines:?}");
     assert!(said("door Door usable True, stairs usable False"), "{lines:?}");
     assert!(said("door upper True, half Upper"), "a door put down takes its upper block: {lines:?}");
     assert!(said("linked True, again False"), "{lines:?}");
@@ -170,7 +185,7 @@ fn scripts_put_down_use_and_link_blocks_of_parts_and_their_states_come_back() {
     assert!(said("wet True, stair wet False, dried True, now False"), "a stair put into water keeps it: {lines:?}");
     let bytes: usize =
         lines.iter().find_map(|line| line.strip_prefix("captured ")?.strip_suffix(" bytes")?.parse().ok()).unwrap();
-    assert!(bytes < 600, "doors, a lever, a stair, a link and a shelf with its book in {bytes} bytes");
+    assert!(bytes < 680, "doors, a lever, a stair, a link, a shelf with its book and a chest in {bytes} bytes");
     assert!(said("shut True, links 0"), "{lines:?}");
     let back = said("applied True, door open True, links 1, wet True");
     assert!(back, "the open door, its link and the wet stair come back: {lines:?}");

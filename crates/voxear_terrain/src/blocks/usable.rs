@@ -126,7 +126,8 @@ pub fn use_kind(faces: &[BlockFaces], id: BlockId) -> UseKind {
     if kind.part & PART_USED == 0 {
         return UseKind::None;
     }
-    UseKind::of(kind.shape, true, kind.motion > 0)
+    // A model's block opens and shuts, playing its model's clip.
+    UseKind::of(kind.shape, true, kind.motion > 0 || kind.model)
 }
 
 /// Block `id`'s state.

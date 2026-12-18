@@ -4150,7 +4150,16 @@ is worked out on the CPU, the same on every machine; drawing, culling and erosio
       cubes' are, on the same grid (their planes lie on sixteenths), by the same walk in `blockCubes`. Test: a wall
       of brick slabs, plain and in small cubes.
       - Not done: a part swinging open keeps the small cubes it rests with, their shading read as it rests.
-    - Later: a box model's own pictures and clips as a block.
+    - **A box model as a block:** done: a `.block`'s `model` (a typed asset field, the Inspector's **Model**)
+      draws it as that model in place of its faces (`BlockFaces::model`; the mesher skips its boxes, which still
+      collide, a whole block where it has none). `engine::block_models` makes an `EditorOnly` Obj per such block
+      as its chunk changes (chunks are watched by a weak pointer, so nothing is looked at until one changes),
+      turned as the block faces, and plays its `open_clip` (the Inspector's **Open clip**, a clip picker) while
+      the block is open; a usable model block opens and shuts. C# `Blocks.ModelAt`; `vox editor call blocks.get`
+      gives `model`. Tests: a chest on a world turned east, standing and colliding, opened and shut, broken; the
+      mesh of a model block; the Inspector's fields; a script finding a chest's Obj.
+      - Not done: the far rings draw a model block as a plain cube of its colour, and a model's shadow and bounced
+        light are a model's, not the block world's light.
 - **Smooth voxel terrain**, in parts: smooth ground you can see, stand on, generate and build on; a floating
   origin. Planets (ground all round a middle, with gravity towards it) were built here and taken out again.
   - ~~**Voxel Terrain:**~~ done: a Block World drawn smooth (`BlockFile::smooth`, `BlockWorld::smooth`). Each chunk

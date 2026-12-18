@@ -107,6 +107,19 @@ else if (Blocks.Holds(hit.Middle))
 
 An item a block holds stays as long as it is there: it does not go after five minutes, and an Item Pickup does not take it up. Break the block, and the item falls and lies as any drop. A save keeps it held, with the world's changes.
 
+## A block's model
+
+A block with a **Model** is drawn by an Obj made for it (see [[Blocks#A model as a block|A model as a block]]). `Blocks.ModelAt(position)` gives that Obj, from the frame after the block is put down; one that is not valid where the block is drawn as its own faces:
+
+```csharp
+if (Blocks.ModelAt(hit.Middle) is { IsValid: true } chest)
+{
+    chest.GetComponent<ModelRenderer>().Glow = 2f;
+}
+```
+
+The Obj goes with the block. Opening and shutting the block plays its **Open clip** on it.
+
 ## Saplings
 
 A [[Blocks#Saplings|sapling]] item put down with `Blocks.Place` takes root only where its plant can grow, and is false where it cannot. For the rest:

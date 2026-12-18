@@ -706,6 +706,8 @@ impl CustomShape {
 /// block of its own boxes' boxes.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct PartLook {
+    /// Whether a model draws it in place of its boxes, which still collide.
+    pub model: bool,
     pub usable: bool,
     pub press_time: f32,
     /// What part of a circuit it is (see `signals`).

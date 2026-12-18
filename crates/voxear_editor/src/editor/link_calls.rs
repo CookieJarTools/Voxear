@@ -2813,15 +2813,18 @@ impl Editor {
             let (sky, glow) = (light.map(light::sky_of), light.map(light::glow_of));
             // Whether a signal reaches it: a part of a circuit on, or a door a circuit opens.
             let powered = voxear_engine::signals::powered(&self.game.engine.world, entity, cell);
+            // The Obj drawing it as its model, where its block has one.
+            let model = voxear_engine::block_models::model_at(&self.game.engine.world, entity, cell);
             let answer = json!({
                 "obj": obj_ref(&self.game, entity), "cell": cell, "block": named(block), "shows": shows,
                 "sky_light": sky, "block_light": glow, "powered": powered,
+                "model": model.map(|model| obj_ref(&self.game, model)),
             });
             return done(answer);
         }
         let none = json!({
             "obj": null, "cell": null, "block": null, "shows": null, "sky_light": null, "block_light": null,
-            "powered": false,
+            "powered": false, "model": null,
         });
         done(none)
     }

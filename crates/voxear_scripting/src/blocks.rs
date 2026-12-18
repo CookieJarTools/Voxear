@@ -441,7 +441,8 @@ pub(crate) unsafe extern "C" fn block_link(what: i32, from: *const [f32; 3], to:
 /// the block at `at`, a point in metres, where it holds items and holds none
 /// yet: the item's Obj, its bits. `Blocks.HeldAt` (`what` 1): the item the
 /// block at `at` holds, its Obj's bits. `Blocks.Holds` (`what` 2): 1 where
-/// the block at `at` holds items. 0 for none, or no.
+/// the block at `at` holds items. `Blocks.ModelAt` (`what` 3): the Obj
+/// drawing the block at `at` as its model, its bits. 0 for none, or no.
 pub(crate) unsafe extern "C" fn block_hold(
     what: i32,
     at: *const [f32; 3],

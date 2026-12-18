@@ -206,6 +206,16 @@ pub struct BlockDef {
     /// [`MOST_BOXES`].
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub boxes: Vec<BoxDef>,
+    /// A model it is drawn as in place of its own faces, by GUID or project
+    /// path: a box model, with its own pictures. It collides as its boxes
+    /// say, or as a whole block where it has none, and turns the way it is
+    /// put (see `engine::block_models`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    /// With a model, the clip of it played while the block is open or on,
+    /// held at its end, as a chest's lid opening: `Models/Chest.boxmodel#clip:Open`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub open_clip: Option<String>,
     /// What a block of its own boxes' moving boxes turn about.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hinge: Option<BoxHinge>,
@@ -642,6 +652,8 @@ impl Default for BlockDef {
             hangs: false,
             motion: None,
             boxes: Vec::new(),
+            model: None,
+            open_clip: None,
             hinge: None,
             chops: 4,
             fells: true,
@@ -736,11 +748,14 @@ impl BlockDef {
     /// how a button presses, how far it swings, its motion (its own or its
     /// shape's), and its own boxes.
     pub fn part_look(&self) -> PartLook {
-        let shape = if self.liquid.is_none() { self.shape } else { BlockShape::Cube };
+        let shape = self.drawn_shape();
         let hangs = shape.hangs() || shape == BlockShape::Boxes && self.hangs;
         let custom = (shape == BlockShape::Boxes).then(|| {
             let hinge = self.hinge.unwrap_or_default();
-            CustomShape::of(&self.boxes, hinge.pivot, hinge.axis)
+            // A model's block with no boxes of its own collides as a whole block.
+            let whole = [BoxDef { from: [0; 3], to: [16; 3], moves: false }];
+            let boxes = if self.boxes.is_empty() && self.model.is_some() { &whole[..] } else { &self.boxes[..] };
+            CustomShape::of(boxes, hinge.pivot, hinge.axis)
         });
         let moves = custom.is_some_and(|custom| custom.boxes().iter().any(|part| part.moves.is_some()));
         let motion = match shape {
@@ -748,6 +763,7 @@ impl BlockDef {
             _ => self.motion.clone().filter(|motion| !motion.keys.is_empty()).or_else(|| BlockMotion::default_for(shape)),
         };
         PartLook {
+            model: self.model.is_some() && self.liquid.is_none(),
             usable: self.usable,
             press_time: self.press_time.unwrap_or(PRESS_TIME),
             signal: self.signal,
@@ -755,6 +771,16 @@ impl BlockDef {
             hangs,
             motion,
             custom,
+        }
+    }
+
+    /// The shape it is drawn and collides as: a liquid a cube, and a cube
+    /// drawn as a model its own boxes.
+    pub fn drawn_shape(&self) -> BlockShape {
+        match (self.liquid.is_none(), self.shape) {
+            (false, _) => BlockShape::Cube,
+            (true, BlockShape::Cube) if self.model.is_some() => BlockShape::Boxes,
+            (true, shape) => shape,
         }
     }
 
@@ -767,7 +793,7 @@ impl BlockDef {
         kind.water = self.liquid == Liquid::Water;
         kind.sways = self.sways;
         kind.overlap = if self.liquid.is_none() { self.overlap } else { 0 };
-        kind.shape = if kind.water { BlockShape::Cube } else { self.shape };
+        kind.shape = self.drawn_shape();
         kind.part = self.part_look();
         kind.tint = self.tint;
         kind.light = self.light.min(MOST_BLOCK_LIGHT);

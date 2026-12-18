@@ -327,7 +327,7 @@ pub fn with_covered(content: &mut Content, file: &mut BlockFile) {
 /// more ways than it does (see `MAX_LOOKS`).
 pub fn with_block(content: &mut Content, file: &BlockFile, guid: AssetGuid) -> Option<(BlockFile, Resolved)> {
     let state = content.block(&guid.to_string()).map_or(0, |(_, block)| {
-        let shape = if block.liquid == Liquid::None { block.shape } else { BlockShape::Cube };
+        let shape = block.drawn_shape();
         BlockState::default_for(shape).normalized(shape).to_byte()
     });
     with_block_state(content, file, guid, state)
@@ -363,7 +363,7 @@ pub fn with_block_state(
 /// room for another.
 pub fn painted(content: &mut Content, file: &mut BlockFile, guid: AssetGuid, over: BlockId) -> Option<BlockId> {
     let (_, block) = content.block(&guid.to_string())?;
-    let shape = if block.liquid == Liquid::None { block.shape } else { BlockShape::Cube };
+    let shape = block.drawn_shape();
     let drawn = resolved(content, file);
     let kind = drawn.file.kind(over)?;
     let standing = BlockState::from_byte(kind.state);
@@ -626,7 +626,7 @@ fn number_placed(content: &mut Content, file: &mut BlockFile, owner: &str, named
         tracing::warn!("{owner} names the block {named}, which is not in the project");
         return voxear_terrain::blocks::chunk::AIR;
     };
-    let shape = if block.liquid == Liquid::None { block.shape } else { BlockShape::Cube };
+    let shape = block.drawn_shape();
     let state = state.unwrap_or_else(|| BlockState::default_for(shape)).normalized(shape).to_byte();
     if let Some(number) = resolved(content, file).number_of_state(guid, state) {
         return number;
@@ -929,7 +929,7 @@ pub fn block_number_state(
     grow: bool,
 ) -> Option<BlockId> {
     let (guid, block) = content.block(reference)?;
-    let shape = if block.liquid == Liquid::None { block.shape } else { BlockShape::Cube };
+    let shape = block.drawn_shape();
     let state = BlockState::from_byte(state).normalized(shape).to_byte();
     let asset = world.get::<BlockWorldAsset>(entity)?;
     if let Some(known) = asset.drawn.number_of_state(guid, state) {

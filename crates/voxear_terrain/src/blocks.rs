@@ -138,6 +138,9 @@ pub struct BlockFaces {
     pub climbable: bool,
     /// Whether it holds an item (see `block::BlockDef::holds`).
     pub holds: bool,
+    /// Whether a model draws it in place of its own faces (see
+    /// `block::BlockDef::model`): its boxes collide and are not drawn.
+    pub model: bool,
     /// What part of a circuit it is (see [`signals`]).
     pub signal: signals::Signal,
 }
@@ -188,6 +191,7 @@ impl BlockFaces {
             nav_area: 0,
             climbable: false,
             holds: false,
+            model: false,
             signal: signals::Signal::None,
         }
     }

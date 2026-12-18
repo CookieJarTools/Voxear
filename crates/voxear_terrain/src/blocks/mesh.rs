@@ -973,7 +973,9 @@ fn mesh_parts(
                     }
                 };
                 let at = p.map(|v| v as u32);
-                for part in &boxes {
+                // A model draws it in place of its boxes, which collide still.
+                let drawn: &[PartBox] = if kind.model { &[] } else { &boxes };
+                for part in drawn {
                     for (facing, &(axis, out, u, v)) in AXES.iter().enumerate() {
                         let plane = if out { part.to[axis] } else { part.from[axis] };
                         let on_side = if out { plane == 16 } else { plane == 0 };
@@ -2357,5 +2359,31 @@ mod part_tests {
         let mut cubes = BlockMap::default();
         cubes.set([0, 0, 0], 1);
         assert_eq!(mesh_chunk(&cubes, [0, 0, 0], &faces).parts().1, 0);
+    }
+
+    #[test]
+    fn a_block_drawn_as_a_model_has_no_faces_of_its_own_and_collides_as_a_whole_block() {
+        let mut file = BlockFile::default();
+        for (name, model) in [("Crate", None), ("Chest", Some("Models/Chest.boxmodel".to_string()))] {
+            let def = BlockDef { model, ..BlockDef::colored([0.6, 0.4, 0.2]) };
+            let mut kind = BlockKind::colored(name, [0.6, 0.4, 0.2]);
+            def.fill(&mut kind);
+            file.blocks.push(kind);
+        }
+        let faces = file.faces().1;
+        let (crate_block, chest) = (4, 5);
+        assert_eq!(faces[chest].shape, BlockShape::Boxes, "a model's cube is its boxes");
+        assert!(faces[chest].model && !faces[crate_block].model);
+        let one = |block| {
+            let mut map = BlockMap::default();
+            map.set([1, 1, 1], block);
+            mesh_chunk(&map, [0, 0, 0], &faces)
+        };
+        let (plain, drawn) = (one(crate_block as BlockId), one(chest as BlockId));
+        assert!(plain.quads.len() >= 6, "a cube's six faces");
+        assert_eq!(drawn.quads.len(), 0, "the model draws it");
+        // Its whole block is kept for collision.
+        let ys: Vec<f32> = drawn.positions.iter().map(|p| p[1]).collect();
+        assert!(!ys.is_empty() && ys.iter().all(|y| *y == 1.0 || *y == 2.0), "{ys:?}");
     }
 }

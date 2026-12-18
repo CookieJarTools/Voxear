@@ -67,6 +67,10 @@ pub enum BlockRef {
     Covered,
     /// The plant of the ground cover at this place in its list.
     Cover(usize),
+    /// The model it is drawn as in place of its faces.
+    Model,
+    /// The clip of its model played while it is open or on.
+    OpenClip,
 }
 
 impl BlockRef {
@@ -90,6 +94,8 @@ impl BlockRef {
             BlockRef::Grows => block.grows.as_deref(),
             BlockRef::Covered => block.covered.as_deref(),
             BlockRef::Cover(at) => Some(block.ground_cover.get(at)?.plant.as_str()).filter(|plant| !plant.is_empty()),
+            BlockRef::Model => block.model.as_deref(),
+            BlockRef::OpenClip => block.open_clip.as_deref(),
         }
     }
 
@@ -111,6 +117,8 @@ impl BlockRef {
             BlockRef::Data => block.data = reference,
             BlockRef::Grows => block.grows = reference,
             BlockRef::Covered => block.covered = reference,
+            BlockRef::Model => block.model = reference,
+            BlockRef::OpenClip => block.open_clip = reference,
             BlockRef::Cover(at) => {
                 if let Some(cover) = block.ground_cover.get_mut(at) {
                     cover.plant = reference.unwrap_or_default();
@@ -130,6 +138,8 @@ impl BlockRef {
             BlockRef::Grows => ("Plant", "sprout"),
             BlockRef::Covered => ("Block", "block"),
             BlockRef::Cover(_) => ("Model", "sprout"),
+            BlockRef::Model => ("Model", "cube"),
+            BlockRef::OpenClip => ("Clip", "play"),
         }
     }
 }
@@ -259,9 +269,14 @@ impl BlockFields {
         let mut field = |ui: &mut Ui, rows: NodeId, which: BlockRef, label: &str| {
             let (kind, icon) = which.kind();
             let shown = slot(ui, rows, label, icon);
-            let path = which.of(&block).and_then(path_of);
+            // A clip shows by its name, the model it is of being the block's Model.
+            let path = match which {
+                BlockRef::OpenClip => which.of(&block).map(|clip| clip.rsplit(':').next().unwrap_or(clip).to_string()),
+                _ => which.of(&block).and_then(path_of),
+            };
             show_slot(ui, shown, path.as_deref(), kind);
             slots.push((which, shown, path));
+            shown
         };
 
         let rows = part(ui, root, "Look", "block");
@@ -340,6 +355,18 @@ impl BlockFields {
             ui.add_class(shape, "value-choice");
             shape
         });
+        if block.liquid.is_none() {
+            let model = field(ui, rows, BlockRef::Model, "Model");
+            if let Some(row) = ui.parent(model.field) {
+                let tip = "A model drawn in place of its faces, with its own pictures: a box model of a chest, a \
+                           lantern, a barrel. It turns the way it is put down and collides as its Boxes, or as a \
+                           whole block where it has none";
+                ui.set_tooltip(row, tip, None);
+            }
+            if block.model.is_some() {
+                field(ui, rows, BlockRef::OpenClip, "Open clip");
+            }
+        }
         let row = prop(ui, rows, "Liquid");
         let picked = LIQUIDS.iter().position(|(liquid, _)| *liquid == block.liquid).unwrap_or_default();
         let liquid = ui.dropdown(row, &LIQUIDS.map(|(_, name)| name), picked);
@@ -865,6 +892,31 @@ mod tests {
         ui.key_down(Key::Char('a'));
         ui.set_modifiers(Modifiers::default());
         ui.text_input(text);
+    }
+
+    #[test]
+    fn a_blocks_model_shows_in_its_field_and_its_open_clip_by_name_once_it_has_one() {
+        let slots_of = |block: BlockDef| {
+            let mut ui = Ui::new();
+            let root = ui.root();
+            let fields = BlockFields::new(&mut ui, root, block, &|reference| Some(reference.to_string()), false);
+            fields.slots.into_iter().map(|(which, _, path)| (which, path)).collect::<Vec<_>>()
+        };
+        let plain = slots_of(BlockDef::default());
+        assert!(plain.contains(&(BlockRef::Model, None)));
+        assert!(!plain.iter().any(|(which, _)| *which == BlockRef::OpenClip), "no clip without a model");
+        let chest = BlockDef {
+            model: Some("Models/Chest.boxmodel".into()),
+            open_clip: Some("Models/Chest.boxmodel#clip:Open".into()),
+            ..BlockDef::default()
+        };
+        let shown = slots_of(chest.clone());
+        assert!(shown.contains(&(BlockRef::Model, Some("Models/Chest.boxmodel".into()))));
+        assert!(shown.contains(&(BlockRef::OpenClip, Some("Open".into()))), "the clip by its name");
+        let mut cleared = chest;
+        BlockRef::Model.set(&mut cleared, None);
+        BlockRef::OpenClip.set(&mut cleared, None);
+        assert_eq!((cleared.model, cleared.open_clip), (None, None));
     }
 
     #[test]

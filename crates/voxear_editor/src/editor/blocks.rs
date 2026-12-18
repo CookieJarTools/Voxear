@@ -49,6 +49,8 @@ enum Takes {
     Kind(AssetKind),
     /// Data assets holding a Definition, or one deriving from it.
     Definition(&'static str),
+    /// Models' clips.
+    Clips,
 }
 
 impl Editor {
@@ -289,6 +291,8 @@ impl Editor {
             BlockRef::Grows => (Takes::Kind(AssetKind::Plant), "Select Plant"),
             BlockRef::Covered => (Takes::Kind(AssetKind::Block), "Select Block"),
             BlockRef::Cover(_) => (Takes::Kind(AssetKind::Model), "Select Plant"),
+            BlockRef::Model => (Takes::Kind(AssetKind::Model), "Select Model"),
+            BlockRef::OpenClip => (Takes::Clips, "Select Clip"),
         }
     }
 
@@ -302,6 +306,11 @@ impl Editor {
                 let found = fields::data_assets(&self.game, self.inspector.types(), definition);
                 object_picker::decorate(&self.game, found)
             }
+            Takes::Clips => {
+                let mut choices = vec![("None".to_string(), Pick::Asset(None))];
+                choices.extend(crate::props::model_clips(&self.game));
+                object_picker::decorate(&self.game, choices)
+            }
         };
         let target = PickFor::BlockRef { block: block.to_string(), field };
         self.picker.open(&mut self.ui, (target, anchor), title, choices, "");
@@ -311,6 +320,12 @@ impl Editor {
     /// the field takes.
     pub(super) fn drop_block_ref(&mut self, block: &str, field: BlockRef, source: &DragSource) {
         let Some(first) = self.dragged_assets(source).into_iter().next() else { return };
+        if matches!(Self::block_ref_takes(field).0, Takes::Clips) {
+            return match first.contains("#clip:") {
+                true => self.pick_block_ref(block, field, &Pick::Asset(Some(first))),
+                false => self.notify("That is not what goes there"),
+            };
+        }
         let db = self.game.content.db();
         let dropped = db.guid_of(&first).and_then(|guid| db.get(guid));
         let fits = dropped.is_some_and(|entry| match Self::block_ref_takes(field).0 {
@@ -319,6 +334,7 @@ impl Editor {
                 entry.kind == AssetKind::Data
                     && fields::holds(&self.game, self.inspector.types(), entry.guid, definition)
             }
+            Takes::Clips => false,
         });
         if !fits {
             return self.notify("That is not what goes there");

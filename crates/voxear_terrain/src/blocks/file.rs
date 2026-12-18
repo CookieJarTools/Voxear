@@ -768,7 +768,8 @@ impl BlockFile {
         }
         let state = BlockState::from_byte(kind.state).normalized(shape);
         let custom = kind.part.custom;
-        let used = UseKind::of(shape, kind.part.usable, kind.part.motion.is_some()) != UseKind::None;
+        let opens = kind.part.motion.is_some() || kind.part.model;
+        let used = UseKind::of(shape, kind.part.usable, opens) != UseKind::None;
         let mut part = u8::from(shape.is_part()) * PART_DRAWN | u8::from(used) * PART_USED;
         if shape.is_part() {
             let solid = !shape.passes(false) && !kind.part.hangs;
@@ -788,7 +789,11 @@ impl BlockFile {
             },
             false => 0,
         };
-        let covers = if shape.is_part() { super::shape::covers(shape, state, custom.as_ref()) } else { 0 };
+        // A model is drawn in place of its boxes, and may not fill them: it hides nothing beside it.
+        let covers = match shape.is_part() && !kind.part.model {
+            true => super::shape::covers(shape, state, custom.as_ref()),
+            false => 0,
+        };
         let (turn, shift) = kind.part.motion.as_ref().map_or((0.0, 0.0), |motion| motion.rest(state.is_moved()));
         let rest = [(turn * 10.0).round() as i16, (shift * 4.0).round() as i16];
         // A world draws at most 63 motions: a block past them rests as it is, unmoving.
@@ -796,7 +801,8 @@ impl BlockFile {
         let travel = kind.part.motion.as_ref().map_or(0, |motion| (motion.length() * 1000.0).round() as u16);
         let press = (kind.part.press_time * 100.0).round().clamp(0.0, 6000.0) as u16;
         let signal = kind.part.signal;
-        BlockFaces { state: state.to_byte(), part, covers, motion, custom, rest, travel, press, signal, ..faces }
+        let model = kind.part.model;
+        BlockFaces { state: state.to_byte(), part, covers, motion, custom, rest, travel, press, signal, model, ..faces }
     }
 
     /// How many ways of drawing a face it has, of the `MAX_LOOKS` it can,

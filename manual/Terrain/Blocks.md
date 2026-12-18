@@ -41,6 +41,8 @@ Pick a block, and the Inspector shows:
 | Light | How much light it gives, from 0 for none to 15: a torch 14, lava 15. It floods out through the blocks round it that let light pass, a step less each block (see [[Block Light]]) |
 | Climbable | Whether things that find their way climb it as a ladder, up and down (see [[Climbing]]). Vines, ropes and chains are climbed whatever this says |
 | Holds | Whether it holds an item a game puts on it, shown standing on its top: a shelf, a stand, a pot (see [[Blocks and Items from Scripts#Items a block holds|Items a block holds]]) |
+| Model | A model drawn in place of its faces, with the model's own pictures: a chest, a lantern, a barrel made in the Model window (see [A model as a block](#a-model-as-a-block)) |
+| Open clip | With a Model, the clip of the model played while the block is open or on |
 | Covered | The block it shows as while a block lies on it: Dirt, for grass, so grass is grass only on top (see [Grass under a block](#grass-under-a-block)). None shows as itself always |
 | Liquid | **None**, or **Water**: see-through, flowing, and nothing stands on it (see [[Block Worlds#Water|Water]]) |
 
@@ -352,6 +354,16 @@ A block whose **Shape** is **Boxes** is drawn as its own boxes, listed under **B
 | Axis | The way the axis they turn about runs |
 
 Put down, a block of its own boxes faces the way it was put, turned a quarter at a time. One with boxes that move opens when it is used, as a chest's lid would.
+
+### A model as a block
+
+A block with a **Model** is drawn as that model, made in the Model window with its own pictures, in place of faces of its own (see [[Box Models]]). Its feet stand on the middle of the block's floor, and it turns the way the block is put down, its front towards whoever put it, a quarter turn at a time.
+
+It collides as its **Boxes** say, where it has any, and otherwise as a whole block: a chest of boxes lower than a block is stood on at its lid. It hides nothing of the blocks beside it.
+
+With **Usable** on, using the block opens it and using it again shuts it. Its **Open clip**, one of the model's clips, plays while it is open, held at its last frame, and the model goes back to rest once it is shut: a chest's lid, a lantern's door.
+
+Each block drawn this way is an Obj of its own, made for the block while its chunk is there and gone with it. From a script, `Blocks.ModelAt(position)` gives that Obj, to tint, make glow or play clips on (see [[Blocks and Items from Scripts#A block's model|A block's model]]).
 
 ### Starter blocks
 

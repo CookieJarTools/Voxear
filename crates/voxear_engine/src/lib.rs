@@ -36,6 +36,7 @@ pub mod map_painting;
 pub mod grown_plants;
 pub mod guns;
 pub mod heat;
+pub mod block_models;
 pub mod held_items;
 mod import_cache;
 pub mod item_drops;

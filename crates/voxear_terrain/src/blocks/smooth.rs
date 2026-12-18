@@ -485,7 +485,7 @@ fn mesh_levels(
     }
     // Its blocks of parts, drawn at every level, those that collide kept for collision.
     let parts = part_triangles(map, key, faces);
-    for (points, _, solid) in &parts {
+    for (points, _, solid, _) in &parts {
         let first = out.positions.len() as u32;
         if *solid {
             out.positions.extend(points);
@@ -494,7 +494,8 @@ fn mesh_levels(
     }
     let parts_corners: Vec<[u32; 2]> = parts
         .iter()
-        .flat_map(|(points, ways, _)| {
+        .filter(|(.., drawn)| *drawn)
+        .flat_map(|(points, ways, ..)| {
             (0..points.len() as u32 / 4).flat_map(move |f| {
                 [[0, 1, 2], [0, 2, 3]].into_iter().flat_map(move |t| corners(points, ways, t.map(|i| f * 4 + i)))
             })
@@ -539,14 +540,14 @@ const QUAD: [u32; 6] = [0, 1, 2, 0, 2, 3];
 
 /// The faces of chunk `key`'s blocks of parts as they rest, each block's as
 /// four points a face, in blocks from the chunk's corner, round it facing
-/// out: the points, the way each faces and the block's surfaces, and
-/// whether the block collides.
+/// out: the points, the way each faces and the block's surfaces, whether
+/// the block collides, and whether it is drawn (a model draws it otherwise).
 #[allow(clippy::type_complexity)]
 fn part_triangles(
     map: &BlockMap,
     key: [i32; 3],
     faces: &[BlockFaces],
-) -> Vec<(Vec<[f32; 3]>, Vec<([f32; 3], [u8; 3])>, bool)> {
+) -> Vec<(Vec<[f32; 3]>, Vec<([f32; 3], [u8; 3])>, bool, bool)> {
     let Some(chunk) = map.chunk(key).filter(|chunk| chunk.may_hold(|block| is_part(faces, block))) else {
         return Vec::new();
     };
@@ -593,7 +594,7 @@ fn part_triangles(
                         ways.extend([(normal, surfaces); 4]);
                     }
                 }
-                found.push((points, ways, kind.part & PART_SOLID != 0));
+                found.push((points, ways, kind.part & PART_SOLID != 0, !kind.model));
             }
         }
     }

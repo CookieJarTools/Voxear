@@ -742,7 +742,8 @@ pub(crate) struct NativeApi {
         unsafe extern "C" fn(print: *const u8, len: i32, at: *const [f32; 3], rotation: *const [f32; 3]) -> i32,
     /// `Lobby` and `Lobbies`: what `what` asks, given JSON, answered in JSON.
     pub lobby_call: unsafe extern "C" fn(what: i32, text: *const u8, len: i32, out: *mut u8, capacity: i32) -> i32,
-    /// `Blocks.Hold`, `Blocks.HeldAt` and `Blocks.Holds`: an item a block holds.
+    /// `Blocks.Hold`, `Blocks.HeldAt` and `Blocks.Holds`: an item a block
+    /// holds; `Blocks.ModelAt`: the Obj drawing a block as its model.
     pub block_hold: unsafe extern "C" fn(what: i32, at: *const [f32; 3], item: *const u8, len: i32, count: i32) -> u64,
     /// `Blocks.IsWet` and `Blocks.SetWet`: water inside a block of parts.
     pub block_wet: unsafe extern "C" fn(what: i32, at: *const [f32; 3]) -> i32,

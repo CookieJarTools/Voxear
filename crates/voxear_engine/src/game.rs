@@ -1550,6 +1550,7 @@ impl Game {
             crate::nav_agent::open_doors(&mut self.engine.world, &mut self.content);
         }
         crate::grown_plants::update(&mut self.engine.world, &mut self.content);
+        crate::block_models::update(&mut self.engine.world, &mut self.content, renderer.as_deref_mut());
         // Trees coming down, and what they broke into, while the game plays.
         if !self.engine.is_edit_mode() {
             crate::trees::update(&mut self.engine.world, &mut self.content, delta);
@@ -2122,6 +2123,7 @@ impl ScriptServices for GameServices<'_> {
         match what {
             0 => held_items::hold(world, entity, at, item, count).map_or(0, Entity::to_bits),
             1 => held_items::held_at(world, entity, at).map_or(0, Entity::to_bits),
+            3 => crate::block_models::model_at(world, entity, at).map_or(0, Entity::to_bits),
             _ => u64::from(held_items::holds(world, entity, at)),
         }
     }

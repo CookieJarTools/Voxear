@@ -544,7 +544,8 @@ pub trait ScriptServices {
 
     /// Items held by blocks, the block at `at` of the world of blocks on
     /// `entity`: with `what` 0 `count` of `item` put there, its Obj's bits;
-    /// 1 the item held there, its bits; 2 whether it holds items. 0 for
+    /// 1 the item held there, its bits; 2 whether it holds items; 3 the Obj
+    /// drawing it as its model (see `BlockDef::model`), its bits. 0 for
     /// none, or no.
     fn block_hold(
         &mut self,

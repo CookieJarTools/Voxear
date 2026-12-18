@@ -5035,6 +5035,14 @@ and block (`voxear_engine::held_items`), so it is drawn, read and taken as any d
 skip it, and `held_items::update` takes `Held` off once its block no longer holds, after which it falls. Saves keep
 the place with the drop (`loose_saves`, version 2).
 
+**Models as blocks.** A `.block` with a `model` is drawn by a Model Renderer, not the mesher: `BlockDef::drawn_shape`
+makes its cube `Boxes` (a whole-block box where it lists none), so collision, use and placing work as for any block
+of its own boxes, and `BlockFaces::model` has the mesher leave its boxes out and cover nothing beside it.
+`voxear_engine::block_models` keeps, on each world, a `Weak<Chunk>` per chunk it has looked through: `Arc::make_mut`
+moves a chunk that has weak pointers to a new place, so a changed chunk no longer matches and is looked through again
+(only those whose palette may hold a model block), and Objs (`BlockModel`, `EditorOnly`) are made, turned, opened or
+taken away to match. The open clip is the Obj's Animator clip while the block's state is open or on.
+
 **Links in structures.** A structure's `[[model.links]]` are numbered with it (`WorldStructures::links`, centred
 like its pieces). Generation runs on worker threads and gives back only chunks, so `build_site` hands each link, turned
 with its site, to a thread-local collector (`structure::collecting_links`) where its driving block lies in the column

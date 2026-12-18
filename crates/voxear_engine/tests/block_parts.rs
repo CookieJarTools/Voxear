@@ -7,7 +7,10 @@
 //! an item dropped on a slab rests on its top, half a block down; and a
 //! pressure plate an item lies on opens a door down a wire, and a delay
 //! opens one a while after the lever behind it; and a character walking
-//! into a ladder climbs it, slips down holding still, and steps off on top.
+//! into a ladder climbs it, slips down holding still, and steps off on top;
+//! and a block drawn as a box model stands it on the block turned as it was
+//! put, collides as a whole block, plays its open clip while open and takes
+//! it away once broken.
 
 use voxear_engine::{Engine, Game, Project};
 use voxear_terrain::blocks::{
@@ -469,4 +472,57 @@ fn a_shelf_holds_an_item_on_its_top_keeps_it_in_a_save_and_lets_it_fall_once_bro
     assert!(!game.engine.world.has::<Held>(back));
     let fallen = game.engine.world.get::<Transform>(back).unwrap().position;
     assert!((fallen.y - SIZE * 0.5 - 6.0).abs() < 1e-3, "on the ground: {fallen}");
+}
+
+#[test]
+fn a_chest_drawn_as_its_box_model_stands_turned_on_its_block_opens_with_its_clip_and_goes_once_broken() {
+    use voxear_core::math::Vec3;
+    use voxear_engine::{animation::Animator, block_models::{BlockModel, model_at}, blocks::use_block};
+    use voxear_render::BoxModel;
+    use voxear_scene::{Destroying, Transform};
+    let mut file = BlockFile::default();
+    file.ground.size = [16, 16];
+    file.ground.height = 6;
+    let dir = project(&file);
+    let mut chest = BoxModel::default();
+    let body = chest.add_bone("Body", None, Vec3::ZERO);
+    chest.add_box(body, Vec3::new(-7.0, 0.0, -7.0), [14, 10, 14], [0, 0]);
+    std::fs::create_dir_all(dir.path().join("Models")).unwrap();
+    std::fs::write(dir.path().join("Models/Chest.boxmodel"), chest.to_text()).unwrap();
+    let block = "color = [0.6, 0.4, 0.2]\nmodel = \"Models/Chest.boxmodel\"\nopen_clip = \"Models/Chest.boxmodel#clip:Open\"\n\
+                 usable = true\n";
+    std::fs::write(dir.path().join("Blocks/Chest.block"), block).unwrap();
+    let mut game = Game::new(Project::open(dir.path()).unwrap(), Engine::new()).unwrap();
+    game.start(None).unwrap();
+    let at = [4, 6, 4];
+    put(&mut game, at, "Blocks/Chest.block", BlockState { facing: BlockFacing::East, ..BlockState::default() });
+    game.tick(1.0 / 60.0, None);
+    let blocks = field(&game);
+    let obj = model_at(&game.engine.world, blocks, at).expect("an Obj draws the chest");
+    let placed = *game.engine.world.get::<Transform>(obj).unwrap();
+    assert!((placed.position - Vec3::new(4.5, 6.0, 4.5)).length() < 1e-4, "on its floor: {}", placed.position);
+    // Its front, +Z, turned the way the block faces: east.
+    let front = placed.rotation * Vec3::Z;
+    assert!((front - Vec3::X).length() < 1e-4, "facing east: {front}");
+    // Drawn by its model alone, it collides as a whole block: something put on it stands on its top.
+    let world = game.engine.world.get::<BlockWorld>(blocks).unwrap();
+    let kind = &world.faces[usize::from(world.blocks.get(at))];
+    assert!(kind.model && kind.covers == 0, "its faces are the model's, hiding none beside it");
+    let top = voxear_terrain::blocks::ground_top(&world.blocks, &world.faces, at, (4.5, 4.5));
+    assert_eq!(top, Some(7.0));
+    // Opened, it plays its clip, the same Obj still drawing it; shut, it goes back to rest.
+    use_block(&mut game.engine.world, &mut game.content, blocks, at).expect("a chest is used");
+    game.tick(1.0 / 60.0, None);
+    assert_eq!(model_at(&game.engine.world, blocks, at), Some(obj));
+    let clip = |game: &Game| game.engine.world.get::<Animator>(obj).map(|animator| animator.clip.clone());
+    assert_eq!(clip(&game).as_deref(), Some("Models/Chest.boxmodel#clip:Open"));
+    use_block(&mut game.engine.world, &mut game.content, blocks, at).unwrap();
+    game.tick(1.0 / 60.0, None);
+    assert_eq!(clip(&game).as_deref(), Some(""));
+    assert_eq!(game.engine.world.get::<BlockModel>(obj).map(|drawn| drawn.at), Some(at));
+    // Broken, its Obj goes with it.
+    game.engine.world.get_mut::<BlockWorld>(blocks).unwrap().set_blocks(vec![(at, 0)]);
+    game.tick(1.0 / 60.0, None);
+    assert_eq!(model_at(&game.engine.world, blocks, at), None);
+    assert!(!game.engine.world.is_alive(obj) || game.engine.world.has::<Destroying>(obj));
 }

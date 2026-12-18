@@ -128,7 +128,7 @@ fn picked(game: &Game, entity: Entity) -> Option<BlockId> {
 /// keeps no state.
 fn state_for(game: &Game, hit: &BlockHit, (from, look): ([f32; 3], [f32; 3]), turns: u8) -> Option<BlockState> {
     let block = block_props::built_with(game).and_then(|guid| game.content.loaded_block(guid))?;
-    let shape = if block.liquid == Liquid::None { block.shape } else { return None };
+    let shape = if block.liquid == Liquid::None { block.drawn_shape() } else { return None };
     if !StateUse::of(shape).any() {
         return None;
     }

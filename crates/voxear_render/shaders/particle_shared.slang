@@ -228,6 +228,22 @@ float particleWide(ParticleSystem system, float aged, uint h)
     return lerp(system.size.x, system.size.y, particleRandom(h)) * grown;
 }
 
+// A particle's colour and opacity at `aged` of its life, as its system's colour, gradient and opacity curve make
+// them, before any particle graph has its say.
+float4 particleColorAt(ParticleSystem system, float aged)
+{
+    float4 color = lerp(system.color, system.colorEnd, aged);
+    if (system.curveCounts.w > 0)
+    {
+        color.rgb = gradientAt(system.gradient, system.curveCounts.w, aged);
+    }
+    if (system.curveCounts.y > 0)
+    {
+        color.a = system.color.a * curveAt(system.opacityCurve, system.curveCounts.y, aged);
+    }
+    return color;
+}
+
 // Places the quad of a particle at `world`, going at `velocity`, that has
 // lived `aged` of its life, `age` seconds, of `system`, at `corner` of its
 // quad, with its random numbers `h`; and how bright and opaque it shows,
@@ -241,15 +257,7 @@ ParticleOut particlePlaceGoing(Frame* frame, ParticleSystem system, float3 world
     output.additive = (system.flags & PARTICLES_ADDITIVE) != 0 ? 1 : 0;
     uint first = h;
     float size = particleWide(system, aged, h);
-    float4 color = lerp(system.color, system.colorEnd, aged);
-    if (system.curveCounts.w > 0)
-    {
-        color.rgb = gradientAt(system.gradient, system.curveCounts.w, aged);
-    }
-    if (system.curveCounts.y > 0)
-    {
-        color.a = system.color.a * curveAt(system.opacityCurve, system.curveCounts.y, aged);
-    }
+    float4 color = particleColorAt(system, aged);
     if (system.graph != 0)
     {
         // The particle graph's say on its colour, opacity and width, from what the settings give.

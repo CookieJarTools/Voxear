@@ -170,6 +170,9 @@ pub struct Pipelines {
     /// Sorts the particles of systems whose blending needs it, the farthest
     /// first (see `particles::sorts`).
     pub particle_sort: vk::Pipeline,
+    /// Adds the fog particles into the fog volume (see
+    /// `particles::record_fog`).
+    pub particle_fog: vk::Pipeline,
     /// Erosion's passes, run when the editor erodes a terrain (see `erosion`).
     pub erosion_flux: vk::Pipeline,
     pub erosion_water: vk::Pipeline,
@@ -931,6 +934,7 @@ impl Pipelines {
             particle_sim: maker.compute("Particle simulation", particle_sim, c"simulateMain")?,
             particle_spawn: maker.compute("Particle sub-emitters", particle_sim, c"spawnMain")?,
             particle_sort: maker.compute("Particle sorting", particles, c"sortMain")?,
+            particle_fog: maker.compute("Particles into the fog", particles, c"fogMain")?,
             erosion_flux: maker.compute("Erosion flow", erosion, c"erosionFlux")?,
             erosion_water: maker.compute("Erosion water", erosion, c"erosionWater")?,
             erosion_carve: maker.compute("Erosion carving", erosion, c"erosionCarve")?,
@@ -1762,6 +1766,7 @@ impl Pipelines {
             self.particle_sim,
             self.particle_spawn,
             self.particle_sort,
+            self.particle_fog,
             self.erosion_flux,
             self.erosion_water,
             self.erosion_carve,

@@ -320,6 +320,12 @@ pub struct ParticleSystem {
     /// whose picture has an up.
     #[serde(skip_serializing_if = "is_false")]
     pub upright: bool,
+    /// Its particles thicken the fog round them rather than being drawn as
+    /// pictures, where the fog is drawn as a volume: lit as the fog is, so
+    /// the sun's shafts and lamps' glow show in them. For mist, dust and
+    /// smoke that lingers; Alpha flat particles only.
+    #[serde(skip_serializing_if = "is_false")]
+    pub fog_volume: bool,
     /// How much of its speed along what it meets it loses each time: 0
     /// slides on, 1 stops.
     #[serde(skip_serializing_if = "is_friction")]
@@ -993,6 +999,7 @@ impl Default for ParticleSystem {
             hit_events: false,
             sheltered: false,
             upright: false,
+            fog_volume: false,
             friction: FRICTION,
             life_lost: 0.0,
             forces: 0.0,
@@ -1158,6 +1165,9 @@ pub struct Drawn {
     /// Its particles drawn the farthest first, in the order a pass sorts
     /// them into before they are drawn (see [`sorts`]).
     pub sorted: bool,
+    /// Put into the fog volume rather than drawn, where there is one (see
+    /// [`ParticleSystem::fog_volume`]).
+    pub fog: bool,
 }
 
 /// The most particles a system has for them to be sorted, and the most
@@ -1341,6 +1351,7 @@ pub(crate) fn gather(
             let distorts = system.blend == ParticleBlend::Distortion && mesh.is_none();
             let flat = mesh.is_none() && system.trails == ParticleTrails::Off && system.softness > 0.0;
             let half = halving && flat && !distorts && system.largest() > HALF_SIZE_FROM * distance.sqrt().max(1.0);
+            let fog = system.fog_volume && system.blend == ParticleBlend::Alpha && flat;
             if !simulated {
                 if system.slots() > 0 {
                     let how = Drawn {
@@ -1350,6 +1361,7 @@ pub(crate) fn gather(
                         half,
                         distorts,
                         sorted: false,
+                        fog,
                     };
                     systems.push((distance, drawn, how));
                 }
@@ -1357,7 +1369,7 @@ pub(crate) fn gather(
             }
             let Some(at) = placed.get(&(entity, emitter)) else { continue };
             let drawn = GpuParticleSystem { pool_first: at.first, capacity: at.capacity, head: at.oldest, ..drawn };
-            let how = Drawn { count: at.capacity, trails: system.trails, mesh, half, distorts, sorted: false };
+            let how = Drawn { count: at.capacity, trails: system.trails, mesh, half, distorts, sorted: false, fog };
             systems.push((distance, drawn, how));
         }
     }
@@ -1375,6 +1387,7 @@ pub(crate) fn gather(
                 half,
                 distorts: false,
                 sorted: false,
+                fog: false,
             };
             let drawn = gpu(&system, Mat4::from_translation(foot.at), time, None);
             systems.push((distance, GpuParticleSystem { flags: drawn.flags & !SIMULATED, ..drawn }, how));
@@ -1654,7 +1667,10 @@ pub(crate) fn record(
     // The flat ones in three goes. Those big enough on screen are drawn at half size and laid over the scene;
     // the systems further off than any of them are drawn before that, so the big ones cover them, and the rest
     // after, over them.
-    let listed: Vec<(u32, Drawn)> = (0..).zip(counts.iter().copied()).filter(|(_, drawn)| !drawn.distorts).collect();
+    // Those put into the fog volume are not drawn, where there is one (`record_fog`).
+    let fogged = |drawn: &Drawn| drawn.fog && fog_volume.is_some();
+    let listed: Vec<(u32, Drawn)> =
+        (0..).zip(counts.iter().copied()).filter(|(_, drawn)| !drawn.distorts && !fogged(drawn)).collect();
     let (behind, rest) = listed.split_at(listed.iter().position(|(_, drawn)| drawn.half).unwrap_or(0));
     let halved: Vec<(u32, Drawn)> = rest.iter().filter(|(_, drawn)| drawn.half).copied().collect();
     let front: Vec<(u32, Drawn)> = rest.iter().filter(|(_, drawn)| !drawn.half).copied().collect();
@@ -1744,6 +1760,46 @@ pub(crate) fn record_distortion(fg: &mut FrameGraph<'_>, (pipelines, push): (Pip
         }
         unsafe { ctx.gpu.device.cmd_end_rendering(ctx.cmd) };
     });
+}
+
+/// The froxels' words the fog particles are added into: four a froxel of
+/// the fog volume's 128×72×64 (`shaders/particles.slang`'s `fogMain`).
+pub const FOG_WORDS: u64 = 128 * 72 * 64 * 4;
+
+/// Records the systems whose particles go into the fog volume (see
+/// [`ParticleSystem::fog_volume`]), before the fog volume is worked out:
+/// `fog` emptied, then each particle added into the froxels round it, a
+/// workgroup a particle. Reads the pool as last frame's step left it: this
+/// frame's step comes after the fog. Whether there were any.
+pub(crate) fn record_fog(
+    fg: &mut FrameGraph<'_>,
+    (pipelines, push): (Pipelines, Push),
+    counts: &[Drawn],
+    (fog, fog_handle, pool): (BufferId, vk::Buffer, Option<BufferId>),
+) -> bool {
+    let fogged: Vec<(u32, u32)> =
+        (0..).zip(counts).filter(|(_, drawn)| drawn.fog).map(|(at, drawn)| (at, drawn.count)).collect();
+    if fogged.is_empty() {
+        return false;
+    }
+    let mut buffers = vec![(fog, BufferAccess::ComputeWrite)];
+    buffers.extend(pool.map(|pool| (pool, BufferAccess::ShaderRead)));
+    fg.add_pass("Particles into the fog", &[], &buffers, move |ctx| {
+        use vk::{AccessFlags2 as A, PipelineStageFlags2 as S};
+        unsafe { ctx.gpu.device.cmd_fill_buffer(ctx.cmd, fog_handle, 0, FOG_WORDS * 4, 0) };
+        let barrier = [vk::MemoryBarrier2::default()
+            .src_stage_mask(S::ALL_TRANSFER)
+            .src_access_mask(A::TRANSFER_WRITE)
+            .dst_stage_mask(S::COMPUTE_SHADER)
+            .dst_access_mask(A::SHADER_STORAGE_READ | A::SHADER_STORAGE_WRITE)];
+        unsafe { ctx.gpu.device.cmd_pipeline_barrier2(ctx.cmd, &vk::DependencyInfo::default().memory_barriers(&barrier)) };
+        bind(ctx, pipelines.particle_fog, vk::PipelineBindPoint::COMPUTE, &push);
+        for &(system, count) in &fogged {
+            ctx.bindless.push(ctx.gpu, ctx.cmd, &Push { source: system, ..push });
+            unsafe { ctx.gpu.device.cmd_dispatch(ctx.cmd, count, 1, 1) };
+        }
+    });
+    true
 }
 
 /// Draws the flat particles of `systems`, each its place among the frame's and how it is drawn: its tail or
@@ -1869,6 +1925,8 @@ const SORTED: u32 = 262144;
 /// `particle_ground`), or the scene's triangles by rays.
 pub(crate) const COLLIDE_GROUND: u32 = 1 << 19;
 pub(crate) const COLLIDE_RAYS: u32 = 1 << 20;
+/// Put into the fog volume, not drawn.
+const FOG: u32 = 1 << 21;
 /// Its room in the pool holds none of its own particles yet: only for the
 /// pass that steps them.
 pub(crate) const FRESH: u32 = 32;
@@ -1897,6 +1955,7 @@ pub(crate) fn gpu(
         (system.hit_events && system.collision != ParticleCollision::Off, HITS),
         (system.sheltered, SHELTERED),
         (system.upright, UPRIGHT),
+        (system.fog_volume, FOG),
         (system.blend == ParticleBlend::Distortion, DISTORTS),
         (system.trails == ParticleTrails::Particles, TRAILS),
         (system.trails == ParticleTrails::Ribbon, RIBBON),
@@ -2143,7 +2202,7 @@ mod tests {
     #[test]
     fn only_flat_alpha_particles_few_enough_are_sorted() {
         let smoke =
-            Drawn { count: 40, trails: ParticleTrails::Off, mesh: None, half: true, distorts: false, sorted: false };
+            Drawn { count: 40, trails: ParticleTrails::Off, mesh: None, half: true, distorts: false, sorted: false, fog: false };
         assert!(sorts(&smoke, false), "smoke, at half size or not");
         assert!(!sorts(&smoke, true), "added light comes out the same in any order");
         assert!(sorts(&Drawn { trails: ParticleTrails::Particles, ..smoke }, false), "with tails");

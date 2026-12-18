@@ -3035,6 +3035,12 @@ plain C# in a package (see Packages). They build on input and physics (M4) and, 
   the nearest first; the vertex shader reads its particles through the order. No setting: `ParticleSorting(false)`
   as a resource turns it off, for comparing. Tests: the rule; on a GPU, a stream rising at the camera shows its
   nearest particle in front, and its last sent out with sorting off.
+- **Particles in the fog volume ✅.** A Particle System's **Fog Volume** puts its particles into the fog where it
+  is drawn as a volume, in place of drawing them: mist, dust and lingering smoke lit as the fog is, with the
+  sun's shafts through them and lamps glowing in them. A compute pass adds each particle into the froxels it
+  covers before the fog volume is worked out. Flat Alpha particles only; without volumetric fog they draw as
+  pictures. The Inspector's row, `system.FogVolume` in C#, `fog_volume` from `vox editor call`. Tests: on a GPU,
+  a bank of mist thickens the fog in place of its pictures.
 - **Trails and mesh particles ✅.** A Particle System's **Trails**: **Particles** draws each a tail along the way
   it has come, a strip through the last 15 points of it, which the step keeps after the system's particles in
   the pool, one a tick of the trail's clock, so a tail is as long in seconds as **Trail Time** says whatever the
@@ -3095,7 +3101,7 @@ plain C# in a package (see Packages). They build on input and physics (M4) and, 
   Lighting page. Manual: Distortion. Tests: the shapes, presets and pulses, the settings, and on a GPU each kind
   bending a picture.
 - Particles, still to come, in this order (the design is in [ARCHITECTURE.md](ARCHITECTURE.md#particles)):
-  - particles in the fog volume, flipbooks blended by motion vectors, and anti-aliasing told about
+  - flipbooks blended by motion vectors, and anti-aliasing told about
     fast flat particles; a picture along a ribbon; a mesh's LODs and shadows for
     mesh particles
   - sleeping off screen, level of detail by distance, and the particle debugger

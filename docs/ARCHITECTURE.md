@@ -4030,7 +4030,8 @@ above and from behind, the second's from the left, from below and from in front.
 pixel and no light worked out there, so smoke that fills the screen costs what unlit smoke does. The built-in
 Puff's maps are made with it, as a ball of smoke: a side lights the half that faces it and the folds that catch
 it, less the further the light has come through the ball, and light from behind comes through where it is thin.
-A puff has no shadow from the puffs beside it; that waits on particles in the fog volume.
+A puff has no shadow from the puffs beside it, drawn or put into the fog volume: the volume is lit through the scene's
+shadows, not its own thickness.
 
 **Six-way lighting, flipbooks and fire** *(implemented)*. The light from each side is worked out at each corner of
 the quad and blended across it, not once at its middle: a corner's own sun shadow and cluster (its pixel held on
@@ -4137,6 +4138,19 @@ are already drawn the farthest first, a sort the size of one system fits in a wo
 between, and what costs is only what needs it. Particles of two systems that overlap still draw a system at a
 time. `ParticleSorting(false)` turns it off, for comparing.
 
+**Particles in the fog volume** *(implemented)*. A flat Alpha system with `fog_volume` set is not drawn: its
+particles thicken the fog volume where it is drawn as one, so the sun's shadows cut shafts through them and lamps
+glow in them, as through the fog itself. A compute pass, "Particles into the fog" (`particles.slang`'s `fogMain`),
+runs before the fog volume is worked out: it empties the view's `particleFog` words, four a froxel, then gives
+each particle a workgroup that adds into the froxels its ball covers how thick it makes each one, softly to its
+edge, and its colour times that, as whole numbers 4,096 times the value so they add with atomics. The fog
+volume's scattering pass (`volumeScatterFragment`) reads them where `textures.y` says there were any, adds the
+thickness to the fog's and lights the mixed colour as it lights the fog. It reads the pool as last frame's step
+left it, as the step comes later in the frame. Where the fog is not drawn as a volume the particles draw as
+pictures. Chose adding into the volume over drawing each puff with the volume's light: puffs then take the
+scene's shadows and lamps froxel by froxel, mix in any order with no sort, hide what lies behind them as the fog
+does, and cost by how many froxels they cover, not by the pixels they fill.
+
 **Played at a place** *(implemented)*. A game's effects mostly happen where something lands or fires, so
 `Particles.Play(effect, position)` asks for no Obj beforehand. The engine makes one
 (`voxear_engine::particles::play`): a Particle System that plays the effect, started now, marked `PlayedEffect`,
@@ -4219,7 +4233,7 @@ in sRGB both ways, as colours do.
 - **Physics.** Particles stay visual only: gameplay gets hit events a frame or two late for sounds and
   marks, effects start on every machine by RPC with a seed, and a server simulates none.
 - **Drawing.** Flipbooks blended by motion vectors; lighting worked out once a particle rather than once a
-  corner; mist, dust and lingering smoke put into the fog volume; anti-aliasing told about fast flat particles; a picture along a ribbon; a
+  corner; anti-aliasing told about fast flat particles; a picture along a ribbon; a
   coarser LOD for far mesh particles, and their shadows.
 - **Scripts.** An event when an effect has finished.
 - **Scaling.** Off-screen systems asleep, far ones sending out less and stepping every other frame, the least

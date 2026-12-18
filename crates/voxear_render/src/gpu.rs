@@ -1451,6 +1451,9 @@ pub struct GpuBuffers {
     /// The order this view draws the particles of each sorted system in, a
     /// run of `particles::MOST_SORTED` a system (see `particles::sorts`).
     pub particle_order: u64,
+    /// The fog particles added into each froxel of this view's fog volume:
+    /// four words a froxel (see `particles::record_fog`).
+    pub particle_fog: u64,
 }
 
 /// A plant of a Foliage as the GPU keeps it, 32 bytes where its instance
@@ -2121,7 +2124,7 @@ mod tests {
         assert_eq!(size_of::<GpuDdgi>(), 32 * DDGI_CASCADES + 32 + 48);
         assert_eq!(size_of::<GpuLighting>(), lighting);
         assert_eq!(size_of::<GpuPost>(), post);
-        assert_eq!(size_of::<GpuBuffers>(), 92 * 8);
+        assert_eq!(size_of::<GpuBuffers>(), 93 * 8);
         assert_eq!(size_of::<GpuPlant>(), 32);
         assert_eq!(size_of::<GpuPlantKind>(), 64 + 32 + 16);
         assert_eq!(size_of::<GpuPlantJob>(), 32);

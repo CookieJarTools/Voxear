@@ -6495,6 +6495,113 @@ fn particle_sorting_timings() {
     println!("{} systems of {full} particles sorted: {least:.3} ms", voxear_render::SORTED_SYSTEMS);
 }
 
+/// A bank of mist in thin volumetric fog under a low sun, before a dark wall: put into the fog volume, drawn as
+/// pictures, or none. What it draws, and the passes the frame ran.
+fn mist_in_fog_render(fog_volume: Option<bool>) -> Option<(Vec<u8>, Vec<String>)> {
+    use voxear_render::{Fog, ParticlePlayback, ParticleSystem, Sky};
+    let mut renderer = renderer()?;
+    let mut world = World::new();
+    world.spawn((Camera::default(), Transform::from_position(Vec3::new(0.0, 1.5, -6.0))));
+    world.insert_resource(Sky { ambient: 0.05, ..Sky::default() });
+    let cube = renderer.primitive(Primitive::Cube).unwrap();
+    let dark = MaterialDesc { base_color: [0.03, 0.03, 0.03, 1.0], ..MaterialDesc::default() };
+    let dark = renderer.add_material(&dark).unwrap();
+    let wall = Transform::new(Vec3::new(0.0, 5.0, 30.0), Quat::IDENTITY, Vec3::new(200.0, 30.0, 0.2));
+    world.spawn((MeshRenderer::new(cube, dark), wall));
+    let sun = Quat::from_rotation_arc(Vec3::Z, Vec3::new(1.0, -0.4, 0.3).normalize());
+    world.spawn((Light::directional(Vec3::ONE, 3.0), Transform::new(Vec3::ZERO, sun, Vec3::ONE)));
+    let mut time = 10.0;
+    if let Some(fog_volume) = fog_volume {
+        let mist = ParticleSystem {
+            fog_volume,
+            rate: 40.0,
+            lifetime: [4.0, 4.0],
+            speed: [0.05, 0.1],
+            radius: 1.5,
+            gravity: 0.0,
+            size: [2.0, 2.5],
+            size_end: 1.0,
+            color: [0.9, 0.9, 0.9, 0.7],
+            color_end: [0.9, 0.9, 0.9, 0.7],
+            lit: true,
+            ..ParticleSystem::default()
+        };
+        world.spawn((
+            mist,
+            ParticlePlayback { started: 0.0, stopped: None },
+            Transform::from_position(Vec3::new(0.0, 1.5, 4.0)),
+        ));
+    }
+    let mut post = steady_post();
+    post.fog = Fog {
+        enabled: true,
+        volumetric: true,
+        volumetric_distance: 40.0,
+        density: 0.004,
+        height_falloff: 0.01,
+        color: Some([0.8, 0.8, 0.8]),
+        ..post.fog
+    };
+    world.insert_resource(post);
+    run(&mut renderer, &world, &mut time, 30);
+    let passes = renderer.timings().iter().map(|(name, _)| name.clone()).collect();
+    Some((renderer.read_pixels().unwrap().2, passes))
+}
+
+/// What putting a bank of mist into the fog volume costs: eight systems of 2,000 particles each two to three
+/// metres wide, round the camera.
+#[test]
+#[ignore = "a timing: run alone with --ignored --nocapture"]
+fn fog_particle_timings() {
+    use voxear_render::{Fog, ParticlePlayback, ParticleSystem};
+    let Some(mut renderer) = renderer() else { return };
+    let mut world = World::new();
+    world.spawn((Camera::default(), Transform::from_position(Vec3::new(0.0, 1.5, -6.0))));
+    for i in 0..8 {
+        let mist = ParticleSystem {
+            fog_volume: true,
+            rate: 500.0,
+            lifetime: [4.0, 4.0],
+            speed: [0.1, 0.3],
+            radius: 4.0,
+            gravity: 0.0,
+            size: [2.0, 3.0],
+            ..ParticleSystem::default()
+        };
+        let at = Vec3::new((i % 4) as f32 * 6.0 - 9.0, 1.0, (i / 4) as f32 * 10.0 + 4.0);
+        world.spawn((mist, ParticlePlayback { started: 0.0, stopped: None }, Transform::from_position(at)));
+    }
+    let mut post = steady_post();
+    post.fog = Fog { enabled: true, volumetric: true, volumetric_distance: 40.0, density: 0.004, ..post.fog };
+    world.insert_resource(post);
+    let mut time = 10.0;
+    let mut least = f32::MAX;
+    for frame in 0..100 {
+        time += FRAME;
+        renderer.render(&world, time).expect("frame renders");
+        if frame < 40 {
+            continue;
+        }
+        let into = renderer.timings().iter().filter(|(name, _)| name == "Particles into the fog").map(|(_, ms)| *ms);
+        least = into.fold(least, f32::min);
+    }
+    println!("8 systems of 2,000 particles into the fog: {least:.3} ms");
+}
+
+#[test]
+fn mist_put_into_the_fog_volume_thickens_it_in_place_of_its_pictures() {
+    let Some((clear, _)) = mist_in_fog_render(None) else { return };
+    let (fogged, fog_passes) = mist_in_fog_render(Some(true)).unwrap();
+    let (drawn, drawn_passes) = mist_in_fog_render(Some(false)).unwrap();
+    keep_image("particles mist in fog.png", &fogged);
+    keep_image("particles mist drawn.png", &drawn);
+    keep_image("particles mist none.png", &clear);
+    let ([before, ..], [thick, ..]) = (middle_light(&clear), middle_light(&fogged));
+    assert!(thick > before + before / 4, "the mist lit in the fog: {thick} against {before} without");
+    let into = |passes: &[String]| passes.iter().any(|name| name == "Particles into the fog");
+    assert!(into(&fog_passes) && !into(&drawn_passes), "put into the fog, not drawn: {fog_passes:?}");
+}
+
 #[test]
 fn an_emission_ramp_colours_the_fire() {
     use voxear_core::curve::Gradient;

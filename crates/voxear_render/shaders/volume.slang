@@ -14,6 +14,10 @@ static const float VOLUME_WIDTH = 128.0;
 static const float VOLUME_HEIGHT = 72.0;
 static const float VOLUME_SLICES = 64.0;
 
+// The fixed point fog particles are added into the froxels in (particles.slang's fogMain): a whole number this
+// many times their thickness.
+static const float PARTICLE_FOG_SCALE = 4096.0;
+
 // The view depth, in metres, at a slice, which may be fractional.
 float volumeSliceDepth(float slice, float far)
 {
@@ -25,6 +29,14 @@ float volumeSliceDepth(float slice, float far)
 float volumeSliceAt(float depth, float far)
 {
     return sqrt(saturate(depth / far)) * VOLUME_SLICES;
+}
+
+// The point a screen position shows at a view depth. An orthographic camera's ray starts at the near plane.
+float3 atViewDepth(Frame* frame, float2 uv, float depth)
+{
+    EyeRay ray = eyeRay(frame, uv * 2.0 - 1.0);
+    float from = isOrthographic(frame) ? frame->near : 0.0;
+    return ray.origin + ray.direction * (depth - from) / max(dot(ray.direction, frame->cameraForward), 1e-3);
 }
 
 // One texel of the volume, by froxel.

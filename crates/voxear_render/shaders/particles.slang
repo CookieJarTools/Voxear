@@ -178,6 +178,99 @@ void sortMain(uint3 id : SV_GroupThreadID)
     }
 }
 
+// Fog particles (src/particles.rs's record_fog): a system whose particles thicken the fog volume rather than being
+// drawn, so they are lit as the fog is, the sun's shafts and lamps through them. Each particle is a ball of its
+// width, thickest at its middle and thinning smoothly to its edge, as thick as its opacity, tinted by its colour.
+// A workgroup a particle adds it, in whole numbers, to each froxel whose middle it reaches (particleFog's four
+// words a froxel: thickness, then red, green and blue each times it); volumeScatterFragment reads them back.
+// `push.source` is the system. A particle reaching more froxels than PARTICLE_FOG_MOST each way is stepped over
+// that many, each standing for the ones round it.
+static const int PARTICLE_FOG_MOST = 24;
+static const int PARTICLE_FOG_SLICES = 12;
+// How thick a particle of opacity 1 is at its middle, a metre in: about what lets a third of the light through.
+static const float PARTICLE_FOG_THICK = 1.2;
+
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void fogMain(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID)
+{
+    Frame* frame = push.frame;
+    ParticleSystem system = buffers()->particleSystems[push.source];
+    ParticleNow now;
+    if (!particleNow(system, group.x, now))
+    {
+        return;
+    }
+    float4 color = particleColorAt(system, now.aged);
+    float radius = particleWide(system, now.aged, now.h) * 0.5;
+    float thick = color.a * system.intensity * PARTICLE_FOG_THICK;
+    if (radius <= 0.0 || thick <= 0.0)
+    {
+        return;
+    }
+    // The froxels round it: its box's corners on screen, and the slices its depth spans.
+    float far = frame->post.fogVolumeFar;
+    float depth = dot(now.at - frame->cameraPosition, frame->cameraForward);
+    if (depth + radius < frame->near || depth - radius > far)
+    {
+        return;
+    }
+    float2 low = 1.0;
+    float2 high = 0.0;
+    for (uint corner = 0; corner < 8; corner++)
+    {
+        float3 offset = float3((corner & 1) != 0 ? 1.0 : -1.0, (corner & 2) != 0 ? 1.0 : -1.0, (corner & 4) != 0 ? 1.0 : -1.0) * radius;
+        float4 clip = transform(frame->viewProj, float4(now.at + offset, 1.0));
+        // A corner behind the camera: it may reach anywhere on screen.
+        float2 uv = clip.xy / max(clip.w, 1e-4) * 0.5 + 0.5;
+        low = min(low, clip.w > 1e-4 ? uv : float2(0.0));
+        high = max(high, clip.w > 1e-4 ? uv : float2(1.0));
+    }
+    int2 size = int2(VOLUME_WIDTH, VOLUME_HEIGHT);
+    int2 first = clamp(int2(floor(saturate(low) * float2(size))), 0, size - 1);
+    int2 last = clamp(int2(floor(saturate(high) * float2(size))), 0, size - 1);
+    int nearSlice = clamp(int(floor(volumeSliceAt(max(depth - radius, frame->near), far))), 0, int(VOLUME_SLICES) - 1);
+    int farSlice = clamp(int(floor(volumeSliceAt(depth + radius, far))), 0, int(VOLUME_SLICES) - 1);
+    int3 count = int3(last - first + 1, farSlice - nearSlice + 1);
+    int3 step = max(int3(1), (count + int3(PARTICLE_FOG_MOST, PARTICLE_FOG_MOST, PARTICLE_FOG_SLICES) - 1)
+        / int3(PARTICLE_FOG_MOST, PARTICLE_FOG_MOST, PARTICLE_FOG_SLICES));
+    int3 stepped = (count + step - 1) / step;
+    uint all = uint(stepped.x * stepped.y * stepped.z);
+    for (uint i = thread.x; i < all; i += 64)
+    {
+        int3 cell = int3(i % uint(stepped.x), (i / uint(stepped.x)) % uint(stepped.y), i / uint(stepped.x * stepped.y));
+        int3 froxel = int3(first, nearSlice) + cell * step;
+        float2 uv = (float2(froxel.xy) + 0.5) / float2(size);
+        float3 middle = atViewDepth(frame, uv, max(volumeSliceDepth(float(froxel.z) + 0.5, far), frame->near));
+        float reach = saturate(1.0 - length(middle - now.at) / radius);
+        float added = thick * reach * reach * (3.0 - 2.0 * reach);
+        if (added <= 1e-4)
+        {
+            continue;
+        }
+        // Stepped over: each stands for the froxels it was stepped over.
+        for (int z = 0; z < step.z; z++)
+        {
+            for (int y = 0; y < step.y; y++)
+            {
+                for (int x = 0; x < step.x; x++)
+                {
+                    int3 at = froxel + int3(x, y, z);
+                    if (any(at.xy > last) || at.z > farSlice)
+                    {
+                        continue;
+                    }
+                    uint index = ((uint(at.z) * uint(size.y) + uint(at.y)) * uint(size.x) + uint(at.x)) * 4;
+                    InterlockedAdd(buffers()->particleFog[index], uint(added * PARTICLE_FOG_SCALE));
+                    InterlockedAdd(buffers()->particleFog[index + 1], uint(added * color.r * PARTICLE_FOG_SCALE));
+                    InterlockedAdd(buffers()->particleFog[index + 2], uint(added * color.g * PARTICLE_FOG_SCALE));
+                    InterlockedAdd(buffers()->particleFog[index + 3], uint(added * color.b * PARTICLE_FOG_SCALE));
+                }
+            }
+        }
+    }
+}
+
 // How narrow a trail is drawn at the least, in pixels from its middle to its edge: one thinner than this fades
 // instead, as a line thinner than a pixel or two breaks up into dots as it moves.
 static const float TRAIL_LEAST = 1.25;

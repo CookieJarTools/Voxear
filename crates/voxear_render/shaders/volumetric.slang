@@ -43,14 +43,6 @@ float3 screenDirection(Frame* frame, float2 uv)
     return eyeRay(frame, uv * 2.0 - 1.0).direction;
 }
 
-// The point a screen position shows at a view depth. An orthographic camera's ray starts at the near plane.
-float3 atViewDepth(Frame* frame, float2 uv, float depth)
-{
-    EyeRay ray = eyeRay(frame, uv * 2.0 - 1.0);
-    float from = isOrthographic(frame) ? frame->near : 0.0;
-    return ray.origin + ray.direction * (depth - from) / max(dot(ray.direction, frame->cameraForward), 1e-3);
-}
-
 float fogDensityAt(Frame* frame, float height)
 {
     float falloff = max(frame->post.fogHeightFalloff, 1e-4);
@@ -142,7 +134,17 @@ float4 volumeScatterFragment(VolumeOut input) : SV_Target
         around = sky * blockSkyShare(blockLit.x, blockGlow.w) + blockGlow.rgb * blockGlowShare(blockLit.y);
     }
     light += around / (4.0 * PI);
-    float4 current = float4(frame->post.fogColor * light * density, density);
+    // Fog particles added here (particles.slang's fogMain), each its own colour: textures.y says whether any were.
+    float3 scattered = frame->post.fogColor * density;
+    if (push.textures.y != 0)
+    {
+        uint at = ((uint(slice) * uint(VOLUME_HEIGHT) + uint(cell.y)) * uint(VOLUME_WIDTH) + uint(cell.x)) * 4;
+        uint* words = buffers()->particleFog;
+        float added = float(words[at]) / PARTICLE_FOG_SCALE;
+        scattered += float3(words[at + 1], words[at + 2], words[at + 3]) / PARTICLE_FOG_SCALE;
+        density += added;
+    }
+    float4 current = float4(scattered * light, density);
 
     // Last frame's value where this froxel's middle was then, unless it lay off screen.
     float3 middle = atViewDepth(frame, uv, volumeSliceDepth(float(slice) + 0.5, far));

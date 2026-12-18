@@ -337,6 +337,17 @@ public readonly struct ParticleSystem : IEquatable<ParticleSystem>, IObjComponen
 	}
 
 	/// <summary>
+	/// Whether its particles thicken the fog round them rather than being drawn as pictures, where the fog is drawn
+	/// as a volume: lit as the fog is, so the sun's shafts and lamps' glow show in them. For mist, dust and smoke
+	/// that lingers; Alpha flat particles only.
+	/// </summary>
+	public bool FogVolume
+	{
+		get { return Whole()?["fog_volume"]?.GetValue<bool>() ?? false; }
+		set { ChangeWhole("fog_volume", value); }
+	}
+
+	/// <summary>
 	/// A picture of how its texture is lit from six sides, for lit particles drawn with one of the project's
 	/// pictures; Dot for none.
 	/// </summary>

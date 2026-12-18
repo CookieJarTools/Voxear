@@ -617,6 +617,9 @@ struct FrameBuffers {
     /// The order the sorted Particle Systems' particles are drawn in, which
     /// the GPU works out (see `particles::sorts`).
     particle_order: Buffer,
+    /// The fog particles added into this view's fog volume, which the GPU
+    /// works out (see `particles::record_fog`).
+    particle_fog: Buffer,
     smokes: Buffer,
     smoke_cells: Buffer,
     smoke_holes: Buffer,
@@ -3911,6 +3914,7 @@ impl View {
                 debug_triangles,
                 particle_systems,
                 particle_order,
+                particle_fog,
                 smokes,
                 smoke_cells,
                 smoke_holes,
@@ -3961,6 +3965,7 @@ impl View {
                 debug_triangles,
                 particle_systems,
                 particle_order,
+                particle_fog,
                 smokes,
                 smoke_cells,
                 smoke_holes,
@@ -5408,6 +5413,7 @@ impl View {
                 debug_triangles: buffers.debug_triangles.address,
                 particle_systems: buffers.particle_systems.address,
                 particle_order: buffers.particle_order.address,
+                particle_fog: buffers.particle_fog.address,
                 smokes: buffers.smokes.address,
                 smoke_cells: buffers.smoke_cells.address,
                 smoke_holes: buffers.smoke_holes.address,
@@ -5727,6 +5733,11 @@ impl View {
         // The order list, when any system's particles are sorted.
         let particle_order =
             particles.iter().any(|drawn| drawn.sorted).then(|| fg.import_buffer(&buffers.particle_order));
+        // The fog particles' froxels, when any system's particles go into the fog volume.
+        let particle_fog = particles
+            .iter()
+            .any(|drawn| drawn.fog)
+            .then(|| (fg.import_buffer(&buffers.particle_fog), buffers.particle_fog.handle));
         let targets = passes::Targets {
             hdr,
             velocity,
@@ -5834,6 +5845,7 @@ impl View {
             particles,
             particle_pool: setup.simulated.2,
             particle_order,
+            particle_fog,
             particle_step,
             spray,
             rapids,
@@ -6420,6 +6432,12 @@ fn create_frame_buffers(gpu: &Gpu, prefix: &str, slot: usize) -> Result<FrameBuf
             &format!("{prefix}particle order {slot}"),
             u64::from(particles::SORTED_SYSTEMS * particles::MOST_SORTED) * 4,
             storage,
+            MemoryLocation::GpuOnly,
+        )?,
+        particle_fog: gpu.create_buffer(
+            &format!("{prefix}particle fog {slot}"),
+            particles::FOG_WORDS * 4,
+            storage | vk::BufferUsageFlags::TRANSFER_DST,
             MemoryLocation::GpuOnly,
         )?,
         smokes: gpu.create_buffer(

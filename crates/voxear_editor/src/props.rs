@@ -655,6 +655,7 @@ pub enum Prop {
     ParticleHitEvents,
     ParticleSheltered,
     ParticleUpright,
+    ParticleFogVolume,
     /// A distorting system's shape, how far it bends the picture, how far its colours part and how wide a ring is.
     ParticleDistortionShape,
     ParticleDistortionStrength,
@@ -1407,6 +1408,7 @@ impl Prop {
             | Prop::ParticleHitEvents
             | Prop::ParticleSheltered
             | Prop::ParticleUpright
+            | Prop::ParticleFogVolume
             | Prop::ParticleDistortionShape
             | Prop::ParticleDistortionStrength
             | Prop::ParticleDistortionSplit
@@ -1908,6 +1910,7 @@ impl Prop {
             Prop::ParticleHitEvents => "hit_events",
             Prop::ParticleSheltered => "sheltered",
             Prop::ParticleUpright => "upright",
+            Prop::ParticleFogVolume => "fog_volume",
             Prop::ParticleDistortionShape => "distortion_shape",
             Prop::ParticleDistortionStrength => "distortion_strength",
             Prop::ParticleDistortionSplit => "distortion_split",
@@ -2941,6 +2944,10 @@ pub fn props(world: &World, entity: Entity, part: &Part, types: &ScriptTypes) ->
                     props.extend([Prop::ParticleAnimate, Prop::ParticleUpright]);
                 }
                 props.push(Prop::ParticleStretch);
+                // Smoke and mist, put into the fog volume rather than drawn.
+                if system.blend == ParticleBlend::Alpha && system.trails == ParticleTrails::Off {
+                    props.push(Prop::ParticleFogVolume);
+                }
             }
             props.push(Prop::ParticleTrails);
             // How wide its trails are only while it leaves any, and how long only a tail, as a ribbon is as long as
@@ -3389,6 +3396,7 @@ pub fn label(prop: &Prop) -> String {
         Prop::ParticleHitEvents => "Hit Events",
         Prop::ParticleSheltered => "Sheltered",
         Prop::ParticleUpright => "Upright",
+        Prop::ParticleFogVolume => "Fog Volume",
         Prop::ParticleDistortionShape => "Distortion",
         Prop::ParticleDistortionStrength => "Strength",
         Prop::ParticleDistortionSplit => "Colour Split",
@@ -4629,6 +4637,7 @@ pub fn get(game: &Game, types: &ScriptTypes, entity: Entity, prop: &Prop) -> Opt
         | Prop::ParticleHitEvents
         | Prop::ParticleSheltered
         | Prop::ParticleUpright
+        | Prop::ParticleFogVolume
         | Prop::ParticleDistortionShape
         | Prop::ParticleDistortionStrength
         | Prop::ParticleDistortionSplit
@@ -7429,6 +7438,7 @@ fn particle_value(system: &ParticleSystem, prop: &Prop) -> Option<Value> {
         Prop::ParticleHitEvents => Value::Toggle(system.hit_events),
         Prop::ParticleSheltered => Value::Toggle(system.sheltered),
         Prop::ParticleUpright => Value::Toggle(system.upright),
+        Prop::ParticleFogVolume => Value::Toggle(system.fog_volume),
         Prop::ParticleDistortionShape => {
             let index = DistortionShape::ALL.iter().position(|s| *s == system.distortion.shape).unwrap_or(0);
             choice(index, DistortionShape::ALL.iter().map(|s| s.name()).collect())
@@ -7522,6 +7532,7 @@ fn set_particle(system: &mut ParticleSystem, prop: &Prop, value: Value) {
         (Prop::ParticleHitEvents, Value::Toggle(on)) => system.hit_events = on,
         (Prop::ParticleSheltered, Value::Toggle(on)) => system.sheltered = on,
         (Prop::ParticleUpright, Value::Toggle(on)) => system.upright = on,
+        (Prop::ParticleFogVolume, Value::Toggle(on)) => system.fog_volume = on,
         (Prop::ParticleDistortionShape, Value::Choice(index, _)) => {
             system.distortion.shape = DistortionShape::ALL.get(index).copied().unwrap_or_default();
         }
@@ -8097,6 +8108,13 @@ mod tests {
         assert!(shown(&world).contains(&Prop::ParticleAnimate) && !shown(&world).contains(&Prop::ParticleTiles));
         assert!(set_component(&mut world, entity, &Prop::ParticleUpright, Value::Toggle(true)));
         assert!(world.get::<ParticleSystem>(entity).unwrap().upright, "flames stand up");
+        // Alpha flat particles can be put into the fog volume; added light cannot.
+        assert!(shown(&world).contains(&Prop::ParticleFogVolume));
+        assert!(set_component(&mut world, entity, &Prop::ParticleFogVolume, Value::Toggle(true)));
+        assert!(world.get::<ParticleSystem>(entity).unwrap().fog_volume, "mist in the fog");
+        world.get_mut::<ParticleSystem>(entity).unwrap().blend = ParticleBlend::Additive;
+        assert!(!shown(&world).contains(&Prop::ParticleFogVolume), "added light is not fog");
+        world.get_mut::<ParticleSystem>(entity).unwrap().blend = ParticleBlend::Alpha;
         world.get_mut::<ParticleSystem>(entity).unwrap().texture = ParticleTexture::Asset(voxear_assets::AssetGuid::new_random());
         assert!(shown(&world).contains(&Prop::ParticleTiles), "a picture is told how many it holds");
         assert!(set_component(&mut world, entity, &Prop::ParticleTiles, Value::Vector(vec![4.4, 0.0])));

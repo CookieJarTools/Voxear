@@ -228,6 +228,9 @@ pub struct Frame {
     /// The order list the sorted systems' particles are sorted into, when
     /// any are.
     pub particle_order: Option<BufferId>,
+    /// The froxels fog particles are added into, when any system's go into
+    /// the fog volume.
+    pub particle_fog: Option<(BufferId, vk::Buffer)>,
     /// The simulated particles' step, in the view that records it.
     pub particle_step: Option<crate::particles::Step>,
     /// How many drops the sea's spray has, listed after the Particle Systems.
@@ -1040,7 +1043,12 @@ pub fn record(
     }
     if let Some(volume) = frame.volume {
         let shadows: Vec<ImageId> = targets.shadows.into_iter().chain(shadow_maps.iter().copied()).collect();
-        volumetric::record(fg, (pipelines, push), volume, &shadows, &[draws.clusters]);
+        // The particles that thicken the fog, added into it first.
+        let pool = frame.particle_pool;
+        let fog = frame.particle_fog.filter(|&(fog, handle)| {
+            crate::particles::record_fog(fg, (pipelines, push), &frame.particles, (fog, handle, pool))
+        });
+        volumetric::record(fg, (pipelines, push), volume, &shadows, &[draws.clusters], fog.map(|(fog, _)| fog));
     }
     // Counted in GPU memory, where the culling passes' atomics are fast, then copied out at once.
     let (readback, stats_bytes) = (draws.stats_readback_handle, stat::COUNT as u64 * 4);

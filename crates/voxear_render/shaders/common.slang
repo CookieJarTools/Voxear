@@ -2689,6 +2689,9 @@ struct Buffers
     // The order this view draws each sorted Particle System's particles in, the farthest first: a run of
     // PARTICLE_MOST_SORTED a system, from its sortFirst (particles.slang's sortMain).
     uint* particleOrder;
+    // What fog particles added into each froxel of this view's fog volume, four words a froxel: how thick, then its
+    // red, green and blue each times that (particles.slang's fogMain).
+    uint* particleFog;
 };
 
 static const uint INSTANCE_BONES_WEIGHED = 1;

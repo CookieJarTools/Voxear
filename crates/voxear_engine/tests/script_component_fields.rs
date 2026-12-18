@@ -44,6 +44,7 @@ public sealed class Reaching : SystemBase
 			sparks.Tiles = (4, 2);
 			sparks.Animate = true;
 			sparks.Upright = true;
+			sparks.FogVolume = true;
 			sparks.Mesh = ParticleMesh.Chunk;
 			Log.Info($"particles: {sparks.Texture} {sparks.Tiles.Across}x{sparks.Tiles.Down} {sparks.Animate} {sparks.Mesh} {sparks.Graph.IsSet}");
 
@@ -176,7 +177,7 @@ fn a_script_sets_the_fields_the_inspector_has() {
     let moon = moon.expect("the moon");
     assert!(moon.cookie.is_some() && moon.cookie_size == 7.0, "its cookie loaded");
     let sparks = world.query_ref::<&ParticleSystem>().into_iter().find(|system| system.animate).copied();
-    assert_eq!(sparks.map(|system| (system.tiles, system.upright)), Some(([4, 2], true)));
+    assert_eq!(sparks.map(|system| (system.tiles, system.upright, system.fog_volume)), Some(([4, 2], true, true)));
     let hold = world.query_ref::<&DryArea>().into_iter().find(|area| area.mesh.is_some()).copied();
     assert!(hold.is_some_and(|hold| hold.bounds.is_some()), "its mesh and its box");
 }

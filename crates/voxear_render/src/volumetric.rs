@@ -63,20 +63,25 @@ impl Volume {
 }
 
 /// Records the two passes, reading the sun's and local lights' shadow
-/// atlases from `shadows` and the lights from `lights`.
+/// atlases from `shadows`, the lights from `lights`, and what fog particles
+/// added from `particles` (see `particles::record_fog`).
 pub fn record(
     fg: &mut FrameGraph<'_>,
     (pipelines, push): (Pipelines, Push),
     volume: Volume,
     shadows: &[ImageId],
     lights: &[BufferId],
+    particles: Option<BufferId>,
 ) {
     let Volume { previous, current, integrated } = volume;
-    // The sun's shadows are read as the opaque passes read them, with their atlas's tile size.
-    let scatter = Push { textures: [fg.texture(previous).0, 0, 0, 0], size: [CASCADE_RESOLUTION; 2], ..push };
+    // The sun's shadows are read as the opaque passes read them, with their atlas's tile size; and the fog
+    // particles' froxels, where any were added (`textures.y`).
+    let fogged = u32::from(particles.is_some());
+    let scatter = Push { textures: [fg.texture(previous).0, fogged, 0, 0], size: [CASCADE_RESOLUTION; 2], ..push };
     let mut images = vec![(previous, ImageAccess::Sampled), (current, ImageAccess::ColorAttachment)];
     images.extend(shadows.iter().map(|&atlas| (atlas, ImageAccess::Sampled)));
-    let buffers: Vec<_> = lights.iter().map(|&buffer| (buffer, BufferAccess::ShaderRead)).collect();
+    let buffers: Vec<_> =
+        lights.iter().chain(&particles).map(|&buffer| (buffer, BufferAccess::ShaderRead)).collect();
     fg.add_pass("Fog volume", &images, &buffers, move |ctx| draw(ctx, pipelines.volume_scatter, &scatter, current));
 
     let integrate = Push { textures: [fg.texture(current).0, 0, 0, 0], output: fg.storage(integrated, 0).0, ..push };

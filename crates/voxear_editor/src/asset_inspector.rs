@@ -287,6 +287,8 @@ pub enum AssetAction {
     BakeProbes(String),
     /// Bake the nav mesh of the level at this path.
     BakeNav(String),
+    /// Bake the far meshes of the level at this path.
+    BakeFarMeshes(String),
     /// Bake the reverb probes of the level at this path.
     BakeReverb(String),
     /// Show where the asset at this path is in the Project panel.
@@ -399,6 +401,8 @@ pub struct AssetView {
     look_shader: Option<(crate::look_shader_inspector::LookShaderFields, std::path::PathBuf)>,
     /// A level's own ray-traced audio.
     level_audio: Option<LevelAudioFields>,
+    /// A level's far mesh settings, and its Bake Far Meshes button.
+    far_meshes: Option<(FarMeshFields, NodeId)>,
     /// A scene's lighting: the lighting settings it names, and theirs.
     scene_lighting: Option<LightingPanel>,
     /// Whether server builds take it whole, for what they leave out or
@@ -598,6 +602,7 @@ impl AssetView {
             shader_pack: None,
             look_shader: None,
             level_audio: None,
+            far_meshes: None,
             server: None,
         };
         match item.kind {
@@ -769,6 +774,7 @@ impl AssetView {
                 view.level_audio = Some(level_audio(ui, root, &file));
                 view.bake = Some(sound_paths(ui, root, &item.path, game));
                 view.bake_nav = Some(navigation_bake(ui, root, &item.path, game));
+                view.far_meshes = Some(far_meshes(ui, root, &item.path, &file, game));
                 view.bake_probes = Some(reflection_probes(ui, root, &item.path, game));
                 view.bake_reverb = Some(reverb_probes(ui, root, &item.path, game));
             }
@@ -858,6 +864,7 @@ impl AssetView {
             shader_pack: None,
             look_shader: None,
             level_audio: None,
+            far_meshes: None,
             server: None,
         })
     }
@@ -876,6 +883,17 @@ impl AssetView {
         }
         if let Some(change) = self.shader_pack.as_mut().and_then(|fields| fields.update(ui)) {
             return Some(AssetAction::ShaderPack(change));
+        }
+        if let Some((fields, bake)) = self.far_meshes.as_mut() {
+            if ui.clicked(*bake) {
+                return Some(AssetAction::BakeFarMeshes(self.item.path.clone()));
+            }
+            if let Some(far) = fields.update(ui) {
+                return Some(AssetAction::EditLevel(
+                    self.item.path.clone(),
+                    crate::level_files::LevelEdit::FarMeshes(far),
+                ));
+            }
         }
         if let Some(audio) = self.level_audio.as_mut().and_then(|fields| fields.update(ui)) {
             return Some(AssetAction::EditLevel(self.item.path.clone(), crate::level_files::LevelEdit::Audio(audio)));
@@ -1509,6 +1527,75 @@ fn navigation_bake(ui: &mut Ui, root: NodeId, level: &str, game: &Game) -> NodeI
                for Nav Agents and Block Mobs on levels of models. Worlds of blocks need no bake";
     ui.set_tooltip(button, tip, None);
     button
+}
+
+/// A level's far mesh settings: whether they are drawn, its cells' size,
+/// from how far, and each cell's triangle budget.
+struct FarMeshFields {
+    enabled: NodeId,
+    cell_size: NodeId,
+    distance: NodeId,
+    triangles: NodeId,
+    shown: voxear_render::FarMeshSettings,
+}
+
+/// A level's Far Meshes: its settings, whether they are baked, and the
+/// button that bakes them.
+fn far_meshes(ui: &mut Ui, root: NodeId, level: &str, file: &std::path::Path, game: &Game) -> (FarMeshFields, NodeId) {
+    let read = std::fs::read_to_string(file).ok();
+    let shown = read.and_then(|text| crate::level_files::far_meshes(&text).ok()).unwrap_or_default();
+    let rows = part(ui, root, "Far Meshes", "globe");
+    let tip = |ui: &mut Ui, row: NodeId, text: &str| {
+        if let Some(&label) = ui.children(row).first() {
+            ui.set_tooltip(label, text, None);
+        }
+    };
+    let row = crate::inspector::prop(ui, rows, "Enabled");
+    let enabled = ui.toggle(row, "", shown.enabled);
+    tip(ui, row, "Draws each cell's far mesh in place of its Objs past the distance");
+    let number = |ui: &mut Ui, label: &str, value: f32, text: &str| {
+        let row = crate::inspector::prop(ui, rows, label);
+        let field = ui.text_field(row, &crate::inspector::number(value));
+        ui.add_class(field, "value-input");
+        ui.add_class(field, "number-input");
+        tip(ui, row, text);
+        field
+    };
+    let cell_size = number(ui, "Cell Size", shown.cell_size, "How wide each square cell is, in metres");
+    let distance = number(ui, "Distance", shown.distance, "Metres from the camera to a cell before its far mesh shows");
+    let triangles = number(ui, "Triangles", shown.triangles as f32, "The most triangles a cell's far mesh has");
+    let path = game.project.root.join(voxear_engine::far_meshes::far_meshes_file(level));
+    let baked = std::fs::metadata(path).map(|meta| meta.len()).ok();
+    let state = baked.map_or_else(|| "Not baked".to_string(), |bytes| format!("Baked · {}", size(bytes)));
+    text_row(ui, rows, "Far Meshes", &state);
+    let button = ui.button(rows, "Bake Far Meshes");
+    ui.add_class(button, "add-component");
+    let about = "Merges the level's still models, cell by cell, into one simplified mesh for each material, \
+                 drawn in place of them far off";
+    ui.set_tooltip(button, about, None);
+    (FarMeshFields { enabled, cell_size, distance, triangles, shown }, button)
+}
+
+impl FarMeshFields {
+    /// The settings as the rows now say, when one changed.
+    fn update(&mut self, ui: &mut Ui) -> Option<voxear_render::FarMeshSettings> {
+        let fields = [self.enabled, self.cell_size, self.distance, self.triangles];
+        if !fields.iter().any(|&field| ui.changed(field)) {
+            return None;
+        }
+        let number = |ui: &Ui, field: NodeId| ui.text(field).trim().parse::<f32>().ok();
+        let far = voxear_render::FarMeshSettings {
+            enabled: ui.is_checked(self.enabled),
+            cell_size: number(ui, self.cell_size)?,
+            distance: number(ui, self.distance)?,
+            triangles: number(ui, self.triangles)?.max(0.0) as u32,
+        }
+        .bounded();
+        (far != self.shown).then(|| {
+            self.shown = far;
+            far
+        })
+    }
 }
 
 /// Whether a level's reflection probes are baked, and the button that

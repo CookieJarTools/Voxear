@@ -1541,6 +1541,32 @@ pub const CALLS: &[CallInfo] = &[
         returns: "{ hidden: { fits } }",
     },
     CallInfo {
+        name: "far_meshes.bake",
+        about: "Bakes the open level's far meshes, as Bake Far Meshes does: every still Obj with a Model Renderer whose In far mesh is on (none with a Rigidbody, an Animator or a pose, or in a LOD Group, nor under one that has) is put in the square cell of the level it stands over, and each cell's models are merged into one mesh for each material, simplified to its triangle budget, at the level's [far_meshes] settings; written beside the level as its .farmeshes file, which the game loads with the level. Past the distance, a cell draws its far mesh in place of its Objs. Answers once it is written.",
+        args: &[],
+        changes: true,
+        returns: "{ file, bytes, cells, objs, triangles, source_triangles, seconds }",
+    },
+    CallInfo {
+        name: "far_meshes.set",
+        about: "Changes the open level's far mesh settings, its [far_meshes], as its Inspector's Far Meshes does; what is left out stays. The cell size and triangle budget take effect at the next bake, whether and from how far they are drawn at once. Answers with the settings and what is baked, as far_meshes.status.",
+        args: &[
+            maybe("enabled", ArgKind::Toggle, "Whether far meshes are drawn in place of the Objs of cells far off."),
+            maybe("cell_size", ArgKind::Number, "How wide each square cell is, in metres; 128 by default."),
+            maybe("distance", ArgKind::Number, "Metres from the camera to a cell's nearest point before its far mesh shows; 300."),
+            maybe("triangles", ArgKind::Whole, "The most triangles a cell's far mesh has; 20000 by default."),
+        ],
+        changes: true,
+        returns: "{ enabled, cell_size, distance, triangles, file, bytes, cells, baked_triangles, objs }",
+    },
+    CallInfo {
+        name: "far_meshes.status",
+        about: "The open level's far mesh settings, its .farmeshes file and its size (null when not baked), and what of it the level has loaded: its cells, their triangles, and the Objs they stand for.",
+        args: &[],
+        changes: false,
+        returns: "{ enabled, cell_size, distance, triangles, file, bytes, cells, baked_triangles, objs }",
+    },
+    CallInfo {
         name: "navigation.bake",
         about: "Bakes the open level's nav mesh from its still colliders, as its Inspector's Bake Navigation does, for agents on levels of models; written beside the level as its `.nav` file. Answers once the bake is done.",
         args: &[],

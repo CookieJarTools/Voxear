@@ -62,6 +62,7 @@ mod pack_calls;
 mod particle_effects;
 mod path_bakes;
 mod far_bakes;
+mod far_mesh_bakes;
 mod nav_bakes;
 mod probe_bakes;
 mod voxel_bakes;
@@ -286,6 +287,8 @@ pub(crate) enum Command {
     BakeFarView,
     StopFarViewBake,
     BakeNav,
+    /// Bake the open level's far meshes.
+    BakeFarMeshes,
     /// Bake the open level's reflection probes.
     BakeProbes,
     /// Bake the open level's reverb probes.
@@ -1659,6 +1662,7 @@ impl Editor {
             AssetAction::ExtractMaterials(model) => self.extract_materials(&model, renderer),
             AssetAction::BakePaths(level) => self.bake_level_paths(&level),
             AssetAction::BakeNav(level) => self.bake_level_nav(&level),
+            AssetAction::BakeFarMeshes(level) => self.bake_level_far_meshes(&level, renderer),
             AssetAction::BakeProbes(level) => self.bake_level_probes(&level),
             AssetAction::BakeReverb(level) => self.bake_level_reverb(&level),
         }
@@ -2774,6 +2778,7 @@ impl Editor {
             Command::BakeFarView => self.bake_far_view_command(),
             Command::StopFarViewBake => self.stop_far_bake(),
             Command::BakeNav => self.bake_nav(),
+            Command::BakeFarMeshes => drop(self.bake_far_meshes(renderer)),
             Command::BakeProbes => self.bake_probes(),
             Command::BakeReverb => self.bake_reverb(),
             Command::BakeLighting => self.bake_lighting(renderer),

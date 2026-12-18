@@ -1119,6 +1119,30 @@ impl Assets {
         Ok(Some(triangles))
     }
 
+    /// A mesh's vertices and each of its LODs' triangles with its error, the
+    /// most detailed first, read back from the GPU: for merging it into a
+    /// level's far meshes. None for a mesh not loaded.
+    pub fn mesh_source(&self, gpu: &Gpu, mesh: MeshHandle) -> Result<Option<crate::far_meshes::SourceMesh>> {
+        let Some(ranges) = self.mesh_ranges.get(&mesh) else { return Ok(None) };
+        let Some((lods, count, _)) = self.lods(mesh) else { return Ok(None) };
+        let stride = size_of::<Vertex>() as u64;
+        let (start, vertex_count) = ranges.space.vertices;
+        let bytes = gpu.read_buffer(&self.vertices, start * stride, vertex_count * stride)?;
+        let vertices: Vec<Vertex> = bytemuck::pod_collect_to_vec(&bytes);
+        let first = ranges.space.indices.0 as u32;
+        let total: u32 = lods[..count].iter().map(|(_, indices, _)| indices).sum();
+        let bytes = gpu.read_buffer(&self.indices, u64::from(first) * 4, u64::from(total) * 4)?;
+        let indices: Vec<u32> = bytemuck::pod_collect_to_vec(&bytes);
+        let lods = lods[..count]
+            .iter()
+            .map(|&(at, length, error)| {
+                let from = (at - first) as usize;
+                (indices[from..from + length as usize].to_vec(), error)
+            })
+            .collect();
+        Ok(Some(crate::far_meshes::SourceMesh { vertices, lods }))
+    }
+
     fn forget_triangles(&self, mesh: MeshHandle) {
         self.triangles.lock().unwrap_or_else(|p| p.into_inner()).remove(&mesh);
     }

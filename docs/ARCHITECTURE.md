@@ -1301,7 +1301,27 @@ and lamps, so their pipelines take the other winding as the front. The CPU never
   of the bar, or the whole selection when the dragged one is in it, go in that level. The Inspector edits it as Unity's does, on the bar
   (`lod_inspector.rs`): a click selects a level, whose rows alone show, a drag on an edge moves where it ends, a
   right-click inserts or deletes one, and a camera mark shows where the Scene view sees the group.
-- **HLOD:** distant groups of objects merge into one proxy mesh, generated per level.
+- **Far meshes (HLOD)** *(implemented)*: a level's still models merged, cell by cell, into one cheap mesh for
+  each material, so towns and ruins stay in sight to the horizon (`far_meshes.rs` in the renderer and the engine).
+  - **Bake.** Bake Far Meshes (the palette, the level's Inspector, `far_meshes.bake`) puts each Obj with a Model
+    Renderer whose `far_mesh` is on in the square cell of the level its box's middle stands over (`cell_size`, 128 m).
+    Objs that move are left out: one with a Rigidbody, an Animator or a pose, or under one, one in a LOD Group's level,
+    and skinned parts. Each part's mesh is read back from the GPU (`Assets::mesh_source`) and taken at the LOD of its
+    own chain the GPU would draw at the cell's switch distance; a cell's parts are merged into one mesh for each
+    material and tint, and simplified with meshoptimizer (pruning small pieces, sloppily where seams stall it) to the
+    cell's `triangles`, shared between its materials by how many each has. Cells bake on all cores.
+  - **Kept** beside the level as its `.farmeshes` file: LZ4-compressed vertices and triangles as the GPU takes them,
+    each cell's box and its Objs, and for each mesh the material of a part it was made from, all by scene GUID and
+    Obj path, as lightmaps name them. The level's `[far_meshes]` holds the settings (`enabled`, `cell_size`,
+    `distance`, `triangles`). As the level opens the engine puts the bake on the world as a `FarMeshes` resource,
+    with each cell's Objs and materials found again; a played copy maps them to its own Objs.
+  - **Drawn** as ordinary instances, so they are culled, shadowed, lit and hazed as any model is. The renderer
+    uploads a bake's meshes, with LODs of their own, the first frame it sees it. In each view, a cell whose box's
+    nearest point is past `distance` from the camera draws its far mesh, owned by no Obj, and its Objs are left out
+    of the view as a LOD Group's hidden level is (`far_meshes::choose`); nearer, its Objs draw and its far mesh does
+    not. The switch is clean, with no cross-fade. The Objs stay in the world for physics and scripts.
+  - **Not yet:** a baked texture atlas (a far mesh keeps its parts' materials and UVs, so it needs no atlas but takes
+    a draw for each material), Mesh Renderers, and a far mesh drawn again when an Obj in it moves.
 - **Impostors:** octahedral impostors for foliage and far props, generated automatically.
 
 **Toward virtualised geometry (Nanite-style).** Meshlets, the visibility buffer and two-phase Hi-Z culling are the

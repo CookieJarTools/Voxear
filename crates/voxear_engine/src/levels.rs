@@ -70,6 +70,9 @@ pub struct LevelFile {
     /// The level's own ray-traced audio, over the project's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub audio: Option<crate::sound_tracing::LevelAudio>,
+    /// How the level's still models are merged and drawn far off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub far_meshes: Option<voxear_render::FarMeshSettings>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -340,6 +343,7 @@ impl Levels {
         self.scenes.push(loaded);
         crate::reflection_bakes::put_on_level(self, &mut engine.world, content);
         crate::light_bakes::put_on_level(self, &mut engine.world, content);
+        crate::far_meshes::put_on_level(self, &mut engine.world, content);
         crate::navigation::put_level_nav(self, &mut engine.world, content);
         // Loading a scene puts its own sky up; the active scene's goes back.
         self.apply_environment(engine)?;
@@ -549,6 +553,7 @@ impl Levels {
         self.current = Some(level_path);
         crate::reflection_bakes::put_on_level(self, &mut engine.world, content);
         crate::light_bakes::put_on_level(self, &mut engine.world, content);
+        crate::far_meshes::put_on_level(self, &mut engine.world, content);
         crate::navigation::put_level_nav(self, &mut engine.world, content);
         Ok(change)
     }
@@ -902,6 +907,11 @@ impl Levels {
         copy.apply_environment(play)?;
         // The level's lighting bake goes with it, as baked, even before the level is saved.
         crate::light_bakes::copy_to(&edit.world, &mut play.world, |entity| {
+            let (scene, path) = self.place_of(entity)?;
+            copy.entity_at(scene, &path)
+        });
+        // And its far meshes, standing for the play copy's Objs.
+        crate::far_meshes::copy_to(&edit.world, &mut play.world, |entity| {
             let (scene, path) = self.place_of(entity)?;
             copy.entity_at(scene, &path)
         });

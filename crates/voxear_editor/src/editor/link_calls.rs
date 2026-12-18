@@ -604,6 +604,38 @@ impl Editor {
                 probe.capture();
                 done(json!({}))
             }
+            "far_meshes.bake" => {
+                self.refuse_while_playing("bake the far meshes")?;
+                if self.game.levels.current().is_none() {
+                    return Err(refuse(ErrorKind::Failed, "no level is open"));
+                }
+                let baked = self.bake_far_meshes(renderer).map_err(|error| refuse(ErrorKind::Failed, error))?;
+                done(json!({
+                    "file": baked.file, "bytes": baked.bytes, "cells": baked.cells, "objs": baked.objs,
+                    "triangles": baked.triangles, "source_triangles": baked.source_triangles, "seconds": baked.seconds,
+                }))
+            }
+            "far_meshes.set" => {
+                self.refuse_while_playing("change the far meshes")?;
+                let Some(level) = self.game.levels.current().map(str::to_string) else {
+                    return Err(refuse(ErrorKind::Failed, "no level is open"));
+                };
+                let mut settings = voxear_engine::far_meshes::level_settings(&mut self.game.content, &level);
+                let number = |name: &str| args.get(name).and_then(Json::as_f64).map(|value| value as f32);
+                settings.enabled = opt_bool(args, "enabled").unwrap_or(settings.enabled);
+                settings.cell_size = number("cell_size").unwrap_or(settings.cell_size);
+                settings.distance = number("distance").unwrap_or(settings.distance);
+                settings.triangles = number("triangles").map_or(settings.triangles, |value| value.max(0.0) as u32);
+                let settings = settings.bounded();
+                self.edit_level(&level, &crate::level_files::LevelEdit::FarMeshes(settings), renderer);
+                done(far_meshes_json(&mut self.game, &level))
+            }
+            "far_meshes.status" => {
+                let Some(level) = self.game.levels.current().map(str::to_string) else {
+                    return Err(refuse(ErrorKind::Failed, "no level is open"));
+                };
+                done(far_meshes_json(&mut self.game, &level))
+            }
             "navigation.bake" => {
                 self.refuse_while_playing("bake the navigation")?;
                 if self.game.levels.current().is_none() {
@@ -4162,4 +4194,24 @@ fn tint_of(args: &Json) -> Result<Option<[u8; 3]>, LinkError> {
         Some(&[r, g, b]) => Ok(Some([r, g, b])),
         _ => Err(bad("`tint` is [r, g, b], each from 0 to 255")),
     }
+}
+
+/// The open level's far mesh settings, from its file, and what of its far
+/// meshes is on the world: its cells and their triangles.
+fn far_meshes_json(game: &mut voxear_engine::Game, level: &str) -> Json {
+    let settings = voxear_engine::far_meshes::level_settings(&mut game.content, level);
+    let file = voxear_engine::far_meshes::far_meshes_file(level);
+    let bytes = std::fs::metadata(game.project.root.join(&file)).map(|meta| meta.len()).ok();
+    let loaded = game.engine.world.resource::<voxear_render::FarMeshes>();
+    json!({
+        "enabled": settings.enabled,
+        "cell_size": settings.cell_size,
+        "distance": settings.distance,
+        "triangles": settings.triangles,
+        "file": file,
+        "bytes": bytes,
+        "cells": loaded.map_or(0, |far| far.cells.len()),
+        "baked_triangles": loaded.map_or(0, |far| far.triangles()),
+        "objs": loaded.map_or(0, |far| far.cells.iter().map(|cell| cell.members.len()).sum::<usize>()),
+    })
 }

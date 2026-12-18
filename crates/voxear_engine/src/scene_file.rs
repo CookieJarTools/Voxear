@@ -1904,6 +1904,10 @@ pub struct ModelData {
     /// as a part worn on a body.
     #[serde(default, skip_serializing_if = "is_false")]
     pub follow_parent: bool,
+    /// Merged into the level's far meshes when it keeps still, so it is
+    /// drawn as part of its cell's far mesh far off (see `far_meshes`).
+    #[serde(default = "yes", skip_serializing_if = "is_true")]
+    pub far_mesh: bool,
     /// For a box model, a picture, by GUID or project path, its pixels are
     /// drawn from in place of the sheet inside its file.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1949,6 +1953,7 @@ impl Default for ModelData {
             tint3: white(),
             glow: 1.0,
             follow_parent: false,
+            far_mesh: true,
             sheet: None,
             parts: Vec::new(),
             shapes: Default::default(),

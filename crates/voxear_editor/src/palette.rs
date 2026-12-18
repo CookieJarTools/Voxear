@@ -562,6 +562,7 @@ fn commands(playing: bool, modules: &Modules) -> Vec<Entry> {
         ("Bake Far View", "", "globe", Command::BakeFarView),
         ("Stop Far View Bake", "", "stop", Command::StopFarViewBake),
         ("Bake Navigation", "", "map-arrow", Command::BakeNav),
+        ("Bake Far Meshes", "", "globe", Command::BakeFarMeshes),
         ("Bake Reflection Probes", "", "globe", Command::BakeProbes),
         ("Bake Reverb Probes", "", "audio", Command::BakeReverb),
         ("Bake Lighting", "", "light", Command::BakeLighting),

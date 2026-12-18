@@ -24,6 +24,7 @@ mod cooked_picture;
 mod crowd_search;
 mod debug_pass;
 pub mod decals;
+pub mod far_meshes;
 mod fbx_import;
 pub mod flipbook_motion;
 mod foliage;
@@ -185,6 +186,7 @@ pub use sound_rays::{
     SoundHeard, SoundMaterial, SoundRays, SoundSource,
 };
 pub use lightmapper::{BakeProgress, BakeStage, LightBake};
+pub use far_meshes::{FarCell, FarMeshSettings, FarMeshes, FarSection};
 pub use lightmaps::{
     BAND_SHARES, BakedAtlas, BakedLighting, BakedProbes, LightBakeState, LightMode, LightProbeGroup, Lightmap, LightmapBake,
     LightmapPlace, MOST_FILLED_PROBES, ProbeFill, ProbeLight, harmonics,
@@ -1004,6 +1006,8 @@ pub struct Renderer {
     bake_recorded: usize,
     /// The level's bake's lightmaps, on the GPU.
     baked_textures: lightmaps::BakedTextures,
+    /// The level's far meshes, uploaded.
+    far_meshes: far_meshes::Uploads,
     /// Where the pipelines made are kept for the next start.
     pipeline_cache: Option<pipeline_cache::SharedCacheFile>,
     /// A whole set of pipelines being made on a thread of its own while the
@@ -1273,6 +1277,7 @@ impl Renderer {
             bake_pace_set: false,
             bake_recorded: 0,
             baked_textures: Default::default(),
+            far_meshes: Default::default(),
             pipeline_cache,
             building,
             let_go: Vec::new(),
@@ -2339,6 +2344,18 @@ impl Renderer {
     }
 
     /// A mesh's LODs, the most detailed first.
+    /// A mesh's vertices and each LOD's triangles, read back from the GPU,
+    /// for a far meshes bake; none for a mesh not loaded.
+    pub fn mesh_source(&self, mesh: MeshHandle) -> Option<far_meshes::SourceMesh> {
+        match self.assets.as_ref()?.mesh_source(&self.gpu, mesh) {
+            Ok(source) => source,
+            Err(error) => {
+                tracing::error!("reading back mesh {}: {error:#}", mesh.0);
+                None
+            }
+        }
+    }
+
     pub fn mesh_lods(&self, mesh: MeshHandle) -> Option<Vec<LodInfo>> {
         self.assets.as_ref()?.mesh_lods(mesh)
     }
@@ -2895,6 +2912,8 @@ impl Renderer {
         }
         // The level's bake's lightmaps, uploaded when they change.
         self.baked_textures.update(world, (&self.gpu, &mut self.bindless), assets, self.frame_index)?;
+        // The level's far meshes, uploaded when they change.
+        self.far_meshes.update(world, &self.gpu, assets, self.frame_index);
         // Impostors asked for last frame are made, to bake before this frame's views draw them.
         self.impostor_bakes.prepare(assets, &self.gpu, &mut self.bindless)?;
         // Every posed model's skinned parts, for all the views.
@@ -2998,6 +3017,7 @@ impl Renderer {
             baking,
             bake_pace,
             baked_textures,
+            far_meshes,
             shader_pack,
             memory_fit,
             ..
@@ -3153,6 +3173,7 @@ impl Renderer {
                 sound: sound.filter(|_| !sound_done),
                 baked: baked_frame.clone(),
                 bake: bake.clone(),
+                far_meshes: far_meshes.meshes.clone(),
                 pack: pack_draw.clone(),
                 cull,
                 waves,
@@ -3799,6 +3820,8 @@ struct ViewSetup {
     /// the first camera's own view records, until one has.
     baked: lightmaps::BakedFrame,
     bake: Option<lightmapper::BakeFrame>,
+    /// Each far mesh cell's meshes, as uploaded.
+    far_meshes: std::sync::Arc<[Vec<MeshHandle>]>,
     /// The shader pack the world wears, and its pipelines.
     pack: Option<shader_packs::PackDraw>,
     /// For a view that culls from another's camera, what it reads of the
@@ -4372,6 +4395,7 @@ impl View {
             &|mesh| assets.mesh_sphere(mesh),
             through.as_ref(),
             setup.cull.and_then(|source| source.size),
+            &setup.far_meshes,
             &mut self.kept,
         );
         drop(scening);

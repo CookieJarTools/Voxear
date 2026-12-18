@@ -59,6 +59,18 @@ pub enum LevelEdit {
     /// The level's own ray-traced audio, over the project's: its `[audio]`,
     /// left out where it takes the project's in all.
     Audio(voxear_engine::sound_tracing::LevelAudio),
+    /// How the level's still models are merged and drawn far off: its
+    /// `[far_meshes]`, left out where it is all the defaults.
+    FarMeshes(voxear_render::FarMeshSettings),
+}
+
+/// The level's far mesh settings, as its file writes them.
+pub fn far_meshes(text: &str) -> Result<voxear_render::FarMeshSettings> {
+    let file: toml::Table = toml::from_str(text).context("reading the level")?;
+    match file.get("far_meshes") {
+        Some(far) => far.clone().try_into().context("reading the level's [far_meshes]"),
+        None => Ok(Default::default()),
+    }
 }
 
 /// The level's own ray-traced audio, as its file writes it.
@@ -127,8 +139,21 @@ pub fn edit(text: &str, edit: &LevelEdit) -> Result<String> {
         }
         return Ok(document.to_string());
     }
+    if let LevelEdit::FarMeshes(far) = edit {
+        match *far == voxear_render::FarMeshSettings::default() {
+            true => drop(document.remove("far_meshes")),
+            false => {
+                let table = toml::Table::try_from(far).context("writing the level's [far_meshes]")?;
+                let written: DocumentMut =
+                    toml::to_string(&toml::Table::from_iter([("far_meshes".to_string(), toml::Value::Table(table))]))?
+                        .parse()?;
+                document["far_meshes"] = written["far_meshes"].clone();
+            }
+        }
+        return Ok(document.to_string());
+    }
     let index = match edit {
-        LevelEdit::Add { .. } | LevelEdit::StandsOn(_) | LevelEdit::Audio(_) => None,
+        LevelEdit::Add { .. } | LevelEdit::StandsOn(_) | LevelEdit::Audio(_) | LevelEdit::FarMeshes(_) => None,
         LevelEdit::Replace { at, .. }
         | LevelEdit::Remove(at)
         | LevelEdit::Move { from: at, .. }
@@ -201,7 +226,7 @@ pub fn edit(text: &str, edit: &LevelEdit) -> Result<String> {
                 false => table["weight"] = value(f64::from(*weight)),
             }
         }
-        LevelEdit::StandsOn(_) | LevelEdit::Audio(_) => {}
+        LevelEdit::StandsOn(_) | LevelEdit::Audio(_) | LevelEdit::FarMeshes(_) => {}
     }
     if list.is_empty() {
         document.remove("scene");
@@ -300,6 +325,19 @@ mod tests {
         let file: voxear_engine::LevelFile = toml::from_str(&text).unwrap();
         assert_eq!(file.scenes.len(), 1, "{text}");
         assert_eq!(file.scenes[0].scene, "abc");
+    }
+
+    #[test]
+    fn a_levels_far_mesh_settings_are_written_into_its_file_and_taken_out_at_their_defaults() {
+        use voxear_render::FarMeshSettings;
+        let own = FarMeshSettings { distance: 450.0, triangles: 8000, ..FarMeshSettings::default() };
+        let written = edit(DAY, &LevelEdit::FarMeshes(own)).unwrap();
+        assert!(written.contains("[far_meshes]") && written.contains("distance = 450"), "{written}");
+        assert_eq!(far_meshes(&written).unwrap(), own, "read back");
+        let file: voxear_engine::LevelFile = toml::from_str(&written).unwrap();
+        assert_eq!(file.far_meshes, Some(own), "as the engine reads it");
+        let plain = edit(&written, &LevelEdit::FarMeshes(FarMeshSettings::default())).unwrap();
+        assert!(!plain.contains("far_meshes"), "{plain}");
     }
 
     #[test]

@@ -23,6 +23,7 @@ public readonly struct ModelRenderer : IEquatable<ModelRenderer>, IObjComponent
 	private const int PartsValue = 5;
 	private const int FollowsValue = 6;
 	private const int GlowValue = 7;
+	private const int FarMeshValue = 8;
 	private const int ModelText = 0;
 	private const int SetModelText = 1;
 	private const int PartNameText = 2;
@@ -100,6 +101,17 @@ public readonly struct ModelRenderer : IEquatable<ModelRenderer>, IObjComponent
 	{
 		get { return NativeComponent.Number(NativeComponent.ModelRenderer, Obj, GlowValue, 1f); }
 		set { NativeComponent.Set(NativeComponent.ModelRenderer, Obj, GlowValue, new Vector4(value, 0f, 0f, 0f)); }
+	}
+
+	/// <summary>
+	/// Whether the level's far meshes take it in, so far off it is drawn as part of its cell's far mesh: on by default.
+	/// Only an Obj that keeps still is taken in, and only by the next Bake Far Meshes; set it off for one that will
+	/// move or change. As the Inspector's In far mesh, and kept when the scene is saved.
+	/// </summary>
+	public bool InFarMesh
+	{
+		get { return NativeComponent.Number(NativeComponent.ModelRenderer, Obj, FarMeshValue, 1f) != 0f; }
+		set { NativeComponent.Set(NativeComponent.ModelRenderer, Obj, FarMeshValue, new Vector4(value ? 1f : 0f, 0f, 0f, 0f)); }
 	}
 
 	/// <summary>How many parts it draws.</summary>

@@ -32,7 +32,7 @@ MILESTONES = [
     ("M12", "Ship it", "Builds end to end, scripts as native code, crash reports, store uploads", "now"),
     ("", "Shader packs", "A player's own passes, lighting, tonemap, sky, shadows and menu", "done"),
     ("", "Small voxels", "Voxels tens of km off: digging, collapse, crashes, side-on courses, an abyss", "now"),
-    ("M13", "Virtualised geometry", "Clusters of triangles, streamed and rasterised on the GPU", "planned"),
+    ("M13", "Virtualised geometry", "Far meshes for towns far off; next, clusters of triangles streamed on the GPU", "now"),
 ]
 
 THEMES = {

@@ -25,6 +25,8 @@ const LOD_BIAS: i32 = 4;
 const PARTS: i32 = 5;
 const FOLLOWS: i32 = 6;
 const GLOW: i32 = 7;
+// Whether it is merged into the level's far meshes, 1 or 0.
+const FAR_MESH: i32 = 8;
 
 // What `texts` answers: the model, by GUID, and a model to draw in its place, which gives the Obj a Model Renderer
 // when it has none.
@@ -107,6 +109,12 @@ fn values(world: &mut World, entity: Entity, what: i32, written: Option<[f32; 4]
         (GLOW, Some([glow, ..])) if has && glow.is_finite() => {
             let glow = set_glow(world, entity, glow);
             Some([glow, 0.0, 0.0, 0.0])
+        }
+        (FAR_MESH, None) => Some([f32::from(u8::from(world.get::<ModelSource>(entity)?.0.far_mesh)), 0.0, 0.0, 0.0]),
+        (FAR_MESH, Some([on, ..])) if has => {
+            let source = world.get_mut::<ModelSource>(entity)?;
+            source.0.far_mesh = on != 0.0;
+            Some([f32::from(u8::from(source.0.far_mesh)), 0.0, 0.0, 0.0])
         }
         (PARTS, None) => {
             Some([world.get::<ModelRenderer>(entity).map_or(0, |drawn| drawn.parts.len()) as f32, 0.0, 0.0, 0.0])

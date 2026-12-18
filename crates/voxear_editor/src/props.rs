@@ -1068,6 +1068,8 @@ pub enum Prop {
     ModelTint2,
     ModelTint3,
     ModelFollow,
+    /// Whether the level's far meshes take it in.
+    ModelFarMesh,
     /// A box model's picture in place of the sheet inside its file.
     ModelSheet,
     ModelLodBias,
@@ -1709,6 +1711,7 @@ impl Prop {
             | Prop::ModelTint2
             | Prop::ModelTint3
             | Prop::ModelFollow
+            | Prop::ModelFarMesh
             | Prop::ModelSheet
             | Prop::ModelLodBias
             | Prop::ModelGlow
@@ -2238,6 +2241,7 @@ impl Prop {
             Prop::ModelTint2 => "tint2",
             Prop::ModelTint3 => "tint3",
             Prop::ModelFollow => "follow_parent",
+            Prop::ModelFarMesh => "far_mesh",
             Prop::ModelSheet => "sheet",
             Prop::ModelLodBias => "lod_bias",
             Prop::ModelGlow => "glow",
@@ -3192,7 +3196,13 @@ pub fn props(world: &World, entity: Entity, part: &Part, types: &ScriptTypes) ->
             if world.get::<ModelRenderer>(entity).is_some_and(|drawn| drawn.box_model) {
                 props.push(Prop::ModelSheet);
             }
-            props.extend([Prop::ModelGlow, Prop::ModelFollow, Prop::ModelLodBias, Prop::ModelParts]);
+            props.extend([
+                Prop::ModelGlow,
+                Prop::ModelFollow,
+                Prop::ModelLodBias,
+                Prop::ModelFarMesh,
+                Prop::ModelParts,
+            ]);
             let shapes = voxear_engine::model_renderers::shape_names(world, entity);
             props.extend(shapes.into_iter().map(Prop::ModelShape));
             props
@@ -3788,6 +3798,7 @@ pub fn label(prop: &Prop) -> String {
         Prop::ModelTint2 => "Tint 2",
         Prop::ModelTint3 => "Tint 3",
         Prop::ModelFollow => "Follow parent",
+        Prop::ModelFarMesh => "In far mesh",
         Prop::ModelSheet => "Sheet",
         Prop::ModelLodBias => "LOD bias",
         Prop::ModelGlow => "Glow",
@@ -4626,6 +4637,7 @@ pub fn get(game: &Game, types: &ScriptTypes, entity: Entity, prop: &Prop) -> Opt
         Prop::ModelTint2 => Value::Color(model_tint(world, entity, 1)?.map(round3)),
         Prop::ModelTint3 => Value::Color(model_tint(world, entity, 2)?.map(round3)),
         Prop::ModelFollow => Value::Toggle(world.get::<ModelSource>(entity)?.0.follow_parent),
+        Prop::ModelFarMesh => Value::Toggle(world.get::<ModelSource>(entity)?.0.far_mesh),
         Prop::ModelSheet => {
             let sheet = world.get::<ModelSource>(entity)?.0.sheet.clone();
             Value::Asset(guid_label(game, sheet.and_then(|sheet| game.content.parse(&sheet).ok()?.guid())))
@@ -6691,6 +6703,9 @@ fn set_component(world: &mut World, entity: Entity, prop: &Prop, value: Value) -
         (Prop::ModelTint3, Value::Color(color)) => set_model_tint(world, entity, 2, color),
         (Prop::ModelFollow, Value::Toggle(on)) => {
             with(world, entity, |source: &mut ModelSource| source.0.follow_parent = on)
+        }
+        (Prop::ModelFarMesh, Value::Toggle(on)) => {
+            with(world, entity, |source: &mut ModelSource| source.0.far_mesh = on)
         }
         (Prop::FoliageHealthy, Value::Color(color)) => {
             with(world, entity, |f: &mut Foliage| f.healthy_color = color.map(|c| c.clamp(0.0, 1.0)))

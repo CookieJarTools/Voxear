@@ -12,6 +12,7 @@ pub mod cameras;
 pub mod climbing;
 pub mod caves;
 pub mod dungeons;
+pub mod far_meshes;
 pub mod towns;
 mod clip_reads;
 mod content;

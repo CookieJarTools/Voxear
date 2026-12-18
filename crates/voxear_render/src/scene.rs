@@ -722,6 +722,7 @@ pub fn extract(
     sphere: &dyn Fn(MeshHandle) -> Option<(Vec3, f32)>,
     through: Option<&crate::portals::Through>,
     cull_size: Option<(u32, u32)>,
+    far_meshes: &[Vec<MeshHandle>],
     kept: &mut KeptInstances,
 ) -> ExtractedFrame {
     let viewing = voxear_core::profile_marker!("View").scope();
@@ -1046,6 +1047,8 @@ pub fn extract(
     drop(viewing);
     let choosing = voxear_core::profile_marker!("LODs").scope();
     let lods = LodChoices::new(world, lod_camera, sphere);
+    // Cells of the level's far meshes past their distance draw their far mesh in place of their Objs.
+    let far = crate::far_meshes::choose(world, lod_camera.position, far_meshes);
     drop(choosing);
     let lighting = voxear_core::profile_marker!("Lights").scope();
     let mut lights = Vec::new();
@@ -1304,7 +1307,10 @@ pub fn extract(
         !layered || crate::sees_layer(camera.layers, world.get::<voxear_scene::Layer>(entity).map_or(0, |layer| layer.0))
     };
     let shown = |entity: Entity| {
-        !lods.hidden.contains(&entity) && !(any_hidden && hidden(world, entity)) && on_layer(entity)
+        !lods.hidden.contains(&entity)
+            && !far.hidden.contains(&entity)
+            && !(any_hidden && hidden(world, entity))
+            && on_layer(entity)
     };
     // What each Obj drew last frame stands for it where nothing it is drawn from was written since.
     let written = kept.written(world);
@@ -1341,6 +1347,11 @@ pub fn extract(
         kept.models.drew(entity, first, count, found.is_some());
     }
     kept.keep(&instances);
+    // The far meshes drawn in place of their cells' Objs, owned by none.
+    for (instance, part) in far.instances {
+        instances.push(instance);
+        entities.push(Owner { entity: Entity::NULL, plant: None, part: Some(part), far_side: false });
+    }
     drop(parting);
     let straddling = voxear_core::profile_marker!("Straddles").scope();
     // An Obj part-way through a Portal is drawn on both sides: here, and where the Portal takes it.
@@ -1780,7 +1791,7 @@ mod tests {
         // A frame as the game draws one: the transforms placed, the view extracted, the tick moved on.
         let frame = |world: &mut World, kept: &mut KeptInstances| {
             voxear_scene::propagate_transforms(world);
-            let extracted = extract(world, (64, 64), (0.0, 0), &ViewOptions::default(), &|_| None, None, None, kept);
+            let extracted = extract(world, (64, 64), (0.0, 0), &ViewOptions::default(), &|_| None, None, None, &[], kept);
             world.advance_tick();
             let drawn: Vec<(Owner, u32, f32)> = extracted
                 .entities

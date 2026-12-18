@@ -6184,7 +6184,25 @@ horizon, editable a voxel at a time. Research, measurements and the plan:
 M1 and M5 already lay the groundwork: meshlets, the visibility buffer and two-phase Hi-Z culling. This milestone
 can move earlier if it becomes a priority.
 
-- HLOD proxies per level and automatic octahedral impostors.
+- ✅ **Far meshes (HLOD).** A level's still models merged, cell by cell, into one simplified mesh for each material,
+  drawn in place of them past a distance, so towns and ruins stay in sight to the horizon.
+  - **Easy:** on by default; Bake Far Meshes from the palette or the level's Inspector. **Full:** the level's
+    `[far_meshes]` (Enabled, Cell Size 128 m, Distance 300 m, Triangles 20,000 a cell), In far mesh on each Model
+    Renderer (`ModelRenderer.InFarMesh`), and `far_meshes.bake`, `far_meshes.set` and `far_meshes.status` over
+    `vox editor call` and `vox mcp`.
+  - Moving Objs are left out (a Rigidbody, an Animator or a pose, or under one), and so are LOD Groups' levels. Each
+    part is taken at the LOD its chain would draw at the switch distance, merged, and simplified with meshoptimizer
+    to the budget. Saved beside the level as its `.farmeshes` file; drawn as ordinary instances, shadowed and hazed,
+    with a clean switch and nothing drawn twice.
+  - Measured on an RTX 3070 at 1920 × 1080, the least of 64 frames on a shared GPU: 3,600 models of 2,000 triangles
+    over 1.2 km, 1.564 ms off and 1.525 ms on (119 cells, 259,200 triangles in all), baked in 0.03 s on the CPU after
+    the meshes were read back. GPU culling and LODs already keep far models cheap, so the gain on the GPU is small;
+    the gain is in instances, 3,600 to 119 far off.
+  - Tests: cells and merging, mirrored parts, the budget shared by materials, LODs by distance, the file read back;
+    on the GPU, a far mesh shown past its distance and its models not, and the other way round nearer; in the editor,
+    `far_meshes.set` and `far_meshes.bake` writing the level and its `.farmeshes`, read back as baked with the level.
+  - Next: a baked texture atlas so a cell is one draw, Mesh Renderers, and a short cross-fade at the switch.
+- Automatic octahedral impostors for far props (Foliage has them).
 - A cluster DAG built at import.
 - Continuous per-cluster LOD selected on the GPU.
 - Cluster page streaming through Content, with uploads on a queue of their own so the main thread never waits.

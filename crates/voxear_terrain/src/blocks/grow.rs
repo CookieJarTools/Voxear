@@ -25,7 +25,7 @@
 //! ground is put back as it was. So nothing about them is saved: whoever
 //! has the world's blocks has its plants.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use voxear_scene::{Plant, PlantSet};
 
@@ -279,14 +279,26 @@ pub(crate) fn patchy(seed: u32, [x, z]: [f32; 2], size: f32) -> f32 {
 /// grow on: how high it is, which block, and how full. Leaves and vines
 /// over it are looked through, so plants grow under a tree of blocks and
 /// not on its crown; which block is the highest of all is kept beside, for
-/// what grows near trees. Read once from the column's chunks, for every
-/// rule that grows on it.
+/// what grows near trees, out to [`NEAR_EDGE`] blocks into the columns
+/// round it where those are made. Read once from the column's chunks, for
+/// every rule that grows on it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Tops {
     tops: Vec<Option<(i32, BlockId, u8)>>,
-    /// The highest block of each place, leaves and vines too: air for none.
+    /// The highest block of each place, leaves and vines too, from
+    /// [`NEAR_EDGE`] blocks before the column's corner to as far past its
+    /// far side, rows of [`NEAR_SIDE`]: air for none, or where the column
+    /// beside is not made.
     over: Vec<BlockId>,
 }
+
+/// How many blocks into the chunk columns round a column what grows near
+/// blocks looks: a rule's reach further than that across a column's edge
+/// is cut there.
+pub const NEAR_EDGE: i32 = 8;
+
+/// How many places a side of [`Tops`]'s highest blocks has.
+const NEAR_SIDE: i32 = CHUNK as i32 + 2 * NEAR_EDGE;
 
 /// Whether block `block` is looked through for the ground under it: a
 /// vine, leaves (bushy, seen through or swaying) or a block of parts. A slab
@@ -317,14 +329,34 @@ fn top_of(faces: &[BlockFaces], block: BlockId) -> f32 {
 impl Tops {
     /// Those of chunk column `[cx, cz]` of `blocks`, drawn as `faces` says.
     pub fn of(blocks: &BlockMap, [cx, cz]: [i32; 2], faces: &[BlockFaces]) -> Self {
-        let mut chunks: Vec<(i32, &Chunk)> = blocks
-            .chunks()
-            .filter(|(key, chunk)| key[0] == cx && key[2] == cz && !chunk.is_air())
-            .map(|(key, chunk)| (key[1], &**chunk))
-            .collect();
-        chunks.sort_unstable_by_key(|(y, _)| std::cmp::Reverse(*y));
+        // The chunks of the column and of the eight round it, each column's from the highest down.
+        let mut around: HashMap<[i32; 2], Vec<(i32, &Chunk)>> = HashMap::new();
+        for (key, chunk) in blocks.chunks() {
+            let (dx, dz) = (key[0] - cx, key[2] - cz);
+            if dx.abs() <= 1 && dz.abs() <= 1 && !chunk.is_air() {
+                around.entry([dx, dz]).or_default().push((key[1], &**chunk));
+            }
+        }
+        for chunks in around.values_mut() {
+            chunks.sort_unstable_by_key(|(y, _)| std::cmp::Reverse(*y));
+        }
+        let chunks = around.remove(&[0, 0]).unwrap_or_default();
         let mut tops = vec![None; (CHUNK * CHUNK) as usize];
-        let mut over = vec![AIR; tops.len()];
+        let mut over = vec![AIR; (NEAR_SIDE * NEAR_SIDE) as usize];
+        let side = CHUNK as i32;
+        // Of the band round the column, each place's highest block in the column beside where it is made.
+        for (&[dx, dz], chunks) in &around {
+            for z in (dz * side).max(-NEAR_EDGE)..(dz * side + side).min(side + NEAR_EDGE) {
+                for x in (dx * side).max(-NEAR_EDGE)..(dx * side + side).min(side + NEAR_EDGE) {
+                    let (ix, iz) = ((x - dx * side) as u32, (z - dz * side) as u32);
+                    let highest = chunks.iter().find_map(|(_, chunk)| {
+                        (0..CHUNK).rev().map(|y| chunk.get(ix, y, iz)).find(|&block| block != AIR)
+                    });
+                    over[((z + NEAR_EDGE) * NEAR_SIDE + x + NEAR_EDGE) as usize] = highest.unwrap_or(AIR);
+                }
+            }
+        }
+        let over_at = |x: u32, z: u32| ((z as i32 + NEAR_EDGE) * NEAR_SIDE + x as i32 + NEAR_EDGE) as usize;
         // Whether any of the world's blocks is looked through: else a chunk's air alone is.
         let canopies = (0..faces.len()).any(|block| is_canopy(faces, block as BlockId));
         // Chunk by chunk from the highest, each place's blocks from the top down, until every place has its own.
@@ -340,8 +372,8 @@ impl Tops {
                     let mut y = CHUNK;
                     loop {
                         let block = if y > 0 { chunk.get(x, y - 1, z) } else { break };
-                        if block != AIR && over[place] == AIR {
-                            over[place] = block;
+                        if block != AIR && over[over_at(x, z)] == AIR {
+                            over[over_at(x, z)] = block;
                         }
                         if block != AIR && !(leafy && is_canopy(faces, block)) {
                             break;
@@ -362,17 +394,19 @@ impl Tops {
         Self { tops, over }
     }
 
-    /// Whether the highest block of any place of the column within
-    /// `within` blocks of block `[x, z]`, the column's own, is one of
-    /// `blocks`.
+    /// Whether the highest block of any place within `within` blocks of
+    /// block `[x, z]`, the column's own, is one of `blocks`: across the
+    /// column's edges too, up to [`NEAR_EDGE`] blocks into the columns
+    /// round it that are made.
     fn near_block(&self, [x, z]: [u32; 2], within: f32, blocks: &[BlockId]) -> bool {
         let reach = within.max(0.0).ceil() as i32;
         let (x, z) = (x as i32, z as i32);
-        let side = CHUNK as i32;
-        (z - reach..=z + reach).filter(|bz| (0..side).contains(bz)).any(|bz| {
-            (x - reach..=x + reach).filter(|bx| (0..side).contains(bx)).any(|bx| {
+        let band = -NEAR_EDGE..CHUNK as i32 + NEAR_EDGE;
+        (z - reach..=z + reach).filter(|bz| band.contains(bz)).any(|bz| {
+            (x - reach..=x + reach).filter(|bx| band.contains(bx)).any(|bx| {
                 let (dx, dz) = ((bx - x) as f32, (bz - z) as f32);
-                dx * dx + dz * dz <= within * within && blocks.contains(&self.over[(bz * side + bx) as usize])
+                let at = ((bz + NEAR_EDGE) * NEAR_SIDE + bx + NEAR_EDGE) as usize;
+                dx * dx + dz * dz <= within * within && blocks.contains(&self.over[at])
             })
         })
     }
@@ -1276,6 +1310,21 @@ mod tests {
         }
         // With no such tree, none.
         assert!(grow(&mushrooms, &ground_of(&file, &world, &map, &faces), column).is_empty());
+
+        // Across a column's edge: a crown in the next column still has mushrooms round it on this side.
+        let mut edged = map.clone();
+        let (east, z) = (64, 48);
+        let base = top(&map, east, z);
+        for dz in -1..=1 {
+            edged.set([east, base + 5, z + dz], 6);
+        }
+        let ground = ground_of(&file, &world, &edged, &faces);
+        let west = grow(&mushrooms, &ground, [1, 1]);
+        assert!(!west.is_empty(), "mushrooms in the column west of a crown on its edge");
+        for mushroom in &west {
+            assert!(mushroom.ground[0] < east && east - mushroom.ground[0] <= 3, "{:?}", mushroom.ground);
+            assert!((mushroom.ground[2] - z).abs() <= 4, "{:?}", mushroom.ground);
+        }
     }
 
     #[test]

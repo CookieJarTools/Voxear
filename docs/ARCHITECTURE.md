@@ -5076,6 +5076,18 @@ moves a chunk that has weak pointers to a new place, so a changed chunk no longe
 (only those whose palette may hold a model block), and Objs (`BlockModel`, `EditorOnly`) are made, turned, opened or
 taken away to match. The open clip is the Obj's Animator clip while the block's state is open or on.
 
+**Near blocks across a column's edge.** `grow::Tops` keeps the highest block of each place from `NEAR_EDGE`
+(8) blocks before a column's corner to as far past its far side, read from the eight columns round it where they
+hold chunks, so `near_block` looks across the edge. `grown_plants` keys its kept `Tops` by the highest chunks of the
+column and those round it, and a column whose rule keeps near blocks remembers each column beside it (`Beside`): its
+highest chunk then and whether it was made; one made since, or made again, grows its plants again.
+
+**The structures list.** A generated Block World's Inspector draws its structures as it does its biomes, a
+collection among its rows (`block_panel::add_structures`, where `BlockField::Structures` would be a row), read by
+reference from `generate.structures` (`block_props::structures`). Add Structure and a drop are the
+`BlockField::NewStructure` field, which `block_props::list_structures` takes, so `field.set` reaches it too; a move
+or a cross (`move_structure`, `remove_structure`) changes the file and makes the ground again, one step to undo.
+
 **Links in structures.** A structure's `[[model.links]]` are numbered with it (`WorldStructures::links`, centred
 like its pieces). Generation runs on worker threads and gives back only chunks, so `build_site` hands each link, turned
 with its site, to a thread-local collector (`structure::collecting_links`) where its driving block lies in the column

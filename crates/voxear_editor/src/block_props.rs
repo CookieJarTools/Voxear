@@ -651,6 +651,11 @@ pub enum BlockField {
     /// among its rows (see `block_panel`), and the one to add to it.
     Biomes,
     NewBiome,
+    /// The structures its generator builds, in the order it tries them:
+    /// where their list goes among its rows (see `block_panel`), and the one
+    /// to add to it.
+    Structures,
+    NewStructure,
     /// Where the brush's block covers this world's generated ground:
     /// whether it does, by which biome, between which temperatures,
     /// humidities and heights, and how many blocks deep.
@@ -753,7 +758,7 @@ pub fn props(world: &World, entity: Entity) -> Vec<Prop> {
                     }
                     fields.extend(own_voxels);
                     fields.extend([F::Rivers, F::Slabs]);
-                    fields.push(F::Biomes);
+                    fields.extend([F::Biomes, F::Structures]);
                     // Where the land lies in levels, its areas are the biomes' regions.
                     match generate.levels {
                         Some(_) => fields.extend([
@@ -815,6 +820,8 @@ pub fn label(field: BlockField) -> &'static str {
         F::Block => "Block",
         F::Biomes => "Biomes",
         F::NewBiome => "Biome",
+        F::Structures => "Structures",
+        F::NewStructure => "Structure",
         F::Ground => "Ground",
         F::Generator => "Generator",
         F::Offset => "Offset",
@@ -935,6 +942,7 @@ fn takes(field: BlockField) -> Option<AssetKind> {
             Some(AssetKind::Block)
         }
         F::NewBiome => Some(AssetKind::Biome),
+        F::NewStructure => Some(AssetKind::Structure),
         _ => None,
     }
 }
@@ -1128,8 +1136,8 @@ pub fn get(game: &Game, entity: Entity, field: BlockField) -> Option<Value> {
             state.block.and_then(|guid| game.content.db().get(guid)).map_or("None".into(), |e| e.path.clone()),
         ),
         // The list is the panel's to show; the one to add is picked into it.
-        F::Biomes => Value::Fixed(String::new()),
-        F::NewBiome => Value::Asset(String::new()),
+        F::Biomes | F::Structures => Value::Fixed(String::new()),
+        F::NewBiome | F::NewStructure => Value::Asset(String::new()),
         F::Ground => {
             let names = ["Flat", "Generated"].map(String::from).to_vec();
             Value::Choice(usize::from(file()?.generate.is_some()), names)
@@ -1768,7 +1776,7 @@ fn restyle(game: &mut Game, renderer: Option<&mut Renderer>, entity: Entity, fil
 pub fn choices(game: &Game, field: BlockField) -> Vec<(String, Pick)> {
     let Some(kind) = takes(field) else { return Vec::new() };
     let mut found = fields::assets_of(game, Some(kind));
-    if matches!(field, F::Block | F::NewBiome) {
+    if matches!(field, F::Block | F::NewBiome | F::NewStructure) {
         found.retain(|(_, pick)| *pick != Pick::Asset(None));
     }
     // A plant to grow: any model, or a starter plant the project has not yet, made as it is picked. Before them,
@@ -1811,6 +1819,7 @@ pub fn pick(
         F::Model => std::mem::replace(&mut ui_mut(&mut game.engine.world).model, guid) != guid,
         F::Block => guid.is_some_and(|guid| build_with(game, guid)),
         F::NewBiome => guid.is_some_and(|guid| add_biome(game, renderer, entity, guid)),
+        F::NewStructure => guid.is_some_and(|guid| list_structures(game, renderer, entity, &[guid])),
         F::Generator => {
             let Some(mut file) = file_of(&game.engine.world, entity) else { return false };
             let Some(generate) = &mut file.generate else { return false };
@@ -2202,6 +2211,61 @@ pub fn move_biome(game: &mut Game, renderer: Option<&mut Renderer>, entity: Enti
     let Some(generate) = file.generate.as_mut().filter(|generate| from < generate.biomes.len()) else { return false };
     let moved = generate.biomes.remove(from);
     generate.biomes.insert(to.min(generate.biomes.len()), moved);
+    change_file(game, renderer, entity, file)
+}
+
+/// One of the structures a world's generator builds, as its list shows it:
+/// its name, and its path where it is in the project.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ListedStructure {
+    pub name: String,
+    pub path: Option<String>,
+}
+
+/// The structures the world of blocks on `entity` builds on its generated
+/// ground, in the order it tries them: one listed first is built before
+/// anything after it, which keeps clear of it.
+pub fn structures(game: &Game, entity: Entity) -> Vec<ListedStructure> {
+    let Some(file) = shown_file(&game.engine.world, entity) else { return Vec::new() };
+    let listed = file.generate.as_ref().map(|generate| generate.structures.as_slice()).unwrap_or_default();
+    let db = game.content.db();
+    let shown = |reference: &String| {
+        let guid = game.content.parse(reference).ok().and_then(|parsed| parsed.guid());
+        let entry = guid.and_then(|guid| db.get(guid)).filter(|entry| entry.kind == AssetKind::Structure);
+        ListedStructure {
+            name: entry.map_or("Missing Structure".into(), |entry| file_stem(&entry.path).to_string()),
+            path: entry.map(|entry| entry.path.clone()),
+        }
+    };
+    listed.iter().map(shown).collect()
+}
+
+/// Takes the structure at `at` out of those the world builds, and makes its
+/// ground again without it. The blocks it brought stay numbered.
+pub fn remove_structure(game: &mut Game, renderer: Option<&mut Renderer>, entity: Entity, at: usize) -> bool {
+    let Some(mut file) = file_of(&game.engine.world, entity) else { return false };
+    let Some(generate) = file.generate.as_mut().filter(|generate| at < generate.structures.len()) else {
+        return false;
+    };
+    generate.structures.remove(at);
+    change_file(game, renderer, entity, file)
+}
+
+/// Moves the structure at `from` among those the world builds to `to`:
+/// what is listed earlier is built first, and later ones keep clear of it.
+pub fn move_structure(
+    game: &mut Game,
+    renderer: Option<&mut Renderer>,
+    entity: Entity,
+    from: usize,
+    to: usize,
+) -> bool {
+    let Some(mut file) = file_of(&game.engine.world, entity) else { return false };
+    let Some(generate) = file.generate.as_mut().filter(|generate| from < generate.structures.len()) else {
+        return false;
+    };
+    let moved = generate.structures.remove(from);
+    generate.structures.insert(to.min(generate.structures.len()), moved);
     change_file(game, renderer, entity, file)
 }
 

@@ -4423,8 +4423,16 @@ is worked out on the CPU, the same on every machine; drawing, culling and erosio
   world (`starter_trees`, `block_props::list_structures`); each block has a picture drawn there from whole-number
   hashes, 16 squares a side, and a material for it: bark, or cut-out leaves. Tests: the rule (near another rule's plants, near and
   far alike, near a tree of blocks, grass under a crown), every starter's model, a GPU picture of each starter
-  and of a world growing them all. Manual: Block Worlds, Foliage, Structures. Not done: far trees for trees of
-  blocks, a list of structures in the Block World's Inspector, near blocks across a chunk column's edge.
+  and of a world growing them all. Manual: Block Worlds, Foliage, Structures. Structures list: a generated Block World's
+  Inspector lists its structures under its biomes (`block_panel::add_structures`, `block_props::structures`),
+  added by **Add Structure** or a `.structure` dropped on it, moved by its grip, taken out by its cross, each one
+  step to undo and reachable as the **Structure** field (`field.set`); editor test: added, not twice, undone, moved,
+  saved by reference in its order, taken out. Near blocks across a column's edge: a column's
+  highest blocks (`grow::Tops`) are read 8 blocks (`NEAR_EDGE`) into the columns round it where they are made, and
+  a column whose plants keep near blocks grows them again once a column beside it is made or made again
+  (`grown_plants::Beside`); test: mushrooms round a crown just across a column's edge. Far trees of blocks were
+  done with the far view's structures: coarsened in its nearer rings, then woods of their own leaves (86f6a318,
+  7ca2f6ef; engine test `grown_plants_trees`).
 - ~~**See-through blocks:**~~ done: a block drawn with a material that is cut out (`cutout` in its `.material`)
   is seen through, as leaves are. The engine reads it from the block's materials as a world's blocks are resolved
   (`BlockKind::cutout`, never written; `BlockFaces::see_through`), and again when a material is saved. Meshing

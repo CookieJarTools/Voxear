@@ -34,6 +34,8 @@ Nothing stands over a cave, a ravine or ground an overhang cuts back: a place is
 
 Structures are built in the order the world lists them. One listed later keeps clear of what earlier ones built: its trunk off their streets, its crown off their houses. So list towns first, then lone buildings, then woods.
 
+A Block World lists them under **Structures**, below its biomes. **Add Structure** picks one of the project's, as a `.structure` dragged onto the list from the Project panel does. Drag one by its grip to build it earlier, and its cross takes it out. Each change makes the ground again, and is one step to undo. From outside the editor, set the Block World's **Structure** field to add one: `vox editor call field.set '{"obj": "Field", "component": "Block World", "field": "Structure", "value": "Structures/Well.structure"}'`.
+
 ## Trees of blocks
 
 A structure that names a **plant** grows a tree or a bush of blocks at each of its places, from a `.voxplant` file: a few numbers that say what kind of plant it is, and a seed of its own at every place, so a wood of one file has no two trees alike.

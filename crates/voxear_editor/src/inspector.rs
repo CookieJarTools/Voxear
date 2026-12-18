@@ -1417,6 +1417,13 @@ impl Inspector {
                     }
                     continue;
                 }
+                // And the structures it builds, likewise.
+                if let Prop::BlockWorld(crate::block_props::BlockField::Structures) = value {
+                    if let Some(panel) = self.block_panel.as_mut() {
+                        panel.add_structures(ui, rows, game, entity);
+                    }
+                    continue;
+                }
                 // While playing, a drawn value shows as it would without its drawers.
                 if !attributes::shows(game, &self.types, entity, value)
                     || attributes::drawn_by_list(&self.types, value, &self.pages)
@@ -2360,6 +2367,13 @@ impl Inspector {
         }
         if let Some(source) = self.block_panel.as_ref().and_then(|panel| panel.dropped(ui)) {
             return Some(RowAction::Dropped(new_biome, source));
+        }
+        let new_structure = Prop::BlockWorld(crate::block_props::BlockField::NewStructure);
+        if let Some(add) = self.block_panel.as_ref().and_then(|panel| panel.add_structure_clicked(ui)) {
+            return Some(RowAction::Browse(new_structure, add));
+        }
+        if let Some(source) = self.block_panel.as_ref().and_then(|panel| panel.dropped_structure(ui)) {
+            return Some(RowAction::Dropped(new_structure, source));
         }
         if self.terrain_panel.as_ref().is_some_and(|panel| panel.erode_clicked(ui)) {
             return Some(RowAction::ErodeTerrain);

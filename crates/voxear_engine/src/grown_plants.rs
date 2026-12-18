@@ -67,6 +67,10 @@ impl Component for GrownColumn {}
 /// are made again whenever one of them changes.
 struct Kept {
     made_from: Option<([i32; 3], Arc<Chunk>)>,
+    /// For a rule that keeps near blocks, which reads them across the
+    /// column's edges: each column round it, the chunk that tells its ground
+    /// is still the ground there, and whether it was made.
+    beside: Vec<Beside>,
     child: Option<Entity>,
     grown: Arc<Vec<Grown>>,
     watched: Vec<([i32; 3], Option<Arc<ChunkMesh>>)>,
@@ -140,7 +144,21 @@ struct Growth {
     /// The highest blocks of columns plants were lately grown on, by world and column, each with the chunk
     /// that tells its ground is still the ground there, and how many ticks since it was last read: one
     /// Foliage after another grows on the same columns, some ticks apart.
-    tops: HashMap<(Entity, [i32; 2]), (Option<Arc<Chunk>>, u32, Arc<Tops>)>,
+    /// Those of the columns round it too, as its highest blocks are read across its edges.
+    tops: HashMap<(Entity, [i32; 2]), (Vec<Option<Arc<Chunk>>>, u32, Arc<Tops>)>,
+}
+
+/// A column beside one whose plants keep near blocks, as they grew: where it
+/// is, its highest chunk then, and whether it was made then.
+struct Beside {
+    column: [i32; 2],
+    top: Option<([i32; 3], Arc<Chunk>)>,
+    made: bool,
+}
+
+/// The eight chunk columns round `column`.
+fn round([x, z]: [i32; 2]) -> impl Iterator<Item = [i32; 2]> {
+    (-1..=1).flat_map(move |dz| (-1..=1).map(move |dx| [x + dx, z + dz])).filter(move |&at| at != [x, z])
 }
 
 /// How many ticks a column's highest blocks are kept unread before they are let go.
@@ -419,10 +437,16 @@ pub fn update(world: &mut World, content: &mut Content) {
         // came or went, which are grown again from what is there now.
         let stays = |column: &[i32; 2], kept: &Kept| {
             let is_made = made.as_ref().is_none_or(|made| made.contains(column));
-            let same_ground = kept
-                .made_from
-                .as_ref()
-                .is_none_or(|(key, chunk)| asset.base.chunk(*key).is_some_and(|now| Arc::ptr_eq(now, chunk)));
+            let same = |(key, chunk): &([i32; 3], Arc<Chunk>)| {
+                asset.base.chunk(*key).is_some_and(|now| Arc::ptr_eq(now, chunk))
+            };
+            // A column beside, for plants that keep near blocks: made since, or its ground made again.
+            let made_now = |column: &[i32; 2]| made.as_ref().is_none_or(|made| made.contains(column));
+            let same_beside = kept.beside.iter().all(|beside| match &beside.top {
+                Some(top) => same(top),
+                None => beside.made || !made_now(&beside.column),
+            });
+            let same_ground = kept.made_from.as_ref().is_none_or(same) && same_beside;
             let there = match kept.far {
                 Some(rings) => {
                     let ring = finest(shown, *column);
@@ -543,11 +567,16 @@ pub fn update(world: &mut World, content: &mut Content) {
                 _ => {
                     // Its highest blocks as read for another Foliage, while its ground is the ground they were
                     // read from.
-                    let from = tops.get(&column).map(|(_, chunk)| chunk.clone());
-                    let same = |kept: &Option<Arc<Chunk>>| match (kept, &from) {
-                        (Some(kept), Some(from)) => Arc::ptr_eq(kept, from),
-                        (None, None) => true,
-                        _ => false,
+                    let from: Vec<Option<Arc<Chunk>>> = std::iter::once(column)
+                        .chain(round(column))
+                        .map(|at| tops.get(&at).map(|(_, chunk)| chunk.clone()))
+                        .collect();
+                    let same = |kept: &Vec<Option<Arc<Chunk>>>| {
+                        kept.iter().zip(&from).all(|pair| match pair {
+                            (Some(kept), Some(from)) => Arc::ptr_eq(kept, from),
+                            (None, None) => true,
+                            _ => false,
+                        })
                     };
                     let read = growth.tops.get_mut(&(grower.world, column)).filter(|(kept, ..)| same(kept));
                     let highest = match read {
@@ -580,7 +609,19 @@ pub fn update(world: &mut World, content: &mut Content) {
             });
             let watched = if far_off.is_some() { Vec::new() } else { faces_of(&blocks, chunks_under(&grown)) };
             let made_from = tops.get(&column).filter(|_| far_off.is_none()).cloned();
-            growing.columns.insert(column, Kept { made_from, child, grown, watched, far: far_off, gone, set });
+            let near_blocks = rule.near.as_ref().is_some_and(|near| !near.blocks.is_empty());
+            let beside = match near_blocks && far_off.is_none() {
+                true => round(column)
+                    .map(|at| Beside {
+                        column: at,
+                        top: tops.get(&at).cloned(),
+                        made: made.as_ref().is_none_or(|made| made.contains(&at)),
+                    })
+                    .collect(),
+                false => Vec::new(),
+            };
+            let kept = Kept { made_from, beside, child, grown, watched, far: far_off, gone, set };
+            growing.columns.insert(column, kept);
         }
     }
     // An Obj of a column nothing keeps any more, as after a world was copied: gone.

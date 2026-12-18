@@ -2937,6 +2937,9 @@ fn editor_with_a_generated_world(
         format!("temperature = [{split}, 60.0]\nhumidity = [0.0, 1.0]\n\n[ground]\ntop = \"Blocks/Sand.block\"\n");
     write("Biomes/Cool.biome", &cool);
     write("Biomes/Warm.biome", &warm);
+    // Two structures for its list of them, building nothing.
+    write("Structures/Tower.structure", "ground = \"leave\"\n");
+    write("Structures/Well.structure", "ground = \"leave\"\n");
     let mut file = BlockFile::default();
     file.blocks = ["Grass", "Dirt", "Stone"].map(|name| BlockKind::of(&format!("Blocks/{name}.block"))).to_vec();
     file.ground.size = [48, 48];
@@ -2980,6 +2983,14 @@ fn listed_biomes(ui: &Ui) -> Vec<String> {
     names.into_iter().filter(|&name| ui.is_visible(name)).map(|name| ui.text(name)).collect()
 }
 
+/// The names its list of structures shows, in its order.
+fn listed_structures(ui: &Ui) -> Vec<String> {
+    let Some(list) = first_with(ui, ui.root(), "block-structures") else { return Vec::new() };
+    let mut names = Vec::new();
+    with_class(ui, list, "terrain-layer-name", &mut names);
+    names.into_iter().filter(|&name| ui.is_visible(name)).map(|name| ui.text(name)).collect()
+}
+
 /// How many of the 48 by 48 columns of `field`'s world have each block on top, by the block's number.
 fn tops(editor: &voxear_editor::Editor, field: Entity) -> std::collections::BTreeMap<u16, usize> {
     let blocks = editor.game.engine.world.get::<voxear_terrain::blocks::BlockWorld>(field).unwrap();
@@ -3002,6 +3013,85 @@ fn run_command(editor: &mut voxear_editor::Editor, renderer: &mut Renderer, word
     editor.palette_key(voxear_editor::PaletteKey::Enter);
     frame(editor, renderer);
     frame(editor, renderer);
+}
+
+#[test]
+fn a_generated_worlds_structures_are_listed_added_moved_and_taken_out_in_its_inspector() {
+    use voxear_engine::blocks::BlockWorldAsset;
+    let Some((dir, mut renderer, mut editor, field)) = editor_with_a_generated_world(&[]) else { return };
+    let listed = |editor: &voxear_editor::Editor| {
+        let asset = editor.game.engine.world.get::<BlockWorldAsset>(field).unwrap();
+        asset.file.generate.as_ref().unwrap().structures.len()
+    };
+    let inspector = editor.ui.find(editor.ui.root(), "inspector").unwrap();
+    // Under its biomes, the structures it builds: none yet.
+    assert_eq!(prop_rows(&editor.ui, "Structures").len(), 1);
+    assert!(row_text(&editor.ui, prop_rows(&editor.ui, "Structures")[0]).contains('0'));
+    assert!(listed_structures(&editor.ui).is_empty());
+
+    // Add Structure offers the project's structures and nothing else; one picked is listed, and not twice.
+    for (name, expected) in [("Tower", &["Tower"][..]), ("Well", &["Tower", "Well"]), ("Well", &["Tower", "Well"])] {
+        press(&mut editor, &mut renderer, inspector, "Add Structure");
+        frame(&mut editor, &mut renderer);
+        frame(&mut editor, &mut renderer);
+        assert_eq!(picker_rows(&editor.ui), ["Tower.structure", "Well.structure"]);
+        let row = picker_row(&editor.ui, &format!("{name}.structure")).unwrap();
+        click(&mut editor.ui, row);
+        frame(&mut editor, &mut renderer);
+        frame(&mut editor, &mut renderer);
+        assert_eq!(listed_structures(&editor.ui), expected);
+    }
+    assert_eq!(listed(&editor), 2);
+    shot_scrolled(&mut editor, &mut renderer, "structures-list.png", 420.0);
+
+    // Each change is one step to undo.
+    editor.undo(&mut renderer);
+    frame(&mut editor, &mut renderer);
+    frame(&mut editor, &mut renderer);
+    assert_eq!(listed_structures(&editor.ui), ["Tower"]);
+    editor.redo(&mut renderer);
+    frame(&mut editor, &mut renderer);
+    frame(&mut editor, &mut renderer);
+    assert_eq!(listed_structures(&editor.ui), ["Tower", "Well"]);
+
+    // Dragged by its grip above the first, the second is built first.
+    let list = first_with(&editor.ui, editor.ui.root(), "block-structures").unwrap();
+    scroll_to(&mut editor, &mut renderer, list);
+    let list = first_with(&editor.ui, editor.ui.root(), "block-structures").unwrap();
+    let items = first_with(&editor.ui, list, "collection-items").unwrap();
+    let rows = editor.ui.children(items);
+    let grip = first_with(&editor.ui, rows[1], "collection-grip").unwrap();
+    let [x, y, w, h] = editor.ui.rect(grip);
+    let (from, top) = ([x + w / 2.0, y + h / 2.0], editor.ui.rect(rows[0])[1]);
+    editor.ui.pointer_move(from[0], from[1]);
+    editor.ui.pointer_button(true);
+    frame(&mut editor, &mut renderer);
+    for step in 1..=4 {
+        editor.ui.pointer_move(from[0], from[1] + (top - from[1]) * step as f32 / 4.0);
+        frame(&mut editor, &mut renderer);
+    }
+    editor.ui.pointer_button(false);
+    frame(&mut editor, &mut renderer);
+    frame(&mut editor, &mut renderer);
+    assert_eq!(listed_structures(&editor.ui), ["Well", "Tower"]);
+
+    // Saved, its file lists them by reference, in its order.
+    editor.save();
+    let text = std::fs::read_to_string(dir.path().join("Blocks/Field.blockworld")).unwrap();
+    let read = voxear_terrain::blocks::file::BlockFile::parse(&text).unwrap();
+    let guid = |path: &str| editor.game.content.db().guid_of(path).unwrap().to_string();
+    let expected = [guid("Structures/Well.structure"), guid("Structures/Tower.structure")];
+    assert_eq!(read.generate.unwrap().structures, expected, "{text}");
+
+    // Its cross takes one out.
+    let list = first_with(&editor.ui, editor.ui.root(), "block-structures").unwrap();
+    let mut crosses = Vec::new();
+    with_class(&editor.ui, list, "collection-remove", &mut crosses);
+    click(&mut editor.ui, crosses[0]);
+    frame(&mut editor, &mut renderer);
+    frame(&mut editor, &mut renderer);
+    assert_eq!(listed_structures(&editor.ui), ["Tower"]);
+    assert_eq!(listed(&editor), 1);
 }
 
 #[test]

@@ -113,7 +113,7 @@ A plant a script cuts down or removes (see [[Painting and Cutting Plants]]) stay
 Sticks lie under trees and pebbles round boulders. Give a Foliage a **Near plant**, the model another Foliage under the same Block World grows, and its plants grow only **Within** so many metres of that Foliage's. Give it a **Near block** and they grow only that near a place whose highest block is that block: the leaves of a tree of blocks, say. With both, either will do.
 
 - The other Foliage's plants are taken where its rule tries them: by its Spacing, Chance and Patch size, and on generated ground its climate and height. Whether its ground was the right block or too steep is not asked, so now and then something grows near a plant that is not there.
-- A block is looked for within the plant's own chunk column of 32 blocks, so near the edge of one a tree across it is not seen.
+- A block is looked for across the edges of the plant's chunk column too, up to 8 blocks into the next, so a tree just across one has sticks on both sides. Where the column beside is not made yet, its blocks are seen once it is, and the plants grow again then. A Within longer than 8 blocks is cut at 8 past the edge.
 - In the scene's file both are lists, `near_plants` and `near_blocks`, and a plant may keep near any of several. The Inspector shows and sets the first of each.
 
 ```toml

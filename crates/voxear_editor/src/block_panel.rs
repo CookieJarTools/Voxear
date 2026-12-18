@@ -16,7 +16,9 @@
 //! Project panel does. **Add Starter Biomes** makes eight ready ones beside
 //! the world and lists them, and **Add Showcase Biomes** three more with
 //! their trees (see `starter_biomes`). Each change makes the ground again,
-//! and is one step to undo.
+//! and is one step to undo. **Structures** lists what its generator builds
+//! in the order it tries them, moved, taken out and added to the same way:
+//! **Add Structure** picks a `.structure`, as one dropped on the list does.
 
 use std::hash::{Hash, Hasher};
 
@@ -41,7 +43,15 @@ struct Biomes {
     write: Option<NodeId>,
 }
 
-/// The tools of the Block World the Inspector shows, and its biomes.
+/// The list of structures a world's generator builds, and each one's
+/// cross.
+struct Structures {
+    list: Collection,
+    removes: Vec<Option<NodeId>>,
+}
+
+/// The tools of the Block World the Inspector shows, its biomes and its
+/// structures.
 pub struct BlockPanel {
     tools: NodeId,
     /// Move to Generator, where the world's overhangs and caves can move.
@@ -51,6 +61,7 @@ pub struct BlockPanel {
     /// Add Temple Dungeon, where the world's ground is generated.
     dungeon: Option<NodeId>,
     biomes: Option<Biomes>,
+    structures: Option<Structures>,
     signature: u64,
 }
 
@@ -73,6 +84,9 @@ fn signature(game: &Game, entity: Entity) -> u64 {
         for biome in block_props::biomes(game, entity) {
             (&biome.name, &biome.path).hash(&mut hasher);
             biome.color.map(|color| color.map(f32::to_bits)).hash(&mut hasher);
+        }
+        for structure in block_props::structures(game, entity) {
+            (&structure.name, &structure.path).hash(&mut hasher);
         }
     }
     hasher.finish()
@@ -115,7 +129,7 @@ impl BlockPanel {
             dungeon = Some(button);
         }
         let signature = signature(game, entity);
-        Self { tools, move_out, write_land, dungeon, biomes: None, signature }
+        Self { tools, move_out, write_land, dungeon, biomes: None, structures: None, signature }
     }
 
     /// The list of the world's biomes, under the rows made so far.
@@ -189,6 +203,48 @@ impl BlockPanel {
         self.biomes = Some(Biomes { list, removes, starters, showcase, write });
     }
 
+    /// The list of structures the world's generator builds, in the order
+    /// it tries them, under `rows`: moved, taken out and added to as the
+    /// biomes are.
+    pub fn add_structures(&mut self, ui: &mut Ui, rows: NodeId, game: &Game, entity: Entity) {
+        let listed = block_props::structures(game, entity);
+        let heading = prop(ui, rows, "Structures");
+        let tip =
+            "Built on the generated ground in this order: what is listed later keeps clear of what is built first";
+        ui.set_tooltip(heading, tip, None);
+        let count = ui.add_label(heading, &listed.len().to_string());
+        ui.add_class(count, "value");
+        let list = collection::collection(ui, rows, listed.len(), true, Some("Add Structure"));
+        ui.accept_drops(list.frame, true);
+        ui.add_class(list.frame, "terrain-layers");
+        ui.add_class(list.frame, "block-structures");
+        ui.set_text(list.empty, "No structures: its ground alone");
+        let mut removes = Vec::new();
+        for (place, structure) in listed.iter().enumerate() {
+            let item = collection::item(ui, list.items, place, true);
+            let line = ui.panel(item.body, Style::row());
+            ui.add_class(line, "terrain-layer");
+            let name = ui.add_label(line, &structure.name);
+            ui.add_class(name, "terrain-layer-name");
+            if let Some(path) = &structure.path {
+                ui.set_tooltip(line, path, None);
+            }
+            removes.push(item.remove);
+        }
+        self.structures = Some(Structures { list, removes });
+    }
+
+    /// Add Structure, where it was clicked: the button the picker of
+    /// structures opens under.
+    pub fn add_structure_clicked(&self, ui: &Ui) -> Option<NodeId> {
+        self.structures.as_ref()?.list.add.filter(|&add| ui.clicked(add))
+    }
+
+    /// What was dropped onto the list of structures.
+    pub fn dropped_structure(&self, ui: &Ui) -> Option<DragSource> {
+        ui.dropped_onto(self.structures.as_ref()?.list.frame)
+    }
+
     /// Whether what it shows changed since it was built.
     pub fn stale(&self, game: &Game, entity: Entity) -> bool {
         signature(game, entity) != self.signature
@@ -236,6 +292,15 @@ impl BlockPanel {
                     false
                 }
             };
+        }
+        if let Some(structures) = &self.structures {
+            if let Some((from, to)) = collection::moved(ui, structures.list.items) {
+                return block_props::move_structure(game, renderer, entity, from, to);
+            }
+            let clicked = |remove: &Option<NodeId>| remove.is_some_and(|remove| ui.clicked(remove));
+            if let Some(at) = structures.removes.iter().position(clicked) {
+                return block_props::remove_structure(game, renderer, entity, at);
+            }
         }
         let Some(biomes) = &self.biomes else { return false };
         if biomes.write.is_some_and(|button| ui.clicked(button)) {

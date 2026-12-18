@@ -3789,7 +3789,12 @@ is worked out on the CPU, the same on every machine; drawing, culling and erosio
     cast no shadow are left out on the CPU; glass is sorted alone; tints, streaming, grown plants and the far
     chunks are worked out again only when something changed. In GrownPlants on High: block shadows 3.9 → 3.3 ms
     on the GPU, scene extraction 8.3 → 1.2 ms and block picking 2.6 → 1.1 ms of CPU a frame. Not yet 144 fps:
-    the GPU frame is about 10.5 ms at 1080p, most of it block shadows and the far rings' triangles.
+    the GPU frame is about 10.5 ms at 1080p, most of it block shadows and the far rings' triangles. Measured again
+    over an endless world of blocks at 1080p, the least of 600 frames: 8.1 ms on High (2.4M triangles), 9.6 ms on
+    Ultra (4.2M), of which drawing the blocks is 4.5 and 1.25 ms on High (lit, and depth first). Drawing the lit
+    blocks is mostly per pixel (2.5 ms of 6.7 at a quarter of the pixels), and the sun's soft shadow is the most
+    of that (1.5 ms; reflections 0.4, the blocks' own shading, lamps and haze under 0.15 each); half the shadow's
+    blocker reads (four texels a read) and fewer filter taps on narrow edges changed nothing measurable.
   - ~~**Biome tints:**~~ done: a block's new **Tint** (None, Grass, Grass Top, Foliage) has its colour take the
     biome it stands in, from each biome's new grass and foliage tints, fading from one biome's to the next: the
     generator's biomes on a lattice every 4 blocks, each point averaged with those 3 each way round it

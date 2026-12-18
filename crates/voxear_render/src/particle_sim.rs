@@ -89,8 +89,63 @@ pub const MAX_SPAWNS: u32 = 4096;
 
 /// How many chunks the pool starts with.
 const FIRST_CHUNKS: u32 = 64;
-/// How many bytes the pass's counters take.
-pub(crate) const COUNTERS: u64 = 16;
+/// How many bytes the pass's counters take: four, then how many particles
+/// each of the first `COUNTED_SYSTEMS` stepped systems has alive.
+pub(crate) const COUNTERS: u64 = 16 + 4 * COUNTED_SYSTEMS as u64;
+
+/// How many stepped systems' particles the pass counts one by one.
+pub(crate) const COUNTED_SYSTEMS: usize = 1024;
+
+/// How a simulated system stands this frame, for the particle debugger.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum SystemState {
+    /// Stepped, its particles out.
+    Stepped,
+    /// Stepped, sending out this share of what it would, far off.
+    Thinned(f32),
+    /// Nothing out and nothing to clear: neither stepped nor drawn.
+    Still,
+    /// Unseen or too far: standing still until seen again.
+    Asleep,
+    /// No room for it in the particle budget: not drawn.
+    LeftOut,
+}
+
+impl SystemState {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Stepped => "Stepped",
+            Self::Thinned(_) => "Thinned",
+            Self::Still => "Still",
+            Self::Asleep => "Asleep",
+            Self::LeftOut => "No Room",
+        }
+    }
+}
+
+/// One simulated system as the particle debugger shows it: its Obj and its
+/// emitter, its room in the pool, how many particles it had alive when the
+/// GPU last counted, how it stands and how far it is from the camera.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ParticleSystemReport {
+    pub entity: Entity,
+    pub emitter: u32,
+    pub room: u32,
+    pub alive: u32,
+    pub state: SystemState,
+    pub distance: f32,
+}
+
+impl ParticleSystemReport {
+    fn of((entity, emitter): (Entity, u32), room: u32, state: SystemState, distance: f32) -> Self {
+        Self { entity, emitter, room, alive: 0, state, distance }
+    }
+}
+
+/// Whether a ball at `point`, `radius` across, is inside a view's planes, even in part.
+fn inside(planes: &[[f32; 4]; 6], point: Vec3, radius: f32) -> bool {
+    planes.iter().all(|p| Vec3::new(p[0], p[1], p[2]).dot(point) + p[3] >= -radius)
+}
 /// How long after a system's last particle should have died it is still
 /// stepped, in seconds, so the last are seen out.
 const SEEN_OUT: f32 = 0.5;
@@ -189,6 +244,9 @@ struct Kept {
     trail_tick: Option<u32>,
     /// The last frame it was seen.
     seen: u64,
+    /// How long it has slept, unseen, since it started: its time stands
+    /// still while it does.
+    slept: f32,
 }
 
 /// Whether any of the emitters whose sub-emitters feed the one at `me`
@@ -311,6 +369,10 @@ pub(crate) struct ParticleSim {
     warned: bool,
     /// The particles' time at the last step.
     last_time: Option<f32>,
+    /// How many particles each stepped system had alive when last counted.
+    alive_by: HashMap<(Entity, u32), u32>,
+    /// This frame's simulated systems, for the particle debugger.
+    report: Vec<ParticleSystemReport>,
 }
 
 impl ParticleSim {
@@ -337,11 +399,18 @@ impl ParticleSim {
             counts: ParticleCounts { budget: DEFAULT_PARTICLE_BUDGET, ..ParticleCounts::default() },
             warned: false,
             last_time: None,
+            alive_by: HashMap::new(),
+            report: Vec::new(),
         }
     }
 
     pub fn counts(&self) -> ParticleCounts {
         self.counts
+    }
+
+    /// This frame's simulated systems: each one's room, particles alive and how it stands.
+    pub fn report(&self) -> &[ParticleSystemReport] {
+        &self.report
     }
 
     /// The strikes heard since they were last taken, the oldest first.
@@ -372,7 +441,7 @@ impl ParticleSim {
         gpu: &Gpu,
         frames: &mut Frames,
         world: &World,
-        (time, camera): (f32, Option<Vec3>),
+        (time, camera, views): (f32, Option<Vec3>, &[[[f32; 4]; 6]]),
         (frame, slot): (u64, usize),
     ) -> Result<()> {
         // How long since the last step, by the particles' own time: none while it stands still, or goes back.
@@ -383,6 +452,11 @@ impl ParticleSim {
             let counted = buffers.counted.read();
             let [alive, struck] = [0, 1].map(|at| bytemuck::pod_read_unaligned::<u32>(&counted[at * 4..at * 4 + 4]));
             self.counts.alive = alive;
+            // Each stepped system's own, by its Obj and emitter; one asleep keeps what it had.
+            for (index, key) in buffers.stepped.iter().enumerate().take(COUNTED_SYSTEMS) {
+                let at = 16 + index * 4;
+                self.alive_by.insert(*key, bytemuck::pod_read_unaligned::<u32>(&counted[at..at + 4]));
+            }
             if std::mem::take(&mut buffers.reporting) {
                 let written = struck.min(MAX_HITS) as usize;
                 let bytes = buffers.hits.read();
@@ -422,6 +496,7 @@ impl ParticleSim {
             }
         }
         let mut places: Vec<GpuParticlePlace> = Vec::new();
+        let mut report: Vec<ParticleSystemReport> = Vec::new();
         for (entity, own, transform, at, playback) in query.without::<Destroying>() {
             let model = at.map_or_else(|| transform.matrix(), |w| w.0);
             let origin = model.w_axis.truncate();
@@ -457,6 +532,8 @@ impl ParticleSim {
                     let Some(first) = self.spans.take(needed, limit).filter(|_| systems.len() < MAX_SIMULATED_SYSTEMS)
                     else {
                         left_out += 1;
+                        let distance = camera.map_or(0.0, |camera| camera.distance(origin));
+                        report.push(ParticleSystemReport::of(key, capacity, SystemState::LeftOut, distance));
                         continue;
                     };
                     let kept = Kept {
@@ -474,6 +551,7 @@ impl ParticleSim {
                         fresh: true,
                         trail_tick: None,
                         seen: frame,
+                        slept: 0.0,
                     };
                     self.kept.insert(key, kept);
                 }
@@ -484,14 +562,37 @@ impl ParticleSim {
                 if kept.started != playback.started {
                     // Played again: over from the start, its old particles gone.
                     (kept.started, kept.last, kept.owed, kept.fresh) = (playback.started, None, 0.0, true);
-                    (kept.head, kept.last_out) = (0, f32::NEG_INFINITY);
+                    (kept.head, kept.last_out, kept.slept) = (0, f32::NEG_INFINITY, 0.0);
                 }
-                let now = time - playback.started;
+                let mut now = time - playback.started - kept.slept;
                 if kept.last.is_some_and(|last| now < last) {
                     // Time has gone back, as when a level starts over: it starts over with it.
                     (kept.last, kept.owed, kept.fresh, kept.head, kept.last_out) =
                         (None, 0.0, true, 0, f32::NEG_INFINITY);
+                    (kept.slept, now) = (0.0, time - playback.started);
                 }
+                // Unseen by every view, or past its Max Distance: one that sleeps stands still, its particles where
+                // they were, and carries on from there once seen. An open effect's, and one a sub-emitter feeds, never.
+                let reach = system.reach();
+                let distance = camera.map_or(0.0, |camera| camera.distance(origin));
+                let far = system.max_distance > 0.0 && distance > system.max_distance + reach;
+                let local = system.space != ParticleSpace::World;
+                let unseen = local && !views.is_empty() && !views.iter().any(|planes| inside(planes, origin, reach));
+                let sleeps = system.sleeps_off_screen() && open_at.is_none() && system.fed == 0;
+                if sleeps && (unseen || far) && kept.last.is_some() && !kept.fresh {
+                    kept.slept += delta_time;
+                    kept.origin = origin;
+                    report.push(ParticleSystemReport::of(key, capacity, SystemState::Asleep, distance));
+                    continue;
+                }
+                // Far off, it sends out fewer, as its LOD Distance says.
+                let share = system.lod_share(distance);
+                let thinned = ParticleSystem {
+                    rate: system.rate * share,
+                    burst: (system.burst as f32 * share).round() as u32,
+                    ..*system
+                };
+                let system = &thinned;
                 let stopped = playback.stopped.map_or(f32::INFINITY, |stopped| stopped - playback.started);
                 // One that a sub-emitter feeds sends out nothing of its own, and is kept out while its feeders are.
                 let sent = match system.fed {
@@ -526,8 +627,11 @@ impl ParticleSim {
                 // Nothing out and nothing to clear: not stepped, not drawn.
                 if !kept.fresh && now - kept.last_out > longest + SEEN_OUT {
                     (kept.origin, kept.shift) = (origin, Vec3::ZERO);
+                    report.push(ParticleSystemReport::of(key, capacity, SystemState::Still, distance));
                     continue;
                 }
+                let state = if share < 1.0 { SystemState::Thinned(share) } else { SystemState::Stepped };
+                report.push(ParticleSystemReport::of(key, capacity, state, distance));
                 let fresh = if std::mem::take(&mut kept.fresh) { particles::FRESH } else { 0 };
                 let stepped = particles::gpu(system, model, time, Some(whole));
                 let graph = particles::graph_of(world, system.graph);
@@ -609,6 +713,12 @@ impl ParticleSim {
                 self.budget
             );
         }
+        let kept = &self.kept;
+        self.alive_by.retain(|key, _| kept.contains_key(key));
+        for system in &mut report {
+            system.alive = self.alive_by.get(&(system.entity, system.emitter)).copied().unwrap_or(0);
+        }
+        self.report = report;
         self.counts = ParticleCounts {
             alive: self.counts.alive,
             awake: systems.len() as u32,

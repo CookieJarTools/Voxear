@@ -2935,6 +2935,16 @@ plain C# in a package (see Packages). They build on input and physics (M4) and, 
   `LifeLost`, `Forces`. `samples/Effects` has sparks bouncing down steps and a whirl in its dust. The manual's
   Force Fields. Tests: fields and blasts gathered without a GPU; on one, sparks landing, dying and bouncing on
   a floor, a field pulling either way, and a blast.
+- **Particles off screen, far off, and the particle debugger ✅.** A system's reach (`ParticleSystem::reach`) decides
+  whether a view sees it: unseen, or past its **Max Distance**, it is not drawn, and a simulated one that sleeps
+  (**Off Screen**: Auto sleeps a looping one, Sleep, Keep Going) is not stepped, its time standing still until it
+  is seen. Past its **LOD Distance**, a simulated system sends out fewer, down to a quarter. The step counts each
+  system's particles alive; the Profiler lists each simulated system with its particles against its room, its
+  state and distance, and `particles.report` gives the same. C# `OffScreen`, `LodDistance`, `MaxDistance`.
+  Manual: Off screen and far off. Tests: reach, thinning and Auto; the script words and Inspector rows; on a GPU,
+  systems unseen, kept going, thinned and too far told apart in the report, the one too far not drawn and the one
+  behind waking when turned to; forty unseen systems of 5,000 particles, the whole frame 0.132 ms on the GPU
+  asleep against 0.196 ms kept going (least of sixty).
 - **Particle graphs' values on each system, and a Spawn Output ✅.** A particle graph's first eight numbers,
   vectors and colours are read from the system that runs it (`input.values[n]`,
   `GpuParticleSystem::graph_values`): each the system's own (`ParticleSystem::graph_values`, by the property's
@@ -3106,7 +3116,6 @@ plain C# in a package (see Packages). They build on input and physics (M4) and, 
   - flipbooks blended by motion vectors, and anti-aliasing told about
     fast flat particles; a picture along a ribbon; a mesh's LODs and shadows for
     mesh particles
-  - sleeping off screen, level of detail by distance, and the particle debugger
   - decals on hit, shadows cast by particles, blending in any order
 
 ## M8 — Terrain (in progress)

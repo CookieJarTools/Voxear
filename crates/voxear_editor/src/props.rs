@@ -589,6 +589,9 @@ pub enum Prop {
     ParticleRate,
     ParticleBurst,
     ParticleEmitRoom,
+    ParticleOffScreen,
+    ParticleLodDistance,
+    ParticleMaxDistance,
     ParticleLifetime,
     ParticleSpeed,
     ParticleSize,
@@ -1355,6 +1358,9 @@ impl Prop {
             | Prop::ParticleRate
             | Prop::ParticleBurst
             | Prop::ParticleEmitRoom
+            | Prop::ParticleOffScreen
+            | Prop::ParticleLodDistance
+            | Prop::ParticleMaxDistance
             | Prop::ParticleLifetime
             | Prop::ParticleSpeed
             | Prop::ParticleSize
@@ -1857,6 +1863,9 @@ impl Prop {
             Prop::ParticleRate => "rate",
             Prop::ParticleBurst => "burst",
             Prop::ParticleEmitRoom => "emit_room",
+            Prop::ParticleOffScreen => "off_screen",
+            Prop::ParticleLodDistance => "lod_distance",
+            Prop::ParticleMaxDistance => "max_distance",
             Prop::ParticleLifetime => "lifetime",
             Prop::ParticleSpeed => "speed",
             Prop::ParticleSize => "size",
@@ -2984,6 +2993,7 @@ pub fn props(world: &World, entity: Entity, part: &Part, types: &ScriptTypes) ->
                 props.extend([Prop::ParticleBounce, Prop::ParticleFriction, Prop::ParticleLifeLost, Prop::ParticleHitEvents]);
             }
             props.extend([Prop::ParticleSheltered, Prop::ParticleSeed, Prop::ParticleSimulated]);
+            props.extend([Prop::ParticleOffScreen, Prop::ParticleLodDistance, Prop::ParticleMaxDistance]);
             props.extend(crate::particle_fx_props::props(world, entity, &system));
             props
         }
@@ -3343,6 +3353,9 @@ pub fn label(prop: &Prop) -> String {
         Prop::ParticleRate => "Rate",
         Prop::ParticleBurst => "Burst",
         Prop::ParticleEmitRoom => "Emit Room",
+        Prop::ParticleOffScreen => "Off Screen",
+        Prop::ParticleLodDistance => "LOD Distance",
+        Prop::ParticleMaxDistance => "Max Distance",
         Prop::ParticleLifetime => "Lifetime",
         Prop::ParticleSpeed => "Speed",
         Prop::ParticleSize => "Size",
@@ -4589,6 +4602,9 @@ pub fn get(game: &Game, types: &ScriptTypes, entity: Entity, prop: &Prop) -> Opt
         | Prop::ParticleRate
         | Prop::ParticleBurst
         | Prop::ParticleEmitRoom
+        | Prop::ParticleOffScreen
+        | Prop::ParticleLodDistance
+        | Prop::ParticleMaxDistance
         | Prop::ParticleLifetime
         | Prop::ParticleSpeed
         | Prop::ParticleSize
@@ -7375,6 +7391,13 @@ fn particle_value(system: &ParticleSystem, prop: &Prop) -> Option<Value> {
         Prop::ParticleRate => Value::Number(system.rate),
         Prop::ParticleBurst => Value::Whole(i64::from(system.burst)),
         Prop::ParticleEmitRoom => Value::Whole(i64::from(system.emit_room)),
+        Prop::ParticleOffScreen => {
+            let modes = voxear_render::OffScreen::ALL;
+            let index = modes.iter().position(|mode| *mode == system.off_screen).unwrap_or(0);
+            choice(index, modes.iter().map(|mode| mode.name()).collect())
+        }
+        Prop::ParticleLodDistance => Value::Number(system.lod_distance),
+        Prop::ParticleMaxDistance => Value::Number(system.max_distance),
         Prop::ParticleLifetime => Value::Vector(system.lifetime.to_vec()),
         Prop::ParticleSpeed => Value::Vector(system.speed.to_vec()),
         Prop::ParticleSize => Value::Vector(system.size.to_vec()),
@@ -7470,6 +7493,11 @@ fn set_particle(system: &mut ParticleSystem, prop: &Prop, value: Value) {
         (Prop::ParticleRate, Value::Number(n)) => system.rate = n.max(0.0),
         (Prop::ParticleBurst, Value::Whole(n)) => system.burst = whole(n),
         (Prop::ParticleEmitRoom, Value::Whole(n)) => system.emit_room = whole(n).min(65536),
+        (Prop::ParticleOffScreen, Value::Choice(index, _)) => {
+            system.off_screen = voxear_render::OffScreen::ALL.get(index).copied().unwrap_or_default();
+        }
+        (Prop::ParticleLodDistance, Value::Number(n)) => system.lod_distance = n.max(0.0),
+        (Prop::ParticleMaxDistance, Value::Number(n)) => system.max_distance = n.max(0.0),
         (Prop::ParticleLifetime, Value::Vector(v)) if v.len() == 2 => system.lifetime = pair(&v, 0.01),
         (Prop::ParticleSpeed, Value::Vector(v)) if v.len() == 2 => system.speed = [v[0], v[1]],
         (Prop::ParticleSize, Value::Vector(v)) if v.len() == 2 => system.size = pair(&v, 0.0),
@@ -8090,6 +8118,10 @@ mod tests {
         assert_eq!(get_particle(&world, entity, Prop::ParticleBurst), Some(Value::Whole(12)));
         assert!(set_component(&mut world, entity, &Prop::ParticleEmitRoom, Value::Whole(-5)));
         assert_eq!(get_particle(&world, entity, Prop::ParticleEmitRoom), Some(Value::Whole(0)));
+        assert!(set_component(&mut world, entity, &Prop::ParticleOffScreen, Value::Choice(1, Vec::new())));
+        assert!(set_component(&mut world, entity, &Prop::ParticleMaxDistance, Value::Number(-3.0)));
+        let system = *world.get::<ParticleSystem>(entity).unwrap();
+        assert_eq!((system.off_screen, system.max_distance), (voxear_render::OffScreen::Sleep, 0.0));
         assert_eq!(Prop::ParticleOpacityEnd.lock_key(), "color_end");
     }
 

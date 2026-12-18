@@ -45,6 +45,43 @@ fn settings(values: Option<&Json>) -> Result<Vec<EffectSetting>, voxear_engine::
 }
 
 impl Editor {
+    /// The particle debugger's list: each simulated system, its room in
+    /// the pool, its particles alive, how it stands and how far off; and the
+    /// pool's use as a whole.
+    pub(super) fn particles_report(&self, renderer: &voxear_render::Renderer) -> Called {
+        let world = &self.game.engine.world;
+        let systems: Vec<Json> = renderer
+            .particle_report()
+            .iter()
+            .map(|system| {
+                let (state, share) = match system.state {
+                    voxear_render::ParticleSystemState::Thinned(share) => ("thinned", share),
+                    state => (state.name(), 1.0),
+                };
+                json!({
+                    "obj": link::obj_ref(&self.game, system.entity),
+                    "name": crate::profiler::particle_row(world, system).0,
+                    "emitter": system.emitter,
+                    "room": system.room,
+                    "alive": system.alive,
+                    "state": state.to_lowercase().replace(' ', "_"),
+                    "sent_share": share,
+                    "distance": system.distance,
+                })
+            })
+            .collect();
+        let counts = renderer.stats().particles;
+        done(json!({
+            "alive": counts.alive,
+            "budget": counts.budget,
+            "reserved": counts.reserved,
+            "awake": counts.awake,
+            "kept": counts.systems,
+            "left_out": counts.left_out,
+            "systems": systems,
+        }))
+    }
+
     pub(super) fn particles_emit(&mut self, args: &Json) -> Called {
         let entity = self.obj_arg(args)?;
         let count = need(args, "count")?.as_u64().ok_or_else(|| bad("`count` is a whole number"))? as u32;

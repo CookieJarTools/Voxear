@@ -70,6 +70,9 @@ const DISTORTION_STRENGTH: i32 = 48;
 const DISTORTION_SPLIT: i32 = 49;
 const DISTORTION_WIDTH: i32 = 50;
 const EMIT_ROOM: i32 = 51;
+const OFF_SCREEN: i32 = 52;
+const LOD_DISTANCE: i32 = 53;
+const MAX_DISTANCE: i32 = 54;
 // A value an effect shows, of the system that plays it: EFFECT_VALUE, plus 16 for each emitter before the one it is
 // of, plus its place in `EffectValue::ALL`; read or set, or with EFFECT_VALUE_RESET in place of EFFECT_VALUE, set back
 // to the effect's own.
@@ -816,6 +819,12 @@ fn read(system: &ParticleSystem, what: i32) -> Option<[f32; 4]> {
         DISTORTION_SPLIT => number(system.distortion.split),
         DISTORTION_WIDTH => number(system.distortion.width),
         EMIT_ROOM => number(system.emit_room as f32),
+        OFF_SCREEN => {
+            let at = voxear_render::OffScreen::ALL.iter().position(|mode| *mode == system.off_screen);
+            number(at.unwrap_or_default() as f32)
+        }
+        LOD_DISTANCE => number(system.lod_distance),
+        MAX_DISTANCE => number(system.max_distance),
         _ => return None,
     })
 }
@@ -873,6 +882,12 @@ fn write(system: &mut ParticleSystem, what: i32, [x, y, z, w]: [f32; 4]) {
         DISTORTION_SPLIT => system.distortion.split = x.clamp(0.0, 4.0),
         DISTORTION_WIDTH => system.distortion.width = x.clamp(0.01, 1.0),
         EMIT_ROOM => system.emit_room = (x.max(0.0) as u32).min(MOST_EMIT_ROOM),
+        OFF_SCREEN => {
+            let modes = voxear_render::OffScreen::ALL;
+            system.off_screen = modes[(x.max(0.0) as usize).min(modes.len() - 1)];
+        }
+        LOD_DISTANCE => system.lod_distance = x.max(0.0),
+        MAX_DISTANCE => system.max_distance = x.max(0.0),
         _ => {}
     }
 }
@@ -1177,6 +1192,14 @@ mod tests {
         let system = *world.get::<ParticleSystem>(obj).unwrap();
         assert!(system.emit_room == 1000 && system.is_simulated(), "room for twice as many, and so simulated");
         assert_eq!(values(&mut world, obj, EMIT_ROOM, None), Some([1000.0, 0.0, 0.0, 0.0]));
+        // How it is kept off screen and far off.
+        values(&mut world, obj, OFF_SCREEN, Some([2.0, 0.0, 0.0, 0.0]));
+        values(&mut world, obj, LOD_DISTANCE, Some([30.0, 0.0, 0.0, 0.0]));
+        values(&mut world, obj, MAX_DISTANCE, Some([-5.0, 0.0, 0.0, 0.0]));
+        let system = *world.get::<ParticleSystem>(obj).unwrap();
+        let kept = (system.off_screen, system.lod_distance, system.max_distance);
+        assert_eq!(kept, (voxear_render::OffScreen::Keep, 30.0, 0.0));
+        assert_eq!(values(&mut world, obj, OFF_SCREEN, None), Some([2.0, 0.0, 0.0, 0.0]));
         // Sent out as the frame steps them, and forgotten as the next starts.
         start(&mut world, 1.1);
         assert!(world.resource::<voxear_render::ParticleEmits>().unwrap().list.is_empty());

@@ -776,6 +776,7 @@ impl Editor {
             "box_model.glow" => self.box_model_glow(args, renderer),
             "particles.bake_flipbook" => self.particles_bake_flipbook(args, renderer),
             "particles.emit" => self.particles_emit(args),
+            "particles.report" => self.particles_report(renderer),
             "particles.play" => self.particles_play(args),
             "play" => {
                 if self.is_playing() {

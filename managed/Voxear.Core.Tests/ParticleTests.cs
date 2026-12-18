@@ -45,6 +45,11 @@ internal static class ParticleTests
 		var none = smoke.GetGraphValue(0) == Vector4.Zero && smoke.GetGraphValue(-1) == Vector4.Zero;
 		Check.True(none, "none without a system");
 		smoke.EmitRoom = 64;
+		smoke.OffScreen = ParticleOffScreen.Sleep;
+		smoke.LodDistance = 30f;
+		smoke.MaxDistance = 200f;
+		Check.True(smoke.OffScreen == ParticleOffScreen.Auto && smoke.MaxDistance == 0f, "none without a system");
+		Check.True((int)ParticleOffScreen.KeepGoing == 2, "numbered as the engine numbers them");
 		smoke.Emit(10);
 		smoke.Emit(3, Vector3.One, Vector3.UnitY);
 		Check.True(smoke.EmitRoom == 0, "no room without a system");

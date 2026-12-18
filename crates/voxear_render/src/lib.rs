@@ -225,9 +225,9 @@ pub use effects::{
 pub use forces::{BLAST_TIME, Blast, ForceField, ForceKind, MAX_FORCES, ParticleBlasts};
 pub use particle_meshes::{BuiltinMesh, ParticleMesh, ParticleMeshes};
 pub use particle_ground::{MAX_COLLIDERS as MAX_PARTICLE_COLLIDERS, ParticleCollider, ParticleColliderShape, ParticleColliders};
-pub use particle_sim::{DEFAULT_PARTICLE_BUDGET, MAX_HITS as MAX_PARTICLE_HITS, MAX_PARTICLE_BUDGET, MAX_RAYS as MAX_PARTICLE_RAYS, ParticleBudget, ParticleCounts, ParticleHit};
+pub use particle_sim::{DEFAULT_PARTICLE_BUDGET, MAX_HITS as MAX_PARTICLE_HITS, MAX_PARTICLE_BUDGET, MAX_RAYS as MAX_PARTICLE_RAYS, ParticleBudget, ParticleCounts, ParticleHit, ParticleSystemReport, SystemState as ParticleSystemState};
 pub use particles::{
-    MAX_PARTICLE_LIGHTS, EmitShape, ParticleBlend, ParticleCollision, ParticleGraphInfo, ParticleGraphs, ParticleGraphValue, GraphValueKind, GraphValue, GraphValues, PARTICLE_GRAPH_VALUES, ParticlePlayback, ParticleSpace, ParticleSystem, ParticleTime, ParticleEffectOpen, ParticleEmit, ParticleEmits, MAX_PLACED as MAX_PARTICLES_PLACED, played_by as particles_played_by, ParticleEvent, SubEmitter, MAX_SUB_COUNT, EffectValue, EffectValueKind, ShownValues, EffectValues, EffectSetting, MAX_EFFECT_VALUES,
+    MAX_PARTICLE_LIGHTS, EmitShape, ParticleBlend, ParticleCollision, ParticleGraphInfo, ParticleGraphs, ParticleGraphValue, OffScreen, GraphValueKind, GraphValue, GraphValues, PARTICLE_GRAPH_VALUES, ParticlePlayback, ParticleSpace, ParticleSystem, ParticleTime, ParticleEffectOpen, ParticleEmit, ParticleEmits, MAX_PLACED as MAX_PARTICLES_PLACED, played_by as particles_played_by, ParticleEvent, SubEmitter, MAX_SUB_COUNT, EffectValue, EffectValueKind, ShownValues, EffectValues, EffectSetting, MAX_EFFECT_VALUES,
     ParticleDistortion, ParticleHalfSize, ParticleSorting, ParticleTrails, MOST_SORTED, SORTED_SYSTEMS,
 };
 pub use mist::{MAX_MIST_POINTS, MIST_RISE, Mist, MistTrail};
@@ -1637,6 +1637,14 @@ impl Renderer {
         Ok(made)
     }
 
+    /// The last frame's simulated Particle Systems, for the particle
+    /// debugger: each one's room in the pool, its particles alive as the GPU
+    /// counted them a few frames ago, and whether it was stepped, thinned,
+    /// still, asleep or left out.
+    pub fn particle_report(&self) -> &[ParticleSystemReport] {
+        self.particle_sim.report()
+    }
+
     pub fn take_particle_hits(&mut self) -> Vec<ParticleHit> {
         self.particle_sim.take_hits()
     }
@@ -2930,7 +2938,9 @@ impl Renderer {
         // Every simulated particle's step, for all the views.
         let stepping = (particles::time_of(world, time), (frame_index, frame.slot));
         let camera = self.views.first().and_then(|view| view.prev_camera).map(|(at, _)| at);
-        self.particle_sim.prepare(&self.gpu, &mut self.frames, world, (stepping.0, camera), stepping.1)?;
+        // What each view saw last frame, for systems that sleep unseen.
+        let seen: Vec<[[f32; 4]; 6]> = self.views.iter().filter_map(|view| view.prev_planes).collect();
+        self.particle_sim.prepare(&self.gpu, &mut self.frames, world, (stepping.0, camera, &seen), stepping.1)?;
         self.stats.particles = self.particle_sim.counts();
         self.stats.mesh_pool = self.assets.as_ref().expect("assets live until drop").pool_use();
 
@@ -3568,6 +3578,9 @@ struct View {
     prev_view_proj: Option<Mat4Cols>,
     /// Last frame's camera position and forward, for how far it moved.
     prev_camera: Option<(voxear_core::math::Vec3, voxear_core::math::Vec3)>,
+    /// What it saw last frame, as the planes round it, for Particle Systems
+    /// that sleep unseen.
+    prev_planes: Option<[[f32; 4]; 6]>,
     /// The size TAA's history was rendered at; `None` when it is stale.
     taa_history: Option<vk::Extent2D>,
     /// The same for ambient occlusion's.
@@ -3854,6 +3867,7 @@ impl View {
             warned_instances: false,
             prev_view_proj: None,
             prev_camera: None,
+            prev_planes: None,
             taa_history: None,
             ao_history: None,
             atmosphere_tables: None,
@@ -4243,6 +4257,7 @@ impl View {
         self.prev_models.clear();
         self.prev_view_proj = None;
         self.prev_camera = None;
+        self.prev_planes = None;
         for child in &mut self.portals {
             child.view.reset_history();
         }
@@ -4294,6 +4309,7 @@ impl View {
         let vector = voxear_core::math::Vec3::from;
         let camera = (vector(extracted.frame.camera_position), vector(extracted.frame.camera_forward));
         let (before, looked) = self.prev_camera.replace(camera).unwrap_or(camera);
+        self.prev_planes = Some(extracted.frame.planes);
         let turned = looked.dot(camera.1).clamp(-1.0, 1.0).acos();
         extracted.frame.post.camera_motion = (before.distance(camera.0) / 0.02 + turned / 0.005).min(1.0);
     }
@@ -5534,7 +5550,7 @@ impl View {
                 let now = particles::time_of(world, setup.time);
                 particles::gather(
                     world,
-                    (camera, &|entity| extracted.sees(entity)),
+                    (camera, &extracted.frame.planes, &|entity| extracted.sees(entity)),
                     now,
                     &extracted.water_bodies,
                     drawing,

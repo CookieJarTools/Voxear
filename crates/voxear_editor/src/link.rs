@@ -2051,6 +2051,13 @@ pub const CALLS: &[CallInfo] = &[
         returns: "{ weight, changed }",
     },
     CallInfo {
+        name: "particles.report",
+        about: "The particle debugger: each simulated Particle System the last frame had, its room in the particle pool, its particles alive as the GPU counted them a few frames before, whether it was stepped, thinned far off, still with nothing out, asleep unseen or left out of the budget, and how far it is from the camera; and the pool as a whole.",
+        args: &[],
+        changes: false,
+        returns: "{ alive, budget, reserved, awake, kept, left_out, systems: [{ obj, name, emitter, room, alive, state, sent_share, distance }] }",
+    },
+    CallInfo {
         name: "particles.emit",
         about: "Sends out particles at a place from an Obj's Particle System while it plays, each set out as its shape and speed say, on top of what it sends out itself, as the next frame steps it. A system with no Emit Room is given room for twice as many, at least 64, which starts its particles over once.",
         args: &[

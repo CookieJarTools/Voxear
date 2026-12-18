@@ -240,6 +240,7 @@ An error has a `kind` a script can test for: `no_such_obj`, `no_such_component`,
 | `animation_graph.get`, `animation_graph.set` | Read an [[Animation Graphs|Animation Graph]] whole as JSON, with what is wrong with it, and write it whole |
 | `animator.get`, `animator.set`, `animator.trigger`, `animator.go_to` | Read an Animator's graph parameters and each layer's state; set a parameter or trigger, or send a layer to a state |
 | `blend_shapes.get`, `blend_shapes.set` | Read the blend shapes of an Obj's model and the weight it wears each at; set one |
+| `particles.report` | List each simulated Particle System with its particles alive, its room in the pool, and whether it's stepped, thinned, asleep or left out, as the Profiler's particle rows do |
 | `particles.emit` | Send particles out at a place from an Obj's Particle System, as scripts' `Emit` does (see [[Particle Systems#Sending particles out at a place]]) |
 | `particles.play` | Play a particle effect at a place with what it shows set, as scripts' `Particles.Play` does |
 | `particles.bake_flipbook` | Bake a six-way flipbook of an explosion, smoke or fire from the engine's own simulation into two pictures of the project, and give them to a Particle System (see [[Particle Systems#Baking your own flipbooks]]) |

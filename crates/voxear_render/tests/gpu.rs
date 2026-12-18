@@ -9934,3 +9934,111 @@ fn a_playing_system_sends_out_particles_at_a_place_once_each_time_it_is_asked() 
     let (one, other) = (rows(&|x| x < 240), rows(&|x| x > 400));
     assert!((one - other).abs() > 15.0, "one side thrown up: rows {one} and {other}");
 }
+
+#[test]
+fn particle_systems_sleep_unseen_and_too_far_thin_far_off_and_the_debugger_tells_each() {
+    use voxear_render::{OffScreen, ParticleSystem, ParticleSystemState as State, Sky};
+    let Some(mut renderer) = renderer() else { return };
+    let mut world = World::new();
+    let camera = world.spawn((Camera::default(), Transform::from_position(Vec3::new(0.0, 1.5, -6.0))));
+    world.insert_resource(Sky { ambient: 0.1, ..Sky::default() });
+    world.insert_resource(steady_post());
+    // Simulated, as they have room for particles sent out at a place; green, but for the one too far, red.
+    let (green_color, red_color) = ([0.2, 1.0, 0.3, 1.0], [1.0, 0.05, 0.05, 1.0]);
+    let green = ParticleSystem { emit_room: 16, color: green_color, color_end: green_color, ..sparks() };
+    let red = ParticleSystem { color: red_color, color_end: red_color, ..green };
+    let mut at = |system: ParticleSystem, x: f32, z: f32| {
+        world.spawn((system, Transform::from_position(Vec3::new(x, 0.0, z))))
+    };
+    let seen = at(green, 0.0, 4.0);
+    let behind = at(green, 0.0, -30.0);
+    let kept_going = at(ParticleSystem { off_screen: OffScreen::Keep, ..green }, 3.0, -30.0);
+    let far = at(ParticleSystem { lod_distance: 10.0, ..green }, 0.0, 74.0);
+    let too_far = at(ParticleSystem { max_distance: 30.0, ..red }, -4.0, 60.0);
+    let mut time = 10.0;
+    for entity in [seen, behind, kept_going, far, too_far] {
+        world.insert(entity, voxear_render::ParticlePlayback { started: time, stopped: None });
+    }
+    run(&mut renderer, &world, &mut time, 40);
+    let pixels = renderer.read_pixels().unwrap().2;
+    keep_image("particles asleep and far.png", &pixels);
+    let report = renderer.particle_report().to_vec();
+    let of = |entity| *report.iter().find(|system| system.entity == entity).expect("in the debugger's list");
+    let named = |entity| {
+        let system = of(entity);
+        format!("{:?} {} of {} at {:.0} m", system.state, system.alive, system.room, system.distance)
+    };
+    println!(
+        "seen {}; behind {}; kept going {}; far {}; too far {}",
+        named(seen),
+        named(behind),
+        named(kept_going),
+        named(far),
+        named(too_far)
+    );
+    assert_eq!(of(seen).state, State::Stepped);
+    assert_eq!(of(behind).state, State::Asleep, "unseen, it sleeps");
+    assert_eq!(of(kept_going).state, State::Stepped, "set to keep going");
+    assert_eq!(of(far).state, State::Thinned(0.25), "eight times its LOD Distance off");
+    assert_eq!(of(too_far).state, State::Asleep, "past its Max Distance");
+    // Two thirds of a second at 200 a second.
+    assert!(of(seen).alive > 100 && of(seen).alive <= of(seen).room, "{}", named(seen));
+    assert!(of(far).alive * 2 < of(seen).alive, "far off, fewer: {} against {}", named(far), named(seen));
+    assert!(of(behind).alive > 0, "what it had when it fell asleep, kept still");
+    // Nothing drawn of the one too far: no red where it would be.
+    let reds = (0..360u32).flat_map(|y| (0..640u32).map(move |x| (x, y))).filter(|&p| {
+        let [r, g, _] = rgb_at(&pixels, p);
+        r > g + 60
+    });
+    assert_eq!(reds.count(), 0, "the one past its Max Distance is not drawn");
+    // Turned round, the camera sees the one behind, which wakes.
+    world.get_mut::<Transform>(camera).unwrap().rotation = Quat::from_rotation_y(std::f32::consts::PI);
+    run(&mut renderer, &world, &mut time, 4);
+    let woken = renderer.particle_report().iter().find(|system| system.entity == behind).copied().unwrap();
+    assert_eq!(woken.state, State::Stepped, "seen again, it carries on");
+}
+
+/// The least GPU time of sixty frames with forty systems of 5,000 small
+/// particles each behind the camera, all of them set to `off_screen`.
+fn unseen_systems_timed(renderer: &mut Renderer, off_screen: voxear_render::OffScreen) -> f32 {
+    use voxear_render::{ParticlePlayback, ParticleSystem};
+    let mut world = World::new();
+    world.spawn((Camera::default(), Transform::from_position(Vec3::new(0.0, 1.5, -6.0))));
+    world.insert_resource(steady_post());
+    let system = ParticleSystem {
+        rate: 5_000.0,
+        lifetime: [1.0, 1.0],
+        speed: [0.5, 1.0],
+        size: [0.01, 0.02],
+        forces: 1.0,
+        off_screen,
+        ..sparks()
+    };
+    let mut time = 10.0;
+    for n in 0..40 {
+        let at = Transform::from_position(Vec3::new((n % 8) as f32 * 3.0 - 10.0, 0.0, -40.0 - (n / 8) as f32 * 3.0));
+        world.spawn((system, ParticlePlayback { started: time, stopped: None }, at));
+    }
+    let mut least = f32::INFINITY;
+    for frame in 0..150 {
+        renderer.render(&world, time).unwrap();
+        time += FRAME;
+        if frame >= 90 {
+            least = least.min(renderer.gpu_frame_ms());
+        }
+    }
+    least
+}
+
+#[test]
+fn systems_asleep_unseen_cost_the_gpu_less_than_those_kept_going() {
+    use voxear_render::OffScreen;
+    let Some(mut renderer) = renderer() else { return };
+    let (mut kept, mut asleep) = (f32::INFINITY, f32::INFINITY);
+    for _ in 0..2 {
+        kept = kept.min(unseen_systems_timed(&mut renderer, OffScreen::Keep));
+        asleep = asleep.min(unseen_systems_timed(&mut renderer, OffScreen::Sleep));
+    }
+    println!("200,000 particles behind the camera: {kept:.3} ms kept going, {asleep:.3} ms asleep");
+    assert!(asleep < kept, "{asleep} ms against {kept} ms");
+}

@@ -208,6 +208,28 @@ Every simulated system has room for as many particles as it can have out at once
 
 The stats overlay (**F1** in a game) and the Profiler show **Particles**: how many are alive, of the budget. The Profiler's GPU list has **Particle simulation** and **Particles**, the time spent stepping and drawing them, with **Particle meshes** and **Particles (half size)** beside them when a level has those.
 
+## Off screen and far off
+
+A system no camera can see isn't drawn, and a system past its **Max Distance** from the camera isn't drawn either. Each system works out how far its particles can get from its Obj, from its shape, speed, lifetime, gravity, wind and size, and counts as seen while any of that is in view. A World system's particles may be left anywhere its Obj has been, so only its Max Distance hides it.
+
+What a simulated system does while it's unseen or too far is its **Off Screen** setting:
+
+| Off Screen | While unseen |
+| --- | --- |
+| Auto | A looping system sleeps; one that plays once keeps going, so an explosion behind you has played out when you turn round |
+| Sleep | Its particles stop still and it sends out none; seen again, it carries on from where it was |
+| Keep Going | It keeps going as if seen |
+
+A system that sleeps isn't stepped at all while it does. On a mid-range graphics card, forty unseen systems of 5,000 particles each take 0.06 ms a frame kept going, and nothing asleep.
+
+**LOD Distance** thins a far simulated system: past it, the system sends out fewer, a quarter of them at four times as far and no fewer than that. Its particles look the same, just fewer, which is hard to tell at that distance. A system worked out from its age is drawn whole however far it is.
+
+From a script, `system.OffScreen = ParticleOffScreen.Sleep`, `system.LodDistance` and `system.MaxDistance` set the same.
+
+### The particle debugger
+
+The **Profiler**'s details list each simulated system under the counts, the most particles first: its Obj, and its emitter's number in an effect; how many particles it has alive against its room in the pool, as a bar; whether it's **Stepped**, **Thinned** far off, **Still** with nothing out, **Asleep**, or has **No Room** in the budget; and how far it is from the camera. `vox editor call particles.report` gives the same list.
+
 ## How particles look
 
 - **Blend**: **Alpha** particles cover what's behind them, as smoke and dust do. **Additive** particles add their light to it, as sparks, fire and magic do, and never darken anything. **Distortion** particles draw no colour: they bend the picture behind them, as heat and shockwaves do (see [[Distortion]]). Alpha particles are drawn the farthest first, so the nearest covers the rest, for systems of up to 2,048 particles.

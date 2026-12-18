@@ -429,11 +429,54 @@ pub struct ParticleSystem {
     /// of the effect's own.
     #[serde(skip_serializing_if = "EffectValues::is_empty")]
     pub values: EffectValues,
+    /// What it does while no view sees it: a simulated system stops still
+    /// (sleeps) and picks up where it left off, or keeps going.
+    #[serde(skip_serializing_if = "OffScreen::is_auto")]
+    pub off_screen: OffScreen,
+    /// How far from the camera, in metres, it sends out fewer, thinning to
+    /// a quarter at four times as far: none at 0. Only a simulated system
+    /// thins; one worked out from its age is drawn whole.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub lod_distance: f32,
+    /// How far from the camera, in metres, it is drawn at all, and stepped
+    /// unless it keeps going off screen: as far as it is seen at 0.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub max_distance: f32,
     /// Sent out by another emitter's particles, through its sub-emitter,
     /// and by nothing of its own: how many particles it has room for then,
     /// worked out as its effect is played; 0 for one nothing feeds.
     #[serde(skip)]
     pub fed: u32,
+}
+
+/// What a Particle System does while no view sees it, and past its Max
+/// Distance.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum OffScreen {
+    /// A looping system sleeps; one that plays once keeps going.
+    #[default]
+    Auto,
+    /// Its particles stop still, and it sends out none, until it is seen
+    /// again, then it carries on from there.
+    Sleep,
+    /// It keeps going, seen or not.
+    Keep,
+}
+
+impl OffScreen {
+    pub const ALL: [Self; 3] = [Self::Auto, Self::Sleep, Self::Keep];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Auto => "Auto",
+            Self::Sleep => "Sleep",
+            Self::Keep => "Keep Going",
+        }
+    }
+
+    fn is_auto(&self) -> bool {
+        *self == Self::Auto
+    }
 }
 
 /// What happens to a particle that a sub-emitter sends out more where it
@@ -1025,6 +1068,9 @@ impl Default for ParticleSystem {
             sub_emitter: SubEmitter::default(),
             shown: ShownValues::default(),
             values: EffectValues::default(),
+            off_screen: OffScreen::Auto,
+            lod_distance: 0.0,
+            max_distance: 0.0,
             fed: 0,
         }
     }
@@ -1081,6 +1127,47 @@ impl ParticleSystem {
 
     pub fn is_simulated_with(&self, graphs: Option<&ParticleGraphs>) -> bool {
         !self.simulated_by(graphs).is_empty()
+    }
+
+    /// How far from its Obj its particles may be, in metres, at most: as
+    /// far as its shape reaches, plus as far as the fastest can go in the
+    /// longest life, falling or rising as gravity has them and stirred as
+    /// wind and turbulence may, plus the largest's size. What decides
+    /// whether a view sees it; a World system's particles left behind its
+    /// Obj are not counted, so only a Local one is told unseen by it.
+    pub fn reach(&self) -> f32 {
+        let longest = self.lifetime[0].max(self.lifetime[1]).max(0.0);
+        let shape = match self.shape {
+            EmitShape::Point => 0.0,
+            EmitShape::Sphere | EmitShape::Cone => self.radius.abs(),
+            EmitShape::Box => Vec3::from(self.box_size).abs().length() * 0.5,
+        };
+        let flown = self.speed[0].abs().max(self.speed[1].abs()) * longest;
+        let fallen = 0.5 * self.gravity.abs() * 9.81 * longest * longest;
+        let stirred = (self.wind + self.turbulence).max(0.0) * 2.0 * longest;
+        let size = self.size[0].max(self.size[1]).max(self.size_end).max(0.0);
+        (shape + flown + fallen + stirred + size).min(1.0e5)
+    }
+
+    /// How much of its stream it sends out at `distance` metres from the
+    /// camera: all of it within its LOD Distance, thinning to a quarter at
+    /// four times as far and no less, the square of how much nearer it
+    /// would be.
+    pub fn lod_share(&self, distance: f32) -> f32 {
+        if self.lod_distance <= 0.0 || distance <= self.lod_distance {
+            return 1.0;
+        }
+        (self.lod_distance / distance).sqrt().clamp(0.5, 1.0).powi(2)
+    }
+
+    /// Whether it stops still while unseen: as set, or with Auto, a looping
+    /// system, so what plays once plays out where no one looks.
+    pub fn sleeps_off_screen(&self) -> bool {
+        match self.off_screen {
+            OffScreen::Auto => self.looping,
+            OffScreen::Sleep => true,
+            OffScreen::Keep => false,
+        }
     }
 
     /// How many particles a simulated system has room for: its stream as
@@ -1313,7 +1400,7 @@ const SPRAYING_STREAMS: usize = 4;
 /// nearest the camera among `bodies`.
 pub(crate) fn gather(
     world: &World,
-    (camera, sees): (Vec3, &dyn Fn(Entity) -> bool),
+    (camera, planes, sees): (Vec3, &[[f32; 4]; 6], &dyn Fn(Entity) -> bool),
     time: f32,
     bodies: &crate::water::WaterBodies,
     (placed, textures): (&PlacedSystems, Looks<'_>),
@@ -1333,6 +1420,14 @@ pub(crate) fn gather(
         // Its effect's emitters, each a system of its own in the order the effect lists them, or itself.
         for (emitter, system) in (0..).zip(played_by(world, entity, own)) {
             let system = &system;
+            // Not drawn where the view cannot see it, nor past its Max Distance. A World system's particles may be
+            // left anywhere its Obj has been, so only its distance counts.
+            let (reach, at) = (system.reach(), model.w_axis.truncate());
+            let seen = system.space == ParticleSpace::World
+                || planes.iter().all(|p| Vec3::new(p[0], p[1], p[2]).dot(at) + p[3] >= -reach);
+            if !seen || (system.max_distance > 0.0 && distance.sqrt() > system.max_distance + reach) {
+                continue;
+            }
             let drawn = textured(gpu(system, model, time, playback.copied()), system, textures);
             let mut drawn = GpuParticleSystem { seed: seed_of(own, system, emitter), ..drawn };
             // Its particle graph, by its number; and kept or worked out where drawn, as the graph's Update says.
@@ -2197,6 +2292,9 @@ const NO_TEXTURES: Looks<'static> = Looks { find: &|_| None, six_way: &|_| None,
 
 #[cfg(test)]
 mod tests {
+    /// Planes that keep everything: what a view that sees all would have.
+    const SEES_ALL: [[f32; 4]; 6] = [[0.0; 4]; 6];
+
     use super::*;
 
     #[test]
@@ -2249,6 +2347,39 @@ mod tests {
     }
 
     #[test]
+    fn a_system_reaches_as_far_as_its_particles_fly_thins_far_off_and_sleeps_unseen_if_it_loops() {
+        let still = ParticleSystem {
+            shape: EmitShape::Point,
+            speed: [0.0, 0.0],
+            gravity: 0.0,
+            size: [0.1, 0.2],
+            size_end: 0.0,
+            ..ParticleSystem::default()
+        };
+        assert!((still.reach() - 0.2).abs() < 1e-6, "its largest particle only");
+        let thrown = ParticleSystem { speed: [1.0, 3.0], lifetime: [1.0, 2.0], radius: 0.5, ..still };
+        assert!((thrown.shape == EmitShape::Point) && (thrown.reach() - 6.2).abs() < 1e-4, "{}", thrown.reach());
+        let falling = ParticleSystem { gravity: 1.0, lifetime: [2.0, 2.0], ..still };
+        assert!((falling.reach() - (0.5 * 9.81 * 4.0 + 0.2)).abs() < 1e-3);
+        // Thinned past its LOD Distance, to a quarter at four times as far, and no less.
+        let far = ParticleSystem { lod_distance: 20.0, ..still };
+        assert_eq!((far.lod_share(10.0), far.lod_share(20.0)), (1.0, 1.0));
+        assert!((far.lod_share(40.0) - 0.5).abs() < 1e-6 && (far.lod_share(80.0) - 0.25).abs() < 1e-6);
+        assert_eq!(far.lod_share(1000.0), 0.25);
+        assert_eq!(still.lod_share(1000.0), 1.0, "none set");
+        // Auto sleeps what loops and plays out what plays once.
+        let once = ParticleSystem { looping: false, ..still };
+        assert!(still.sleeps_off_screen() && !once.sleeps_off_screen());
+        assert!(ParticleSystem { off_screen: OffScreen::Sleep, ..once }.sleeps_off_screen());
+        assert!(!ParticleSystem { off_screen: OffScreen::Keep, ..still }.sleeps_off_screen());
+        // Written only when set.
+        let keeps = ParticleSystem { off_screen: OffScreen::Keep, max_distance: 50.0, ..still };
+        let kept = toml::to_string(&keeps).unwrap();
+        assert!(kept.contains("off_screen = \"Keep\"") && kept.contains("max_distance = 50.0"), "{kept}");
+        assert!(!toml::to_string(&still).unwrap().contains("off_screen"));
+    }
+
+    #[test]
     fn a_system_keeps_slots_for_its_burst_and_its_stream_as_long_as_the_longest_lives() {
         let system = ParticleSystem { rate: 10.0, lifetime: [1.0, 2.5], burst: 5, ..ParticleSystem::default() };
         assert_eq!(system.slots(), 5 + 25);
@@ -2262,8 +2393,9 @@ mod tests {
         world.spawn((ParticleSystem::default(), Transform::from_position(Vec3::new(0.0, 0.0, 2.0))));
         let far = world.spawn((ParticleSystem::default(), Transform::from_position(Vec3::new(0.0, 0.0, 20.0))));
         world.insert(far, ParticlePlayback { started: 3.0, stopped: Some(5.0) });
+        let placed = (&PlacedSystems::new(), NO_TEXTURES);
         let (systems, slots, spray, rapids) =
-            gather(&world, (Vec3::ZERO, &|_| true), 10.0, &Default::default(), (&PlacedSystems::new(), NO_TEXTURES));
+            gather(&world, (Vec3::ZERO, &SEES_ALL, &|_| true), 10.0, &Default::default(), placed);
         assert_eq!(spray, None, "no sea, no spray");
         assert!(rapids.is_empty(), "no Streams, none over rapids");
         assert_eq!(slots.len(), 2);
@@ -2298,7 +2430,7 @@ mod tests {
         assert_eq!((foot[0].at, foot[0].size, foot[0].high), (Vec3::new(16.0, 2.0, 25.5), [2.0, 1.0], 6.0));
         let none = &Default::default();
         let (systems, slots, _, _) =
-            gather(&world, (near, &|_| true), 10.0, none, (&PlacedSystems::new(), NO_TEXTURES));
+            gather(&world, (near, &SEES_ALL, &|_| true), 10.0, none, (&PlacedSystems::new(), NO_TEXTURES));
         // Its mist and its spray, from its foot, neither kept and stepped: both worked out from their age.
         assert_eq!((systems.len(), slots.len()), (2, 2));
         for (system, drawn) in systems.iter().zip(&slots) {
@@ -2308,7 +2440,8 @@ mod tests {
         }
         // Far from it, none.
         let far = Vec3::new(16.0, 4.0, -200.0);
-        assert!(gather(&world, (far, &|_| true), 10.0, none, (&PlacedSystems::new(), NO_TEXTURES)).0.is_empty());
+        let placed = (&PlacedSystems::new(), NO_TEXTURES);
+        assert!(gather(&world, (far, &SEES_ALL, &|_| true), 10.0, none, placed).0.is_empty());
     }
 
     #[test]
@@ -2326,12 +2459,13 @@ mod tests {
             crate::water::WaterBodies { bodies: vec![body], pools: 0, streams: vec![points.len() as u32], points, dry_meshes: Vec::new() }
         };
         let world = World::new();
+        let placed = (&PlacedSystems::new(), NO_TEXTURES);
         let (systems, _, _, rapids) =
-            gather(&world, (Vec3::ZERO, &|_| true), 10.0, &bodies(&level), (&PlacedSystems::new(), NO_TEXTURES));
+            gather(&world, (Vec3::ZERO, &SEES_ALL, &|_| true), 10.0, &bodies(&level), placed);
         assert!(systems.is_empty() && rapids.is_empty(), "a level stream throws up none");
         let steep = bodies(&steep);
         let (systems, _, _, rapids) =
-            gather(&world, (Vec3::ZERO, &|_| true), 10.0, &steep, (&PlacedSystems::new(), NO_TEXTURES));
+            gather(&world, (Vec3::ZERO, &SEES_ALL, &|_| true), 10.0, &steep, (&PlacedSystems::new(), NO_TEXTURES));
         assert_eq!((systems.len(), rapids.len()), (1, 1));
         let (system, body, points, drops) = rapids[0];
         assert_eq!((system, body, points), (0, 0, steep.streams[0]), "its own system, for the Stream's body and points");

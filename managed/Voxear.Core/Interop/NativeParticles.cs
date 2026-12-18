@@ -62,6 +62,9 @@ internal static unsafe class NativeParticles
 	public const int DistortionSplit = 49;
 	public const int DistortionWidth = 50;
 	public const int EmitRoom = 51;
+	public const int OffScreen = 52;
+	public const int LodDistance = 53;
+	public const int MaxDistance = 54;
 
 	// One of its particle graph's properties, by its place among those a system sets, read or set; and set back.
 	public const int GraphValue = 3000;

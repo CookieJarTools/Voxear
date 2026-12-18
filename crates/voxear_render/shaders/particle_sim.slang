@@ -714,6 +714,11 @@ void simulateMain(uint3 id : SV_DispatchThreadID)
     {
         uint ignored;
         InterlockedAdd(buffers()->particleCounters[0], lanes, ignored);
+        // And its system's own, for the particle debugger: a chunk's particles are all of one system.
+        if (work.x < PARTICLE_COUNTED_SYSTEMS)
+        {
+            InterlockedAdd(buffers()->particleCounters[4 + work.x], lanes, ignored);
+        }
     }
 }
 

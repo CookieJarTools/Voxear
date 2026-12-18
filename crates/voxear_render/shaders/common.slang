@@ -1965,6 +1965,9 @@ struct ParticleCollider
 // A particle of a system that meets the scene by rays, as its step leaves it for the rays' pass
 // (particle_rays.slang): where it was in the world before the step, its place in the pool, and which of the step's
 // systems it is of. Counted in particleCounters[2], at most PARTICLE_RAYS a frame.
+// How many stepped systems have their particles alive counted, each in particleCounters[4 + its number]
+// (COUNTED_SYSTEMS in src/particle_sim.rs).
+static const uint PARTICLE_COUNTED_SYSTEMS = 1024;
 static const uint PARTICLE_RAYS = 65536;
 struct ParticleRay
 {

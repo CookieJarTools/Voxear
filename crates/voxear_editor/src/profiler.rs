@@ -161,6 +161,11 @@ pub struct Profiler {
     side_view: NodeId,
     pass_rows: Vec<SideRow>,
     count_rows: Vec<SideRow>,
+    /// The particle debugger: a row for each simulated Particle System, its
+    /// particles alive against its room in the pool; and what the renderer
+    /// last said of them.
+    particle_rows: Vec<SideRow>,
+    particles: Vec<voxear_render::ParticleSystemReport>,
     /// Where each guide's label was put last, to move it only when that changes.
     guide_tops: Vec<f32>,
     samples: VecDeque<Sample>,
@@ -283,6 +288,8 @@ impl Profiler {
             side_view,
             pass_rows: Vec::new(),
             count_rows: Vec::new(),
+            particle_rows: Vec::new(),
+            particles: Vec::new(),
             guide_tops: vec![f32::NAN; GUIDES.len()],
             samples: VecDeque::with_capacity(FRAMES),
             recording: true,
@@ -306,6 +313,8 @@ impl Profiler {
         if self.samples.len() == FRAMES {
             self.samples.pop_front();
         }
+        self.particles.clear();
+        self.particles.extend_from_slice(renderer.particle_report());
         let gpu = renderer.timings().to_vec();
         let (gpu_frame_ms, stats) = (renderer.gpu_frame_ms(), renderer.stats());
         self.samples.push_back(Sample::new(self.frames, frame_ms, cpu, gpu, gpu_frame_ms, stats));
@@ -578,6 +587,27 @@ impl Profiler {
             if in_sight(ui, row) {
                 row.fill(ui, label, &value, None);
             }
+        }
+        // Each simulated system, the most particles alive first.
+        let mut systems: Vec<&voxear_render::ParticleSystemReport> = self.particles.iter().collect();
+        systems.sort_by_key(|system| std::cmp::Reverse(system.alive));
+        for (index, system) in systems.iter().enumerate() {
+            if index == self.particle_rows.len() {
+                self.particle_rows.push(SideRow::new(ui, self.side[1], true));
+            }
+            let row = &mut self.particle_rows[index];
+            if !ui.is_visible(row.row) {
+                ui.set_visible(row.row, true);
+                row.fresh = true;
+            }
+            if in_sight(ui, row) {
+                let (name, value) = particle_row(&game.engine.world, system);
+                let share = system.alive as f32 / system.room.max(1) as f32;
+                row.fill(ui, &name, &value, Some(share.min(1.0)));
+            }
+        }
+        for row in &self.particle_rows[systems.len()..] {
+            ui.set_visible(row.row, false);
         }
     }
 }
@@ -919,6 +949,24 @@ impl SideRow {
             }
         }
     }
+}
+
+/// A simulated Particle System's row in the particle debugger: its Obj's
+/// name, and its emitter's place in its effect where it has one; and its
+/// particles alive against its room, how it stands and how far off it is.
+pub(crate) fn particle_row(
+    world: &voxear_ecs::World,
+    system: &voxear_render::ParticleSystemReport,
+) -> (String, String) {
+    let named = world.get::<voxear_scene::Name>(system.entity).map_or("Particle System", |name| name.0.as_str());
+    let played = world.get::<voxear_render::ParticleSystem>(system.entity).is_some_and(|own| own.effect.is_some());
+    let name = if played { format!("{named} · {}", system.emitter + 1) } else { named.to_string() };
+    let state = match system.state {
+        voxear_render::ParticleSystemState::Thinned(share) => format!("Thinned to {:.0}%", share * 100.0),
+        state => state.name().to_string(),
+    };
+    let value = format!("{} of {} · {state} · {:.0} m", system.alive, system.room, system.distance);
+    (name, value)
 }
 
 /// How much memory the editor holds, from Linux's /proc.

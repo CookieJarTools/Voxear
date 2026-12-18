@@ -4228,6 +4228,24 @@ order, and a system already playing keeps its place in the pool. A play with val
 the engine's are. They cross as words through the text call components share, a key a line, a gradient's colours
 in sRGB both ways, as colours do.
 
+**Off screen, far off and the debugger** *(implemented)*. Each system says how far its particles may get from
+its Obj (`ParticleSystem::reach`: its shape, the fastest speed over the longest life, a fall or rise under its
+gravity, a margin for wind and turbulence, and its largest size). Where drawn, a Local system whose ball of that
+reach is outside the view's planes, or any system past its **Max Distance** plus its reach, is left out of the
+view's list (`particles::gather`). The simulation reads each view's planes from the frame before
+(`View::prev_planes`): a simulated system that sleeps (`OffScreen`, Auto sleeping a looping one) and that no view
+sees, or is past its Max Distance, is not stepped; its time stands still (`Kept::slept`, taken off its time since
+it started), so its stream owes nothing for the time slept and it carries on from where it was. Chose standing
+still over catching up: what a camera turns back to is as it left it, and waking costs nothing. World systems are
+not told unseen by their Obj, as their particles stay where they were sent out. Past its **LOD Distance**, a
+simulated system's rate and bursts are scaled by the square of its distance's share, no less than a quarter
+(`ParticleSystem::lod_share`); one worked out from its age is not, as a changed rate moves every particle's birth.
+The step counts each stepped system's particles alive, a wave's count added at once to the system's own counter
+after the frame's total (`COUNTED_SYSTEMS`, 1,024, a chunk's particles being one system's), copied back with the
+total; a system asleep keeps its last count. `ParticleSim::report` lists each simulated system, its room, alive,
+state (`SystemState`) and distance, which the Profiler's side list shows with a bar of alive against room, and
+`particles.report` gives to tools.
+
 **Planned, in the order it is built.**
 
 - **Physics.** Particles stay visual only: gameplay gets hit events a frame or two late for sounds and
@@ -4236,8 +4254,8 @@ in sRGB both ways, as colours do.
   corner; anti-aliasing told about fast flat particles; a picture along a ribbon; a
   coarser LOD for far mesh particles, and their shadows.
 - **Scripts.** An event when an effect has finished.
-- **Scaling.** Off-screen systems asleep, far ones sending out less and stepping every other frame, the least
-  significant thinned first when over budget; per-effect counts and GPU time in a debugger.
+- **Scaling.** Far systems stepping every other frame, the least significant thinned first when over budget,
+  and GPU time for each effect in the debugger.
 - **Later.** Decals on hit (with a decal renderer), shadows cast by particles, blending in any
   order through the fog volume, and a grid of air speed round the camera that gameplay pushes and particles,
   smoke and fog read.

@@ -601,6 +601,33 @@ public readonly struct ParticleSystem : IEquatable<ParticleSystem>, IObjComponen
 	}
 
 	/// <summary>
+	/// What it does while no camera sees it, and past its MaxDistance: a simulated system that sleeps stops still and
+	/// carries on from there once seen. Auto sleeps a looping system and keeps one that plays once going.
+	/// </summary>
+	public ParticleOffScreen OffScreen
+	{
+		get { return (ParticleOffScreen)(int)Number(NativeParticles.OffScreen); }
+		set { Set(NativeParticles.OffScreen, (int)value); }
+	}
+
+	/// <summary>
+	/// How far from the camera, in metres, a simulated system starts to send out fewer, thinning to a quarter at four
+	/// times as far: none at 0.
+	/// </summary>
+	public float LodDistance
+	{
+		get { return Number(NativeParticles.LodDistance); }
+		set { Set(NativeParticles.LodDistance, Math.Max(value, 0f)); }
+	}
+
+	/// <summary>How far from the camera, in metres, it is drawn at all: as far as it is seen at 0.</summary>
+	public float MaxDistance
+	{
+		get { return Number(NativeParticles.MaxDistance); }
+		set { Set(NativeParticles.MaxDistance, Math.Max(value, 0f)); }
+	}
+
+	/// <summary>
 	/// As an emitter of an effect: the effect's other emitter it sends out where its particles are born, die or
 	/// strike something. None for one that sends nothing out.
 	/// </summary>

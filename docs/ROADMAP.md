@@ -1827,9 +1827,9 @@ Later, after M5:
 - The look: bounced light, exposure and contrast kept matched to the reference scenes as the worlds grow.
 - The smaller "Later" notes under each part above.
 
-## Vegetation (in progress: dense plants of cubes)
+## Vegetation ✅ (done)
 
-What The Vegetation Engine brings to Unity, built in: foliage that is cheap to draw in great numbers, moves with
+Built in: foliage that is cheap to draw in great numbers, moves with
 the wind and with what passes through it, and changes with the seasons, from one set of settings per level.
 Foliage shading (wrap lighting, light through the leaves, a rim of the sun's colour) is done, in M5.
 

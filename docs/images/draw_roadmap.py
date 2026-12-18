@@ -19,7 +19,7 @@ MILESTONES = [
     ("", "Packages", "Share code, tools and content from GitHub", "done"),
     ("M4", "Input, localization, audio, physics", "Input actions, string tables, the mixer, 3D and 2D physics, 2.5D plane locks", "done"),
     ("M5", "Lighting", "GI, lightmaps, probes, ray-traced sound, soft shadows, clouds, weather, HDR", "done"),
-    ("", "Vegetation", "Foliage in wind and seasons, plants made on the GPU, voxel impostors for far trees", "now"),
+    ("", "Vegetation", "Foliage in wind and seasons, plants made on the GPU, voxel impostors for far trees", "done"),
     ("", "Water", "The sea, pools, rivers and lava: shores, foam, trails, going under, buoyancy", "done"),
     ("M6", "Animation", "GPU skinning, motion matching, IK, state machines, blend shapes, GPU crowds", "done"),
     ("", "Gameplay kits", "Guns with procedural recoil, heat and cold, controllers, destruction with pooled debris", "now"),

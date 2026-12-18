@@ -11,6 +11,8 @@
 // millions. They sway in the wind and bend from what passes through them,
 // as Foliage does, and lie flat where a Track Maker trod, standing up again
 // over their kind's time (grassTrodden); they cast no shadow.
+// Past where its blades reach, a kind may be drawn as cards out to its card distance (grassCardVertex): a tuft a card,
+// in cells several blades' across, over the ground that takes its colour.
 
 #include "shading.slang"
 #include "culling.slang"
@@ -49,6 +51,12 @@ void grassScatter(uint3 id : SV_DispatchThreadID)
     {
         return;
     }
+    // Cards come in over the last fifth of the blades' reach as the blades thin out there.
+    bool card = job.cardFrom > 0.0;
+    if (card && grassHash(cell, seed, 6) >= smoothstep(job.cardFrom * 0.8, job.cardFrom, away))
+    {
+        return;
+    }
     Terrain terrain = buffers()->terrains[job.terrain];
     float2 local = at - terrain.corner.xz;
     float2 size = float2(terrain.tiles * TERRAIN_TILE_QUADS) * terrain.spacing;
@@ -64,7 +72,10 @@ void grassScatter(uint3 id : SV_DispatchThreadID)
     Mesh mesh = buffers()->meshes[job.mesh];
     float grown = grassHash(cell, seed, 4);
     float scale = lerp(job.scale.x, job.scale.y, grown);
-    if (!insidePlanes(frame->cull.planes, foot + mesh.center * scale, mesh.radius * scale))
+    // A card is as tall as its blades and wider than its cell.
+    float3 middle = card ? float3(0.0, grassHeight(mesh, scale) * 0.5, 0.0) : mesh.center * scale;
+    float radius = card ? max(grassHeight(mesh, scale), job.cellSize * GRASS_CARD_WIDTH * 0.5) : mesh.radius * scale;
+    if (!insidePlanes(frame->cull.planes, foot + middle, radius))
     {
         return;
     }
@@ -93,6 +104,18 @@ void grassScatter(uint3 id : SV_DispatchThreadID)
     blade.packed = turn | sized << 10 | leanX << 18 | leanZ << 25;
     buffers()->grassBlades[job.offsets[lod] + slot] = blade;
 }
+
+// How tall a blade of `mesh` grown to `scale` stands: as high as its bounds reach, as its wind takes it (grassVertex).
+float grassHeight(Mesh mesh, float scale)
+{
+    return max((mesh.center.y + mesh.radius) * scale, 0.05);
+}
+
+// A card's spikes, its vertices, and how much wider than its cell it is, so cards
+// overlap their neighbours and no gap shows between.
+static const uint GRASS_CARD_SPIKES = 6;
+static const uint GRASS_CARD_VERTICES = GRASS_CARD_SPIKES * 3;
+static const float GRASS_CARD_WIDTH = 1.4;
 
 // A job's `terrain` with this bit is a world of blocks' ground cover, the world's place among the view's under it
 // (src/grass.rs, BLOCK_COVER).
@@ -281,6 +304,18 @@ void grassReset(uint3 id : SV_DispatchThreadID)
         return;
     }
     GrassJob job = buffers()->grassJobs[buffers()->grassDraws[id.x].job];
+    // A card's vertices are its own, drawn without indices: these first four words are such a draw's.
+    if (job.cardFrom > 0.0)
+    {
+        DrawCommand cards;
+        cards.indexCount = GRASS_CARD_VERTICES;
+        cards.instanceCount = 0;
+        cards.firstIndex = 0;
+        cards.vertexOffset = 0;
+        cards.firstInstance = 0;
+        buffers()->grassArgs[id.x] = cards;
+        return;
+    }
     Mesh mesh = buffers()->meshes[job.mesh];
     // The coarsest LOD whose error, at the ring's near edge and the kind's middle size, stays within the frame's
     // threshold, twice as coarse as other meshes': a blade far off is a speck either way.
@@ -432,4 +467,73 @@ VertexOut grassVertex(uint vertexId : SV_VertexID, uint instanceId : SV_Instance
     o.tint = job.spread > 0.0 ? grassTint(frame, job, blade.position) : 0;
     o.varying = varyingAt(push.frame, o, 0.0);
     return o;
+}
+
+// Vertex `vertexId` of card `instanceId` of draw `push.list`: a comb of spikes, a tuft of its kind's blades, facing
+// the camera upright, as tall as its blades and wider than its cell, each spike its own height and lean by the card's
+// turn. Its normal leans up as the ground under it does, so it is lit as that ground takes the grass's colour; still,
+// as the wind's sway is too small to see this far off.
+[shader("vertex")]
+VertexOut grassCardVertex(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID)
+{
+    Frame* frame = push.frame;
+    GrassDraw draw = buffers()->grassDraws[push.list];
+    GrassJob job = buffers()->grassJobs[draw.job];
+    GrassBlade blade = buffers()->grassBlades[draw.offset + instanceId];
+    Mesh mesh = buffers()->meshes[job.mesh];
+    float height = grassHeight(mesh, lerp(job.scale.x, job.scale.y, float((blade.packed >> 10) & 0xFF) / 255.0));
+    float width = job.cellSize * GRASS_CARD_WIDTH;
+    float3 toward = frame->cull.position - blade.position;
+    float3 flat = normalizeOr(float3(toward.x, 0.0, toward.z), float3(0.0, 0.0, 1.0));
+    float3 across = float3(-flat.z, 0.0, flat.x);
+    // Each spike's own numbers from the card's turn.
+    uint spike = vertexId / 3;
+    uint corner = vertexId % 3;
+    int2 own = int2(int(blade.packed & 0x3FF), int(spike));
+    float tall = lerp(0.55, 1.0, grassHash(own, 7, 0));
+    float lean = (grassHash(own, 7, 1) - 0.5) * 0.6;
+    float along = (float(spike) + 0.5) / float(GRASS_CARD_SPIKES);
+    float2 point = corner == 2
+        ? float2(along + lean / float(GRASS_CARD_SPIKES), tall)
+        : float2(along + (corner == 0 ? -0.8 : 0.8) / float(GRASS_CARD_SPIKES), 0.0);
+    float3 world = blade.position + across * (point.x - 0.5) * width + float3(0.0, point.y * height, 0.0);
+    float3 normal = normalize(lerp(flat, float3(0.0, 1.0, 0.0), 0.75));
+
+    VertexOut o;
+    o.position = transform(frame->viewProj, float4(world, 1.0));
+    o.worldPosition = world;
+    o.cuts[0] = cutAt(push.frame, o.worldPosition);
+    o.cuts[1] = clipAt(push.frame, o.worldPosition);
+    o.normal = normal;
+    o.tangent = float4(across, 1.0);
+    // Read at its average all the same (sampleAverage).
+    o.uv = point;
+    o.material = job.material;
+    o.lod = 0;
+    o.instance = buffers()->terrains[job.terrain].anchor;
+    o.fade = 0;
+    o.cluster = 0;
+    o.currentClip = transform(frame->unjitteredViewProj, float4(world, 1.0));
+    o.previousClip = transform(frame->prevViewProj, float4(world, 1.0));
+    o.moved = 0.0;
+    o.hidden = 0.0;
+    o.lightmapUv = 0.0;
+    o.tint = job.spread > 0.0 ? grassTint(frame, job, blade.position) : 0;
+    o.varying = varyingAt(push.frame, o, 0.0);
+    return o;
+}
+
+// A card shaded, and as the depth passes write it: its picture's average colour, solid (sampleAverage).
+[shader("fragment")]
+FragmentOut grassCardFragment(VertexOut input)
+{
+    sampleAverage = true;
+    return shadeSurface(input, true);
+}
+
+[shader("fragment")]
+DepthOut grassCardDepth(VertexOut input)
+{
+    sampleAverage = true;
+    return depthSurface(input, true);
 }

@@ -354,6 +354,11 @@ pub struct Pipelines {
     pub cover_depth: vk::Pipeline,
     pub cover_forward: vk::Pipeline,
     pub cover_forward_on_depth: vk::Pipeline,
+    /// The grass passes' for a kind's cards past its blades, each a comb of spikes facing the camera, as solid as
+    /// its picture's average colour.
+    pub card_depth: vk::Pipeline,
+    pub card_forward: vk::Pipeline,
+    pub card_forward_on_depth: vk::Pipeline,
     /// Plants' voxel impostors (see `plant_voxels`): as depth, shaded
     /// writing depth, shaded over the depth passes', and into the sun's
     /// cascades and virtual shadow pages.
@@ -1512,6 +1517,29 @@ impl Pipelines {
                 depth_compare: vk::CompareOp::GREATER_OR_EQUAL,
                 ..GraphicsPipelineDesc::new("Opaque (grass)", grass, c"grassVertex", c"fragmentMain")
             })?,
+            card_depth: graphics(&GraphicsPipelineDesc {
+                color_formats: surface_formats,
+                depth_format: Some(DEPTH_FORMAT),
+                depth_write: true,
+                depth_compare: vk::CompareOp::GREATER_OR_EQUAL,
+                cull: vk::CullModeFlags::NONE,
+                ..GraphicsPipelineDesc::new("Depth (grass)", grass, c"grassCardVertex", c"grassCardDepth")
+            })?,
+            card_forward: graphics(&GraphicsPipelineDesc {
+                color_formats: scene_formats,
+                depth_format: Some(DEPTH_FORMAT),
+                depth_write: true,
+                depth_compare: vk::CompareOp::GREATER_OR_EQUAL,
+                cull: vk::CullModeFlags::NONE,
+                ..GraphicsPipelineDesc::new("Opaque (grass)", grass, c"grassCardVertex", c"grassCardFragment")
+            })?,
+            card_forward_on_depth: graphics(&GraphicsPipelineDesc {
+                color_formats: scene_formats,
+                depth_format: Some(DEPTH_FORMAT),
+                depth_compare: vk::CompareOp::GREATER_OR_EQUAL,
+                cull: vk::CullModeFlags::NONE,
+                ..GraphicsPipelineDesc::new("Opaque (grass)", grass, c"grassCardVertex", c"grassCardFragment")
+            })?,
             // Only the faces of each box towards the camera or the sun are drawn, so no face is culled.
             plant_voxel_depth: graphics(&GraphicsPipelineDesc {
                 color_formats: surface_formats,
@@ -1977,6 +2005,9 @@ impl Pipelines {
             self.cover_depth,
             self.cover_forward,
             self.cover_forward_on_depth,
+            self.card_depth,
+            self.card_forward,
+            self.card_forward_on_depth,
             self.plant_voxel_depth,
             self.plant_voxel_forward,
             self.plant_voxel_forward_on_depth,

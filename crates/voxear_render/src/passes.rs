@@ -869,7 +869,7 @@ pub fn record(
             if let Some(grass) = &frame.grass {
                 let images = shading(ImageAccess::ColorAttachment);
                 let targets = (hdr, velocity, depth);
-                let pipeline = [pipelines.grass_forward, pipelines.cover_forward];
+                let pipeline = [pipelines.grass_forward, pipelines.cover_forward, pipelines.card_forward];
                 crate::grass::record_opaque(fg, shading_push, pipeline, grass, images, targets, &shading_buffers);
             }
             let images = shading(ImageAccess::ColorAttachment);
@@ -1018,7 +1018,11 @@ pub fn record(
                 crate::blocks::record_opaque(fg, shading_push, pipeline, blocks, images, targets, buffers, both);
             }
             if let Some(grass) = &frame.grass {
-                let pipeline = [pipelines.grass_forward_on_depth, pipelines.cover_forward_on_depth];
+                let pipeline = [
+                    pipelines.grass_forward_on_depth,
+                    pipelines.cover_forward_on_depth,
+                    pipelines.card_forward_on_depth,
+                ];
                 let images = shading(ImageAccess::ColorAttachment);
                 let targets = (hdr, velocity, depth);
                 crate::grass::record_opaque(fg, shading_push, pipeline, grass, images, targets, &shading_buffers);

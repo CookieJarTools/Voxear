@@ -49,6 +49,12 @@ pub struct Grass {
     /// the last fifth.
     #[serde(default = "forty")]
     pub draw_distance: f32,
+    /// How far from the camera it is drawn as cards past its blades, in
+    /// metres: a tuft of blades a card, few and far apart, over the ground
+    /// that takes its colour. 0, or no further than its draw distance, for
+    /// none.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub card_distance: f32,
     /// Where it grows, before any painting.
     #[serde(default)]
     pub cover: GrassCover,
@@ -116,6 +122,10 @@ fn twenty() -> f32 {
     20.0
 }
 
+fn is_zero(value: &f32) -> bool {
+    *value == 0.0
+}
+
 fn is_nothing(value: &u32) -> bool {
     *value == 0
 }
@@ -155,6 +165,7 @@ impl Grass {
             density: four(),
             scale: sizes(),
             draw_distance: forty(),
+            card_distance: 0.0,
             cover: GrassCover::Everywhere,
             surfaces: Vec::new(),
             steepest: steep(),
@@ -525,5 +536,17 @@ mod tests {
         let again =
             grow(&file, (&heights, None), &rasters, Some(&before), &Dirty::Areas(vec![[30.0, 30.0, 70.0, 50.0]]));
         assert_eq!(again.unwrap().tile(0, 0).samples(), map.tile(0, 0).samples());
+    }
+
+    #[test]
+    fn a_kinds_card_distance_is_kept_and_left_out_at_none() {
+        let mut cards = Grass::new(None);
+        cards.card_distance = 300.0;
+        let written = toml::to_string(&cards).unwrap();
+        assert!(written.contains("card_distance = 300.0"), "{written}");
+        assert_eq!(toml::from_str::<Grass>(&written).unwrap(), cards);
+        let none = toml::to_string(&Grass::new(None)).unwrap();
+        assert!(!none.contains("card_distance"), "none is left out: {none}");
+        assert_eq!(toml::from_str::<Grass>(&none).unwrap().card_distance, 0.0);
     }
 }

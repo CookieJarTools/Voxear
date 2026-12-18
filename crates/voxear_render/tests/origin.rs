@@ -137,6 +137,7 @@ fn patterned(renderer: &mut Renderer, origin: voxear_core::math::I64Vec3, out: V
         density: 4.0,
         scale: [0.08, 0.5],
         draw_distance: 40.0,
+        card_distance: 0.0,
         springs_back: 0.0,
         tint: voxear_render::GrassTint::default(),
     };

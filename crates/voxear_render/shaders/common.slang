@@ -2312,7 +2312,8 @@ struct GrassJob
     float3 healthy;
     float spread;
     float3 dry;
-    float tintPad;
+    // For a kind's cards past its blades: how far its blades reach, where the cards come in; 0 for blades.
+    float cardFrom;
 };
 
 // A blade as a view keeps it: where it stands, and packed, its turn (10 bits), its size between its kind's
@@ -3385,10 +3386,18 @@ float2 baseColorUv(Material material, float2 uv)
 // Set by a pass whose pixels each find their own surface, as a voxel impostor's walk does, and drop it where they
 // find none: a pixel's neighbours are no guide to how fast its `uv` changes, so a base colour is read at its sharpest.
 static bool sampleSharpest = false;
+// Set by a pass whose surfaces each stand for many of their picture's, too far off to tell apart, as a kind of grass's
+// cards do for its blades: a base colour is its picture's average, as the ground under them takes it
+// (terrainFarGrass), and solid, as the many together hide what is behind them.
+static bool sampleAverage = false;
 
 float4 sampleBaseColor(Material material, float2 uv)
 {
     Texture2D texture = textures[NonUniformResourceIndex(material.baseColorTexture)];
+    if (sampleAverage)
+    {
+        return float4(texture.SampleLevel(samplers[SAMPLER_LINEAR_REPEAT], float2(0.5), 16.0).rgb, 1.0);
+    }
     float2 at = baseColorUv(material, uv);
     if (sampleSharpest)
     {

@@ -3263,9 +3263,17 @@ is worked out on the CPU, the same on every machine; drawing, culling and erosio
   (`GrassLook::cover`: density by size, at most 0.9) where its densities say, its bumps smoothed, coming in over
   the last fifth of its reach as the blades thin out; terrains with surfaces and without; nothing to set. Test: a
   field drawn 10 m out seen from 30 m up, green and straw in patches where it grows, bare ground where not. Blocks
-  version: a Block World's ground cover already takes its plants' colour far off. Still to come: impostors for far
-  grass, cards of it standing over the ground past the blades, and the view's budget for blades (`near`) passed
-  on so a crowded view's far colour starts as near as its blades end.
+  version: a Block World's ground cover already takes its plants' colour far off. Impostors for far grass done:
+  each kind's Card distance (0 for none) draws it past its blades as cards, a tuft a card, out to that distance,
+  in cells at least three blades' across, coming in over the last fifth of the blades' reach as they thin out (the
+  reach the view's budget gives them, so a crowded view's cards start where its blades end), each a comb of six
+  spikes facing the camera as tall as the blades, lit with its normal leaning up as the ground under is, in its
+  material's average colour, solid, tinted in the blades' patches (`card_job`, `grassCardVertex`,
+  `sampleAverage`); one draw without indices a kind, at most 65,536 cards. Terrain files, the Inspector's Card
+  distance row, `field.set` after `terrain.pick`. Test: a field seen along the ground from a bare patch, nothing
+  over the horizon without cards, tufts over it with them, fewer out to 30 m. Blocks version: a world of blocks'
+  ground cover past its reach as cards of its plants' cubes. Still to come: the view's budget for blades
+  (`near`) passed on so a crowded view's far colour starts as near as its blades end.
 - ~~**Changing terrain from scripts:**~~ done: edits (raise, crater with its rim, flatten, paint a surface, cut or
   fill holes, grow or clear grass) as small commands applied straight to the tiles they reach, in nothing but sums,
   products, square roots and smoothsteps, heights to whole 1/1024 m steps, so the same edits make the same ground on

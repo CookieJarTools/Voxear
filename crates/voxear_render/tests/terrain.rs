@@ -485,6 +485,7 @@ fn grass_grows_thickly_where_its_densities_say_more_blades_than_the_scene_has_ro
         density: 40.0,
         scale: [0.12, 0.15],
         draw_distance: 80.0,
+        card_distance: 0.0,
         springs_back: 20.0,
         tint: voxear_render::GrassTint::default(),
     };
@@ -534,6 +535,7 @@ fn grass_is_tinted_between_its_healthy_and_dry_colours_in_patches() {
         density: 40.0,
         scale: [0.12, 0.15],
         draw_distance: 80.0,
+        card_distance: 0.0,
         springs_back: 20.0,
         tint,
     };
@@ -580,6 +582,7 @@ fn past_its_draw_distance_the_ground_takes_the_grass_colour_where_it_grows_tinte
         density: 10.0,
         scale: [1.0, 1.2],
         draw_distance: 10.0,
+        card_distance: 0.0,
         springs_back: 20.0,
         tint,
     };
@@ -603,6 +606,85 @@ fn past_its_draw_distance_the_ground_takes_the_grass_colour_where_it_grows_tinte
     assert!(green * 10 > all && straw * 10 > all, "the left half green and straw in patches: {green}, {straw} of {all}");
     assert!(count(left - 60, left + 20, &bare) * 50 < all, "the left half all grass-coloured");
     assert!(count(right - 20, right + 60, &bare) * 50 > all * 49, "the right half bare ground");
+}
+
+#[test]
+fn past_its_blades_a_kind_of_grass_stands_up_as_cards_out_to_its_card_distance() {
+    use std::sync::Arc;
+    use voxear_render::{GrassLook, GrassTint, Primitive};
+    use voxear_terrain::grass::{GrassMap, GrassTile};
+    let Some(mut renderer) = renderer() else { return };
+    let mut world = World::new();
+    // Thick on the left half (x under 64 m), none on the right, where the camera stands.
+    let side = voxear_terrain::TILE_SAMPLES;
+    let samples = (0..side * side).map(|i| if i % side < 128 { 255 } else { 0 }).collect();
+    let map = GrassMap::from_tiles(1, 1, 1, vec![Arc::new(GrassTile::from_samples(samples))]);
+    let terrain = Terrain { grass: Some(Arc::new(map)), ..Terrain::new(Heightmap::flat(1, 1, 0.5, 0.0)) };
+    let grey = renderer.add_material(&MaterialDesc { base_color: [0.3, 0.3, 0.3, 1.0], ..MaterialDesc::default() });
+    let green = renderer.add_material(&MaterialDesc { base_color: [0.2, 0.8, 0.2, 1.0], ..MaterialDesc::default() });
+    let (grey, green) = (grey.unwrap(), green.unwrap());
+    let cube = renderer.primitive(Primitive::Cube).unwrap();
+    // Blades only 2 m out, so none grow round the camera 4 m from the grass.
+    let look = |card_distance: f32| GrassLook {
+        mesh: cube,
+        material: green,
+        density: 10.0,
+        scale: [1.0, 1.2],
+        draw_distance: 2.0,
+        card_distance,
+        springs_back: 20.0,
+        tint: GrassTint::default(),
+    };
+    let field = world.spawn((terrain, TerrainLook::new(grey, 4.0), Transform::default()));
+    // 30 cm up on the bare half, looking along the ground at the grass.
+    let west = Quat::from_rotation_y(-std::f32::consts::FRAC_PI_2);
+    world.spawn((Camera::default(), Transform::new(Vec3::new(68.0, 0.3, 64.0), west, Vec3::ONE)));
+    let anti_aliasing = AntiAliasing { mode: AntiAliasingMode::Off, ..AntiAliasing::default() };
+    world.insert_resource(PostProcess { anti_aliasing, ..PostProcess::neutral() });
+    renderer.set_view_options(ViewOptions { debug_view: voxear_render::DEBUG_VIEW_UNLIT, ..ViewOptions::default() });
+    // The grass-coloured pixels over the horizon, which the flat ground never reaches.
+    let over = |pixels: &[u8]| {
+        let green = |[r, g, b]: [i32; 3]| g > r + 50 && g > b + 50;
+        (HEIGHT / 2 - 40..HEIGHT / 2 - 2)
+            .flat_map(|y| (0..WIDTH).map(move |x| (x, y)))
+            .filter(|&(x, y)| green(rgb_at(pixels, x, y)))
+            .count()
+    };
+    let mut shot = |world: &mut World, card_distance: f32, name: &str| {
+        let grass = TerrainLook { grass: Arc::from([Some(look(card_distance))]), ..TerrainLook::new(grey, 4.0) };
+        world.insert(field, grass);
+        let pixels = render(&mut renderer, world, 3);
+        keep_image(name, &pixels);
+        over(&pixels)
+    };
+    let flat = shot(&mut world, 0.0, "terrain grass without cards.png");
+    let near = shot(&mut world, 30.0, "terrain grass near cards.png");
+    let cards = shot(&mut world, 200.0, "terrain grass cards.png");
+    let unlit = renderer.read_pixels().expect("pixels").2;
+    let band = (WIDTH * 38) as usize;
+    assert!(flat * 200 < band, "without cards nothing stands over the horizon: {flat} of {band}");
+    assert!(cards * 10 > band, "the cards stand over it: {cards} of {band}");
+    // Out to 30 m, the grass's nearest 26 m stands up all the same.
+    assert!(near * 10 > band, "cards out to 30 m too: {near} of {band}");
+
+    // In the sun, the cards are lit about as the ground under them that takes the same colour.
+    let sun = Quat::from_rotation_x(0.9) * Quat::from_rotation_y(-0.6);
+    world.spawn((Light::directional(Vec3::ONE, 3.0), Transform::new(Vec3::ZERO, sun, Vec3::ONE)));
+    renderer.set_view_options(ViewOptions::default());
+    let lit = render(&mut renderer, &world, 3);
+    keep_image("terrain grass cards lit.png", &lit);
+    let green = |[r, g, b]: [i32; 3]| g > r + 50 && g > b + 50;
+    let brightness = |rows: std::ops::Range<u32>| {
+        let seen: Vec<i32> = rows
+            .flat_map(|y| (0..WIDTH).map(move |x| (x, y)))
+            .filter(|&(x, y)| green(rgb_at(&unlit, x, y)))
+            .map(|(x, y)| rgb_at(&lit, x, y).iter().sum())
+            .collect();
+        seen.iter().sum::<i32>() as f32 / seen.len().max(1) as f32
+    };
+    // Cards over the horizon, and the ground's grass just under it, which no card in front of it reaches down to.
+    let (standing, lying) = (brightness(HEIGHT / 2 - 40..HEIGHT / 2 - 4), brightness(HEIGHT / 2 + 2..HEIGHT / 2 + 6));
+    assert!(standing > lying * 0.6 && standing < lying * 1.6, "lit alike: cards {standing}, ground {lying}");
 }
 
 #[test]
@@ -806,6 +888,7 @@ fn grass_lies_flat_where_a_track_maker_trod_and_stands_up_again_over_its_kinds_t
         density: 40.0,
         scale: [0.3, 0.3],
         draw_distance: 80.0,
+        card_distance: 0.0,
         springs_back,
         tint: voxear_render::GrassTint::default(),
     };
@@ -1161,6 +1244,7 @@ fn ground_dug_out_of_a_terrain_is_drawn_in_its_dug_surface_with_no_gap_at_its_ri
         density: 4.0,
         scale: [0.1, 0.1],
         draw_distance: 80.0,
+        card_distance: 0.0,
         springs_back: 20.0,
         tint: voxear_render::GrassTint::default(),
     };

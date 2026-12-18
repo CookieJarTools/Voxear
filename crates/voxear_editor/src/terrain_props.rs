@@ -258,6 +258,7 @@ pub enum TerrainField {
     GrassDensity,
     GrassSizes,
     GrassDistance,
+    GrassCardDistance,
     GrassCover,
     GrassSurface,
     GrassSteepest,
@@ -293,7 +294,7 @@ fn picked_grass(world: &World, entity: Entity) -> Option<(usize, Grass)> {
 /// What the Grass tool shows: the brush, then the picked kind's values.
 fn grass_fields(grass: &Grass) -> Vec<TerrainField> {
     let mut fields = vec![F::BrushSize, F::Strength, F::GrassMesh, F::GrassMaterial, F::GrassDensity, F::GrassSizes];
-    fields.extend([F::GrassDistance, F::GrassCover]);
+    fields.extend([F::GrassDistance, F::GrassCardDistance, F::GrassCover]);
     if grass.cover == GrassCover::Surfaces {
         fields.push(F::GrassSurface);
     }
@@ -560,6 +561,7 @@ pub fn label(field: TerrainField) -> &'static str {
         F::GrassDensity => "Density",
         F::GrassSizes => "Sizes",
         F::GrassDistance => "Draw distance",
+        F::GrassCardDistance => "Card distance",
         F::GrassCover => "Grows",
         F::GrassSurface => "On surface",
         F::GrassSteepest => "Steepest ground",
@@ -591,7 +593,7 @@ pub fn unit(world: &World, entity: Entity, field: TerrainField) -> Option<&'stat
         F::Width | F::Step | F::Radius | F::Heights | F::BrushSize | F::BrushHeight | F::BrushStep | F::BumpSize => {
             Some("m")
         }
-        F::TileSize | F::BreakupSize | F::GrassDistance | F::GrassSpread => Some("m"),
+        F::TileSize | F::BreakupSize | F::GrassDistance | F::GrassCardDistance | F::GrassSpread => Some("m"),
         F::FarSize | F::Curvatures | F::CurvatureSize | F::Basemap => Some("m"),
         F::Flows => Some("ha"),
         F::GrassDensity => Some("per m²"),
@@ -757,6 +759,7 @@ pub fn get(game: &Game, entity: Entity, field: TerrainField) -> Option<Value> {
         F::GrassDensity => Value::Number(grass()?.density),
         F::GrassSizes => Value::Vector(grass()?.scale.to_vec()),
         F::GrassDistance => Value::Number(grass()?.draw_distance),
+        F::GrassCardDistance => Value::Number(grass()?.card_distance),
         F::GrassCover => {
             let cover = grass()?.cover;
             let names = GrassCover::ALL.map(GrassCover::name).to_vec();
@@ -994,6 +997,7 @@ pub fn set(game: &mut Game, entity: Entity, field: TerrainField, value: Value) -
         F::GrassDensity
         | F::GrassSizes
         | F::GrassDistance
+        | F::GrassCardDistance
         | F::GrassCover
         | F::GrassSurface
         | F::GrassSteepest
@@ -1038,6 +1042,7 @@ fn set_grass(grass: &mut Grass, field: TerrainField, value: &Value) {
             }
         }
         (F::GrassDistance, v) => grass.draw_distance = number(v).unwrap_or(grass.draw_distance).clamp(1.0, 1000.0),
+        (F::GrassCardDistance, v) => grass.card_distance = number(v).unwrap_or(grass.card_distance).clamp(0.0, 4000.0),
         (F::GrassCover, Value::Choice(at, _)) => grass.cover = GrassCover::ALL[(*at).min(GrassCover::ALL.len() - 1)],
         (F::GrassSurface, Value::Choice(at, _)) => grass.surfaces = vec![*at as u32],
         (F::GrassSteepest, v) => grass.steepest = number(v).unwrap_or(grass.steepest).clamp(0.0, 90.0),
@@ -1388,6 +1393,7 @@ fn restyle(game: &mut Game, entity: Entity) {
                 density: kind.density.max(0.0),
                 scale: kind.scale,
                 draw_distance: kind.draw_distance.max(1.0),
+                card_distance: kind.card_distance.max(0.0),
                 springs_back: kind.springs_back.max(0.0),
                 tint: voxear_render::GrassTint {
                     healthy: kind.healthy_color,

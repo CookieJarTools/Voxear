@@ -45,6 +45,9 @@ pub struct GrassLook {
     pub density: f32,
     pub scale: [f32; 2],
     pub draw_distance: f32,
+    /// How far from the camera it is drawn as cards past its blades' reach,
+    /// a tuft a card; 0, or no further than its blades reach, for none.
+    pub card_distance: f32,
     /// How long it takes to stand up again where a Track Maker trod it
     /// flat, in seconds; 0 for it to stay flat.
     pub springs_back: f32,
@@ -182,7 +185,9 @@ pub struct GpuGrassJob {
     pub healthy: [f32; 3],
     pub spread: f32,
     pub dry: [f32; 3],
-    pub _pad: f32,
+    /// For a kind's cards past its blades: how far its blades reach, where
+    /// the cards come in; 0 for blades.
+    pub card_from: f32,
 }
 
 /// One draw, as its vertex shader reads it: where its blades start, its job.
@@ -213,13 +218,40 @@ pub(crate) fn addresses(buffer: &Buffer) -> [u64; 2] {
     [buffer.address, buffer.address + JOBS_SIZE as u64]
 }
 
+/// What a job scatters: a terrain's blades, a world of blocks' ground cover,
+/// which the ground cover scatter makes, or a terrain's cards past its
+/// blades.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Scattered {
+    Blades,
+    Cover,
+    Cards,
+}
+
+impl Scattered {
+    /// How many draws a job of it has: one a LOD, and cards one.
+    fn draws(self) -> u32 {
+        match self {
+            Scattered::Cards => 1,
+            _ => MAX_LODS as u32,
+        }
+    }
+}
+
+/// How many cards a kind may scatter at most, so its cards' ring, however
+/// far it reaches, takes few of the view's blades.
+const MAX_CARDS: f32 = 65536.0;
+
+/// A card's cells are at least this many times as large as its blades':
+/// a card stands for a tuft of them.
+const CARD_CELLS: f32 = 3.0;
+
 /// What a view scatters and draws of the grass: each job's dispatch, how
 /// many draws there are, and the buffers its passes wait on.
 #[derive(Clone)]
 pub(crate) struct ViewGrass {
-    /// Each job's dispatch, and whether it is a world of blocks' ground
-    /// cover, which the ground cover scatter makes.
-    pub jobs: Vec<([u32; 2], bool)>,
+    /// Each job's dispatch, and what it scatters.
+    pub jobs: Vec<([u32; 2], Scattered)>,
     pub draws: u32,
     pub args: vk::Buffer,
     pub args_id: BufferId,
@@ -259,7 +291,7 @@ pub(crate) fn gather(
     frame: &crate::gpu::GpuFrame,
     origin: voxear_core::math::I64Vec3,
     buffer: &Buffer,
-) -> Option<(Vec<GpuGrassJob>, Vec<([u32; 2], bool)>)> {
+) -> Option<(Vec<GpuGrassJob>, Vec<([u32; 2], Scattered)>)> {
     // Round the camera the view culls from: its own, or the one it borrows (`GpuCull`).
     let camera = Vec3::from(frame.cull.position);
     let mut wanted: Vec<(Source, GrassLook)> = Vec::new();
@@ -285,6 +317,7 @@ pub(crate) fn gather(
             density: 1.0 / (cell * cell),
             scale: look.scale,
             draw_distance: look.draw_distance,
+            card_distance: 0.0,
             springs_back: COVER_SPRINGS_BACK,
             tint: GrassTint::default(),
         };
@@ -306,6 +339,7 @@ pub(crate) fn gather(
     }
     let mut jobs = Vec::with_capacity(wanted.len());
     let mut dispatches = Vec::with_capacity(wanted.len());
+    let mut cards = Vec::new();
     let mut draws: Vec<GpuGrassDraw> = Vec::new();
     let mut next = 0u32;
     let mut words: Vec<u32> = Vec::new();
@@ -349,7 +383,7 @@ pub(crate) fn gather(
                     draws.push(GpuGrassDraw { offset: next, job: index as u32 });
                     next += capacity;
                 }
-                dispatches.push(([runs.len() as u32, COVER_SLICES], true));
+                dispatches.push(([runs.len() as u32, COVER_SLICES], Scattered::Cover));
                 jobs.push(job);
                 continue;
             }
@@ -400,7 +434,30 @@ pub(crate) fn gather(
             draws.push(GpuGrassDraw { offset: next, job: index as u32 });
             next += capacity;
         }
-        dispatches.push(([job.cells[0].div_ceil(8), job.cells[1].div_ceil(8)], false));
+        dispatches.push(([job.cells[0].div_ceil(8), job.cells[1].div_ceil(8)], Scattered::Blades));
+        cards.push((job, look.card_distance));
+        jobs.push(job);
+    }
+    // Each kind's cards, from where its blades thin out to its card distance, after every kind's blades.
+    for (blades, distance) in cards {
+        if jobs.len() >= MAX_GRASS_JOBS || u64::from(next) >= MAX_GRASS_BLADES {
+            break;
+        }
+        let Some((job, cells)) = card_job(blades, distance, (camera, origin), &drawn[blades.terrain as usize]) else {
+            continue;
+        };
+        let room = ring_cells(job.card_from * 0.8, job.draw_distance, job.cell_size);
+        let capacity = room.min(MAX_GRASS_BLADES - u64::from(next)) as u32;
+        let job = GpuGrassJob {
+            offsets: [next, 0, 0, 0, 0, 0],
+            capacities: [capacity, 0, 0, 0, 0, 0],
+            draws: draws.len() as u32,
+            ..job
+        };
+        // Named by its place among the jobs kept, below.
+        draws.push(GpuGrassDraw { offset: next, job: 0 });
+        next += capacity;
+        dispatches.push((cells, Scattered::Cards));
         jobs.push(job);
     }
     if jobs.is_empty() {
@@ -421,6 +478,50 @@ pub(crate) fn gather(
         buffer.write(COVER_AT as u64, &words);
     }
     Some((jobs, dispatches))
+}
+
+/// The cards of a kind of a terrain's grass whose blades are `blades`, out to
+/// `distance` metres round `camera`, and its dispatch: cells as many as fit
+/// `MAX_CARDS` in the ring from where the blades thin out, and at least
+/// `CARD_CELLS` blades' across, in the square they reach within the
+/// terrain. `None` where its cards reach no further than its blades.
+fn card_job(
+    blades: GpuGrassJob,
+    distance: f32,
+    (camera, origin): (Vec3, voxear_core::math::I64Vec3),
+    terrain: &Drawn,
+) -> Option<(GpuGrassJob, [u32; 2])> {
+    let (from, reach) = (blades.draw_distance, distance);
+    if reach <= from {
+        return None;
+    }
+    let near = from * 0.8;
+    let ring = std::f32::consts::PI * (reach * reach - near * near);
+    let cell = (blades.cell_size * CARD_CELLS).max((ring / MAX_CARDS).sqrt()).max(2.0 * reach / MAX_CELLS as f32);
+    let size = terrain.tiles.map(|tiles| (tiles * voxear_terrain::TILE_QUADS) as f32 * terrain.spacing);
+    let low = [(camera.x - reach).max(terrain.corner.x), (camera.z - reach).max(terrain.corner.z)];
+    let high = [(camera.x + reach).min(terrain.corner.x + size[0]), (camera.z + reach).min(terrain.corner.z + size[1])];
+    if low[0] >= high[0] || low[1] >= high[1] {
+        return None;
+    }
+    let (start, size) = ([origin.x as f64, origin.z as f64], f64::from(cell));
+    let first = [0, 1].map(|axis| ((f64::from(low[axis]) + start[axis]) / size).floor());
+    let cells = [0, 1].map(|axis| {
+        let last = ((f64::from(high[axis]) + start[axis]) / size).ceil();
+        ((last - first[axis]).max(0.0) as u32 + 1).min(MAX_CELLS)
+    });
+    let job = GpuGrassJob {
+        first_cell: first.map(|cells| cells as i32),
+        corner: [0, 1].map(|axis| (first[axis] * size - start[axis]) as f32),
+        cells,
+        cell_size: cell,
+        draw_distance: reach,
+        lod_count: 1,
+        lod_reach: [reach; MAX_LODS],
+        card_from: from,
+        ..blades
+    };
+    Some((job, cells.map(|cells| cells.div_ceil(8))))
 }
 
 /// Each kind of ground cover of each world of blocks a view draws, as
@@ -506,12 +607,14 @@ pub(crate) fn record_scatter(fg: &mut FrameGraph<'_>, (pipelines, push): (Pipeli
     buffers.extend([(grass.args_id, BufferAccess::ComputeWrite), (grass.blades_id, BufferAccess::ComputeWrite)]);
     let jobs = grass.jobs.clone();
     fg.add_pass("Grass scatter", &[], &buffers, move |ctx| {
+        // Blades and cards scatter alike, ground cover by its own.
         for (blocks, pipeline) in [(false, pipelines.grass_scatter), (true, pipelines.ground_cover_scatter)] {
-            if !jobs.iter().any(|(_, cover)| *cover == blocks) {
+            let ours = |scattered: Scattered| (scattered == Scattered::Cover) == blocks;
+            if !jobs.iter().any(|(_, scattered)| ours(*scattered)) {
                 continue;
             }
             bind(ctx, pipeline, vk::PipelineBindPoint::COMPUTE, &push);
-            for (job, ([x, z], _)) in jobs.iter().enumerate().filter(|(_, (_, cover))| *cover == blocks) {
+            for (job, ([x, z], _)) in jobs.iter().enumerate().filter(|(_, (_, scattered))| ours(*scattered)) {
                 ctx.bindless.push(ctx.gpu, ctx.cmd, &Push { list: job as u32, ..push });
                 unsafe { ctx.gpu.device.cmd_dispatch(ctx.cmd, *x, *z, 1) };
             }
@@ -524,21 +627,26 @@ pub(crate) fn record_scatter(fg: &mut FrameGraph<'_>, (pipelines, push): (Pipeli
 }
 
 /// Draws every grass draw, each by its indirect command: a terrain's grass
-/// with the first of `pipelines`, seen from both sides, and ground cover
-/// with the second, which culls the backs of its closed cubes.
-fn draw_all(ctx: &crate::graph::PassContext, grass: &ViewGrass, push: &Push, pipelines: [vk::Pipeline; 2]) {
+/// with the first of `pipelines`, seen from both sides, ground cover with
+/// the second, which culls the backs of its closed cubes, and cards with the
+/// third, which make their own vertices and read no indices: their command's
+/// first four words are a draw without indices' (`grassReset`).
+fn draw_all(ctx: &crate::graph::PassContext, grass: &ViewGrass, push: &Push, pipelines: [vk::Pipeline; 3]) {
     unsafe { ctx.gpu.device.cmd_bind_index_buffer(ctx.cmd, grass.index_buffer, 0, vk::IndexType::UINT32) };
     let mut bound = None;
-    for draw in 0..grass.draws {
-        // Every job has a draw for each of its LODs.
-        let cover = grass.jobs.get(draw as usize / MAX_LODS).is_some_and(|(_, cover)| *cover);
-        if bound != Some(cover) {
-            bind(ctx, pipelines[usize::from(cover)], vk::PipelineBindPoint::GRAPHICS, push);
-            bound = Some(cover);
+    let each = grass.jobs.iter().flat_map(|(_, scattered)| (0..scattered.draws()).map(move |_| *scattered));
+    for (draw, scattered) in (0..grass.draws).zip(each) {
+        if bound != Some(scattered) {
+            bind(ctx, pipelines[scattered as usize], vk::PipelineBindPoint::GRAPHICS, push);
+            bound = Some(scattered);
         }
         ctx.bindless.push(ctx.gpu, ctx.cmd, &Push { list: draw, ..*push });
         let offset = u64::from(draw) * DRAW_COMMAND as u64;
-        unsafe { ctx.gpu.device.cmd_draw_indexed_indirect(ctx.cmd, grass.args, offset, 1, DRAW_COMMAND as u32) };
+        let device = &ctx.gpu.device;
+        match scattered {
+            Scattered::Cards => unsafe { device.cmd_draw_indirect(ctx.cmd, grass.args, offset, 1, DRAW_COMMAND as u32) },
+            _ => unsafe { device.cmd_draw_indexed_indirect(ctx.cmd, grass.args, offset, 1, DRAW_COMMAND as u32) },
+        }
     }
 }
 
@@ -563,7 +671,7 @@ pub(crate) fn record_depth(
     let grass = grass.clone();
     fg.add_pass("Depth (grass)", &targets.images(), &reads(&grass, more), move |ctx| {
         targets.begin(ctx);
-        draw_all(ctx, &grass, &push, [pipelines.grass_depth, pipelines.cover_depth]);
+        draw_all(ctx, &grass, &push, [pipelines.grass_depth, pipelines.cover_depth, pipelines.card_depth]);
         unsafe { ctx.gpu.device.cmd_end_rendering(ctx.cmd) };
     });
 }
@@ -574,7 +682,7 @@ pub(crate) fn record_depth(
 pub(crate) fn record_opaque(
     fg: &mut FrameGraph<'_>,
     push: Push,
-    pipelines: [vk::Pipeline; 2],
+    pipelines: [vk::Pipeline; 3],
     grass: &ViewGrass,
     images: Vec<(ImageId, ImageAccess)>,
     (hdr, velocity, depth): (ImageId, ImageId, ImageId),

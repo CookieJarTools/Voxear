@@ -668,17 +668,24 @@ fn grass_is_added_from_the_mesh_picker_and_dug_up_in_the_scene_view_each_a_step_
     click(&mut editor.ui, row);
     frame(&mut editor, &mut renderer);
     frame(&mut editor, &mut renderer);
-    let rows = ["Mesh", "Density", "Sizes", "Draw distance", "Grows", "Steepest ground", "Healthy colour"];
+    let rows =
+        ["Mesh", "Density", "Sizes", "Draw distance", "Card distance", "Grows", "Steepest ground", "Healthy colour"];
     for label in rows.into_iter().chain(["Dry colour", "Colour spread"]) {
         assert_eq!(prop_rows(&editor.ui, label).len(), 1, "the Grass tool's {label}");
     }
     let look = editor.game.engine.world.get::<voxear_render::TerrainLook>(field).unwrap().clone();
     assert!(matches!(&look.grass[..], [Some(_)]), "drawn with the cube");
 
-    // Its tint between healthy and dry, set from a terminal as the rows set it, kept in the file and drawn.
+    // Its tint between healthy and dry, and its cards past its blades, set from a terminal as the rows set them, kept
+    // in the file and drawn.
     use serde_json::json;
     let obj = voxear_editor::link::obj_ref(&editor.game, field);
-    for (name, value) in [("healthy_colour", json!([0.2, 0.8, 0.2])), ("dry_colour", json!([0.9, 0.8, 0.3]))] {
+    let values = [
+        ("healthy_colour", json!([0.2, 0.8, 0.2])),
+        ("dry_colour", json!([0.9, 0.8, 0.3])),
+        ("card_distance", json!(300.0)),
+    ];
+    for (name, value) in values {
         let args = json!({ "obj": obj, "component": "terrain", "field": name, "value": value });
         ask(&mut editor, &mut renderer, "field.set", args).unwrap_or_else(|error| panic!("{name}: {error}"));
     }
@@ -688,9 +695,14 @@ fn grass_is_added_from_the_mesh_picker_and_dug_up_in_the_scene_view_each_a_step_
     let look = editor.game.engine.world.get::<voxear_render::TerrainLook>(field).unwrap().clone();
     let tint = look.grass[0].as_ref().map(|look| look.tint.dry);
     assert_eq!(tint, Some([0.9, 0.8, 0.3]), "drawn with its tint");
-    editor.undo(&mut renderer);
-    editor.undo(&mut renderer);
+    assert_eq!(kind.card_distance, 300.0);
+    assert_eq!(look.grass[0].as_ref().map(|look| look.card_distance), Some(300.0), "drawn with its cards");
+    for _ in 0..3 {
+        editor.undo(&mut renderer);
+    }
     frame(&mut editor, &mut renderer);
+    let kind = editor.game.engine.world.get::<TerrainAsset>(field).unwrap().file.grass[0].clone();
+    assert_eq!(kind.card_distance, 0.0, "undone");
 
     let camera = editor.scene_camera().expect("the Scene view");
     let [x, y, w, h] = camera.rect;

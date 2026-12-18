@@ -4736,7 +4736,12 @@ healthy and dry colours tint each blade on the GPU by smooth noise over the leve
 vertex's own `tint`, which the surface reads in place of its instance's. Past a kind's reach the terrain's own
 fragments take its look (`terrainFarGrass`): each terrain's record points at its kinds (`GpuFarGrass`: tint, reach,
 material, cover), and the ground blends to the material's smallest mip tinted by the same noise (`grassDryness` in
-terrain_ground.slang) by density times cover, so no picture of it is kept and painting grass changes it at once. A
+terrain_ground.slang) by density times cover, so no picture of it is kept and painting grass changes it at once.
+Over that, a kind with a card distance is scattered once more, a job of its own after every kind's blades, in cells
+at least three blades' across and as large as keep the ring from where its blades thin out within 65,536 cards
+(`card_job`); its one draw is without indices, the indexed command's first four words (`grassReset`), and each card
+makes its own comb of six spikes facing the camera (`grassCardVertex`), shaded by `grassCardFragment` with
+`sampleAverage` set, so its base colour is its picture's average and solid, as the ground under it is. A
 world of blocks' ground cover goes the same way: a `.block`'s `[[ground_cover]]` rows become kinds on its world's look, each
 with the surfaces of the tops that grow it, and each view's **Ground cover scatter** walks its own chunks' faces
 looking up, and its blocks of parts' (slabs' tops), growing plants hashed from each block on those faces, so they

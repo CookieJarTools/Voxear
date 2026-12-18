@@ -6197,7 +6197,9 @@ can move earlier if it becomes a priority.
   - Measured on an RTX 3070 at 1920 × 1080, the least of 64 frames on a shared GPU: 3,600 models of 2,000 triangles
     over 1.2 km, 1.564 ms off and 1.525 ms on (119 cells, 259,200 triangles in all), baked in 0.03 s on the CPU after
     the meshes were read back. GPU culling and LODs already keep far models cheap, so the gain on the GPU is small;
-    the gain is in instances, 3,600 to 119 far off.
+    the gain is in instances, 3,600 to 119 far off. CubeGame's Greywater Basin: 9,640 furniture and loot Objs in 501
+    cells, 7.1 million triangles merged to 1.5 million (a 43 MB file) in 0.56 s; from the player's start, GPU 5.39 ms
+    off against 5.27 to 5.34 ms on, the frame's Extract 1.45 ms against 1.08 to 1.15 ms, and the picture the same.
   - Tests: cells and merging, mirrored parts, the budget shared by materials, LODs by distance, the file read back;
     on the GPU, a far mesh shown past its distance and its models not, and the other way round nearer; in the editor,
     `far_meshes.set` and `far_meshes.bake` writing the level and its `.farmeshes`, read back as baked with the level.

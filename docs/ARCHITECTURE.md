@@ -4691,7 +4691,9 @@ with or without a renderer, so trunks collide on servers too, as capsules, or as
 such as rocks (`Trunk::solid`, a Foliage's Collider row); one cut down is only marked gone, so nothing is built
 again and saves name it by its number. Grass and details are densities a byte a kind a sample, scattered on the GPU
 each frame round each view's camera on a grid fixed to the world, into runs of blades per kind and ring of
-distance, drawn by indirect draws outside the scene's instances (`grass.rs`, `shaders/grass.slang`). A world of
+distance, drawn by indirect draws outside the scene's instances (`grass.rs`, `shaders/grass.slang`). A kind's
+healthy and dry colours tint each blade on the GPU by smooth noise over the level (`grassTint`), carried in the
+vertex's own `tint`, which the surface reads in place of its instance's. A world of
 blocks' ground cover goes the same way: a `.block`'s `[[ground_cover]]` rows become kinds on its world's look, each
 with the surfaces of the tops that grow it, and each view's **Ground cover scatter** walks its own chunks' faces
 looking up, and its blocks of parts' (slabs' tops), growing plants hashed from each block on those faces, so they

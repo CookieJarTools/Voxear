@@ -605,11 +605,29 @@ fn grass_is_added_from_the_mesh_picker_and_dug_up_in_the_scene_view_each_a_step_
     click(&mut editor.ui, row);
     frame(&mut editor, &mut renderer);
     frame(&mut editor, &mut renderer);
-    for label in ["Mesh", "Density", "Sizes", "Draw distance", "Grows", "Steepest ground"] {
+    let rows = ["Mesh", "Density", "Sizes", "Draw distance", "Grows", "Steepest ground", "Healthy colour"];
+    for label in rows.into_iter().chain(["Dry colour", "Colour spread"]) {
         assert_eq!(prop_rows(&editor.ui, label).len(), 1, "the Grass tool's {label}");
     }
     let look = editor.game.engine.world.get::<voxear_render::TerrainLook>(field).unwrap().clone();
     assert!(matches!(&look.grass[..], [Some(_)]), "drawn with the cube");
+
+    // Its tint between healthy and dry, set from a terminal as the rows set it, kept in the file and drawn.
+    use serde_json::json;
+    let obj = voxear_editor::link::obj_ref(&editor.game, field);
+    for (name, value) in [("healthy_colour", json!([0.2, 0.8, 0.2])), ("dry_colour", json!([0.9, 0.8, 0.3]))] {
+        let args = json!({ "obj": obj, "component": "terrain", "field": name, "value": value });
+        ask(&mut editor, &mut renderer, "field.set", args).unwrap_or_else(|error| panic!("{name}: {error}"));
+    }
+    frame(&mut editor, &mut renderer);
+    let kind = editor.game.engine.world.get::<TerrainAsset>(field).unwrap().file.grass[0].clone();
+    assert_eq!((kind.healthy_color, kind.dry_color), ([0.2, 0.8, 0.2], [0.9, 0.8, 0.3]));
+    let look = editor.game.engine.world.get::<voxear_render::TerrainLook>(field).unwrap().clone();
+    let tint = look.grass[0].as_ref().map(|look| look.tint.dry);
+    assert_eq!(tint, Some([0.9, 0.8, 0.3]), "drawn with its tint");
+    editor.undo(&mut renderer);
+    editor.undo(&mut renderer);
+    frame(&mut editor, &mut renderer);
 
     let camera = editor.scene_camera().expect("the Scene view");
     let [x, y, w, h] = camera.rect;
@@ -3522,7 +3540,7 @@ fn pictures_and_meshes_stamp_as_layers_and_the_stamp_brush_and_the_ceiling_warni
     let fields = ask(&mut editor, &mut renderer, "obj.get", json!({ "obj": obj })).unwrap();
     let terrain_fields = fields.to_string();
     let set = |editor: &mut voxear_editor::Editor, renderer: &mut Renderer, name: &str, value: serde_json::Value| {
-        let args = json!({ "obj": obj, "component": "terrain", "field": name, "value": value });
+        let args = serde_json::json!({ "obj": obj, "component": "terrain", "field": name, "value": value });
         ask(editor, renderer, "field.set", args).unwrap_or_else(|error| panic!("{error}\n{terrain_fields}"))
     };
     set(&mut editor, &mut renderer, "height", json!(20000.0));

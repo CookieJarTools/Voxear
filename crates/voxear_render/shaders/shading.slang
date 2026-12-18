@@ -48,6 +48,8 @@ struct VertexOut
     float2 lightmapUv : TEXCOORD1;
     // What its custom shader's `varying` worked out at its vertices, for `surface` to read in between (custom.slang).
     float4 varying : VARYING;
+    // A tint of its own, RGBA8, in place of its instance's (`fade.z`): a blade of grass's; 0 for none.
+    nointerpolation uint tint : TINT;
 };
 
 struct FragmentOut
@@ -132,6 +134,7 @@ VertexOut forwardVertex(uint instanceIndex, uint lod, uint fade, uint cluster, u
     o.previousClip = transform(push.frame->prevViewProj, previous);
     o.moved = moved + swayed;
     o.varying = varying;
+    o.tint = 0;
     o.hidden = float(v.wind >> 24) / 255.0;
     // A rigid mesh's own lightmap UVs, beside its vertices.
     o.lightmapUv = instance.baked != 0 && instance.posed == 0 && instance.bones == 0 ? buffers()->lightmapUvs[mesh.vertexOffset + vertexIndex] : 0.0;
@@ -162,6 +165,7 @@ VertexOut impostorVertex(Instance instance, uint instanceIndex, float2 corner, u
     o.moved = 0.0;
     o.hidden = 0.0;
     o.lightmapUv = 0.0;
+    o.tint = 0;
     o.varying = varyingAt(frame, o, instance.model.c3.xyz);
     return o;
 }
@@ -1489,8 +1493,8 @@ FragmentOut shadeSurface(VertexOut input, bool frontFacing)
     {
         discard;
     }
-    // A plant's own tint, between its Foliage's healthy and dry colours.
-    uint tint = asuint(buffers()->instances[input.instance].fade.z);
+    // A plant's own tint, between its Foliage's healthy and dry colours, or a blade of grass's.
+    uint tint = input.tint != 0 ? input.tint : asuint(buffers()->instances[input.instance].fade.z);
     if (tint != 0)
     {
         base.rgb *= float3(tint & 0xFF, (tint >> 8) & 0xFF, (tint >> 16) & 0xFF) / 255.0;

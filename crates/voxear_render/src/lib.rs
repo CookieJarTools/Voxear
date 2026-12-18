@@ -237,7 +237,7 @@ pub use decals::{BuiltinDecal, Decal, DecalPicture, HitDecal, HitMark, HitMarks,
 pub use mist::{MAX_MIST_POINTS, MIST_RISE, Mist, MistTrail};
 pub use print_ghost::{GHOST_GREEN, GHOST_RED, MAX_PRINT_GHOSTS, PrintGhost, PrintGhostLook, PrintGhosts};
 pub use smoke::{SMOKE_GRID, Smoke, SmokeBlast, SmokeCue, SmokeFill, SmokeHoles, SmokeShot, smoke_origin};
-pub use grass::{GrassLook, GroundCoverLook};
+pub use grass::{GrassLook, GrassTint, GroundCoverLook};
 pub use blocks::{
     BlockCounts, BlockLight, BlockLook, BlockTints, BlockVoxels, GpuBlockMotion, GpuMotionKey, GpuMovingBlock, MAX_BLOCK_SURFACES,
     MAX_MOTIONS, MAX_MOVING,

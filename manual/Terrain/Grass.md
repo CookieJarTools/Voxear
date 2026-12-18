@@ -22,6 +22,8 @@ Pick **Grass** along the top of the Terrain in the Inspector. Its kinds are list
 | Grows | **Everywhere**, only where **Painted**, or **On Surfaces**: on the surface picked under **On surface**, as thickly as that surface covers (see [[Surfaces]]) |
 | Steepest ground | The steepest slope it grows on, in degrees; it thins out over the last five |
 | Springs back | How many seconds it takes to stand up again where it was trodden flat. 0 leaves it flat |
+| Healthy colour, Dry colour | Two colours the blades are tinted between: each blade takes some of each, in patches, so a field is greener in places and drier in others. White for both, as a new kind starts, leaves the blades as made |
+| Colour spread | How wide the patches of healthy and dry are, in metres |
 
 Grass on a surface follows the surface: paint mud over a field and the grass on the field goes with it, and grass by height and slope rules grows wherever those rules say.
 

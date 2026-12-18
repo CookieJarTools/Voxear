@@ -390,6 +390,7 @@ fn grass_grows_thickly_where_its_densities_say_more_blades_than_the_scene_has_ro
         scale: [0.12, 0.15],
         draw_distance: 80.0,
         springs_back: 20.0,
+        tint: voxear_render::GrassTint::default(),
     };
     let look = TerrainLook { grass: Arc::from([Some(look)]), ..TerrainLook::new(grey.unwrap(), 4.0) };
     world.spawn((terrain, look, Transform::default()));
@@ -414,6 +415,50 @@ fn grass_grows_thickly_where_its_densities_say_more_blades_than_the_scene_has_ro
     let bare = green_share(right - 20, right + 60);
     assert!(thick > 0.3, "the left half grassy: {thick}");
     assert!(bare < 0.02, "none on the right: {bare}");
+}
+
+#[test]
+fn grass_is_tinted_between_its_healthy_and_dry_colours_in_patches() {
+    use std::sync::Arc;
+    use voxear_render::{GrassLook, GrassTint, Primitive};
+    use voxear_terrain::grass::{GrassMap, GrassTile};
+    let Some(mut renderer) = renderer() else { return };
+    let mut world = World::new();
+    let side = voxear_terrain::TILE_SAMPLES;
+    let map = GrassMap::from_tiles(1, 1, 1, vec![Arc::new(GrassTile::from_samples(vec![255; (side * side) as usize]))]);
+    let terrain = Terrain { grass: Some(Arc::new(map)), ..Terrain::new(Heightmap::flat(1, 1, 0.5, 0.0)) };
+    let grey = renderer.add_material(&MaterialDesc { base_color: [0.1, 0.1, 0.1, 1.0], ..MaterialDesc::default() });
+    let white = renderer.add_material(&MaterialDesc { base_color: [1.0; 4], ..MaterialDesc::default() });
+    let cube = renderer.primitive(Primitive::Cube).unwrap();
+    // White blades, green where healthy and straw where dry, in patches 4 m across.
+    let tint = GrassTint { healthy: [0.2, 0.8, 0.2], dry: [0.9, 0.8, 0.3], spread: 4.0 };
+    let look = GrassLook {
+        mesh: cube,
+        material: white.unwrap(),
+        density: 40.0,
+        scale: [0.12, 0.15],
+        draw_distance: 80.0,
+        springs_back: 20.0,
+        tint,
+    };
+    let look = TerrainLook { grass: Arc::from([Some(look)]), ..TerrainLook::new(grey.unwrap(), 4.0) };
+    world.spawn((terrain, look, Transform::default()));
+    look_down(&mut world, 30.0);
+    renderer.set_view_options(ViewOptions { debug_view: voxear_render::DEBUG_VIEW_UNLIT, ..ViewOptions::default() });
+    let pixels = render(&mut renderer, &world, 3);
+    keep_image("terrain grass tinted.png", &pixels);
+    let (mut healthy, mut dry, mut white_left) = (0, 0, 0);
+    for y in 10..HEIGHT - 10 {
+        for x in 10..WIDTH - 10 {
+            let [r, g, b] = rgb_at(&pixels, x, y);
+            healthy += usize::from(g > r + 80 && g > b + 80);
+            dry += usize::from(r > b + 100 && g > b + 80 && r > 150);
+            white_left += usize::from(r > 200 && g > 200 && b > 200);
+        }
+    }
+    let all = ((WIDTH - 20) * (HEIGHT - 20)) as usize;
+    assert!(healthy * 20 > all && dry * 20 > all, "both kinds of patch: {healthy} green, {dry} straw of {all}");
+    assert!(white_left * 100 < all, "every blade tinted: {white_left} white");
 }
 
 #[test]
@@ -616,6 +661,7 @@ fn grass_lies_flat_where_a_track_maker_trod_and_stands_up_again_over_its_kinds_t
         scale: [0.3, 0.3],
         draw_distance: 80.0,
         springs_back,
+        tint: voxear_render::GrassTint::default(),
     };
     let look = TerrainLook { grass: Arc::from([Some(kind(0.0))]), ..TerrainLook::new(grey.unwrap(), 4.0) };
     let field = world.spawn((terrain, look, Transform::default()));
@@ -966,6 +1012,7 @@ fn ground_dug_out_of_a_terrain_is_drawn_in_its_dug_surface_with_no_gap_at_its_ri
         scale: [0.1, 0.1],
         draw_distance: 80.0,
         springs_back: 20.0,
+        tint: voxear_render::GrassTint::default(),
     };
     let look =
         TerrainLook { surfaces: surfaces.into(), grass: Arc::from([Some(blades)]), ..TerrainLook::new(plain, 4.0) };

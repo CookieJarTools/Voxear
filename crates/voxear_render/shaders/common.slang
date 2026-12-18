@@ -2272,6 +2272,12 @@ struct GrassJob
     uint capacities[6];
     // Where its first cell's corner is in the world, cells counted from the level's middle (src/grass.rs).
     float2 corner;
+    // The linear colours its blades are tinted between, in patches `spread` metres across; a spread of 0 for blades
+    // left as made.
+    float3 healthy;
+    float spread;
+    float3 dry;
+    float tintPad;
 };
 
 // A blade as a view keeps it: where it stands, and packed, its turn (10 bits), its size between its kind's

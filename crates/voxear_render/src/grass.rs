@@ -48,6 +48,39 @@ pub struct GrassLook {
     /// How long it takes to stand up again where a Track Maker trod it
     /// flat, in seconds; 0 for it to stay flat.
     pub springs_back: f32,
+    /// The colours its blades are tinted between, in patches.
+    pub tint: GrassTint,
+}
+
+/// The colours a kind of grass's blades are tinted between, in sRGB, each
+/// blade taking some of each by noise over the level in patches `spread`
+/// metres across. White for both, as it starts, leaves them as made.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GrassTint {
+    pub healthy: [f32; 3],
+    pub dry: [f32; 3],
+    pub spread: f32,
+}
+
+impl Default for GrassTint {
+    fn default() -> Self {
+        Self { healthy: [1.0; 3], dry: [1.0; 3], spread: 8.0 }
+    }
+}
+
+impl GrassTint {
+    /// The two colours made linear, as the shaders mix them, and the
+    /// spread; all 0 for blades left as made, which the shaders skip.
+    fn gpu(&self) -> ([f32; 3], [f32; 3], f32) {
+        if self.healthy == [1.0; 3] && self.dry == [1.0; 3] {
+            return ([0.0; 3], [0.0; 3], 0.0);
+        }
+        let linear = |c: f32| {
+            let c = c.clamp(0.0, 1.0);
+            if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+        };
+        (self.healthy.map(linear), self.dry.map(linear), self.spread.max(0.1))
+    }
 }
 
 /// One kind of plant a world of blocks grows on its blocks' tops (see
@@ -127,6 +160,12 @@ pub struct GpuGrassJob {
     /// world's middle moves (see `voxear_scene::WorldOrigin`), and stands
     /// exactly where it should however far out.
     pub corner: [f32; 2],
+    /// Its tint's colours, linear, and the patches' size in metres; a
+    /// spread of 0 for blades left as made.
+    pub healthy: [f32; 3],
+    pub spread: f32,
+    pub dry: [f32; 3],
+    pub _pad: f32,
 }
 
 /// One draw, as its vertex shader reads it: where its blades start, its job.
@@ -229,6 +268,7 @@ pub(crate) fn gather(
             scale: look.scale,
             draw_distance: look.draw_distance,
             springs_back: COVER_SPRINGS_BACK,
+            tint: GrassTint::default(),
         };
         wanted.push((Source::Cover(number), grass));
     }
@@ -298,7 +338,11 @@ pub(crate) fn gather(
         };
         let terrain = &drawn[number];
         let lod_count = MAX_LODS;
+        let (healthy, dry, spread) = look.tint.gpu();
         let mut job = GpuGrassJob {
+            healthy,
+            dry,
+            spread,
             terrain: number as u32,
             kind: kind as u32,
             cell_size: cell,
@@ -538,7 +582,7 @@ mod tests {
 
     #[test]
     fn a_ring_has_room_for_a_blade_in_every_cell_it_reaches() {
-        const { assert!(size_of::<GpuGrassJob>() == 140 && size_of::<GpuGrassDraw>() == 8) };
+        const { assert!(size_of::<GpuGrassJob>() == 172 && size_of::<GpuGrassDraw>() == 8) };
         // The shaders find the ground cover's words past room for 384 draws (`grassCoverWords`).
         const { assert!(MAX_GRASS_DRAWS == 384 && COVER_AT == JOBS_SIZE + 384 * 8 && COVER_AT % 4 == 0) };
         // A disc 10 m round of half-metre cells: about 1,257 cells, and its edge's.

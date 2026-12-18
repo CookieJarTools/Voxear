@@ -1341,6 +1341,11 @@ pub fn grass_look(
         scale: kind.scale,
         draw_distance: kind.draw_distance.max(1.0),
         springs_back: kind.springs_back.max(0.0),
+        tint: voxear_render::GrassTint {
+            healthy: kind.healthy_color,
+            dry: kind.dry_color,
+            spread: kind.color_spread,
+        },
     })
 }
 

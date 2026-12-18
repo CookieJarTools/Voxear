@@ -68,6 +68,32 @@ pub struct Grass {
     /// it is painted.
     #[serde(default, skip_serializing_if = "is_nothing")]
     pub paint: u32,
+    /// The colours its blades are tinted between, in sRGB, each taking some
+    /// of each by noise over the level, in patches `color_spread` metres
+    /// across: a field greener in places and drier in others. White for both
+    /// leaves the blades as made.
+    #[serde(default = "white", skip_serializing_if = "is_white")]
+    pub healthy_color: [f32; 3],
+    #[serde(default = "white", skip_serializing_if = "is_white")]
+    pub dry_color: [f32; 3],
+    #[serde(default = "spread", skip_serializing_if = "is_spread")]
+    pub color_spread: f32,
+}
+
+fn white() -> [f32; 3] {
+    [1.0; 3]
+}
+
+fn is_white(color: &[f32; 3]) -> bool {
+    *color == [1.0; 3]
+}
+
+fn spread() -> f32 {
+    8.0
+}
+
+fn is_spread(value: &f32) -> bool {
+    *value == spread()
 }
 
 fn four() -> f32 {
@@ -134,6 +160,9 @@ impl Grass {
             steepest: steep(),
             springs_back: twenty(),
             paint: 0,
+            healthy_color: white(),
+            dry_color: white(),
+            color_spread: spread(),
         }
     }
 }

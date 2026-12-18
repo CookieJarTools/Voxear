@@ -251,6 +251,10 @@ pub enum TerrainField {
     GrassSurface,
     GrassSteepest,
     GrassSpringsBack,
+    /// The colours its blades are tinted between, and the patches' size.
+    GrassHealthy,
+    GrassDry,
+    GrassSpread,
     /// Add Grass's picker: a new kind of grass of the mesh picked.
     NewGrass,
 }
@@ -282,7 +286,7 @@ fn grass_fields(grass: &Grass) -> Vec<TerrainField> {
     if grass.cover == GrassCover::Surfaces {
         fields.push(F::GrassSurface);
     }
-    fields.extend([F::GrassSteepest, F::GrassSpringsBack]);
+    fields.extend([F::GrassSteepest, F::GrassSpringsBack, F::GrassHealthy, F::GrassDry, F::GrassSpread]);
     fields
 }
 
@@ -537,6 +541,9 @@ pub fn label(field: TerrainField) -> &'static str {
         F::GrassSurface => "On surface",
         F::GrassSteepest => "Steepest ground",
         F::GrassSpringsBack => "Springs back",
+        F::GrassHealthy => "Healthy colour",
+        F::GrassDry => "Dry colour",
+        F::GrassSpread => "Colour spread",
     }
 }
 
@@ -561,7 +568,7 @@ pub fn unit(world: &World, entity: Entity, field: TerrainField) -> Option<&'stat
         F::Width | F::Step | F::Radius | F::Heights | F::BrushSize | F::BrushHeight | F::BrushStep | F::BumpSize => {
             Some("m")
         }
-        F::TileSize | F::BreakupSize | F::GrassDistance => Some("m"),
+        F::TileSize | F::BreakupSize | F::GrassDistance | F::GrassSpread => Some("m"),
         F::FarSize | F::Curvatures | F::CurvatureSize | F::Basemap => Some("m"),
         F::Flows => Some("ha"),
         F::GrassDensity => Some("per m²"),
@@ -737,6 +744,9 @@ pub fn get(game: &Game, entity: Entity, field: TerrainField) -> Option<Value> {
         }
         F::GrassSteepest => Value::Number(grass()?.steepest),
         F::GrassSpringsBack => Value::Number(grass()?.springs_back),
+        F::GrassHealthy => Value::Color(grass()?.healthy_color),
+        F::GrassDry => Value::Color(grass()?.dry_color),
+        F::GrassSpread => Value::Number(grass()?.color_spread),
         F::Brush => {
             let at = BrushKind::ALL.iter().position(|&k| k == brush.kind).unwrap_or_default();
             choice(at, BrushKind::ALL.map(BrushKind::name).to_vec())
@@ -942,7 +952,10 @@ pub fn set(game: &mut Game, entity: Entity, field: TerrainField, value: Value) -
         | F::GrassCover
         | F::GrassSurface
         | F::GrassSteepest
-        | F::GrassSpringsBack => {
+        | F::GrassSpringsBack
+        | F::GrassHealthy
+        | F::GrassDry
+        | F::GrassSpread => {
             return change_grass(game, entity, |grass| set_grass(grass, field, &value));
         }
         F::HeightMask | F::Heights | F::SlopeMask | F::Slopes | F::Feather
@@ -984,6 +997,9 @@ fn set_grass(grass: &mut Grass, field: TerrainField, value: &Value) {
         (F::GrassSurface, Value::Choice(at, _)) => grass.surfaces = vec![*at as u32],
         (F::GrassSteepest, v) => grass.steepest = number(v).unwrap_or(grass.steepest).clamp(0.0, 90.0),
         (F::GrassSpringsBack, v) => grass.springs_back = number(v).unwrap_or(grass.springs_back).clamp(0.0, 3600.0),
+        (F::GrassHealthy, Value::Color(color)) => grass.healthy_color = color.map(|c| c.clamp(0.0, 1.0)),
+        (F::GrassDry, Value::Color(color)) => grass.dry_color = color.map(|c| c.clamp(0.0, 1.0)),
+        (F::GrassSpread, v) => grass.color_spread = number(v).unwrap_or(grass.color_spread).clamp(0.1, 1000.0),
         _ => {}
     }
 }
@@ -1318,6 +1334,11 @@ fn restyle(game: &mut Game, entity: Entity) {
                 scale: kind.scale,
                 draw_distance: kind.draw_distance.max(1.0),
                 springs_back: kind.springs_back.max(0.0),
+                tint: voxear_render::GrassTint {
+                    healthy: kind.healthy_color,
+                    dry: kind.dry_color,
+                    spread: kind.color_spread,
+                },
             })
         })
         .collect();

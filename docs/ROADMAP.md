@@ -3252,8 +3252,12 @@ is worked out on the CPU, the same on every machine; drawing, culling and erosio
   painting; GPU (half a field of 85,000 blades drawn, half bare); the editor (grass added and dug up, undone); grass
   grown on load. Manual: Grass. Scripts dig grass up or grow it, every kind or one by its mesh
   (`Terrain.ClearGrass(point, radius, kind)`, `GrowGrass`, `TerrainEdit.Grass`; a terrain without that kind is
-  left alone); test: flowers dug from a field of grass and flowers, the grass left. Still to come: scatter layers by
-  rule for placed plants, a basemap and impostors for far grass, and the grass's own tint between healthy and dry.
+  left alone); test: flowers dug from a field of grass and flowers, the grass left. Each kind's Healthy and Dry
+  colour and Colour spread tint its blades in patches over the level, worked out on the GPU from smooth noise on
+  whole-number cells, two octaves turned against each other (`grassTint`, a blade's tint carried in
+  `VertexOut.tint` in place of its instance's); tests: a white field drawn green and straw in patches, every blade
+  tinted; the rows set from a terminal and drawn. Still to come: scatter layers by rule for placed plants, and a
+  basemap and impostors for far grass.
 - ~~**Changing terrain from scripts:**~~ done: edits (raise, crater with its rim, flatten, paint a surface, cut or
   fill holes, grow or clear grass) as small commands applied straight to the tiles they reach, in nothing but sums,
   products, square roots and smoothsteps, heights to whole 1/1024 m steps, so the same edits make the same ground on

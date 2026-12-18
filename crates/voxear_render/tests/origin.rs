@@ -138,6 +138,7 @@ fn patterned(renderer: &mut Renderer, origin: voxear_core::math::I64Vec3, out: V
         scale: [0.08, 0.5],
         draw_distance: 40.0,
         springs_back: 0.0,
+        tint: voxear_render::GrassTint::default(),
     };
     let look = TerrainLook { grass: Arc::from([Some(grass)]), ..TerrainLook::new(ground.unwrap(), 4.0) };
     world.spawn((terrain, look, Transform::from_position(out + Vec3::new(-64.0, 0.0, -20.0))));

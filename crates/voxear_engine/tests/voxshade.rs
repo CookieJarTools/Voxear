@@ -154,7 +154,13 @@ fn the_graph_hologram_and_sway_draw_what_the_hand_written_ones_do_at_the_same_co
 }
 
 /// A long chain of work on two numbers alone, made brighter or darker by
-/// the way the surface faces the camera, and tinted.
+/// the way the surface faces the camera, and tinted. A hundred and fifty
+/// links: with two hundred, the forward module as a whole is past what the
+/// Slang 2026.18.2 of Arch's package compiles (it aborts with an internal
+/// error, each entry point alone compiling), though the Slang the engine
+/// ships, of the same version, compiles it.
+const LINKS: usize = 150;
+
 fn property_heavy() -> Graph {
     let mut g = Graph::new("Heavy");
     let a = g.add_property("start", PropertyKind::Number, [0.7; 4]);
@@ -164,7 +170,7 @@ fn property_heavy() -> Graph {
     let b = g.add(NodeKind::Property { property: b }, [0.0; 2]);
     let tint = g.add(NodeKind::Property { property: tint }, [0.0; 2]);
     let mut x = a;
-    for _ in 0..200 {
+    for _ in 0..LINKS {
         let times = g.add(NodeKind::Math { op: MathOp::Multiply }, [0.0; 2]);
         g.link(x, 0, times, 0);
         g.link(b, 0, times, 1);
@@ -195,7 +201,7 @@ fn work_on_a_graphs_properties_alone_done_once_on_the_cpu_draws_the_same_and_cos
     let every_pixel = compile_with(&graph, Options { hoist: false, ..Options::default() }).unwrap();
     assert_eq!(hoisted.derived.types().len(), 1, "the chain's end, handed on: {}", hoisted.source);
     assert_eq!(hoisted.source.matches("sin(").count(), 0, "{}", hoisted.source);
-    assert_eq!(every_pixel.source.matches("sin(").count(), 200);
+    assert_eq!(every_pixel.source.matches("sin(").count(), LINKS);
     let guid = |n: u32| format!("{n:032x}").parse::<AssetGuid>().unwrap();
     let project = vec![
         (guid(1), "Shaders/Heavy.voxshade".to_string(), graph.to_toml()),

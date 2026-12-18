@@ -4866,7 +4866,10 @@ has the vines it has among its neighbours. A `.voxplant` with `vines` grows them
 each chunk's faces merged by surface are its collision mesh and its mesh for the GI's rays, each point keeping its
 surface (`ChunkMesh::surfaces`), so the rays' hits take the colour of the face they meet (`mesh::PROXY_MATERIAL`; a
 smooth chunk's mesh for rays is its first coarser level, half a block off at most and half as many triangles,
-`RAYS_LEVEL`, each point its top's, sides' or bottom's surface by the way it faces). A mesh for rays is solid ground:
+`RAYS_LEVEL`, each point its top's, sides' or bottom's surface by the way it faces; a chunk of cubes 3 chunks and more
+off is laid to cells of 2 blocks, and 6 and more to cells of 4, `RAYS_CELLS`, its corners moved to the nearest cell's
+and the faces left flat dropped, so it stays closed, and its cells change a chunk past where they change, `rays_cell`).
+A mesh for rays is solid ground:
 a crown of leaf blocks is no cut-out sheet to them, though it bounces its leaves' colour. The ray meshes are kept in
 the meshes' shared pool of eight million vertices, as the world's lighting, within its share of it beside models
 (see "Who holds the shared space"), room for a world of cubes 900 blocks across and more beside the models; the shapes made on

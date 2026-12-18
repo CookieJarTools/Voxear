@@ -4320,10 +4320,17 @@ is worked out on the CPU, the same on every machine; drawing, culling and erosio
   once for every chunk coming (it staged 474 MB for 220) and takes 16 MB of them a frame, the old pool drawn until
   the new one has them all. Costs: a smooth world loads slower (three levels a chunk, Voxel Terrain 34 ms
   to 67). Not done: the coarse rings made and kept on the GPU, as nothing but drawing needs them; coarser levels past
-  the chunks' fixed sides (resampled blocks); a coarser mesh for the GI's
-  rays (very large worlds still fill lighting's share of the shared mesh pool); a frame's draws merged across a chunk's levels; ground
+  the chunks' fixed sides (resampled blocks); a frame's draws merged across a chunk's levels; ground
   generated per metre rather than per block, as noise for caves and overhangs is worked out for every block under
   the surface.
+- ~~**A coarser mesh for the GI's rays far off:**~~ done: a world of cubes' chunks 3 chunks and more from the camera
+  are given to the GI's rays laid to cells of 2 blocks, and from 6 chunks to cells of 4, each corner of its faces
+  moved to the nearest cell's and the faces left flat dropped, so the mesh stays closed and keeps its faces'
+  surfaces. A chunk's cells change a chunk past where they change, so one about as far off is not made again back
+  and forth. On a copy of an endless world of blocks: its lighting held 6.27M vertices in 974 chunks and left the
+  farthest out of the rays, and now holds 1.05M in 1508, every chunk it streams, the frame's median 12.1 → 9.8 ms
+  on the GPU. Tests: a rough chunk's 7520 triangles for rays are 2504 in cells of 2 and 868 in cells of 4, closed
+  but along its sides, on the chunk, every corner a surface; the cells change past where they change.
 - ~~**Room for models beside a world's lighting:**~~ done: a model loaded or spawned at any time fits beside a
   streamed world of blocks. Its chunks' meshes for the GI's and sound's rays take at most 75% of the space every
   mesh shares (`[quality] block_lighting`, Project Settings ▸ Quality ▸ Block Worlds ▸ Lighting share), the rest

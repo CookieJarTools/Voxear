@@ -290,6 +290,52 @@ const PROXY_SWAP_MARGIN: f32 = 2.0;
 /// level is, it lets no light through between them.
 const RAYS_LEVEL: usize = 1;
 
+/// How far off, in chunks, a chunk of cubes' mesh for rays has its corners
+/// snapped to cells of so many blocks a side (see [`snapped`]): the GI's
+/// rays see the ground near as it is, and further off as coarse as its
+/// light needs, so a far view's chunks fit in lighting's share.
+const RAYS_CELLS: [(f32, u32); 2] = [(3.0, 2), (6.0, 4)];
+
+/// The cells a chunk of cubes `away` chunks off has its mesh for rays
+/// snapped to (see [`RAYS_CELLS`]); `made`, those its mesh has now, kept
+/// while the chunk is within one chunk of where they change, so a chunk
+/// near there is not made again each time the camera moves.
+fn rays_cell(away: f32, made: Option<u32>) -> u32 {
+    let at = |away: f32| RAYS_CELLS.iter().rev().find(|(from, _)| away >= *from).map_or(1, |(_, cell)| *cell);
+    match made {
+        Some(made) if at(away - 1.0) <= made && made <= at(away + 1.0) => made,
+        _ => at(away),
+    }
+}
+
+/// A chunk of cubes' faces for rays, its corners snapped to cells `cell`
+/// blocks a side, in blocks from its corner, with each corner's surface:
+/// what lies within a cell is gone, and so are the corners no face keeps.
+/// Every face lies along the axes, so its edges stay on their lines and no
+/// hole opens within the chunk; and a chunk's sides lie on its cells, so
+/// chunks snapped alike meet as they did.
+fn snapped(mesh: &ChunkMesh, cell: u32) -> (Vec<[f32; 3]>, Vec<Option<u8>>, Vec<u32>) {
+    let size = cell.max(1) as f32;
+    let at = |i: u32| mesh.positions[i as usize].map(|v| (v / size).round() * size);
+    let mut kept = vec![u32::MAX; mesh.positions.len()];
+    let (mut positions, mut surfaces, mut indices) = (Vec::new(), Vec::new(), Vec::new());
+    for triangle in mesh.indices.chunks_exact(3) {
+        let [a, b, c] = [0, 1, 2].map(|i| Vec3::from(at(triangle[i])));
+        if (b - a).cross(c - a).length_squared() < 1e-6 {
+            continue;
+        }
+        for &i in triangle {
+            if kept[i as usize] == u32::MAX {
+                kept[i as usize] = positions.len() as u32;
+                positions.push(at(i));
+                surfaces.push(mesh.surfaces.get(i as usize).copied());
+            }
+            indices.push(kept[i as usize]);
+        }
+    }
+    (positions, surfaces, indices)
+}
+
 /// A world of blocks as `shaders/blocks.slang` reads it (`BlockWorld` in
 /// `shaders/common.slang`).
 #[repr(C)]
@@ -1056,9 +1102,10 @@ fn merged(mut picked: Vec<[u32; 2]>) -> Vec<[u32; 2]> {
 
 /// A chunk's mesh for rays: the chunk it was made from, how many vertices
 /// and indices it takes, which of its world's surfaces' changes it was
-/// painted after (see `Pool::painted`), and its most common surface, worked
-/// out once for how it sounds (see `ACOUSTIC_ROCK`).
-type Proxy = (Arc<ChunkMesh>, MeshHandle, [usize; 2], u32, Option<usize>);
+/// painted after (see `Pool::painted`), its most common surface, worked
+/// out once for how it sounds (see `ACOUSTIC_ROCK`), and the cells its
+/// corners are snapped to (see [`rays_cell`]).
+type Proxy = (Arc<ChunkMesh>, MeshHandle, [usize; 2], u32, Option<usize>, u32);
 
 /// One world's chunks on the GPU: one buffer, each slot's chunk's place in
 /// blocks, then the quads (or, drawn smooth, its triangles' corners); and
@@ -1557,7 +1604,7 @@ const SMOOTH_TOP: f32 = 0.775;
 /// looks, every corner takes the instance's material and `uv_scale`.
 fn proxy(
     mesh: &ChunkMesh,
-    smooth: bool,
+    (smooth, cell): (bool, u32),
     block_size: f32,
     from: Vec3,
     (looks, uv_scale): (&[SurfaceLook], f32),
@@ -1565,6 +1612,11 @@ fn proxy(
     let (positions, kinds, indices) = match smooth {
         true => voxear_terrain::blocks::smooth::level_triangles(mesh, RAYS_LEVEL),
         false => (mesh.positions.clone(), Vec::new(), mesh.indices.clone()),
+    };
+    // Further off, a chunk of cubes' corners snapped to coarser cells.
+    let (positions, cube_surfaces, indices) = match !smooth && cell > 1 {
+        true => snapped(mesh, cell),
+        false => (positions, mesh.surfaces.iter().map(|&s| Some(s)).collect(), indices),
     };
     let points: Vec<Vec3> = positions.iter().map(|&p| Vec3::from(p) * block_size).collect();
     let mut ways = vec![Vec3::ZERO; points.len()];
@@ -1596,7 +1648,7 @@ fn proxy(
                     up if up <= -SMOOTH_TOP => bottom,
                     _ => sides,
                 }),
-                false => mesh.surfaces.get(at).copied(),
+                false => cube_surfaces.get(at).copied().flatten(),
             };
             // As the shaders read a surface: the last where it has more than the world.
             let look = surface.filter(|_| !looks.is_empty()).map(|s| &looks[usize::from(s).min(looks.len() - 1)]);
@@ -1858,19 +1910,26 @@ impl BlockWorlds {
                 let uv_scale = 1.0 / blocks.block_size.max(0.01);
                 let order = std::mem::take(&mut pool.order);
                 let paint = pool.painted.1;
-                let unmade = |proxies: &HashMap<[i32; 3], Proxy>, key: &[i32; 3], mesh: &Arc<ChunkMesh>| {
-                    !proxies
-                        .get(key)
-                        .is_some_and(|(made, _, _, painted, _)| Arc::ptr_eq(made, mesh) && *painted == paint)
+                // The cells a chunk's mesh for rays is snapped to there: a smooth chunk's none.
+                let cell_for = |proxies: &HashMap<[i32; 3], Proxy>, key: &[i32; 3], away: f32| match blocks.smooth {
+                    true => 1,
+                    false => rays_cell(away, proxies.get(key).map(|proxy| proxy.5)),
+                };
+                let unmade = |proxies: &HashMap<[i32; 3], Proxy>, key: &[i32; 3], mesh: &Arc<ChunkMesh>, away: f32| {
+                    let cell = cell_for(proxies, key, away);
+                    !proxies.get(key).is_some_and(|(made, _, _, painted, _, made_cell)| {
+                        Arc::ptr_eq(made, mesh) && *painted == paint && *made_cell == cell
+                    })
                 };
                 // Uploaded and built together, waited for once.
                 let batch = gpu.batch();
                 let mut made_to = order.len();
                 for (index, &(key, away)) in order.iter().enumerate().skip(pool.made_to) {
                     let Some(mesh) = blocks.meshes.get(&key) else { continue };
-                    if !unmade(&pool.proxies, &key, mesh) {
+                    if !unmade(&pool.proxies, &key, mesh, away) {
                         continue;
                     }
+                    let cell = cell_for(&pool.proxies, &key, away);
                     made_to = index;
                     if proxies_left == 0 {
                         all = false;
@@ -1886,7 +1945,8 @@ impl BlockWorlds {
                         )),
                         false => {
                             let making = voxear_core::profile_marker!("Ray Mesh Make").scope();
-                            let data = proxy(mesh, blocks.smooth, blocks.block_size, from, (&look.surfaces, uv_scale));
+                            let data =
+                                proxy(mesh, (blocks.smooth, cell), blocks.block_size, from, (&look.surfaces, uv_scale));
                             let lods = crate::lod::rays_only(&data);
                             drop(making);
                             let _uploading = voxear_core::profile_marker!("Ray Mesh Upload").scope();
@@ -1910,7 +1970,7 @@ impl BlockWorlds {
                             let next = order[index + 1..]
                                 .iter()
                                 .filter_map(|(key, away)| blocks.meshes.get(key).map(|mesh| (key, mesh, *away)))
-                                .filter(|(key, mesh, _)| unmade(&pool.proxies, key, mesh))
+                                .filter(|(key, mesh, away)| unmade(&pool.proxies, key, mesh, *away))
                                 .take(PROXIES_A_FRAME - 1)
                                 .map(|(_, mesh, away)| ([mesh.positions.len(), mesh.indices.len()], away));
                             let wanting = std::iter::once((room, away)).chain(next);
@@ -1936,7 +1996,8 @@ impl BlockWorlds {
                     };
                     // Its most common surface worked out once, for how it sounds (see `ACOUSTIC_ROCK`).
                     let surface = most_common_surface(mesh);
-                    if let Some((_, old, ..)) = pool.proxies.insert(key, (mesh.clone(), handle, room, paint, surface)) {
+                    let made = (mesh.clone(), handle, room, paint, surface, cell);
+                    if let Some((_, old, ..)) = pool.proxies.insert(key, made) {
                         assets.free_mesh(old, frame_index);
                     }
                     changed = true;
@@ -2000,7 +2061,9 @@ impl BlockWorlds {
                     };
                     let proxies = pool.proxies.iter();
                     proxies
-                        .map(|(key, (chunk, mesh, _, _, surface))| (*mesh, at(key), acoustic(*surface), cut_out(chunk)))
+                        .map(|(key, (chunk, mesh, _, _, surface, _))| {
+                            (*mesh, at(key), acoustic(*surface), cut_out(chunk))
+                        })
                         .collect()
                 })
                 .clone();
@@ -3104,14 +3167,14 @@ mod tests {
             }
         }
         let cubes = voxear_terrain::blocks::mesh::mesh_chunk(&map, [0, 0, 0], &faces);
-        let rays = proxy(&cubes, false, 1.0, Vec3::ZERO, (&looks, 1.0));
+        let rays = proxy(&cubes, (false, 1), 1.0, Vec3::ZERO, (&looks, 1.0));
         assert!(rays.vertices.iter().all(painted));
         let top = rays.vertices.iter().find(|vertex| vertex.normal[1] > 0.5 && vertex.position[0] > 0.0).unwrap();
         assert_eq!(top.uv[0], top.position[0] / 2.0, "the top's picture two blocks across");
         let bottom = rays.vertices.iter().find(|vertex| vertex.normal[1] < -0.5 && vertex.position[0] > 0.0).unwrap();
         assert_eq!(bottom.uv[0], bottom.position[0] / 4.0);
         // With no looks, the instance's material, the world's picture size.
-        let plain = proxy(&cubes, false, 1.0, Vec3::ZERO, (&[], 0.5));
+        let plain = proxy(&cubes, (false, 1), 1.0, Vec3::ZERO, (&[], 0.5));
         assert!(plain.vertices.iter().all(|vertex| vertex.wind == NO_WIND_MASKS));
         assert_eq!(plain.vertices[0].uv, rays.vertices[0].uv.map(|v| v / 2.0));
         // A smooth ball: its top's material where it faces up, its bottom's where it faces down, its sides' between.
@@ -3120,11 +3183,84 @@ mod tests {
             map.set_cell(at, block, fill);
         }
         let ball = smooth::mesh_chunk(&map, [0, 0, 0], &faces);
-        let rays = proxy(&ball, true, 1.0, Vec3::ZERO, (&looks, 1.0));
+        let rays = proxy(&ball, (true, 1), 1.0, Vec3::ZERO, (&looks, 1.0));
         assert!(rays.vertices.iter().all(painted));
         for material in [7, 8, 9] {
             assert!(rays.vertices.iter().any(|vertex| u32::from_le_bytes(vertex.wind) == PROXY_MATERIAL | material));
         }
+    }
+
+    #[test]
+    fn a_far_chunk_of_cubes_has_a_coarser_mesh_for_rays_closed_as_before_its_surfaces_kept() {
+        use voxear_terrain::blocks::{BlockFaces, BlockMap};
+        // Rough ground a chunk across: a column of grass on stone, 3 to 10 blocks high by a hash of its place, and a
+        // wall of stone 20 blocks long and 7 high along its middle.
+        let faces = [BlockFaces::default(), BlockFaces::new(0, 1, 1), BlockFaces::new(2, 2, 2)];
+        let mut map = BlockMap::default();
+        for z in 0..32i32 {
+            for x in 0..32i32 {
+                let high = 3 + ((x * 7 + z * 13 + x * z) % 8);
+                for y in 0..high {
+                    map.set([x, y, z], if y + 1 == high { 1 } else { 2 });
+                }
+            }
+        }
+        for x in 6..26 {
+            for y in 0..17 {
+                map.set([x, y, 16], 2);
+            }
+        }
+        let mesh = voxear_terrain::blocks::mesh::mesh_chunk(&map, [0, 0, 0], &faces);
+        let whole = mesh.indices.len() / 3;
+        let [two, four] = [2, 4].map(|cell| snapped(&mesh, cell));
+        eprintln!("triangles for rays: {whole} as made, {} in cells of 2, {} of 4", two.2.len() / 3, four.2.len() / 3);
+        assert!(two.2.len() / 3 < whole * 3 / 4 && four.2.len() < two.2.len(), "coarser the further off");
+        for (positions, surfaces, indices) in [&two, &four] {
+            // Every corner a face keeps, on its cells and within the chunk, with its own corner's surface.
+            assert_eq!(positions.len(), surfaces.len());
+            assert!(indices.iter().all(|&i| (i as usize) < positions.len()));
+            assert!(positions.iter().flatten().all(|v| (0.0..=32.0).contains(v)));
+            assert!(surfaces.iter().all(|surface| matches!(surface, Some(0..=2))));
+            // Closed as the mesh it is made from is: each edge between two of its triangles, once each way, but
+            // along the chunk's sides, where the chunk beside it carries on.
+            let mut edges: HashMap<([i32; 3], [i32; 3]), i32> = HashMap::new();
+            let point = |i: u32| positions[i as usize].map(|v| v as i32);
+            for triangle in indices.chunks_exact(3) {
+                for k in 0..3 {
+                    let (a, b) = (point(triangle[k]), point(triangle[(k + 1) % 3]));
+                    *edges.entry((a.min(b), a.max(b))).or_default() += if a < b { 1 } else { -1 };
+                }
+            }
+            let on_side = |p: [i32; 3]| p.iter().any(|&v| v == 0 || v == 32);
+            // An edge along a T where a long face meets two short ones counts by its parts: what is open is what
+            // the triangles on either side of a line do not match, which a closed surface sums to nothing along.
+            let mut lines: HashMap<(usize, [i32; 2]), Vec<(i32, i32, i32)>> = HashMap::new();
+            for (&(a, b), &count) in edges.iter().filter(|(_, count)| **count != 0) {
+                let axis = (0..3).find(|&i| a[i] != b[i]).unwrap();
+                let rest = [a[(axis + 1) % 3], a[(axis + 2) % 3]];
+                lines.entry((axis, rest)).or_default().push((a[axis], b[axis], count));
+            }
+            for ((axis, rest), spans) in lines {
+                let mut at: Vec<i32> = spans.iter().flat_map(|&(a, b, _)| [a, b]).collect();
+                at.sort();
+                at.dedup();
+                for pair in at.windows(2) {
+                    let middle = pair[0] * 2 + 1;
+                    let sum: i32 = spans.iter().filter(|(a, b, _)| a * 2 < middle && middle < b * 2).map(|s| s.2).sum();
+                    let mut p = [0; 3];
+                    (p[axis], p[(axis + 1) % 3], p[(axis + 2) % 3]) = (pair[0], rest[0], rest[1]);
+                    assert!(sum == 0 || on_side(p), "an open edge along {axis} at {p:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_chunks_cells_for_rays_change_a_chunk_past_where_they_change_and_not_back_and_forth() {
+        assert_eq!([0.0, 2.9, 3.0, 5.9, 6.0, 40.0].map(|away| rays_cell(away, None)), [1, 1, 2, 2, 4, 4]);
+        // Made with cells of 2 at 3.2 chunks off, it keeps them coming back to 2.5 and going out to 6.5.
+        assert_eq!([2.5, 6.5].map(|away| rays_cell(away, Some(2))), [2, 2]);
+        assert_eq!([1.5, 7.5].map(|away| rays_cell(away, Some(2))), [1, 4]);
     }
 
     #[test]

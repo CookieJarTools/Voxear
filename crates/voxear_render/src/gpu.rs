@@ -2086,7 +2086,11 @@ pub mod stat {
     pub const PLANT_LOD: usize = DICE_OVERFLOW + 1;
     pub const PLANT_IMPOSTORS: usize = PLANT_LOD + crate::lod::MAX_LODS;
     pub const PLANT_SHADOW_DRAWS: usize = PLANT_IMPOSTORS + 1;
-    pub const COUNT: usize = PLANT_SHADOW_DRAWS + 1;
+    /// Worlds of blocks' draws of chunks past those near the camera, and
+    /// their triangles, that the late cull found hidden.
+    pub const BLOCK_DRAWS_HIDDEN: usize = PLANT_SHADOW_DRAWS + 1;
+    pub const BLOCK_TRIANGLES_HIDDEN: usize = BLOCK_DRAWS_HIDDEN + 1;
+    pub const COUNT: usize = BLOCK_TRIANGLES_HIDDEN + 1;
 }
 
 /// The frame and buffer pointers every shader reads, plus per-pass parameters.

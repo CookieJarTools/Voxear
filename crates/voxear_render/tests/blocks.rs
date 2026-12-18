@@ -304,7 +304,16 @@ fn a_world_too_large_to_upload_in_a_frame_comes_over_several_the_old_one_drawn_t
     let down = Quat::from_rotation_x(std::f32::consts::FRAC_PI_2);
     world.spawn((Camera::default(), Transform::new(Vec3::new(32.0, 80.0, 32.0), down, Vec3::ONE)));
     render(&mut renderer, &world, 2);
-    let old = renderer.stats().blocks;
+    // What is drawn, leaving out how many draws it takes, which far chunks go late and which the GPU found hidden:
+    // those change from frame to frame as it finds which far chunks it sees.
+    let drawn = |renderer: &Renderer| voxear_render::BlockCounts {
+        draws: 0,
+        late_triangles: 0,
+        hidden_draws: 0,
+        hidden_triangles: 0,
+        ..renderer.stats().blocks
+    };
+    let old = drawn(&renderer);
     // Made again of blocks half the size, every other one: about 38 MB of faces, more than a frame uploads.
     let mut checks = BlockMap::default();
     for x in 0..128 {
@@ -318,7 +327,7 @@ fn a_world_too_large_to_upload_in_a_frame_comes_over_several_the_old_one_drawn_t
     let counts: Vec<_> = (0..8)
         .map(|_| {
             render(&mut renderer, &world, 1);
-            renderer.stats().blocks
+            drawn(&renderer)
         })
         .collect();
     // The field drawn while the new world comes, then the new world whole, the same each frame after.

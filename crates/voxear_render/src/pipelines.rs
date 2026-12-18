@@ -261,6 +261,9 @@ pub struct Pipelines {
     pub skinning: vk::Pipeline,
     /// Motion matching's search for crowds (see `crowd_search`), run beside the frames.
     pub crowd_search: vk::Pipeline,
+    /// Worlds of blocks' chunks past those near the camera, kept or hidden
+    /// against the depth pyramid (see `blocks::record_late_cull`).
+    pub block_cull: vk::Pipeline,
     pub shadow_diced: vk::Pipeline,
     /// Terrain's patches (see `terrain`): shaded, as depth, shaded over the
     /// depth passes' depth, as edges, and into the sun's cascades.
@@ -1233,6 +1236,7 @@ impl Pipelines {
             dice_split: maker.compute("Dice (split)", dice, c"diceSplitMain")?,
             skinning: maker.compute("Skinning", skinning, c"skinMain")?,
             crowd_search: maker.compute("Crowd search", crowd_search, c"crowdSearchMain")?,
+            block_cull: maker.compute("Block cull", cull, c"blockCullMain")?,
             dice_patch: maker.compute("Dice (pieces)", dice, c"dicePatchMain")?,
             depth_diced: graphics(&GraphicsPipelineDesc {
                 color_formats: surface_formats,
@@ -1912,6 +1916,7 @@ impl Pipelines {
             self.forward_on_depth_diced,
             self.skinning,
             self.crowd_search,
+            self.block_cull,
             self.shadow_diced,
             self.terrain_forward,
             self.terrain_depth,

@@ -121,6 +121,9 @@ static const uint STAT_DICE_OVERFLOW = STAT_DICED_PATCHES + 1;
 static const uint STAT_PLANT_LOD = STAT_DICE_OVERFLOW + 1;
 static const uint STAT_PLANT_IMPOSTORS = STAT_PLANT_LOD + MAX_LODS;
 static const uint STAT_PLANT_SHADOW_DRAWS = STAT_PLANT_IMPOSTORS + 1;
+// Worlds of blocks' late draws, and their triangles, found hidden (blockCullMain in cull.slang).
+static const uint STAT_BLOCK_DRAWS_HIDDEN = STAT_PLANT_SHADOW_DRAWS + 1;
+static const uint STAT_BLOCK_TRIANGLES_HIDDEN = STAT_BLOCK_DRAWS_HIDDEN + 1;
 
 static const uint DEBUG_VIEW_NONE = 0;
 static const uint DEBUG_VIEW_LOD = 1;

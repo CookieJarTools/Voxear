@@ -64,6 +64,17 @@ Plants of every [[Foliage]] have rows of their own:
 
 A script reads the same through `Foliage.Stats`, and a tool through `vox editor call foliage.stats`.
 
+Worlds of blocks have rows of their own too:
+
+| Row | What it shows |
+| --- | --- |
+| Block triangles | The triangles of every world of blocks' chunks in view, with their water |
+| Block shadows | Their triangles drawn into shadows |
+| Block draws | Their draws, in view and into shadows |
+| Blocks hidden | Triangles of chunks past the nearest that were in view but hidden behind nearer ground, and so not drawn |
+
+Chunks near the camera, and those seen a moment ago, are drawn first; every other chunk in view is drawn after them, only where it is not hidden behind what they drew. A tool reads the same rows in each frame of `vox editor call profiler.frames`, under `blocks`, and `vox render` prints them at its end.
+
 ## Timing your own code
 
 Wrap the code you want to time in a sample, and it shows as a row of its own:

@@ -425,7 +425,11 @@ impl RenderStats {
             dice_overflow: counters[stat::DICE_OVERFLOW],
             exposure_ev: exposure[0],
             average_luminance: exposure[2],
-            blocks: BlockCounts::default(),
+            blocks: BlockCounts {
+                hidden_draws: counters[stat::BLOCK_DRAWS_HIDDEN],
+                hidden_triangles: u64::from(counters[stat::BLOCK_TRIANGLES_HIDDEN]),
+                ..BlockCounts::default()
+            },
             voxels: VoxelCounts::default(),
             particles: ParticleCounts::default(),
             virtual_shadow_pages: 0,
@@ -826,14 +830,14 @@ impl FrameBuffers {
     /// Makes sure the blocks' indirect draws have room for `needed`, making
     /// the buffer again half as large again when they do not. The caller has
     /// waited for this slot's last frame, so the old one can go at once.
-    fn fit_block_draws(&mut self, gpu: &Gpu, slot: usize, needed: usize) -> Result<&Buffer> {
-        let size = (needed.max(1) * size_of::<blocks::BlockDraw>()) as u64;
+    fn fit_block_draws(&mut self, gpu: &Gpu, slot: usize, size: u64) -> Result<&Buffer> {
+        let size = size.max(size_of::<blocks::BlockDraw>() as u64);
         let have = self.block_draws.as_ref().map_or(0, |buffer| buffer.size);
         if size > have {
             let size = size.max(have + have / 2).max(BLOCK_DRAWS_FIRST);
             let name = format!("{}block draws {slot}", self.prefix);
-            let made =
-                gpu.create_buffer(&name, size, vk::BufferUsageFlags::INDIRECT_BUFFER, MemoryLocation::CpuToGpu)?;
+            let usage = vk::BufferUsageFlags::INDIRECT_BUFFER | vk::BufferUsageFlags::STORAGE_BUFFER;
+            let made = gpu.create_buffer(&name, size, usage, MemoryLocation::CpuToGpu)?;
             if let Some(old) = self.block_draws.replace(made) {
                 gpu.destroy_buffer(old);
             }
@@ -1666,7 +1670,12 @@ impl Renderer {
         let [virtual_shadow_pages, virtual_shadow_drawn, virtual_shadow_moving] = self.views[0].vsm_counts;
         let [lamp_shadow_pages, lamp_shadow_drawn] = self.views[0].lamp_counts;
         RenderStats {
-            blocks: self.views[0].block_counts,
+            // What the view picked this frame, and what the late cull found hidden in a recent one.
+            blocks: BlockCounts {
+                hidden_draws: self.stats.blocks.hidden_draws,
+                hidden_triangles: self.stats.blocks.hidden_triangles,
+                ..self.views[0].block_counts
+            },
             voxels: self.voxels.counts(),
             virtual_shadow_pages,
             virtual_shadow_drawn,
@@ -3548,6 +3557,9 @@ struct View {
     top_level_built: Vec<(u64, Vec<voxear_rhi::Instance>)>,
     /// What it drew of its worlds of blocks in its last frame.
     block_counts: BlockCounts,
+    /// Which of the worlds of blocks' chunks past those near the camera
+    /// this view last found seen (see `blocks::record_late_cull`).
+    block_sight: blocks::BlockSight,
     /// The virtual shadow pages it held, drew and copied for what moves in
     /// its last frame.
     vsm_counts: [u32; 3],
@@ -3859,6 +3871,7 @@ impl View {
             top_levels: (0..FRAMES_IN_FLIGHT).map(|_| None).collect(),
             top_level_built: (0..FRAMES_IN_FLIGHT).map(|_| (0, Vec::new())).collect(),
             block_counts: BlockCounts::default(),
+            block_sight: blocks::BlockSight::default(),
             vsm_counts: [0; 3],
             lamp_counts: [0; 2],
             plant_voxel_counts: Default::default(),
@@ -4796,17 +4809,22 @@ impl View {
         let cascade_lists = sun_shadows && (cascades || extracted.leaf_light);
         // The chunks a world of blocks shows are walked to from where the view culls from.
         let culled_from = voxear_core::math::Vec3::from(extracted.frame.cull.position);
+        // What this frame in flight's tests of far chunks found the last time round, before they are written again.
+        self.block_sight.read_back(slot, buffers.block_draws.as_ref());
         let mut view_blocks = blocks::gather(
             &seen_blocks,
             &extracted,
             &buffers.blocks,
             (offset, Some(through.map_or(culled_from, |t| t.window)), cascade_lists, portal.is_none()),
-            &lamps,
+            (&lamps, &self.block_sight),
             &sun_pages,
         );
         // Each list a world draws, one indirect call however many runs it has.
         if let Some(view_blocks) = &mut view_blocks {
-            view_blocks.write_draws(|count| self.buffers[slot].fit_block_draws(gpu, slot, count))?;
+            let tested = view_blocks.write_draws(|bytes| self.buffers[slot].fit_block_draws(gpu, slot, bytes))?;
+            self.block_sight.keep(slot, tested);
+            let draws = self.buffers[slot].block_draws.as_ref().expect("written above");
+            view_blocks.import(fg, draws);
         }
         let buffers = &self.buffers[slot];
         self.block_counts = view_blocks.as_ref().map(blocks::ViewBlocks::counts).unwrap_or_default();

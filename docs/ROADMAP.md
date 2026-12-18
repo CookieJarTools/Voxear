@@ -4612,13 +4612,21 @@ is worked out on the CPU, the same on every machine; drawing, culling and erosio
     stand more than four columns past the near ground round the camera and every player, so a scene's town far off
     is put away when play starts and comes back with its ground; one to destroy still waits for its ground. Test: a
     house 3 km off put away and back when the camera goes there, a wolf beside it and a barrel near kept waiting.
-- Throughout: chunks culled against the frustum and last frame's depth, and the smallest save and network data
-  (only changes from what a build or a seed makes, as commands while few and compacted deltas once many).
+- ~~**Throughout:**~~ done: chunks culled against the frustum and last frame's depth, and the smallest save and
+  network data (only changes from what a build or a seed makes, as commands while few and compacted deltas once many).
   - ~~**Smallest changes:**~~ done. Block changes version 6: places as how far from the last, counts as varints, and
     compressed only where that is smaller, so a few changes go raw, a handful of bytes each. One block dug 48 → 25
     bytes, ten scattered 146 → 101, a room hollowed 54 → 52; a 6,924-block file 418 → 407. Saves, joins and
     `Blocks.CaptureEdits` all take it. Tests: one block, a tunnel, scattered blocks and a room, each read back, and
     version 5 still read.
+  - ~~**Chunks hidden behind nearer ground:**~~ done. Past the chunks within two of the camera, each block chunk in
+    view is tested against the depth pyramid every frame: those seen last time are drawn early with the near ones, the
+    rest after the pyramid, each draw given no instance where its chunk's box is hidden. What each test found is read
+    back to say which go early next time, so far ground still asks for its shadow pages. The test costs 0.004 ms. In
+    a GrownPlants copy at 1080p, least of the last 600 of 1,500 frames: 60 m over a lake, 1.86 of 5.73 million
+    triangles found hidden, GPU frame median 13.3 → 11.9 ms (block depth 2.66 → 1.85, block shading 5.51 → 4.99);
+    standing in a cut, 4.27 of 4.31 million hidden, 10.2 → 6.2 ms. Pictures the same. Profiler row **Blocks
+    hidden**, and `vox render` prints it.
 
 ## World building (done)
 

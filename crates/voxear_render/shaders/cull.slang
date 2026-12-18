@@ -501,3 +501,41 @@ void meshletMain(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID)
     countMeshlets(list, tested, result);
     emitRuns(frame, list, thread.x, tested && result == MESHLET_VISIBLE, entry, lod);
 }
+
+// Worlds of blocks' chunks past those near the camera (src/blocks.rs, record_late_cull), after the depth pyramid is
+// built from what was drawn early: each tested against it by the cube round its box. One drawn late draws no instance
+// where it is hidden; every test writes whether it found it hidden, which says next time which are drawn early.
+// push.textures.xy: where the draws are, five words each, the instance count second; push.textures.zw: where the tests
+// are, a cube each (a middle and half a side), then a draw each (~0 for one drawn early), then what each found;
+// push.maxDraws: how many tests.
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void blockCullMain(uint3 id : SV_DispatchThreadID)
+{
+    uint count = push.maxDraws;
+    uint* draws = (uint*)(uint64_t(push.textures.x) | (uint64_t(push.textures.y) << 32));
+    float4* cubes = (float4*)(uint64_t(push.textures.z) | (uint64_t(push.textures.w) << 32));
+    uint* tested = (uint*)(cubes + count);
+    uint* found = tested + count;
+    bool inRange = id.x < count;
+    float4 cube = inRange ? cubes[id.x] : float4(0.0);
+    uint draw = inRange ? tested[id.x] : ~0u;
+    bool hidden = inRange && occluded(push.frame, cube.xyz, cube.w);
+    if (inRange)
+    {
+        found[id.x] = hidden ? 1 : 0;
+    }
+    bool late = draw != ~0u;
+    if (late)
+    {
+        draws[draw * 5 + 1] = hidden ? 0 : 1;
+    }
+    countWave(STAT_BLOCK_DRAWS_HIDDEN, late && hidden);
+    // A draw's first word is its indices, or drawn smooth its vertices: three a triangle either way.
+    uint triangles = WaveActiveSum(late && hidden ? draws[draw * 5] / 3 : 0);
+    if (WaveIsFirstLane() && triangles > 0)
+    {
+        uint ignored;
+        InterlockedAdd(buffers()->stats[STAT_BLOCK_TRIANGLES_HIDDEN], triangles, ignored);
+    }
+}

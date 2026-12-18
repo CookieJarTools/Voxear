@@ -834,7 +834,7 @@ pub fn record(
                 crate::terrain::record_depth(fg, (pipelines, push), terrains, depth_targets);
             }
             if let Some(blocks) = &frame.blocks {
-                crate::blocks::record_depth(fg, (pipelines, push), blocks, depth_targets);
+                crate::blocks::record_depth(fg, (pipelines, push), blocks, depth_targets, false);
             }
             if let Some(grass) = &frame.grass {
                 crate::grass::record_depth(fg, (pipelines, push), grass, depth_targets, &pushes);
@@ -862,7 +862,9 @@ pub fn record(
                 let pipeline = if frame.wireframe { pipelines.block_wireframe } else { pipelines.block_forward };
                 let images = shading(ImageAccess::ColorAttachment);
                 let targets = (hdr, velocity, depth);
-                crate::blocks::record_opaque(fg, shading_push, pipeline, blocks, images, targets, &shading_buffers);
+                let early = crate::blocks::Drawn::Early;
+                let buffers = &shading_buffers;
+                crate::blocks::record_opaque(fg, shading_push, pipeline, blocks, images, targets, buffers, early);
             }
             if let Some(grass) = &frame.grass {
                 let images = shading(ImageAccess::ColorAttachment);
@@ -947,9 +949,16 @@ pub fn record(
     let meshlet_images = [(pyramid, ImageAccess::Sampled), (culled_against, ImageAccess::Sampled)];
     let meshlet_images = if culled_against == pyramid { &meshlet_images[..1] } else { &meshlet_images[..] };
     meshlet_pass(fg, "Meshlets (late)", meshlet_images, [LIST_LATE, LIST_SHADOW]);
+    // Worlds of blocks' chunks past those near the camera, against the same pyramid.
+    if let Some(blocks) = &frame.blocks {
+        crate::blocks::record_late_cull(fg, (pipelines, push), blocks, meshlet_images);
+    }
     match depth_first {
         true => {
             depth_pass(fg, "Depth (late)", LIST_LATE);
+            if let Some(blocks) = &frame.blocks {
+                crate::blocks::record_depth(fg, (pipelines, push), blocks, depth_targets, true);
+            }
             if let Some(ao) = ambient_occlusion {
                 let surface = frame.surface.expect("the depth passes' surface");
                 ambient_occlusion::record(fg, (pipelines, push), (depth, surface), ao);
@@ -1004,7 +1013,9 @@ pub fn record(
                 let pipeline = pipelines.block_forward_on_depth;
                 let images = shading(ImageAccess::ColorAttachment);
                 let targets = (hdr, velocity, depth);
-                crate::blocks::record_opaque(fg, shading_push, pipeline, blocks, images, targets, &shading_buffers);
+                let both = crate::blocks::Drawn::Both;
+                let buffers = &shading_buffers;
+                crate::blocks::record_opaque(fg, shading_push, pipeline, blocks, images, targets, buffers, both);
             }
             if let Some(grass) = &frame.grass {
                 let pipeline = [pipelines.grass_forward_on_depth, pipelines.cover_forward_on_depth];
@@ -1021,9 +1032,19 @@ pub fn record(
                 crate::voxel_volume::record_opaque(fg, (pipelines, shading_push), voxels, images, targets, &shading_buffers);
             }
         }
-        false => fg.add_pass("Opaque (late)", &shading(ImageAccess::ColorAttachment), &shading_buffers, move |ctx| {
-            opaque(ctx, forward, &Push { list: LIST_LATE, ..shading_push }, indirect, scene, Clear::default());
-        }),
+        false => {
+            fg.add_pass("Opaque (late)", &shading(ImageAccess::ColorAttachment), &shading_buffers, move |ctx| {
+                opaque(ctx, forward, &Push { list: LIST_LATE, ..shading_push }, indirect, scene, Clear::default());
+            });
+            if let Some(blocks) = &frame.blocks {
+                let pipeline = if frame.wireframe { pipelines.block_wireframe } else { pipelines.block_forward };
+                let images = shading(ImageAccess::ColorAttachment);
+                let targets = (hdr, velocity, depth);
+                let late = crate::blocks::Drawn::Late;
+                let buffers = &shading_buffers;
+                crate::blocks::record_opaque(fg, shading_push, pipeline, blocks, images, targets, buffers, late);
+            }
+        }
     }
     if !depth_first {
         portal_surfaces(fg);

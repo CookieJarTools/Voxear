@@ -342,6 +342,9 @@ impl Profiler {
                 "draws": blocks.draws,
                 "triangles": blocks.triangles + blocks.water_triangles,
                 "shadow_draws": blocks.shadow_draws,
+                "late_triangles": blocks.late_triangles,
+                "hidden_draws": blocks.hidden_draws,
+                "hidden_triangles": blocks.hidden_triangles,
             });
             frame["mesh_pool"] = serde_json::to_value(s.stats.mesh_pool).unwrap_or_default();
             frame["posed"] = serde_json::to_value(s.stats.posed).unwrap_or_default();
@@ -539,6 +542,7 @@ impl Profiler {
             ("Shadow draws", stats.shadow_draws.to_string()),
             ("Block triangles", (stats.blocks.triangles + stats.blocks.water_triangles).to_string()),
             ("Block shadows", stats.blocks.shadow_triangles.to_string()),
+            ("Blocks hidden", stats.blocks.hidden_triangles.to_string()),
             ("Block draws", (stats.blocks.draws + stats.blocks.shadow_draws).to_string()),
             ("Particles", format!("{} of {}", stats.particles.alive, stats.particles.budget)),
             ("Particle systems", format!("{} of {}", stats.particles.awake, stats.particles.systems)),

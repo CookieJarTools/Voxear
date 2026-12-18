@@ -4805,7 +4805,12 @@ corner), kept in its own region of the pool, and greedy merging keys on it. With
 default, `blocks.slang` and `shading.slang` light a face by it in place of the GI's probes: the sky's light by sky
 light, the world's glow colour by block light, the sun past its shadows by sky light. A world's quads live in a pool of its own and are drawn six vertices a quad with no vertex buffer
 (`blocks.rs`, `shaders/blocks.slang`), each view drawing only the chunks in view and their faces turned towards it,
-and each sun cascade only their faces turned towards the sun. A world's faces can be drawn as made of small cubes
+and each sun cascade only their faces turned towards the sun. Past the chunks within two of the camera, each chunk in
+view is tested against the depth pyramid each frame (`blocks::record_late_cull`, `blockCullMain` in
+`shaders/cull.slang`), by the cube round its box: those the last test of the same frame in flight found seen are drawn
+early with the near ones, the rest after the pyramid is built from them, each of their indirect draws given no
+instance where its chunk is hidden; what every test found is read back from the draws' buffer (`BlockSight`) to say
+next time which are drawn early. A chunk that comes into sight is drawn the frame it does, late. A world's faces can be drawn as made of small cubes
 (`BlockVoxels` on its `BlockLook`, `voxels` and `relief` in its file): `blockCubes` walks the camera's ray across a
 grid of small cubes over the whole world from where it meets the face, each small cube standing a whole number of
 them below the face by how dark its part of the picture is, or by a hash of its place on a face with no picture,

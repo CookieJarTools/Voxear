@@ -744,19 +744,65 @@ fn pick_parts(
 /// own runs stay in the pool's order, so a quad laid over another of its
 /// chunk is still drawn after it.
 fn pick_grouped(
-    (chunks, groups): Grouped,
+    grouped: Grouped,
     planes: &[[f32; 4]],
     (facing, detail): (Facing, Option<Detail>),
     (seen, shown): (Option<&CoordSet<[i32; 3]>>, Option<&CoordSet<[i32; 3]>>),
     parts: Parts,
     near_first: Option<Vec3>,
 ) -> Vec<[u32; 2]> {
-    // Turned towards the light, the faces whose way out goes against it.
-    let lit = match facing {
-        Facing::Light(way) => [way.x <= 0.0, way.x >= 0.0, way.y <= 0.0, way.y >= 0.0, way.z <= 0.0, way.z >= 0.0],
-        _ => [true; FACINGS],
-    };
-    let take = |chunk: &ChunkDraw, whole: bool, out: &mut Vec<[u32; 2]>| {
+    let picking = Picking { planes, facing, detail, seen, shown, parts };
+    picking.pick(grouped, near_first, None)
+}
+
+/// A chunk whose box lies past those near the camera, tested against the
+/// depth pyramid each frame (see [`record_late_cull`]): its key, its box,
+/// and its runs where it is drawn late, after the test; none where it was
+/// seen when last tested, and is drawn early with those near.
+type FarChunk = ([i32; 4], [Vec3; 2], Vec<[u32; 2]>);
+
+/// As [`pick_grouped`] for a camera at `camera`, nearest first, with the
+/// chunks whose box lies farther from it than `early` metres (in the
+/// world's space) put into `far` as well: those `was_seen` says were seen
+/// when last tested drawn early still, the rest left out of the early runs
+/// and drawn late, each with its runs. Those near and those seen are drawn
+/// first and hide the rest, which are drawn after they are tested against
+/// what they drew.
+fn pick_split(
+    grouped: Grouped,
+    planes: &[[f32; 4]],
+    (facing, detail): (Facing, Option<Detail>),
+    (seen, shown): (Option<&CoordSet<[i32; 3]>>, Option<&CoordSet<[i32; 3]>>),
+    (camera, early, was_seen): (Vec3, f32, &dyn Fn([i32; 4]) -> bool),
+    far: &mut Vec<FarChunk>,
+) -> Vec<[u32; 2]> {
+    let picking = Picking { planes, facing, detail, seen, shown, parts: Parts::With };
+    picking.pick(grouped, Some(camera), Some((early, was_seen, far)))
+}
+
+/// What [`pick_grouped`] picks by: the planes a chunk must be within, the
+/// way faces must turn, the level of detail, which chunks are seen and
+/// shown, and which of their quads.
+#[derive(Clone, Copy)]
+struct Picking<'a> {
+    planes: &'a [[f32; 4]],
+    facing: Facing,
+    detail: Option<Detail>,
+    seen: Option<&'a CoordSet<[i32; 3]>>,
+    shown: Option<&'a CoordSet<[i32; 3]>>,
+    parts: Parts,
+}
+
+impl Picking<'_> {
+    /// Puts the runs of `chunk` this picks into `out`; `whole` where its
+    /// group lies wholly within the planes.
+    fn take(&self, chunk: &ChunkDraw, whole: bool, out: &mut Vec<[u32; 2]>) {
+        let Picking { planes, facing, detail, seen, shown, parts } = *self;
+        // Turned towards the light, the faces whose way out goes against it.
+        let lit = match facing {
+            Facing::Light(way) => [way.x <= 0.0, way.x >= 0.0, way.y <= 0.0, way.y >= 0.0, way.z <= 0.0, way.z >= 0.0],
+            _ => [true; FACINGS],
+        };
         let [level, x, y, z] = chunk.key;
         // Only the columns shown from the place the view looks from, where the world says which.
         if shown.is_some_and(|shown| !shown.contains(&[level, x, z])) {
@@ -809,35 +855,69 @@ fn pick_grouped(
         if level == 0 && chunk.loose[1] > 0 && detail.is_none_or(near) {
             out.push(chunk.loose);
         }
-    };
-    // Nearest first, each chunk drawn is put in order by how far it is, its own runs together: only those drawn.
-    let away = |chunk: &ChunkDraw, camera: Vec3| ((chunk.bounds[0] + chunk.bounds[1]) * 0.5).distance_squared(camera);
-    let mut picked: Vec<[u32; 2]> = Vec::new();
-    let mut order: Vec<(f32, u32, u32)> = Vec::new();
-    for group in groups {
-        let sight = in_sight(planes, group.bounds);
-        if sight == InSight::Outside {
-            continue;
-        }
-        let whole = sight == InSight::Wholly;
-        for chunk in &chunks[group.chunks.start as usize..group.chunks.end as usize] {
-            let start = picked.len();
-            take(chunk, whole, &mut picked);
-            if let Some(camera) = near_first.filter(|_| picked.len() > start) {
-                picked[start..].sort_unstable();
-                order.push((away(chunk, camera), start as u32, picked.len() as u32));
+    }
+
+    /// Every chunk's runs it picks, as [`pick_grouped`] says; and, with
+    /// `late`, those farther than its reach from `near_first` put there.
+    fn pick(
+        &self,
+        (chunks, groups): Grouped,
+        near_first: Option<Vec3>,
+        mut far: Option<(f32, &dyn Fn([i32; 4]) -> bool, &mut Vec<FarChunk>)>,
+    ) -> Vec<[u32; 2]> {
+        let planes = self.planes;
+        // Nearest first, each chunk drawn is put in order by how far it is, its own runs together: only those drawn.
+        let away =
+            |chunk: &ChunkDraw, camera: Vec3| ((chunk.bounds[0] + chunk.bounds[1]) * 0.5).distance_squared(camera);
+        let mut picked: Vec<[u32; 2]> = Vec::new();
+        let mut order: Vec<(f32, u32, u32)> = Vec::new();
+        for group in groups {
+            let sight = in_sight(planes, group.bounds);
+            if sight == InSight::Outside {
+                continue;
+            }
+            let whole = sight == InSight::Wholly;
+            for chunk in &chunks[group.chunks.start as usize..group.chunks.end as usize] {
+                // Far enough off to be tested: drawn late where not seen when last tested, its runs kept apart.
+                let far = match (near_first, far.as_mut()) {
+                    (Some(camera), Some((early, was_seen, far)))
+                        if (camera.clamp(chunk.bounds[0], chunk.bounds[1]) - camera).length_squared()
+                            > *early * *early =>
+                    {
+                        Some((was_seen(chunk.key), &mut **far))
+                    }
+                    _ => None,
+                };
+                if let Some((false, far)) = far {
+                    let mut own = Vec::new();
+                    self.take(chunk, whole, &mut own);
+                    if !own.is_empty() {
+                        own.sort_unstable();
+                        far.push((chunk.key, chunk.bounds, joined(own)));
+                    }
+                    continue;
+                }
+                let start = picked.len();
+                self.take(chunk, whole, &mut picked);
+                if let Some((_, far)) = far.filter(|_| picked.len() > start) {
+                    far.push((chunk.key, chunk.bounds, Vec::new()));
+                }
+                if let Some(camera) = near_first.filter(|_| picked.len() > start) {
+                    picked[start..].sort_unstable();
+                    order.push((away(chunk, camera), start as u32, picked.len() as u32));
+                }
             }
         }
+        if near_first.is_none() {
+            return merged(picked);
+        }
+        order.sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+        let mut nearest_first = Vec::with_capacity(picked.len());
+        for (_, start, end) in order {
+            nearest_first.extend_from_slice(&picked[start as usize..end as usize]);
+        }
+        joined(nearest_first)
     }
-    if near_first.is_none() {
-        return merged(picked);
-    }
-    order.sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
-    let mut nearest_first = Vec::with_capacity(picked.len());
-    for (_, start, end) in order {
-        nearest_first.extend_from_slice(&picked[start as usize..end as usize]);
-    }
-    joined(nearest_first)
 }
 
 /// Whether every triangle facing within `cone` (its axis and the sine of
@@ -2130,6 +2210,19 @@ pub(crate) struct ViewBlocks {
     /// lists, a world's [`LISTS`] after another's, its first draw in it and
     /// how many.
     draws: Option<(vk::Buffer, Arc<[[u32; 2]]>)>,
+    /// Each world's chunks past those near the camera, which the late cull
+    /// tests (see [`record_late_cull`]): the cube round each one's box in
+    /// the view's space (its middle and half its side), its key, and how
+    /// many of the runs of its [`BLOCK_LATE`] list are its own, in order;
+    /// none for one seen when last tested and drawn early.
+    late: Arc<[Vec<([f32; 4], [i32; 4], u32)>]>,
+    /// The draws' buffer in the frame's graph, which the late cull writes
+    /// into (see [`ViewBlocks::import`]).
+    draws_id: Option<BufferId>,
+    /// Once the draws are written, where they are, where the late cull's
+    /// tests start after them, and how many (see
+    /// [`ViewBlocks::write_draws`]).
+    tested: Option<(u64, u64, u32)>,
 }
 
 /// An indirect draw's words: as an indexed draw of a world of cubes, its
@@ -2159,24 +2252,75 @@ impl ViewBlocks {
     /// Writes every list's runs as indirect draws into the buffer `fit`
     /// gives with room for as many as they take, so a pass draws a world's
     /// list with one call however many runs it has.
-    pub fn write_draws<'a>(&mut self, fit: impl FnOnce(usize) -> Result<&'a Buffer>) -> Result<()> {
+    ///
+    /// After the draws, the late cull's tests (see [`record_late_cull`]),
+    /// one for each draw of a chunk drawn late (a run of many quads is drawn
+    /// as more than one) and one for each chunk past those near drawn early:
+    /// each one's cube, then each one's draw (`u32::MAX` for none), then
+    /// what each found, which [`BlockSight::read_back`] reads when this
+    /// frame in flight comes round again. Gives which chunk each test is of,
+    /// and where what they find lies.
+    #[allow(clippy::type_complexity)]
+    pub fn write_draws<'a>(
+        &mut self,
+        fit: impl FnOnce(u64) -> Result<&'a Buffer>,
+    ) -> Result<(Vec<(u32, [i32; 4])>, u64)> {
         let mut draws: Vec<BlockDraw> = Vec::new();
         let mut spans = Vec::with_capacity(self.runs.len() * LISTS);
-        for (_, smooth, lists) in self.runs.iter() {
-            for list in lists {
+        let (mut cubes, mut tested_draws, mut keys) = (Vec::new(), Vec::new(), Vec::new());
+        for (world, (number, smooth, lists)) in self.runs.iter().enumerate() {
+            for (at, list) in lists.iter().enumerate() {
                 let first = draws.len() as u32;
-                for &run in list {
-                    run_draws(*smooth, run, &mut draws);
+                if at != BLOCK_LATE as usize {
+                    for &run in list {
+                        run_draws(*smooth, run, &mut draws);
+                    }
+                    spans.push([first, draws.len() as u32 - first]);
+                    continue;
+                }
+                // Each chunk's own runs, as many as it says, in order; one seen drawn early, tested alone.
+                let mut runs = list.iter();
+                for &(cube, key, count) in self.late.get(world).into_iter().flatten() {
+                    if count == 0 {
+                        (cubes.push(cube), tested_draws.push(u32::MAX), keys.push((*number, key)));
+                    }
+                    for &run in runs.by_ref().take(count as usize) {
+                        let start = draws.len() as u32;
+                        run_draws(*smooth, run, &mut draws);
+                        for draw in start..draws.len() as u32 {
+                            (cubes.push(cube), tested_draws.push(draw), keys.push((*number, key)));
+                        }
+                    }
                 }
                 spans.push([first, draws.len() as u32 - first]);
             }
         }
-        let buffer = fit(draws.len())?;
+        let cubes_at = (std::mem::size_of_val(&draws[..]) as u64).next_multiple_of(16);
+        let found_at = cubes_at + (16 + 4) * cubes.len() as u64;
+        let buffer = fit(found_at + 4 * cubes.len() as u64)?;
         if !draws.is_empty() {
             buffer.write(0, &draws);
         }
+        if !cubes.is_empty() {
+            // Each found seen until the cull says otherwise, as where it does not run.
+            buffer.write(cubes_at, &cubes);
+            buffer.write(cubes_at + 16 * cubes.len() as u64, &tested_draws);
+            buffer.write(found_at, &vec![0u32; cubes.len()]);
+        }
+        self.tested = Some((buffer.address, buffer.address + cubes_at, cubes.len() as u32));
         self.draws = Some((buffer.handle, spans.into()));
-        Ok(())
+        Ok((keys, found_at))
+    }
+
+    /// Puts the draws' buffer into the frame's graph, so the late cull's
+    /// writes into it come before the draws that read it.
+    pub fn import(&mut self, fg: &mut FrameGraph<'_>, buffer: &Buffer) {
+        self.draws_id = Some(fg.import_buffer(buffer));
+    }
+
+    /// Whether the late cull has anything to test.
+    fn tests(&self) -> bool {
+        self.tested.is_some_and(|(.., count)| count > 0)
     }
 
     /// Draws list `stored` of the view's world `world` (its place in
@@ -2217,8 +2361,9 @@ impl ViewBlocks {
             let triangles = |runs: &[[u32; 2]]| -> u64 {
                 runs.iter().map(|&[_, count]| if *smooth { u64::from(count) / 6 } else { u64::from(count) * 2 }).sum()
             };
-            counts.draws += lists[LIST_EARLY as usize].len() as u32;
-            counts.triangles += triangles(&lists[LIST_EARLY as usize]);
+            counts.draws += (lists[LIST_EARLY as usize].len() + lists[BLOCK_LATE as usize].len()) as u32;
+            counts.triangles += triangles(&lists[LIST_EARLY as usize]) + triangles(&lists[BLOCK_LATE as usize]);
+            counts.late_triangles += triangles(&lists[BLOCK_LATE as usize]);
             for list in (0..CASCADES).flat_map(|c| [LIST_SHADOW as usize + c, SHADOW_CUT as usize + c]) {
                 counts.shadow_draws += lists[list].len() as u32;
                 counts.shadow_triangles += triangles(&lists[list]);
@@ -2239,6 +2384,13 @@ impl ViewBlocks {
 pub struct BlockCounts {
     pub draws: u32,
     pub triangles: u64,
+    /// Of those, the triangles of chunks past the near ones, drawn where the
+    /// late cull finds them not hidden (see [`record_late_cull`]).
+    pub late_triangles: u64,
+    /// Of those, the draws and triangles the late cull found hidden, in a
+    /// frame the GPU drew a moment ago.
+    pub hidden_draws: u32,
+    pub hidden_triangles: u64,
     pub water_triangles: u64,
     pub shadow_draws: u32,
     pub shadow_triangles: u64,
@@ -2279,7 +2431,7 @@ pub(crate) fn gather(
     extracted: &crate::scene::ExtractedFrame,
     buffer: &Buffer,
     (offset, sights, shadows, rings): (Vec3, Option<Vec3>, bool, bool),
-    lamps: &crate::shadow_cache::Lamps,
+    (lamps, sight): (&crate::shadow_cache::Lamps, &BlockSight),
     sun_pages: &[(usize, [[f32; 4]; 6])],
 ) -> Option<ViewBlocks> {
     // The light round the camera of the world lit by its blocks' light it is in, or the first: or none.
@@ -2325,6 +2477,7 @@ pub(crate) fn gather(
     let mut surfaces = vec![GpuTerrainSurface::default(); drawn.len().min(MAX_BLOCK_WORLDS) * MAX_BLOCK_SURFACES];
     let mut runs = Vec::new();
     let mut water = Vec::new();
+    let mut late_cubes = Vec::new();
     for (number, blocks) in drawn.iter().take(MAX_BLOCK_WORLDS).enumerate() {
         let looks = &blocks.look.surfaces[..blocks.look.surfaces.len().min(MAX_BLOCK_SURFACES)];
         for (at, (place, look)) in surfaces[number * MAX_BLOCK_SURFACES..].iter_mut().zip(looks).enumerate() {
@@ -2431,14 +2584,30 @@ pub(crate) fn gather(
         let detail = Some(Detail { camera: local, allowed, block_size: blocks.block_size, rings: ring });
         let grouped = (&blocks.chunks[..], &blocks.groups[..]);
         let camera_chunks = voxear_core::profile_marker!("Camera Chunks").scope();
-        lists[LIST_EARLY as usize] = pick_grouped(
+        // The chunks near the camera and those seen when last tested first, which hide the rest; the others drawn
+        // after the depth pyramid is built from them, each only where its box is not hidden behind it, and every
+        // one past those near tested to say which are seen (see `record_late_cull`).
+        let mut far = Vec::new();
+        let early = EARLY_CHUNKS * CHUNK as f32 * blocks.block_size;
+        let was_seen = |key: [i32; 4]| sight.seen.contains(&(number as u32, key));
+        lists[LIST_EARLY as usize] = pick_split(
             grouped,
             &planes,
             (Facing::Camera(local), detail),
             (seen.as_ref(), shown),
-            Parts::With,
-            Some(local),
+            (local, early, &was_seen),
+            &mut far,
         );
+        // Each chunk's box as a cube round its middle in the view's space, which a turned world's box turns within.
+        let turn = blocks.turn.unwrap_or(Quat::IDENTITY);
+        let cube = |[low, high]: [Vec3; 2]| {
+            let (middle, half) = ((low + high) * 0.5, (high - low) * 0.5);
+            let reach = if blocks.turn.is_some() { half.length() } else { half.max_element() };
+            let middle = corner + turn * middle;
+            [middle.x, middle.y, middle.z, reach]
+        };
+        lists[BLOCK_LATE as usize] = far.iter().flat_map(|(_, _, runs)| runs.iter().copied()).collect();
+        let tested: Vec<_> = far.iter().map(|(key, bounds, runs)| (cube(*bounds), *key, runs.len() as u32)).collect();
         // A coarse column's water is left out where the finer columns over it are made, theirs drawn whole in its
         // place, as water shows no ring's fade.
         let covered = |chunk: &ChunkDraw| {
@@ -2512,6 +2681,7 @@ pub(crate) fn gather(
             }
         }
         runs.push((number as u32, blocks.smooth, lists));
+        late_cubes.push(tested);
     }
     buffer.write(0, &records);
     buffer.write(SURFACES_AT as u64, &surfaces);
@@ -2519,7 +2689,8 @@ pub(crate) fn gather(
     let shadows = runs.iter().any(|(_, _, lists)| cascades.iter().any(|&list| !lists[list].is_empty()));
     let pools = drawn.iter().take(MAX_BLOCK_WORLDS).filter_map(|blocks| blocks.id).collect();
     let indices = drawn[0].indices;
-    Some(ViewBlocks { runs: runs.into(), water: water.into(), pools, shadows, indices, draws: None })
+    let (runs, water, late) = (runs.into(), water.into(), late_cubes.into());
+    Some(ViewBlocks { runs, water, pools, shadows, indices, draws: None, late, draws_id: None, tested: None })
 }
 
 /// Where a world's lists of what a lamp keeps of it start, beyond the lists
@@ -2535,8 +2706,50 @@ const SHADOW_CUT: u32 = LAMP_KEPT + LOCAL_SHADOW_LIGHTS as u32;
 /// after those: one a level.
 const VSM_LIST: u32 = SHADOW_CUT + CASCADES as u32;
 
+/// Which chunks past those near the camera a view found seen when it last
+/// tested them against the depth pyramid (see [`record_late_cull`]): those
+/// are drawn early, with those near, and the rest late, where the test
+/// finds them not hidden.
+#[derive(Default)]
+pub(crate) struct BlockSight {
+    /// Each world's (by its number) chunks seen, by key.
+    seen: HashSet<(u32, [i32; 4])>,
+    /// For each frame in flight, which chunk each of its tests was of, and
+    /// where in its draws' buffer what they found lies.
+    tested: Vec<(Vec<(u32, [i32; 4])>, u64)>,
+}
+
+impl BlockSight {
+    /// Reads what the tests of frame in flight `slot` found from its draws'
+    /// `buffer`, once the GPU is done with it, before it is written again.
+    pub fn read_back(&mut self, slot: usize, buffer: Option<&Buffer>) {
+        let (Some(buffer), Some((keys, found_at))) = (buffer, self.tested.get(slot)) else { return };
+        let Some(found) = buffer.read().get(*found_at as usize..*found_at as usize + keys.len() * 4) else { return };
+        let words: &[u32] = bytemuck::cast_slice(found);
+        self.seen = keys.iter().zip(words).filter(|(_, hidden)| **hidden == 0).map(|(key, _)| *key).collect();
+    }
+
+    /// Keeps which chunk each test frame in flight `slot` makes is of, as
+    /// [`ViewBlocks::write_draws`] gives them.
+    pub fn keep(&mut self, slot: usize, tested: (Vec<(u32, [i32; 4])>, u64)) {
+        if self.tested.len() <= slot {
+            self.tested.resize_with(slot + 1, Default::default);
+        }
+        self.tested[slot] = tested;
+    }
+}
+
+/// A world's list of the runs the camera sees past its first
+/// [`EARLY_CHUNKS`], drawn after the depth pyramid where their chunk is not
+/// hidden behind it (see [`record_late_cull`]); after the sun's levels.
+const BLOCK_LATE: u32 = VSM_LIST + crate::vsm::LEVELS as u32;
+
 /// How many lists each world has.
-const LISTS: usize = VSM_LIST as usize + crate::vsm::LEVELS;
+const LISTS: usize = BLOCK_LATE as usize + 1;
+
+/// How many chunks' sides from the camera a chunk's box may lie and still be
+/// drawn early, before the depth pyramid: those near, which hide the rest.
+const EARLY_CHUNKS: f32 = 2.0;
 
 /// The first sun cascade whose texels are as large as a block's pictures'
 /// pixels, into which faces cut out from their pictures cast as solid.
@@ -2562,7 +2775,7 @@ impl ViewBlocks {
 }
 
 /// Each world's quads a level of the sun's virtual shadow maps takes, drawn
-/// into page `view` (`VSM_PAGE_VIEW` on), as `draw_runs` draws a list.
+/// into page `view` (`VSM_PAGE_VIEW` on), as `draw_runs_from` draws a list.
 pub(crate) fn draw_sun_page(ctx: &PassContext, view: &ViewBlocks, push: &Push, level: usize, page: u32) {
     let list = VSM_LIST + level as u32;
     for (world, (number, _, _)) in view.runs.iter().enumerate() {
@@ -2571,7 +2784,7 @@ pub(crate) fn draw_sun_page(ctx: &PassContext, view: &ViewBlocks, push: &Push, l
 }
 
 /// Each world's quads a lamp's slot draws into its view `view`: what it
-/// keeps of them (`kept`), or what it draws each frame, as `draw_runs`
+/// keeps of them (`kept`), or what it draws each frame, as `draw_runs_from`
 /// draws a list.
 pub(crate) fn draw_lamp_runs(ctx: &PassContext, view: &ViewBlocks, push: &Push, slot: u32, kept: bool, at: u32) {
     let stored = if kept { LAMP_KEPT + slot } else { LIST_LOCAL_SHADOW + slot };
@@ -2584,13 +2797,9 @@ pub(crate) fn draw_lamp_runs(ctx: &PassContext, view: &ViewBlocks, push: &Push, 
 /// Each world's quads list `list` draws: six vertices a quad (drawn
 /// smooth, a vertex every two pairs of words), the world's number in the
 /// view and one in `level`, and the run's first quad in `output`, as the
-/// shaders' vertex numbers leave a draw's first out.
-fn draw_runs(ctx: &PassContext, view: &ViewBlocks, push: &Push, list: u32) {
-    draw_runs_from(ctx, view, push, (list, list));
-}
-
-/// As [`draw_runs`], each world's runs of its list `from`, drawn as list
-/// `list` is.
+/// shaders' vertex numbers leave a draw's first out. The runs are those of
+/// list `from`, which may be another list drawn as `list` is, as the late
+/// list is drawn as the early one.
 fn draw_runs_from(ctx: &PassContext, view: &ViewBlocks, push: &Push, (from, list): (u32, u32)) {
     for (world, (number, _, _)) in view.runs.iter().enumerate() {
         view.draw_list(ctx, &Push { list, level: number + 1, ..*push }, world, from);
@@ -2598,7 +2807,7 @@ fn draw_runs_from(ctx: &PassContext, view: &ViewBlocks, push: &Push, (from, list
 }
 
 /// Each world's water in view, six vertices a quad (drawn smooth, a vertex
-/// every two pairs of words), as `draw_runs` draws its ground: drawn with
+/// every two pairs of words), as `draw_runs_from` draws its ground: drawn with
 /// the water (`water::record`), with `pipeline`.
 pub(crate) fn draw_water(ctx: &PassContext, view: &ViewBlocks, push: &Push, pipeline: vk::Pipeline) {
     if !view.has_water() {
@@ -2663,29 +2872,77 @@ pub(crate) fn draw_for_cascade(ctx: &PassContext, view: &ViewBlocks, push: &Push
     draw_runs_from(ctx, view, push, (SHADOW_CUT + cascade, LIST_SHADOW + cascade));
 }
 
+/// **Block cull (late)**: each run the camera sees past the chunks near it,
+/// its draw kept only where its chunk's cube is not wholly behind the depth
+/// pyramid, which what is near drew; a hidden one draws no instance
+/// (`blockCullMain` in `shaders/cull.slang`). `images` are the pyramids the
+/// late cull reads.
+pub(crate) fn record_late_cull(
+    fg: &mut FrameGraph<'_>,
+    (pipelines, push): (Pipelines, Push),
+    view: &ViewBlocks,
+    images: &[(ImageId, ImageAccess)],
+) {
+    let (Some(id), Some((draws, tests, count))) = (view.draws_id, view.tested.filter(|_| view.tests())) else {
+        return;
+    };
+    let images: Vec<_> = images.iter().map(|&(image, _)| (image, ImageAccess::Sampled)).collect();
+    fg.add_pass("Block cull (late)", &images, &[(id, BufferAccess::ComputeWrite)], move |ctx| {
+        let halves = |at: u64| [at as u32, (at >> 32) as u32];
+        let ([x, y], [z, w]) = (halves(draws), halves(tests));
+        bind(ctx, pipelines.block_cull, vk::PipelineBindPoint::COMPUTE, &push);
+        ctx.bindless.push(ctx.gpu, ctx.cmd, &Push { textures: [x, y, z, w], max_draws: count, ..push });
+        unsafe { ctx.gpu.device.cmd_dispatch(ctx.cmd, count.div_ceil(64), 1, 1) };
+    });
+}
+
+/// The buffers a pass drawing `view`'s blocks reads: their pools, and the
+/// draws where the late cull wrote into them.
+fn draw_reads(view: &ViewBlocks) -> Vec<(BufferId, BufferAccess)> {
+    let pools = view.pools.iter().map(|&id| (id, BufferAccess::ShaderRead));
+    pools.chain(view.draws_id.map(|id| (id, BufferAccess::IndirectRead))).collect()
+}
+
 /// **Depth (blocks)**: the faces in view as depth alone, with each pixel's
-/// normal and roughness, over what the depth pass drew.
+/// normal and roughness, over what the depth pass drew: those near the
+/// camera (`LIST_EARLY`), before the depth pyramid, or those past them
+/// that the late cull kept (`late`).
 pub(crate) fn record_depth(
     fg: &mut FrameGraph<'_>,
     (pipelines, push): (Pipelines, Push),
     view: &ViewBlocks,
     targets: crate::passes::DepthTargets,
+    late: bool,
 ) {
-    if !draws(view, LIST_EARLY) {
+    let list = if late { BLOCK_LATE } else { LIST_EARLY };
+    if !draws(view, list) {
         return;
     }
-    let reads: Vec<_> = view.pools.iter().map(|&id| (id, BufferAccess::ShaderRead)).collect();
+    let reads = draw_reads(view);
     let view = view.clone();
-    fg.add_pass("Depth (blocks)", &targets.images(), &reads, move |ctx| {
+    let name = if late { "Depth (blocks, late)" } else { "Depth (blocks)" };
+    fg.add_pass(name, &targets.images(), &reads, move |ctx| {
         targets.begin(ctx);
         bind(ctx, pipelines.block_depth, vk::PipelineBindPoint::GRAPHICS, &push);
-        draw_runs(ctx, &view, &push, LIST_EARLY);
+        draw_runs_from(ctx, &view, &push, (list, LIST_EARLY));
         unsafe { ctx.gpu.device.cmd_end_rendering(ctx.cmd) };
     });
 }
 
+/// Which of the camera's lists an opaque pass of blocks draws: those near
+/// it, those past them the late cull kept, or both, as a pass over the
+/// depth passes' depth does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Drawn {
+    Early,
+    Late,
+    Both,
+}
+
 /// **Opaque (blocks)**: the faces in view shaded, over what the opaque
-/// passes drew; `pipeline` writes depth or tests against the depth passes'.
+/// passes drew, as `drawn` says; `pipeline` writes depth or tests against
+/// the depth passes'.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn record_opaque(
     fg: &mut FrameGraph<'_>,
     push: Push,
@@ -2694,20 +2951,29 @@ pub(crate) fn record_opaque(
     images: Vec<(ImageId, ImageAccess)>,
     (hdr, velocity, depth): (ImageId, ImageId, ImageId),
     buffers: &[(BufferId, BufferAccess)],
+    drawn: Drawn,
 ) {
-    if !draws(view, LIST_EARLY) {
+    let lists: &[u32] = match drawn {
+        Drawn::Early => &[LIST_EARLY],
+        Drawn::Late => &[BLOCK_LATE],
+        Drawn::Both => &[LIST_EARLY, BLOCK_LATE],
+    };
+    if !lists.iter().any(|&list| draws(view, list)) {
         return;
     }
     let mut reads: Vec<_> = buffers.to_vec();
-    reads.extend(view.pools.iter().map(|&id| (id, BufferAccess::ShaderRead)));
+    reads.extend(draw_reads(view));
     let view = view.clone();
-    fg.add_pass("Opaque (blocks)", &images, &reads, move |ctx| {
+    let name = if drawn == Drawn::Late { "Opaque (blocks, late)" } else { "Opaque (blocks)" };
+    fg.add_pass(name, &images, &reads, move |ctx| {
         let layout = vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL;
         let color = [attachment(ctx.view(hdr), layout, None), attachment(ctx.view(velocity), layout, None)];
         let target = attachment(ctx.view(depth), vk::ImageLayout::DEPTH_ATTACHMENT_OPTIMAL, None);
         begin_rendering(ctx, ctx.extent(hdr), &color, Some(&target));
         bind(ctx, pipeline, vk::PipelineBindPoint::GRAPHICS, &push);
-        draw_runs(ctx, &view, &push, LIST_EARLY);
+        for &list in lists {
+            draw_runs_from(ctx, &view, &push, (list, LIST_EARLY));
+        }
         unsafe { ctx.gpu.device.cmd_end_rendering(ctx.cmd) };
     });
 }
@@ -2959,6 +3225,18 @@ mod tests {
         assert_eq!(quads, pooled);
         // Runs that follow on in the order given are joined, and none out of it.
         assert_eq!(joined(vec![[0, 4], [4, 2], [10, 1], [6, 1]]), vec![[0, 6], [10, 1], [6, 1]]);
+
+        // Past 40 m of the camera, the two far chunks are tested: the middle one, seen when last tested, drawn
+        // early with the near one; the far one, not, drawn late with its own runs, after the near ones hide it.
+        let mut far = Vec::new();
+        let grouped = (&chunks[..], &one_group(&chunks)[..]);
+        let was_seen = |key: [i32; 4]| key == [0, 1, 0, 0];
+        let early = pick_split(grouped, &[], facing, (None, None), (camera, 40.0, &was_seen), &mut far);
+        assert_eq!(early, vec![[130, 20], [160, 20], [70, 20], [100, 20]]);
+        assert_eq!(far.len(), 2, "{far:?}");
+        // In the pool's order, the far one first.
+        assert_eq!((far[0].0, &far[0].2[..]), ([0, 2, 0, 0], &[[10, 20], [40, 20]][..]), "drawn late");
+        assert_eq!((far[1].0, far[1].2.len()), ([0, 1, 0, 0], 0), "seen, so drawn early and only tested");
     }
 
     #[test]

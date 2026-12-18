@@ -1349,6 +1349,10 @@ fn render(path: &Path, shot: Shot, prepare: Prepare, renderdoc: bool) -> Result<
             "blocks: {} triangles in {} draws · {} of water · {} triangles in {} shadow draws",
             blocks.triangles, blocks.draws, blocks.water_triangles, blocks.shadow_triangles, blocks.shadow_draws
         );
+        println!(
+            "blocks past the near chunks: {} triangles drawn late · {} triangles in {} draws found hidden",
+            blocks.late_triangles, blocks.hidden_triangles, blocks.hidden_draws
+        );
     }
     // What the GPU holds, that of worlds of blocks among it, and the heap, to compare what a quality costs.
     let memory = renderer.gpu_memory();

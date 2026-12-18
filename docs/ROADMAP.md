@@ -2310,7 +2310,7 @@ The sea, lakes, rivers and lava, built in. Manual: `manual/Water`.
   passes cost: 0.016 ms at Medium and 0.058 ms at High on an RTX 3070 (the least of 60 frames at 1920×1080), the
   water's own pass no slower than frame-to-frame noise.
 
-## M6 — Animation (in progress)
+## M6 — Animation ✅ (done)
 
 - [x] GPU skinning, and an Animator playing clips from any model file whose skeleton names its bones as the model's
   does, with root motion; a change of clip never pops (inertialisation). C#: `Obj.Animator` and `Obj.AddAnimator()`,

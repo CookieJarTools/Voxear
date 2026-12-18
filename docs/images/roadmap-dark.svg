@@ -42,16 +42,15 @@
 <circle cx="56" cy="392" r="7.5" fill="#0d1117" stroke="#8a97ff" stroke-width="2"/><path d="M56 386.5 a5.5 5.5 0 0 1 0 11 z" fill="#8a97ff"/>
 <text x="80" y="397" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="12" fill="#9198a1"></text>
 <text x="120" y="397" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" font-size="14" font-weight="600" fill="#e6edf3">Vegetation</text>
-<text x="380" y="397" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" font-size="13" fill="#9198a1">Foliage in wind and seasons, voxel prints&#x27; leaves; plants of cubes, ground cover on blocks</text>
+<text x="380" y="397" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" font-size="13" fill="#9198a1">Foliage in wind and seasons, plants made on the GPU, voxel impostors for far trees</text>
 <circle cx="56" cy="432" r="8" fill="#3fb950"/><path d="M52.5 432 l2.5 2.5 l4.5-5" fill="none" stroke="#0d1117" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
 <text x="80" y="437" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="12" fill="#9198a1"></text>
 <text x="120" y="437" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" font-size="14" font-weight="500" fill="#e6edf3">Water</text>
 <text x="380" y="437" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" font-size="13" fill="#9198a1">The sea, pools, rivers and lava: shores, foam, trails, going under, buoyancy</text>
-<rect x="32" y="456" width="816" height="32" rx="7" fill="#151b23"/>
-<circle cx="56" cy="472" r="7.5" fill="#0d1117" stroke="#8a97ff" stroke-width="2"/><path d="M56 466.5 a5.5 5.5 0 0 1 0 11 z" fill="#8a97ff"/>
+<circle cx="56" cy="472" r="8" fill="#3fb950"/><path d="M52.5 472 l2.5 2.5 l4.5-5" fill="none" stroke="#0d1117" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
 <text x="80" y="477" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="12" fill="#9198a1">M6</text>
-<text x="120" y="477" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" font-size="14" font-weight="600" fill="#e6edf3">Animation</text>
-<text x="380" y="477" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" font-size="13" fill="#9198a1">GPU skinning, motion matching, rigs and IK, box models, state machines</text>
+<text x="120" y="477" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" font-size="14" font-weight="500" fill="#e6edf3">Animation</text>
+<text x="380" y="477" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" font-size="13" fill="#9198a1">GPU skinning, motion matching, IK, state machines, blend shapes, GPU crowds</text>
 <rect x="32" y="496" width="816" height="32" rx="7" fill="#151b23"/>
 <circle cx="56" cy="512" r="7.5" fill="#0d1117" stroke="#8a97ff" stroke-width="2"/><path d="M56 506.5 a5.5 5.5 0 0 1 0 11 z" fill="#8a97ff"/>
 <text x="80" y="517" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="12" fill="#9198a1"></text>
@@ -61,7 +60,7 @@
 <circle cx="56" cy="552" r="7.5" fill="#0d1117" stroke="#8a97ff" stroke-width="2"/><path d="M56 546.5 a5.5 5.5 0 0 1 0 11 z" fill="#8a97ff"/>
 <text x="80" y="557" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="12" fill="#9198a1">M7</text>
 <text x="120" y="557" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" font-size="14" font-weight="600" fill="#e6edf3">Materials and particles</text>
-<text x="380" y="557" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" font-size="13" fill="#9198a1">Custom shaders, VoxShade, material variants, GPU particles, six-way lit flipbooks</text>
+<text x="380" y="557" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" font-size="13" fill="#9198a1">Custom shaders, VoxShade, GPU particles, six-way lit flipbooks, distortion</text>
 <rect x="32" y="576" width="816" height="32" rx="7" fill="#151b23"/>
 <circle cx="56" cy="592" r="7.5" fill="#0d1117" stroke="#8a97ff" stroke-width="2"/><path d="M56 586.5 a5.5 5.5 0 0 1 0 11 z" fill="#8a97ff"/>
 <text x="80" y="597" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="12" fill="#9198a1">M8</text>

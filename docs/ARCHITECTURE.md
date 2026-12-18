@@ -4551,8 +4551,13 @@ their saves rely on; layers may make ground past it, and the editor warns under 
 last), suit endless chunked worlds. The Erosion layer wears finished ground on the GPU once, in the editor
 (`shaders/erosion.slang`): pipe-model water with sediment passed on with each pipe's share of the water (mass
 kept), then slumping past an angle gathered from eight neighbours; read back and kept as the layer's raster, so
-games read it as made. To come: stream-power erosion for mountain ranges, and flow, sediment and debris masks for
-texturing and scattering.
+games read it as made. Its Uplift kind (`erosion::uplift`) is stream-power erosion on the CPU, on a grid of at most
+512 a side: each step raises every cell by its first height above the sea, finds drainage again (`rivers::flow`'s
+priority flood, then each cell out of a hollow draining to a lower neighbour picked by a hash weighted by slope,
+since always the steepest lays rivers along the grid), and solves each cell towards its receiver implicitly from the
+outlets up (`h = (h + F h_r) / (1 + F)`, `F` from the square root of the drained area, eased in over the Valley
+size so hillsides are left to creep), then creeps soil a little. The result is scaled back to the heights it
+spanned and settled past the slump angle. To come: flow, sediment and debris masks for texturing and scattering.
 
 **Generation.** A `.worldgen` asset (`voxear_terrain::generate::WorldGen`) makes ground at any point from a seed.
 It is a graph of nodes (`generate::Graph`): each makes a number at every place on the ground (a height, or a mask)

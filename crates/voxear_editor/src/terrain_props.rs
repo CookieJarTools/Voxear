@@ -32,6 +32,7 @@ use voxear_terrain::{
     brush::{Brush, BrushKind},
     composite::{Compositor, Dirty},
     file::{RESOLUTIONS, SPACINGS, TerrainFile},
+    erosion::Wearing,
     layers::{Area, Blend, Layer, LayerKind, Mask},
     noise::NoiseStyle,
     raster::Rasters,
@@ -149,8 +150,13 @@ pub enum TerrainField {
     Temperatures,
     HumidityMask,
     Humidities,
-    /// An Erosion layer's weather: rain a step, how many steps, how readily
-    /// water picks up ground, and the steepest loose ground stands.
+    /// An Erosion layer's weather: what wears it, rain a step, how far
+    /// Uplift raises it and how far apart its valleys are, how many steps,
+    /// how readily water picks up ground, and the steepest loose ground
+    /// stands.
+    Wearing,
+    Uplift,
+    ValleySize,
     Rain,
     Steps,
     Wear,
@@ -438,7 +444,10 @@ fn layer_fields(layer: &Layer) -> Vec<TerrainField> {
         LayerKind::Dig { .. } => vec![],
         LayerKind::Terrace { .. } => vec![F::Step, F::Sharpness],
         LayerKind::Smooth { .. } => vec![F::Radius],
-        LayerKind::Erosion { .. } => vec![F::Rain, F::Steps, F::Wear, F::SlumpAngle],
+        LayerKind::Erosion { weather, .. } => match weather.kind {
+            Wearing::Rain => vec![F::Wearing, F::Rain, F::Steps, F::Wear, F::SlumpAngle],
+            Wearing::Uplift => vec![F::Wearing, F::Uplift, F::ValleySize, F::Steps, F::Wear, F::SlumpAngle],
+        },
         LayerKind::Rivers { .. } => vec![F::RiverSource, F::RiverWidth, F::RiverDepth],
     });
     fields.extend(mask_fields(&layer.mask));
@@ -467,6 +476,9 @@ pub fn label(field: TerrainField) -> &'static str {
         F::BrushTurn => "Turn",
         F::World => "Generator",
         F::Offset => "Offset",
+        F::Wearing => "Kind",
+        F::Uplift => "Uplift",
+        F::ValleySize => "Valley size",
         F::Rain => "Rain",
         F::Steps => "Steps",
         F::Wear => "Wear",
@@ -575,6 +587,7 @@ pub fn unit(world: &World, entity: Entity, field: TerrainField) -> Option<&'stat
         F::GrassSteepest => Some("°"),
         F::FillsIn | F::GrassSpringsBack => Some("s"),
         F::Rain => Some("mm"),
+        F::ValleySize => Some("m"),
         F::RiverSource => Some("ha"),
         F::RiverWidth | F::RiverDepth => Some("m"),
         F::SlumpAngle => Some("°"),
@@ -592,7 +605,7 @@ pub fn unit(world: &World, entity: Entity, field: TerrainField) -> Option<&'stat
 pub fn range(world: &World, entity: Entity, field: TerrainField) -> Option<[f32; 2]> {
     match field {
         F::BrushSize => Some([0.5, 100.0]),
-        F::Opacity | F::Strength | F::Sharpness | F::HeightBlend | F::Tracks | F::Wear => Some([0.0, 1.0]),
+        F::Opacity | F::Strength | F::Sharpness | F::HeightBlend | F::Tracks | F::Wear | F::Uplift => Some([0.0, 1.0]),
         F::GrassSteepest => Some([0.0, 90.0]),
         F::Falloff => match picked(world, entity) {
             Some((_, Layer { kind: LayerKind::Stamp { .. }, .. })) => Some([0.0, 1.0]),
@@ -770,6 +783,12 @@ pub fn get(game: &Game, entity: Entity, field: TerrainField) -> Option<Value> {
                 Value::Asset(mesh.map_or("None".into(), |r| crate::props::mesh_label(game, &r)))
             }
             (F::World, LayerKind::Generate { world, .. }) => Value::Asset(path_of(game, world.as_deref())),
+            (F::Wearing, LayerKind::Erosion { weather, .. }) => Value::Choice(
+                Wearing::ALL.iter().position(|&kind| kind == weather.kind).unwrap_or_default(),
+                Wearing::ALL.map(|kind| kind.name().to_string()).to_vec(),
+            ),
+            (F::Uplift, LayerKind::Erosion { weather, .. }) => Value::Number(weather.uplift),
+            (F::ValleySize, LayerKind::Erosion { weather, .. }) => Value::Number(weather.valley),
             (F::Rain, LayerKind::Erosion { weather, .. }) => Value::Number(weather.rain),
             (F::Steps, LayerKind::Erosion { weather, .. }) => Value::Whole(i64::from(weather.steps)),
             (F::Wear, LayerKind::Erosion { weather, .. }) => Value::Number(weather.wear),
@@ -1068,6 +1087,15 @@ fn set_layer(layer: &mut Layer, field: TerrainField, value: &Value) {
         ) => *height = number(v).unwrap_or(*height),
         (F::Position, v, LayerKind::Stamp { position, .. }) => *position = pair(v).unwrap_or(*position),
         (F::Offset, v, LayerKind::Generate { position, .. }) => *position = pair(v).unwrap_or(*position),
+        (F::Wearing, Value::Choice(at, _), LayerKind::Erosion { weather, .. }) => {
+            weather.kind = Wearing::ALL[(*at).min(Wearing::ALL.len() - 1)];
+        }
+        (F::Uplift, v, LayerKind::Erosion { weather, .. }) => {
+            weather.uplift = number(v).unwrap_or(weather.uplift).clamp(0.0, 1.0);
+        }
+        (F::ValleySize, v, LayerKind::Erosion { weather, .. }) => {
+            weather.valley = number(v).unwrap_or(weather.valley).max(1.0);
+        }
         (F::Rain, v, LayerKind::Erosion { weather, .. }) => weather.rain = number(v).unwrap_or(weather.rain).max(0.0),
         (F::Steps, v, LayerKind::Erosion { weather, .. }) => {
             let most = voxear_render::MOST_EROSION_STEPS as f32;
@@ -1930,6 +1958,9 @@ pub fn erode(game: &mut Game, renderer: &Renderer, entity: Entity) -> bool {
     let (ground, sea) = ground_under(game, &file, &rasters, at);
     let grid = voxear_terrain::erosion::grid(&ground);
     let (raster, worked) = match layer.kind {
+        LayerKind::Erosion { raster, weather, .. } if weather.kind == Wearing::Uplift => {
+            (raster, voxear_terrain::erosion::uplift::wear(&grid, &weather, sea))
+        }
         LayerKind::Erosion { raster, weather, .. } => match renderer.erode(&grid, &weather) {
             Ok(eroded) => (raster, eroded),
             Err(error) => {

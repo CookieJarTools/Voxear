@@ -16,10 +16,47 @@ use crate::{
     raster::Rasters,
 };
 
+pub mod uplift;
+
+/// What wears an Erosion layer's ground.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Wearing {
+    /// Rain running off the ground cuts channels and drops what it carries
+    /// where it slows, worked out on the GPU.
+    #[default]
+    Rain,
+    /// The ground is raised over ages as ranges are, while its rivers cut
+    /// down into it by how much ground drains into them: valleys branching
+    /// to every ridge (see [`uplift`]), worked out on the CPU.
+    Uplift,
+}
+
+impl Wearing {
+    pub const ALL: [Self; 2] = [Self::Rain, Self::Uplift];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Rain => "Rain",
+            Self::Uplift => "Uplift",
+        }
+    }
+}
+
 /// How an Erosion layer wears its ground down.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Weather {
+    /// What wears it: rain, or rivers cutting ground raised as ranges are.
+    pub kind: Wearing,
+    /// For [`Wearing::Uplift`], how far the ground is raised over all its
+    /// steps, as a share of how high it stood above its lowest: more gives
+    /// deeper valleys and sharper ridges.
+    pub uplift: f32,
+    /// For [`Wearing::Uplift`], how far apart the smallest valleys are, in
+    /// metres: a river starts cutting where the ground of a square this
+    /// wide drains into it, and above that the hillsides are rounded.
+    pub valley: f32,
     /// How much rain falls each step, in millimetres.
     pub rain: f32,
     /// How many steps it rains and runs off: longer wears deeper.
@@ -32,7 +69,7 @@ pub struct Weather {
 
 impl Default for Weather {
     fn default() -> Self {
-        Self { rain: 2.0, steps: 400, wear: 0.3, slump: 50.0 }
+        Self { kind: Wearing::Rain, uplift: 0.5, valley: 120.0, rain: 2.0, steps: 400, wear: 0.3, slump: 50.0 }
     }
 }
 

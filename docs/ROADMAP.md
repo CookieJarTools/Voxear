@@ -3841,7 +3841,15 @@ is worked out on the CPU, the same on every machine; drawing, culling and erosio
 - **More terrain generation:** feeding the layer stack so it can be painted and stamped over afterwards:
   - trees and other plants scattered by surface and biome (done for Block Worlds, which grow their own; heightmap
     terrains to come, with the same rule)
-  - stream-power erosion for ranges
+  - ~~stream-power erosion for ranges~~ done: an Erosion layer's Kind, **Uplift** (`erosion::Wearing`,
+    `erosion::uplift`): ground raised as ranges are while its rivers cut down by the square root of the ground
+    draining into them, each cell draining to a lower neighbour picked by chance weighted by slope, so valleys wander
+    and branch; Valley size eases cutting in on hillsides, soil creeps, and the ground is scaled back to its heights
+    and settled past the slump angle; on the CPU, on at most 512 a side. Kind, Uplift and Valley size in the Erosion
+    layer's rows (Rain hidden), reached by `field.set`. Tests: a noise range cut into many separate valleys, rougher
+    and keeping its heights, the same every time, a flat ground left flat, ground under the sea kept; a fine grid
+    worked coarser and the change spread back; the editor (Uplift picked, its rows, the ground worn and its height
+    kept). Manual: Erosion.
   - far tiles of endless worlds made and kept coarser
 - **Block worlds**, in parts: blocks you can see and stand on; generation from world generators, with caves;
   editing in the editor and from scripts; far views through levels of chunks; small coloured blocks.

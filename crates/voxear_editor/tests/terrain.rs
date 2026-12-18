@@ -908,6 +908,27 @@ fn an_erosion_layer_wears_the_ground_below_it_and_again_once_its_weather_changes
     editor.undo(&mut renderer);
     frame(&mut editor, &mut renderer);
     assert!(apart(&ground(&editor), &eroded) < 1e-4, "undone, as it was first worn");
+
+    // Worn by Uplift in its place: rivers cutting valleys into ground raised as ranges are, Rain gone from its rows.
+    let kinds = first_with(&editor.ui, prop_rows(&editor.ui, "Kind")[0], "value-choice").expect("its kinds");
+    choose(&mut editor, &mut renderer, kinds, 1);
+    frame(&mut editor, &mut renderer);
+    for label in ["Uplift", "Valley size", "Steps", "Wear", "Slump angle"] {
+        assert_eq!(prop_rows(&editor.ui, label).len(), 1, "the layer's {label}");
+    }
+    assert!(prop_rows(&editor.ui, "Rain").is_empty(), "no rain to set");
+    type_number(&mut editor, &mut renderer, "Steps", "60");
+    frame(&mut editor, &mut renderer);
+    let erode = button(&editor).0;
+    click(&mut editor.ui, erode);
+    frame(&mut editor, &mut renderer);
+    frame(&mut editor, &mut renderer);
+    let uplifted = ground(&editor);
+    assert!(apart(&eroded, &uplifted) > 0.5, "worn by uplift: {}", apart(&eroded, &uplifted));
+    let highest = |heights: &[f32]| heights.iter().copied().fold(f32::MIN, f32::max);
+    let (was, now) = (highest(&generated), highest(&uplifted));
+    assert!((now - was).abs() < (was - generated.iter().copied().fold(f32::MAX, f32::min)) * 0.25, "{now} beside {was}");
+    shot(&mut renderer, "terrain-uplift.png");
 }
 
 #[test]

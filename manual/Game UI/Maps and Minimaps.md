@@ -2,9 +2,9 @@
 order: 8
 ---
 
-A **Map** shows the scene's Block World as a small model of itself: hills, cliffs, water and whatever stands on the ground, cut out round the player and seen from above. It comes in two sizes: a **minimap** in a corner of the screen, and a **map** opened over the game that the player can turn, tilt, move and zoom. Both are drawn from the same ground the world is made from, with what was built and dug, and cost nothing while they are left alone.
+A **Map** shows the scene's Block World, or its heightmap Terrain where it has no Block World, as a small model of itself: hills, cliffs, water and whatever stands on the ground, cut out round the player and seen from above. It comes in two sizes: a **minimap** in a corner of the screen, and a **map** opened over the game that the player can turn, tilt, move and zoom. Both are drawn from the same ground the world is made from, with what was built and dug, and cost nothing while they are left alone.
 
-Add one with the Hierarchy's **+ ▸ Map**, or to any Obj with **Add Component ▸ UI ▸ Map**. With a Block World in the scene (see [[Block Worlds]]), the minimap shows as soon as the game plays.
+Add one with the Hierarchy's **+ ▸ Map**, or to any Obj with **Add Component ▸ UI ▸ Map**. With a Block World or a Terrain in the scene (see [[Block Worlds]], [[Terrain]]), the minimap shows as soon as the game plays.
 
 ## Map settings
 
@@ -21,8 +21,8 @@ Add one with the Hierarchy's **+ ▸ Map**, or to any Obj with **Add Component �
 | **Map Zoom** | How many blocks one cell of the map is when it opens |
 | **Map Size** | How wide the map's ground is drawn, as a percentage of the screen's height |
 | **Map Tilt** | How far over the ground the map is seen from when it opens, in degrees |
-| **Pointer Control** | Whether the pointer turns, moves and zooms the map. Off, only scripts do |
-| **Shows** | What the maps show of the world: **Everything**, what was **Explored**, or what the **Game Decides** (see [What a map knows](#what-a-map-knows)) |
+| **Pointer Control** | Whether the pointer and a gamepad turn, move and zoom the map. Off, only scripts do |
+| **Shows** | What the maps show of the world: **Everything**, what was **Explored**, what the **Game Decides**, or what was explored **As Last Seen** (see [What a map knows](#what-a-map-knows)) |
 
 Each step of zoom doubles the ground a map covers and halves its detail, so a map costs the same at any zoom. An opened map covers 110 to 220 cells, more as it is zoomed out: 440 to 880 m at 1:4 with metre blocks.
 
@@ -47,6 +47,8 @@ What stands on the ground stands on the map, as small as the map's zoom makes it
 
 Small plants with no Far block (grass, flowers, bushes, rocks) are not on the map, nor are meshes placed in the scene: give those a Map Marker. Under the ground only the first few blocks show, so a dungeon is its way in and not its rooms.
 
+A **Terrain** is drawn from its heights, one cell for each sample at 1:1, each cell standing as high as the ground at its middle and coloured by the surface most of it is: that surface material's colour, times its colour picture's average. Holes cut in it and ground past its edge are left empty. Nothing standing on a Terrain is drawn: give what matters a Map Marker.
+
 The country's name is how warm and wet the world's generator makes that place, as Forest or Tundra. The time is whatever your game says it is, with `Map.Time`, and shows only once it says. The player's name is `Map.PlayerName`, or the label of their Map Marker.
 
 ## The opened map
@@ -59,7 +61,9 @@ Pick **Open Map** from the project's input actions (see [[Reading Input]]). Pres
 | Turn and tilt the map | Drag with the right button |
 | Zoom | Turn the wheel |
 
-Zooming keeps the map the size it is on the screen and shows more or less ground. The player's arrow stays at the ground's edge, towards where they are, once the map is moved off them. With **Pointer Control** off the pointer does none of this, and a script steers the map (see [Steering a map](#steering-a-map)).
+With a gamepad, no script is needed: the left stick moves over the ground, the right stick turns the map and tilts it (up to look further ahead), the right trigger zooms in and the left out. A stick barely leant does nothing.
+
+Zooming keeps the map the size it is on the screen and shows more or less ground. The player's arrow stays at the ground's edge, towards where they are, once the map is moved off them. With **Pointer Control** off neither the pointer nor a gamepad does any of this, and a script steers the map (see [Steering a map](#steering-a-map)).
 
 ## Markers
 
@@ -226,6 +230,7 @@ A map need not show the world as it is. **Shows** on the Map decides:
 - **Everything**: all the ground, known or not.
 - **Explored**: ground is seen as the player comes near it, and stays seen.
 - **Game Decides**: only what your scripts reveal.
+- **Explored, As Last Seen**: as Explored, and the ground is shown as it was when the player last saw it. A cave-in, a house built or a hill dug away out of sight shows on the map once the player comes near it again. What was last seen is kept while the game runs; a game loaded from a save shows the ground it knows as it is then.
 
 Ground a map does not know is drawn as blank paper, flat, whatever stands there.
 
@@ -280,10 +285,9 @@ MapKnowledge.Shown.Merge(news);
 
 ## What maps do not do yet
 
-- They show Block Worlds only, not heightmap Terrain.
 - Plants are drawn in one block each, their Far block, so a tree is its leaves' colour from trunk to top.
 - The country's name is of the place at the map's middle. `Camera.PlaceAt` gives the place under the pointer, for a name of your own.
 - The words on the panels (TIME, TEMP, HUMIDITY, ZOOM) are not translated yet.
 - Names and numbers are drawn in the UI's own two typefaces, and labels cannot be letter-spaced.
-- A gamepad opens and closes the map through its action. Turning and moving it with one is a few lines on its `Camera`.
-- Ground known is drawn as it is now. Only news is kept as it was heard.
+- A Terrain's map shows its ground alone: no water, plants or Objs on it.
+- Ground as last seen is not written into saves.

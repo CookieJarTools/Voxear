@@ -11,4 +11,8 @@ public enum MapShows
 
 	/// <summary>Only what scripts reveal, with MapKnowledge.</summary>
 	GameDecides = 2,
+
+	/// <summary>What was seen, as it was when last seen: ground dug or built out of sight changes on the map once
+	/// it is seen again.</summary>
+	ExploredAsLastSeen = 3,
 }

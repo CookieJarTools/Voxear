@@ -1659,7 +1659,7 @@ impl Game {
         self.ui.follow_input(&self.input, self.prompt_icons.sprites());
         // Maps show while the game plays, as the UI they are in does.
         if !self.engine.is_edit_mode() {
-            self.maps.sync_huds(&mut self.engine.world, &mut self.ui, &mut self.input, &mut self.display);
+            self.maps.sync_huds(&mut self.engine.world, &mut self.ui, &mut self.input, &mut self.display, delta);
             let (scale, numbers) = (self.ui.scale(), self.ui.map_view_numbers());
             let world = &mut self.engine.world;
             self.maps.update(world, &mut self.content, renderer.as_deref_mut(), (self.ui.ui(), scale), &numbers);

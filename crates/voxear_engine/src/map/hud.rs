@@ -31,6 +31,50 @@ pub(super) struct Hud {
     held: Option<Held>,
 }
 
+/// How far a stick must lean, or a trigger be pressed, to steer a map.
+const PAD_DEAD: f32 = 0.15;
+
+/// How fast a stick leant all the way turns a map, in radians a second,
+/// tilts it, and moves it, in its slab's reach a second; and how many
+/// times nearer a trigger pressed all the way zooms it in a second.
+const PAD_TURN: f32 = 2.4;
+const PAD_TILT: f32 = 1.2;
+const PAD_MOVE: f32 = 0.8;
+const PAD_ZOOM: f32 = 2.5;
+
+/// How a gamepad steers an open map this frame: the right stick turns and
+/// tilts it, the left moves it, the right trigger zooms in and the left
+/// out. Each is how far, this frame.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(super) struct PadSteer {
+    pub turn: f32,
+    pub tilt: f32,
+    /// Along the map's right and ahead, in its slab's reach.
+    pub moved: [f32; 2],
+    /// How many times nearer, 1 for none.
+    pub zoom: f32,
+}
+
+impl PadSteer {
+    /// What the gamepads say over `delta` seconds: none where nothing leans.
+    pub(super) fn read(devices: &voxear_input::Devices, delta: f32) -> Option<PadSteer> {
+        let read = |path: &str| devices.read(path).unwrap_or([0.0; 2]);
+        let past = |value: f32| if value.abs() < PAD_DEAD { 0.0 } else { value };
+        let [turn, tilt] = read("Gamepad/RightStick").map(past);
+        let moved = read("Gamepad/LeftStick").map(past);
+        let zoom = past(read("Gamepad/RightTrigger")[0]) - past(read("Gamepad/LeftTrigger")[0]);
+        if turn == 0.0 && tilt == 0.0 && moved == [0.0; 2] && zoom == 0.0 {
+            return None;
+        }
+        Some(PadSteer {
+            turn: turn * PAD_TURN * delta,
+            tilt: tilt * PAD_TILT * delta,
+            moved: moved.map(|lean| lean * PAD_MOVE * delta),
+            zoom: PAD_ZOOM.powf(zoom * delta),
+        })
+    }
+}
+
 /// The mouse and the input maps as they were before a map opened.
 struct Held {
     cursor_visible: bool,
@@ -103,7 +147,9 @@ impl Maps {
         ui: &mut GameUi,
         input: &mut voxear_input::Input,
         display: &mut Display,
+        delta: f32,
     ) {
+        self.steered.clear();
         let found: Vec<(Entity, Map)> = world
             .query_ref::<(Entity, &Map)>()
             .without::<Destroying>()
@@ -178,16 +224,22 @@ impl Maps {
                 (false, true) => release(hud.held.take(), input, display),
                 _ => {}
             }
+            // An open map is steered by a gamepad's sticks and triggers, with no script.
+            if map.open {
+                if let Some(steer) = PadSteer::read(input.devices(), delta) {
+                    self.steered.insert(hud.large, steer);
+                }
+            }
         }
     }
 
     /// Where the maps show what was explored, sees the ground round where
     /// they follow, in the knowledge they show.
     fn explore(&self, world: &mut World) {
-        if world.resource::<MapKnown>().is_none_or(|known| known.shows != MapShows::Explored) {
+        if world.resource::<MapKnown>().is_none_or(|known| !known.shows.explores()) {
             return;
         }
-        let (Some(viewer), Some((_, _, _, corner))) = (self.viewer(world), super::block_world(world)) else { return };
+        let (Some(viewer), Some(corner)) = (self.viewer(world), super::corner(world)) else { return };
         let Some(known) = world.resource_mut::<MapKnown>() else { return };
         let (shown, radius) = (known.shown, known.explore);
         if let Some(knowledge) = known.all.get_mut(&shown) {

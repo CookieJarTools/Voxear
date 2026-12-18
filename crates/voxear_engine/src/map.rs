@@ -18,8 +18,9 @@ use std::{
 
 use voxear_core::math::{Vec2, Vec3};
 use voxear_ecs::{Entity, World};
-use voxear_render::{GpuMapColumn, MAP_LEAST_TILT, MapCamera, MapDraw, MapId, MapLook, Renderer};
+use voxear_render::{GpuMapColumn, MAP_LEAST_TILT, MapCamera, MapDraw, MapId, MapLook, Renderer, TerrainLook};
 use voxear_scene::{Destroying, Transform, WorldTransform};
+use voxear_terrain::Terrain;
 use voxear_terrain::blocks::{
     BlockFaces, BlockMap, BlockWorld,
     edits::BlockEdits,
@@ -49,6 +50,10 @@ const MAP_SIDE: u32 = 256;
 /// is measured by. Its window holds more, so that ground lower than what it
 /// looks at, seen further off, is there to be drawn.
 const MINIMAP_SHOWS: f32 = 46.0;
+
+/// The colour of a heightmap Terrain's ground whose material has none to
+/// give, sRGB: a grassy green.
+const GROUND: [u8; 3] = [96, 128, 64];
 
 /// Tiles being made at once, at most: the rest wait, nearest first.
 const MOST_MAKING: usize = 12;
@@ -268,6 +273,14 @@ pub struct Maps {
     /// in each title and readout.
     labels: HashMap<NodeId, Vec<(NodeId, String)>>,
     written: HashMap<NodeId, String>,
+    /// Each material's colour from far off, as a heightmap Terrain's map
+    /// draws its surfaces.
+    colours: HashMap<voxear_render::MaterialHandle, [u8; 3]>,
+    /// How a gamepad steers each open map this frame.
+    steered: HashMap<NodeId, hud::PadSteer>,
+    /// Where the maps show ground as it was last seen, each tile as it was
+    /// then, column by column, and how many times that changed.
+    seen: HashMap<TileKey, (Arc<MapTile>, u64)>,
 }
 
 impl Default for Maps {
@@ -284,6 +297,9 @@ impl Default for Maps {
             huds: HashMap::new(),
             labels: HashMap::new(),
             written: HashMap::new(),
+            colours: HashMap::new(),
+            steered: HashMap::new(),
+            seen: HashMap::new(),
         }
     }
 }
@@ -301,11 +317,20 @@ fn block_world(world: &World) -> Option<(Entity, BlockWorld, BlockWorldAsset, Ve
         })
 }
 
-/// The corner of the world of blocks a map shows, in the scene.
+/// The heightmap Terrain a map shows where the scene has no world of
+/// blocks: the first, with how it looks and its heights' corner.
+fn terrain_ground(world: &World) -> Option<(Entity, Terrain, Option<TerrainLook>, Vec3)> {
+    let found = voxear_terrain::terrains(world).into_iter().min_by_key(|(entity, ..)| entity.index());
+    found.map(|(entity, terrain, corner)| (entity, terrain.clone(), world.get::<TerrainLook>(entity).cloned(), corner))
+}
+
+/// The corner of the ground a map shows, in the scene: the world of
+/// blocks', or the Terrain's heights' where there is none.
 fn corner(world: &World) -> Option<Vec3> {
     let found = world.query_ref::<(Entity, &BlockWorld, &Transform, Option<&WorldTransform>)>().without::<Destroying>();
     let first = found.into_iter().min_by_key(|(entity, ..)| entity.index());
-    first.map(|(_, _, local, placed)| voxear_terrain::corner(local, placed))
+    let blocks = first.map(|(_, _, local, placed)| voxear_terrain::corner(local, placed));
+    blocks.or_else(|| terrain_ground(world).map(|(.., corner)| corner))
 }
 
 /// Where the game is seen from and the way it looks: the game's camera the
@@ -409,20 +434,29 @@ impl Maps {
             self.forget_unshown(frame);
             return;
         }
+        // A world of blocks, or else a heightmap Terrain.
         let found = block_world(world);
+        let terrain = if found.is_none() { terrain_ground(world) } else { None };
         if let Some((entity, blocks, asset, corner)) = &found {
             self.keep_ground((world, content), *entity, blocks, asset, *corner);
         }
-        self.grounds.retain(|entity, _| found.as_ref().is_some_and(|(found, ..)| found == entity));
+        if let Some((entity, terrain, look, corner)) = &terrain {
+            self.keep_terrain(content, *entity, terrain, look.as_ref(), *corner);
+        }
+        let shown = found.as_ref().map(|(entity, ..)| *entity).or(terrain.as_ref().map(|(entity, ..)| *entity));
+        self.grounds.retain(|entity, _| shown == Some(*entity));
         self.take_made();
         let viewer = follows(world, script.follow);
         let unset = MapKnown::default();
         let known = world.resource::<MapKnown>().unwrap_or(&unset);
+        if let (Some(entity), Some(viewer)) = (shown, viewer) {
+            self.remember(entity, viewer, known);
+        }
         for node in nodes {
             let Some(settings) = ui.map_view_settings(node) else { continue };
             let view = self.views.entry(node).or_insert_with(|| View::new(&settings));
             view.seen = frame;
-            let (Some((entity, ..)), Some(viewer)) = (&found, viewer) else {
+            let (Some(entity), Some(viewer)) = (&shown, viewer) else {
                 self.shown.remove(&node);
                 continue;
             };
@@ -544,6 +578,97 @@ impl Maps {
         self.grounds.insert(entity, kept);
     }
 
+    /// Keeps what a heightmap Terrain's tiles are made from, as it is now:
+    /// its heights, its surfaces' shares, and each surface's colour from far
+    /// off. Every tile is made again when any of them changes.
+    fn keep_terrain(
+        &mut self,
+        content: &mut Content,
+        entity: Entity,
+        terrain: &Terrain,
+        look: Option<&TerrainLook>,
+        corner: Vec3,
+    ) {
+        // Each surface's material, in the order its shares number them; or the terrain's one material.
+        let materials: Vec<_> = match look {
+            Some(look) if !look.surfaces.is_empty() => look.surfaces.iter().map(|surface| surface.material).collect(),
+            Some(look) => vec![look.material],
+            None => Vec::new(),
+        };
+        let mut faces = vec![BlockFaces::default()];
+        for material in materials {
+            let colour =
+                *self.colours.entry(material).or_insert_with(|| content.material_colour(material).unwrap_or(GROUND));
+            faces.push(BlockFaces { color: colour, ..BlockFaces::default() });
+        }
+        if faces.len() == 1 {
+            faces.push(BlockFaces { color: GROUND, ..BlockFaces::default() });
+        }
+        let block_size = terrain.heights.spacing();
+        if let Some(KeptGround { ground: MapGround::Heights { heights, weights, faces: kept }, .. }) =
+            self.grounds.get(&entity).map(|kept| kept).filter(|kept| kept.corner == corner)
+        {
+            let same_weights = match (weights, &terrain.weights) {
+                (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+                (a, b) => a.is_none() && b.is_none(),
+            };
+            if Arc::ptr_eq(heights, &terrain.heights) && same_weights && kept[..] == faces[..] {
+                return;
+            }
+        }
+        let faces: Arc<[BlockFaces]> = Arc::from(faces);
+        let (heights, weights) = (terrain.heights.clone(), terrain.weights.clone());
+        let ground = MapGround::Heights { heights, weights, faces: faces.clone() };
+        self.tiles.iter_mut().filter(|(key, _)| key.world == entity).for_each(|(_, kept)| kept.stale = true);
+        let number = self.grounds.get(&entity).map_or(0, |kept| kept.number) + 1;
+        let kept = KeptGround {
+            number,
+            remade: number,
+            touched: HashMap::new(),
+            ground,
+            blocks: Arc::default(),
+            changes: Arc::default(),
+            faces,
+            block_size,
+            corner,
+        };
+        self.grounds.insert(entity, kept);
+    }
+
+    /// Where the maps show ground as it was last seen, keeps each column of
+    /// `entity`'s tiles within sight of `viewer` as it is now; the rest as
+    /// they were.
+    fn remember(&mut self, entity: Entity, viewer: MapViewer, known: &MapKnown) {
+        if known.shows != MapShows::ExploredAsLastSeen {
+            self.seen.clear();
+            return;
+        }
+        self.seen.retain(|key, _| key.world == entity);
+        let Some(ground) = self.grounds.get(&entity) else { return };
+        let (at, radius, side) = (viewer.position - ground.corner, known.explore, MAP_TILE as i32);
+        let near = |x: f32, z: f32| (x - at.x).powi(2) + (z - at.z).powi(2) <= radius * radius;
+        for (key, kept) in self.tiles.iter().filter(|(key, kept)| key.world == entity && !kept.stale) {
+            let cell = ground.block_size.max(0.01) * (1 << key.level) as f32;
+            let low = key.at.map(|at| (at * side) as f32 * cell);
+            let width = side as f32 * cell;
+            if !near(at.x.clamp(low[0], low[0] + width), at.z.clamp(low[1], low[1] + width)) {
+                continue;
+            }
+            // Ground first seen is as it is now.
+            let (was, count) = self.seen.entry(*key).or_insert_with(|| (kept.tile.clone(), 0));
+            let mut now: Option<MapTile> = None;
+            for (index, column) in kept.tile.columns.iter().enumerate() {
+                let [x, z] = [index as i32 % side, index as i32 / side].map(|at| (at as f32 + 0.5) * cell);
+                if was.columns[index] != *column && near(low[0] + x, low[1] + z) {
+                    now.get_or_insert_with(|| (**was).clone()).columns[index] = *column;
+                }
+            }
+            if let Some(now) = now {
+                (*was, *count) = (Arc::new(now), *count + 1);
+            }
+        }
+    }
+
     /// Takes in the tiles made in the background since last frame.
     fn take_made(&mut self) {
         while let Ok((key, number, tile)) = self.made.1.try_recv() {
@@ -637,6 +762,9 @@ impl Maps {
         }
         if settings.controls {
             hear_pointer(view, ui, (node, parts.picture));
+            if let Some(steer) = self.steered.get(&node) {
+                steer_by_pad(view, steer);
+            }
         }
         if settings.turns {
             view.turn = viewer.heading;
@@ -723,14 +851,17 @@ impl Maps {
                 Some(kept) => {
                     kept.shown = frame;
                     held.insert(at, kept.tile.clone());
-                    // Written again when it was made again, or when what the maps know of it changed.
+                    // Written again when it was made again, when what the maps know of it changed, or when what
+                    // was last seen of it did; as it was last seen where the maps show that.
+                    let (drawn, seen) = self.seen.get(&key).map_or((&kept.tile, 0), |(tile, count)| (tile, *count));
+                    let made = kept.made ^ (seen << 40);
                     let low = cells.map(|at| at as f32 * cell);
                     let stamp = known.stamp_within(low, low.map(|at| at + tile as f32 * cell));
-                    if view.written.get(&cells) != Some(&(kept.made, stamp)) {
+                    if view.written.get(&cells) != Some(&(made, stamp)) {
                         if let (Some(map), Some(renderer)) = (map, renderer.as_deref_mut()) {
-                            renderer.write_map_tile(map, cells, &known.columns(&kept.tile, cell, paper));
+                            renderer.write_map_tile(map, cells, &known.columns(drawn, cell, paper));
                         }
-                        view.written.insert(cells, (kept.made, stamp));
+                        view.written.insert(cells, (made, stamp));
                     }
                     // Only the tiles the slab reaches into count for how high it stands.
                     let reaches = (0..2).all(|axis| {
@@ -913,6 +1044,19 @@ fn hear_pointer(view: &mut View, ui: &mut Ui, (node, picture): (NodeId, NodeId))
     view.moved -= (right * dx - ahead * dy / view.tilt.sin().max(0.3)) * metres;
 }
 
+/// Turns, tilts, moves and zooms `view` as a gamepad steers it: pushing
+/// the right stick up tilts the map to look further ahead, the left stick
+/// moves what is looked at the way it leans, as seen on the screen.
+fn steer_by_pad(view: &mut View, steer: &hud::PadSteer) {
+    view.turn -= steer.turn;
+    view.tilt = (view.tilt - steer.tilt).clamp(MAP_LEAST_TILT, std::f32::consts::FRAC_PI_2);
+    view.zoom = (view.zoom * steer.zoom).clamp(1.0 / 64.0, 8.0);
+    let (sin, cos) = view.turn.sin_cos();
+    let (right, ahead) = (Vec2::new(cos, -sin), Vec2::new(sin, cos));
+    let metres = view.reach * view.cell;
+    view.moved += (right * steer.moved[0] + ahead * steer.moved[1]) * metres;
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -928,6 +1072,94 @@ mod tests {
             if any_turn { Vec2::new(at.x, at.z).length() } else { at.x.abs().max(at.z.abs()) }
         });
         far.into_iter().fold(0.0, f32::max) / reach
+    }
+
+    #[test]
+    fn a_gamepad_turns_tilts_moves_and_zooms_an_open_map_and_a_stick_barely_leant_does_nothing() {
+        use voxear_input::{Devices, Pad};
+        let pad = |axes: &[(&'static str, f32)], buttons: &[(&'static str, f32)]| {
+            let mut devices = Devices::default();
+            let mut pad = Pad::default();
+            pad.axes.extend(axes.iter().copied());
+            pad.buttons.extend(buttons.iter().copied());
+            devices.set_pad(0, pad);
+            devices
+        };
+        assert_eq!(hud::PadSteer::read(&pad(&[("LeftStickX", 0.1), ("RightStickY", -0.1)], &[]), 0.5), None);
+
+        let mut view = View::new(&MapViewSettings::of(MapViewKind::Map));
+        (view.reach, view.cell, view.tilt) = (50.0, 2.0, 1.0);
+        // The right stick leant right turns it as dragging right does; leant up, it looks further ahead.
+        let steer = hud::PadSteer::read(&pad(&[("RightStickX", 1.0), ("RightStickY", 0.5)], &[]), 0.5).unwrap();
+        steer_by_pad(&mut view, &steer);
+        assert!((view.turn + 1.2).abs() < 1e-5 && (view.tilt - 0.7).abs() < 1e-5, "{} {}", view.turn, view.tilt);
+        // The left stick leant up moves what is looked at ahead, as the map is turned: its slab's reach in
+        // 1.25 seconds.
+        view.turn = 0.0;
+        let steer = hud::PadSteer::read(&pad(&[("LeftStickY", 1.0)], &[]), 0.5).unwrap();
+        steer_by_pad(&mut view, &steer);
+        assert!((view.moved - Vec2::new(0.0, 40.0)).length() < 1e-3, "{:?}", view.moved);
+        // The right trigger zooms in, the left out.
+        let steer = hud::PadSteer::read(&pad(&[], &[("RightTrigger", 1.0)]), 1.0).unwrap();
+        steer_by_pad(&mut view, &steer);
+        assert!((view.zoom - 2.5).abs() < 1e-4);
+        let steer = hud::PadSteer::read(&pad(&[], &[("LeftTrigger", 1.0)]), 1.0).unwrap();
+        steer_by_pad(&mut view, &steer);
+        assert!((view.zoom - 1.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn a_map_of_ground_as_last_seen_changes_a_column_only_once_it_is_seen_again() {
+        use voxear_terrain::blocks::map::{MapColumn, MapPiece};
+        let world = World::new().spawn(());
+        let mut maps = Maps::default();
+        let ground = MapGround::held(Arc::new(BlockMap::default()), Arc::from(Vec::new()));
+        maps.grounds.insert(world, KeptGround {
+            ground,
+            blocks: Arc::new(BlockMap::default()),
+            changes: Arc::default(),
+            faces: Arc::from(Vec::new()),
+            block_size: 1.0,
+            corner: Vec3::ZERO,
+            number: 1,
+            remade: 1,
+            touched: HashMap::new(),
+        });
+        let column = |top: i32| MapColumn {
+            top,
+            blocks: [1; 3],
+            depths: [1, 1],
+            water: top,
+            water_block: 0,
+            pieces: [MapPiece::NONE; 2],
+            layered: false,
+        };
+        let key = TileKey { world, level: 0, at: [0, 0] };
+        let mut tile = MapTile { level: 0, at: [0, 0], columns: vec![column(5); MAP_TILE * MAP_TILE] };
+        let mut keep = |maps: &mut Maps, tile: &MapTile| {
+            let kept = KeptTile { tile: Arc::new(tile.clone()), heights: None, made: 1, shown: 0, stale: false };
+            maps.tiles.insert(key, kept);
+        };
+        keep(&mut maps, &tile);
+        let known = MapKnown { shows: MapShows::ExploredAsLastSeen, explore: 8.0, ..MapKnown::default() };
+        let viewer = |x: f32, z: f32| MapViewer { position: Vec3::new(x, 0.0, z), heading: 0.0 };
+        let top = |maps: &Maps, [x, z]: [u32; 2]| maps.seen[&key].0.column([x, z]).top;
+        maps.remember(world, viewer(4.0, 4.0), &known);
+        assert_eq!((top(&maps, [4, 5]), maps.seen[&key].1), (5, 0), "first seen, as it is");
+
+        // Built on in sight and out of it: the map shows the one in sight.
+        tile.columns[5 * MAP_TILE + 4] = column(9);
+        tile.columns[20 * MAP_TILE + 20] = column(9);
+        keep(&mut maps, &tile);
+        maps.remember(world, viewer(4.0, 4.0), &known);
+        assert_eq!((top(&maps, [4, 5]), top(&maps, [20, 20]), maps.seen[&key].1), (9, 5, 1));
+        // Gone to see it, the other shows too.
+        maps.remember(world, viewer(20.0, 20.0), &known);
+        assert_eq!((top(&maps, [20, 20]), maps.seen[&key].1), (9, 2));
+
+        // Maps showing what was explored as it is now keep nothing.
+        maps.remember(world, viewer(4.0, 4.0), &MapKnown { shows: MapShows::Explored, ..known });
+        assert!(maps.seen.is_empty());
     }
 
     #[test]

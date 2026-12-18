@@ -722,3 +722,45 @@ fn a_route_is_drawn_on_the_map_in_its_kinds_colour_unless_it_is_kept_off_it() {
     settle(&mut game, None);
     assert_eq!(drawn(&mut game), 0, "kept off the map");
 }
+
+#[test]
+fn a_heightmap_terrain_is_the_maps_ground_where_the_scene_has_no_world_of_blocks() {
+    use voxear_terrain::{
+        file::TerrainFile,
+        layers::{Layer, LayerKind},
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let generate = LayerKind::Generate { world: Some("Worlds/Hills.worldgen".into()), position: [0.0, 0.0] };
+    let layers = vec![Layer::new(generate)];
+    let file = TerrainFile { size: 512.0, resolution: 513, layers, ..TerrainFile::default() };
+    let scene = "format = 1\n\n[[obj]]\nid = 1\nname = \"Field\"\n[obj.terrain]\ndata = \"Terrains/Field.terrain\"\n\n\
+                 [[obj]]\nid = 2\nname = \"Eye\"\nposition = [200.0, 80.0, 240.0]\n[obj.camera]\nfov = 60.0\n\n\
+                 [[obj]]\nid = 3\nname = \"Hud\"\n[obj.map]\n";
+    let files = [
+        ("voxear.toml", "[project]\nname = \"Map\"\nstart_level = \"Levels/Main.level\"\n".to_string()),
+        ("Levels/Main.level", "format = 1\n[[scene]]\nscene = \"Scenes/Field.scene\"\n".to_string()),
+        ("Scenes/Field.scene", scene.to_string()),
+        ("Terrains/Field.terrain", file.to_text()),
+        ("Worlds/Hills.worldgen", Preset::RollingHills.world().to_text()),
+    ];
+    for (path, text) in files {
+        let path = dir.path().join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+    let mut game = Game::new(Project::open(dir.path()).unwrap(), Engine::new()).unwrap();
+    game.start(None).unwrap();
+    settle(&mut game, None);
+    let field = find(&game, "Field");
+    let mini = view(&mut game, MapViewKind::Minimap);
+    // The minimap shows the terrain, its cells two samples across, as its zoom of two says.
+    let shown = *game.maps.shown(mini).expect("the minimap shows the terrain");
+    assert_eq!((shown.world, shown.cell), (field, 2.0));
+    // A column's top is the terrain's height at its middle, in cells of two metres.
+    for [x, z] in [[200.0, 240.0], [170.0, 270.0], [240.0, 200.0]] {
+        let column = game.maps.column(field, 1, Vec3::new(x, 0.0, z)).expect("its tile is made");
+        let middle = [x, z].map(|at: f32| (at / 2.0).floor() * 2.0 + 1.0);
+        let ground = voxear_terrain::ground_at(&game.engine.world, middle[0], middle[1]).unwrap().height;
+        assert!((column.top as f32 * 2.0 - ground).abs() <= 1.0, "at {x}, {z}: {} against {ground}", column.top);
+    }
+}

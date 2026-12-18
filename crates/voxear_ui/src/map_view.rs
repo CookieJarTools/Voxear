@@ -50,7 +50,8 @@ pub struct MapViewSettings {
     /// where it takes that for none of its edges to show. A ground cut
     /// round keeps its edge in sight.
     pub cover: bool,
-    /// Whether the pointer turns, moves and zooms it.
+    /// Whether the pointer turns, moves and zooms it; and a gamepad, while
+    /// it is a Map's map opened over the game.
     pub controls: bool,
     /// The fewest and the most blocks a cell may be, as it is zoomed.
     pub zoom_range: [u32; 2],

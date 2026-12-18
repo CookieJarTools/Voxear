@@ -5450,7 +5450,11 @@ as a minimap on the HUD or a map opened over the game.
   level, at)` makes one on any thread from a `MapGround`: `Made`, a world without end, whose tile is the far view's
   (`far_tile_kept`, so levels 3 and up share `.voxear/FarView`) with every change put in, exact at level 0 and by
   shares coarser (built from an eighth, dug past a half); or `Held`, a world whose chunks are all held, read from
-  its blocks. `MapColumn::of_runs` is the one place runs become a column. Before the changes go in, a `Made`
+  its blocks; or `Heights`, a heightmap Terrain where the scene has no world of blocks, a column a cell at its
+  middle (`heights_tile`: its top the height's cell, its blocks the surface with the largest share counted from 1,
+  none past the edge or over a hole), its palette made by the engine from each surface's material
+  (`Content::material_colour`: the colour times the colour picture's 8×8 average, as light). `MapColumn::of_runs`
+  is the one place runs become a column. Before the changes go in, a `Made`
   tile takes what stands on its ground: the generator's structures, built over the tile's chunk columns at once
   into a list of blocks (`structure::build_over`, the builder the chunks use, so a map and the world agree), out to
   level 3. Past level 0 they are stood as they look from above (`stand_built`): a cell is built up where three
@@ -5493,7 +5497,11 @@ as a minimap on the HUD or a map opened over the game.
   (`Maps::leave_ui`): each Map's document, the input maps and the pointer an open map held, and its views' windows
   in the renderer. A Map whose minimap is no longer on the UI it is asked to show on is given a new one. A map opened large hears the pointer: a
   drag moves it over the ground, as the middle button does, a drag with the secondary button turns and tilts, the
-  wheel zooms, a level at a time past a factor of two. A view
+  wheel zooms, a level at a time past a factor of two. While a Map's map is open, `sync_huds` reads the gamepads
+  (`hud::PadSteer`: sticks past a dead zone, triggers) and `show` steers that view by them (`steer_by_pad`) where
+  its settings let the pointer. Where the maps show **Explored, As Last Seen**, `Maps::remember` keeps each tile's
+  columns as they were when last within the explore radius, column by column, and the tile is written from that,
+  counted into what says it must be written again. A view
   looks at the ground under what it follows (`ShownMap::ground`), not at how high that is, so the ground is where
   the arrow is though the camera flies. A view its ground covers (`cover`, a minimap) draws all its window's
   ground, 110 cells to each side, and shows the middle 46 of it at its fill: the rest is there for the corners of

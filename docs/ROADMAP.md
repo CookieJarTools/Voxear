@@ -4370,9 +4370,13 @@ is worked out on the CPU, the same on every machine; drawing, culling and erosio
   seventeen settings by name (`MapViewSettings`: its size on the screen, pointer control, zoom limits, shadows, the
   parts shown), set in markup, from C# or on the Map; a `MapCamera` reads and steers how it is seen, and gives the
   place in the scene under a point of it; what the maps follow stays at the ground's edge once a map is moved off
-  it; zooming keeps a map its size on the screen. Not done: heightmap Terrain as ground; trees and structures,
-  which show once the far view carries them; turning the map with a gamepad without a script; a map keeping the
-  ground as it was last seen.
+  it; zooming keeps a map its size on the screen. ~~Not done:~~ done since: a heightmap Terrain as a map's ground
+  where the scene has no world of blocks (`MapGround::Heights`), a cell a sample across at 1:1, each surface in its
+  material's colour times its picture's average (`Content::material_colour`); trees and structures were already on
+  the map once the far view carried them (tests of houses, woods and plants); an open map turned, tilted, moved and
+  zoomed by a gamepad's sticks and triggers without a script (`hud::PadSteer`); **Explored, As Last Seen**, the map
+  keeping each column as it was when last within sight (`Maps::remember`), kept while the game runs, not in saves.
+  Tests: a Terrain's tiles and the game's minimap of one, a pad's steering, a column changing only once seen again.
 - ~~**Plants a world grows:**~~ done: a Foliage under a Block World grows by itself on the world's ground
   (`[obj.foliage.grow]`, `scene_file::GrowData`): the blocks it stands on, temperature, humidity and height ranges
   (a Biome sets the climate at once), steepest ground, spacing, least apart, chance, patch size, sizes, aligned to

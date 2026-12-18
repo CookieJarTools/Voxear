@@ -2935,6 +2935,33 @@ impl Content {
         })
     }
 
+    /// The colour a material loaded here shows from far off, sRGB: its
+    /// colour, times its colour map's pixels on average. None for one not
+    /// loaded here or drawn by a model.
+    pub fn material_colour(&mut self, material: MaterialHandle) -> Option<[u8; 3]> {
+        let data = match self.material_sources.get(&material)?.clone() {
+            MaterialSource::Inline(data) => data,
+            MaterialSource::Asset(AssetRef::Builtin(name)) => MaterialData::builtin(&name).ok()?,
+            MaterialSource::Asset(reference) => self.material_data(reference.guid()?).ok()?,
+        };
+        // A picture shipped cooked is left at white: only its colour shows.
+        let average = data.color_map.and_then(|guid| {
+            let path = self.db.get(guid).filter(|entry| entry.kind == AssetKind::Texture)?.path.clone();
+            let picture = self.source_picture(&path).ok()?;
+            let small = image::imageops::thumbnail(&picture, 8, 8);
+            let add = |sum: [f32; 3], pixel: &image::Rgba<u8>| [0, 1, 2].map(|at| sum[at] + f32::from(pixel.0[at]));
+            let sum = small.pixels().fold([0.0f32; 3], add);
+            Some(sum.map(|channel| channel / (small.width() * small.height()).max(1) as f32 / 255.0))
+        });
+        // Both are sRGB: multiplied as light, and back.
+        let shown = |at: usize| {
+            let picture = average.map_or(1.0, |average| average[at].powf(2.2));
+            let light = data.color[at].clamp(0.0, 1.0).powf(2.2) * picture;
+            (light.powf(1.0 / 2.2) * 255.0).round() as u8
+        };
+        Some([shown(0), shown(1), shown(2)])
+    }
+
     /// The models whose material is remapped to the `.material` asset `guid`,
     /// each with the part.
     fn remapped_to(&self, guid: AssetGuid) -> Vec<(AssetGuid, String)> {

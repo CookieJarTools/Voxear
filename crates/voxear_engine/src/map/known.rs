@@ -28,17 +28,27 @@ pub enum MapShows {
     Explored,
     /// Only what the game's scripts reveal.
     GameDecides,
+    /// What was seen, as it was when it was last seen: ground dug or built
+    /// out of sight shows on the map once it is seen again.
+    ExploredAsLastSeen,
 }
 
 impl MapShows {
-    pub const ALL: [MapShows; 3] = [MapShows::Everything, MapShows::Explored, MapShows::GameDecides];
+    pub const ALL: [MapShows; 4] =
+        [MapShows::Everything, MapShows::Explored, MapShows::GameDecides, MapShows::ExploredAsLastSeen];
 
     pub fn name(self) -> &'static str {
         match self {
             MapShows::Everything => "Everything",
             MapShows::Explored => "Explored",
             MapShows::GameDecides => "Game Decides",
+            MapShows::ExploredAsLastSeen => "Explored, As Last Seen",
         }
+    }
+
+    /// Whether what is seen from where the maps follow is explored as it goes.
+    pub fn explores(self) -> bool {
+        matches!(self, MapShows::Explored | MapShows::ExploredAsLastSeen)
     }
 }
 

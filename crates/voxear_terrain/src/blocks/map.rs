@@ -21,8 +21,15 @@
 //! (see [`MapGround::growing`]) stands where it grows, a column of its
 //! block with its crown round it, while it is at least a cell across;
 //! where cells are larger its kind shows as the far view's woods do.
+//!
+//! A map of a heightmap Terrain (see [`MapGround::Heights`]) is made from
+//! its heights alone, a sample apart at level 0: each column is its ground
+//! as high as the terrain stands at its middle, in the surface most of it
+//! is there, and nothing over it.
 
 use std::{collections::HashMap, path::PathBuf, sync::Arc};
+
+use crate::{Heightmap, surfaces::Weights};
 
 use super::{
     BlockFaces, BlockMap,
@@ -295,6 +302,12 @@ pub enum MapGround {
     /// the plants it grows by itself that a map shows (see
     /// [`MapGround::growing`]).
     Made { making: Arc<BlockMaking>, folder: Option<PathBuf>, changes: Arc<BlockEdits>, plants: Arc<[Woods]> },
+    /// A heightmap Terrain: its heights, the shares of its surfaces where
+    /// it has any, and how each surface is drawn, as a block is: by its
+    /// number counted from 1, 0 being air as in a world of blocks. Its
+    /// cells at level 0 are as wide as its samples are apart, and as tall;
+    /// heights are counted from its corner.
+    Heights { heights: Arc<Heightmap>, weights: Option<Arc<Weights>>, faces: Arc<[BlockFaces]> },
 }
 
 impl MapGround {
@@ -327,14 +340,14 @@ impl MapGround {
     pub fn plants(&self) -> &[Woods] {
         match self {
             MapGround::Made { plants, .. } => plants,
-            MapGround::Held { .. } => &[],
+            MapGround::Held { .. } | MapGround::Heights { .. } => &[],
         }
     }
 
     /// How each kind of block is drawn, by its number.
     pub fn faces(&self) -> &Arc<[BlockFaces]> {
         match self {
-            MapGround::Held { faces, .. } => faces,
+            MapGround::Held { faces, .. } | MapGround::Heights { faces, .. } => faces,
             MapGround::Made { making, .. } => &making.faces,
         }
     }
@@ -346,6 +359,7 @@ pub fn map_tile(ground: &MapGround, level: u32, at: [i32; 2]) -> MapTile {
     let level = level.min(16);
     match ground {
         MapGround::Held { blocks, stands, faces } => held_tile(blocks, stands, faces, level, at),
+        MapGround::Heights { heights, weights, .. } => heights_tile(heights, weights.as_deref(), level, at),
         MapGround::Made { making, folder, changes, plants } => {
             // The far view keeps its own levels on disk; finer ones are quick to make again.
             let folder = folder.as_deref().filter(|_| level >= FAR_FROM);
@@ -359,6 +373,39 @@ pub fn map_tile(ground: &MapGround, level: u32, at: [i32; 2]) -> MapTile {
             made_tile(&far, making, (changes, plants))
         }
     }
+}
+
+/// A heightmap Terrain's tile: each column its ground at its middle, in
+/// cells as wide as `level`'s, its surface the one most of it is there,
+/// counted from 1;
+/// none past its edge or over a hole.
+fn heights_tile(heights: &Heightmap, weights: Option<&Weights>, level: u32, at: [i32; 2]) -> MapTile {
+    let spacing = heights.spacing();
+    let cell = spacing * (1u32 << level) as f32;
+    let side = MAP_TILE as i32;
+    let mut columns = Vec::with_capacity(MAP_TILE * MAP_TILE);
+    for index in 0..side * side {
+        let place = [at[0] * side + index % side, at[1] * side + index / side];
+        let [x, z] = place.map(|at| (at as f32 + 0.5) * cell);
+        if !heights.contains(x, z) || heights.cut_at(x, z) {
+            columns.push(MapColumn::NONE);
+            continue;
+        }
+        let surface = weights.map_or(0, |weights| weights.surface_at(spacing, x, z));
+        let block = (surface + 1).min(usize::from(BlockId::MAX)) as BlockId;
+        // The ground's top is the cell its height lies in; ground a cell high stands where half of it is ground.
+        let top = (heights.height_at(x, z) / cell + 0.5).floor() as i32;
+        columns.push(MapColumn {
+            top,
+            blocks: [block; 3],
+            depths: [1, 3],
+            water: top,
+            water_block: AIR,
+            pieces: [MapPiece::NONE; 2],
+            layered: false,
+        });
+    }
+    MapTile { level, at, columns }
 }
 
 /// A far tile's columns as runs to change, a row along x after another.
@@ -1324,6 +1371,23 @@ mod tests {
         // Leaves fill whole blocks, and a cell of a crown with a thin branch in it shows as leaves.
         let crown = (0..4).map(|x| ([x, 0, 0], 3)).chain((0..3).map(|x| ([x, 1, 0], 2)));
         assert_eq!(far_cells(crown, 2, &faces), [([0, 0, 0], 3)]);
+    }
+
+    #[test]
+    fn a_heightmap_terrains_tile_is_its_ground_at_each_cells_middle_and_empty_past_its_edge() {
+        // One tile of 256 quads, a metre apart, rising a metre every four along x.
+        let heights = Heightmap::from_fn(1, 1, 1.0, |x, _| 10.0 + x / 4.0);
+        let ground = MapGround::Heights { heights: Arc::new(heights), weights: None, faces: Arc::from(faces()) };
+        let tile = map_tile(&ground, 0, [0, 0]);
+        // Column 6's middle is 6.5 m along: 11.625 m up, in the cell from 11 to 12, so its top is 12.
+        let column = tile.column([6, 3]);
+        assert_eq!((column.top, column.blocks, column.water), (12, [1; 3], 12));
+        assert!(!column.pieces.iter().any(MapPiece::is_some));
+        // Two levels up a cell is four metres: column 6's middle is 26 m along, 16.5 m up.
+        assert_eq!(map_tile(&ground, 2, [0, 0]).column([6, 3]).top, 4);
+        // The terrain is 256 m wide: its eighth tile's last column is its last, the ninth is past its edge.
+        assert!(map_tile(&ground, 0, [7, 0]).column([31, 0]).is_some());
+        assert!(!map_tile(&ground, 0, [8, 0]).column([0, 0]).is_some());
     }
 
     #[test]

@@ -476,7 +476,7 @@ pub struct Assets {
     /// The six-way flipbooks' textures once baked, in
     /// `effects::BuiltinTexture::FLIPBOOKS`' order: a picture to draw
     /// without its maps, then its two maps.
-    pub particle_flipbooks: [Option<[TextureId; 3]>; 3],
+    pub particle_flipbooks: [Option<[TextureId; 4]>; 3],
     /// Their bake, on a thread of its own while the renderer starts and runs.
     flipbook_bake: Option<std::thread::JoinHandle<()>>,
     /// The built-in meshes particles can be drawn as, in
@@ -638,7 +638,7 @@ impl Assets {
                 .name("flipbook bake".into())
                 .spawn(|| {
                     for book in crate::effects::BuiltinTexture::FLIPBOOKS {
-                        let _ = book.flipbook();
+                        let _ = book.flipbook().map(|baked| baked.motion());
                     }
                 })
                 .ok(),
@@ -1866,12 +1866,17 @@ impl Assets {
             let name = texture.name().to_lowercase();
             let picture = book.picture();
             let layers = [(format!("particle {name}"), &picture), (format!("particle {name} lit a"), &book.maps[0]), (format!("particle {name} lit b"), &book.maps[1])];
-            let mut made = [TextureId(0); 3];
+            let mut made = [TextureId(0); 4];
             for (into, (name, rgba)) in made.iter_mut().zip(layers) {
                 // Light from each side is kept as colours are, in sRGB (see `six_way`).
                 let source = TextureSource { name: &name, width: book.width, height: book.height, rgba, srgb: true };
                 *into = self.add_texture(gpu, bindless, &source)?;
             }
+            // Its motion vectors, in linear values.
+            let (rgba, width, height) = book.motion();
+            let name = format!("particle {name} motion");
+            let source = TextureSource { name: &name, width: *width, height: *height, rgba, srgb: false };
+            made[3] = self.add_texture(gpu, bindless, &source)?;
             self.particle_flipbooks[slot] = Some(made);
         }
         Ok(())

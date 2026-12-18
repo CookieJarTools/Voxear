@@ -163,7 +163,7 @@ impl SixWayBake {
                 }
             }
         }
-        SixWayFlipbook { width, height, tiles, maps }
+        SixWayFlipbook { width, height, tiles, maps, motion: std::sync::OnceLock::new() }
     }
 }
 
@@ -176,6 +176,8 @@ pub struct SixWayFlipbook {
     /// How many frames across and down.
     pub tiles: [u32; 2],
     pub maps: [Vec<u8>; 2],
+    /// Its motion vectors, once worked out.
+    pub motion: std::sync::OnceLock<(Vec<u8>, u32, u32)>,
 }
 
 impl SixWayFlipbook {
@@ -191,6 +193,14 @@ impl SixWayFlipbook {
             out[..3].copy_from_slice(&[grey; 3]);
         }
         pixels
+    }
+
+    /// Its motion vectors, worked out from [`Self::picture`] the first time
+    /// they are asked for, and their size (see [`crate::flipbook_motion`]).
+    pub fn motion(&self) -> &(Vec<u8>, u32, u32) {
+        self.motion.get_or_init(|| {
+            crate::flipbook_motion::motion_vectors(&self.picture(), self.width, self.height, self.tiles)
+        })
     }
 
     /// Writes its two pictures as PNG files.

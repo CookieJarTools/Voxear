@@ -383,6 +383,20 @@ pub struct ParticleSystem {
     /// than keeping one of them.
     #[serde(skip_serializing_if = "is_false")]
     pub animate: bool,
+    /// Playing through its texture's pictures, each picture's pixels moved
+    /// along their way as it fades into the next, so a few pictures play
+    /// smoothly (see [`crate::flipbook_motion`]).
+    #[serde(skip_serializing_if = "is_false")]
+    pub motion_vectors: bool,
+    /// The motion vectors of a project's picture, a map laid out as it is;
+    /// none to have them worked out from its pictures. A built-in flipbook
+    /// has its own.
+    #[serde(skip_serializing_if = "ParticleTexture::is_dot")]
+    pub motion_map: ParticleTexture,
+    /// How far its pictures move along their motion vectors: 1 as far as
+    /// they say.
+    #[serde(skip_serializing_if = "is_one")]
+    pub motion_strength: f32,
     /// How much longer each is drawn along the way it is going, in metres
     /// for each metre a second: sparks and rain as streaks.
     #[serde(skip_serializing_if = "is_zero")]
@@ -1085,6 +1099,9 @@ impl Default for ParticleSystem {
             texture: ParticleTexture::default(),
             tiles: [1, 1],
             animate: false,
+            motion_vectors: false,
+            motion_map: ParticleTexture::default(),
+            motion_strength: 1.0,
             stretch: 0.0,
             delay: 0.0,
             light_map: ParticleTexture::default(),
@@ -1269,6 +1286,8 @@ pub(crate) struct Looks<'a> {
     pub find: FindTexture<'a>,
     pub six_way: &'a dyn Fn(crate::effects::BuiltinTexture) -> Option<[u32; 2]>,
     pub mesh: &'a dyn Fn(ParticleMesh) -> Option<MeshDraw>,
+    /// The motion vectors of a system playing its pictures with them.
+    pub motion: &'a dyn Fn(&ParticleSystem) -> Option<u32>,
 }
 
 /// How one of a frame's systems is drawn: how many particles it has room
@@ -1512,8 +1531,16 @@ pub(crate) fn gather(
             }
             let Some(at) = placed.get(&(entity, emitter)) else { continue };
             let drawn = GpuParticleSystem { pool_first: at.first, capacity: at.capacity, head: at.oldest, ..drawn };
-            let how =
-                Drawn { count: at.capacity, trails: system.trails, mesh, half, distorts, sorted: false, fog, hinted: false };
+            let how = Drawn {
+                count: at.capacity,
+                trails: system.trails,
+                mesh,
+                half,
+                distorts,
+                sorted: false,
+                fog,
+                hinted: false,
+            };
             systems.push((distance, drawn, how));
         }
     }
@@ -2210,6 +2237,7 @@ pub(crate) fn gpu(
         forces: system.forces.max(0.0),
         texture: crate::gpu::NO_TEXTURE,
         light_map: crate::gpu::NO_TEXTURE,
+        motion: crate::gpu::NO_TEXTURE,
         tiles: [1, 1],
         stretch: system.stretch.max(0.0),
         trail_tick: (time.max(0.0) / interval) as u32,
@@ -2248,8 +2276,21 @@ pub(crate) fn seed_of(own: &ParticleSystem, system: &ParticleSystem, emitter: u3
     emitter_seed(mixed, emitter)
 }
 
-/// `drawn` with the texture `system` draws with, as `textures` finds it.
+/// `drawn` with the texture `system` draws with, as `textures` finds it,
+/// and its motion vectors.
 pub(crate) fn textured(drawn: GpuParticleSystem, system: &ParticleSystem, textures: Looks<'_>) -> GpuParticleSystem {
+    let drawn = pictured(drawn, system, textures);
+    let motion = (drawn.texture != crate::gpu::NO_TEXTURE && system.animate && system.motion_vectors)
+        .then(|| (textures.motion)(system))
+        .flatten();
+    match motion {
+        Some(motion) => GpuParticleSystem { motion, motion_strength: system.motion_strength.clamp(0.0, 4.0), ..drawn },
+        None => drawn,
+    }
+}
+
+/// `drawn` with the texture `system` draws with, as `textures` finds it.
+fn pictured(drawn: GpuParticleSystem, system: &ParticleSystem, textures: Looks<'_>) -> GpuParticleSystem {
     // A built-in texture knows how many pictures it holds; a project's picture is told.
     let tiles = match system.texture {
         ParticleTexture::Builtin(texture) => texture.tiles(),
@@ -2391,7 +2432,7 @@ pub(crate) fn lights(
 
 /// Textures for tests that draw none.
 #[cfg(test)]
-const NO_TEXTURES: Looks<'static> = Looks { find: &|_| None, six_way: &|_| None, mesh: &|_| None };
+const NO_TEXTURES: Looks<'static> = Looks { find: &|_| None, six_way: &|_| None, mesh: &|_| None, motion: &|_| None };
 
 #[cfg(test)]
 mod tests {

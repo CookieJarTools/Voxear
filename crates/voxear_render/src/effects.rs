@@ -404,6 +404,38 @@ impl From<ParticleTexture> for String {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ParticlePictures(pub HashMap<AssetGuid, TextureId>);
 
+/// Where the motion vectors of a project's flipbook come from: worked out
+/// from the picture with that many pictures across and down, or a map of
+/// one's own (see [`crate::flipbook_motion`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum MotionSource {
+    WorkedOut(AssetGuid, [u32; 2]),
+    Map(AssetGuid),
+}
+
+impl MotionSource {
+    /// Where `system`'s motion vectors come from, for one that plays a
+    /// project's picture with them: none for a built-in texture, which has
+    /// its own.
+    pub fn of(system: &ParticleSystem) -> Option<Self> {
+        if !system.motion_vectors || !system.animate {
+            return None;
+        }
+        match (system.texture, system.motion_map) {
+            (ParticleTexture::Builtin(_), _) => None,
+            (_, ParticleTexture::Asset(map)) => Some(Self::Map(map)),
+            (ParticleTexture::Asset(picture), _) => Some(Self::WorkedOut(picture, system.tiles.map(|n| n.clamp(1, 64)))),
+        }
+    }
+}
+
+/// The motion vectors of the project's flipbooks that Particle Systems
+/// play with them, as the renderer has them, kept in linear values: a
+/// resource of the world, kept by whoever loads pictures. One not listed
+/// yet fades without moving.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ParticleMotionMaps(pub HashMap<MotionSource, TextureId>);
+
 /// An effect every project has: several emitters made from the built-in
 /// textures, to use as it is or to start one's own from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

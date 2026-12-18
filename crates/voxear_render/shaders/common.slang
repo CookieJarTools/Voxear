@@ -1874,7 +1874,9 @@ struct ParticleSystem
     uint heatKeys;
     // Where its particles' order starts in the view's order list, for a sorted one (PARTICLES_SORTED).
     uint sortFirst;
-    uint heatPad;
+    // Its texture's motion vectors, playing through its pictures (src/flipbook_motion.rs), or NO_TEXTURE; and how
+    // far its pictures move along them.
+    uint motion;
     float4 heatRamp[8];
     // Its sub-emitter: the frame's stepped system it sends out more of, how many for each event, the event
     // (PARTICLE_EVENT_*, 0 for none) and how much of its particle's speed each takes on.
@@ -1886,7 +1888,8 @@ struct ParticleSystem
     // frame's list (ParticleSim::places), and how many.
     uint placeFirst;
     uint placeCount;
-    uint2 placePad;
+    float motionStrength;
+    uint placePad;
     // The values its particle graph reads for its first properties (PARTICLE_GRAPH_VALUES), as the system sets them
     // or the graph has them.
     float4 graphValues[8];

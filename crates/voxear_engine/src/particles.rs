@@ -402,9 +402,13 @@ pub(crate) fn register() {
 /// kept by `content`, so this is a few lookups a system each frame, and an
 /// effect whose file changed is taken up as soon as `content` forgets it.
 pub fn resolve(world: &mut World, content: &mut crate::content::Content, renderer: Option<&mut voxear_render::Renderer>) {
-    use voxear_render::{EffectRef, ParticleEffects, ParticleMesh, ParticleMeshes, ParticlePictures, ParticleTexture};
+    use voxear_render::{
+        EffectRef, MotionSource, ParticleEffects, ParticleMesh, ParticleMeshes, ParticleMotionMaps, ParticlePictures,
+        ParticleTexture,
+    };
     let mut effects = ParticleEffects::default();
     let mut wanted = std::collections::HashSet::new();
+    let mut motions = std::collections::HashSet::new();
     let mut models = std::collections::HashSet::new();
     // The pictures each particle graph reads, as its picture properties name them.
     let graph_pictures: std::collections::HashMap<voxear_assets::AssetGuid, Vec<voxear_assets::AssetGuid>> = content
@@ -418,6 +422,7 @@ pub fn resolve(world: &mut World, content: &mut crate::content::Content, rendere
             |system: &ParticleSystem| system.graph.and_then(|guid| graph_pictures.get(&guid)).cloned().unwrap_or_default();
         let (emitters, meshes): (Vec<ParticleTexture>, Vec<Option<ParticleMesh>>) = match system.effect {
             None => {
+                motions.extend(MotionSource::of(system));
                 let read = graphs(system).into_iter().map(ParticleTexture::Asset);
                 (vec![system.texture, system.light_map].into_iter().chain(read).collect(), vec![system.mesh])
             }
@@ -429,6 +434,7 @@ pub fn resolve(world: &mut World, content: &mut crate::content::Content, rendere
                     let read = graphs(&emitter.system).into_iter().map(ParticleTexture::Asset);
                     [emitter.system.texture, emitter.system.light_map].into_iter().chain(read).collect::<Vec<_>>()
                 };
+                motions.extend(effect.emitters.iter().filter_map(|emitter| MotionSource::of(&emitter.system)));
                 let textures = effect.emitters.iter().flat_map(all).collect();
                 let meshes = effect.emitters.iter().map(|emitter| emitter.system.mesh).collect();
                 effects.0.insert(guid, effect);
@@ -466,6 +472,16 @@ pub fn resolve(world: &mut World, content: &mut crate::content::Content, rendere
     }
     if world.resource::<ParticlePictures>() != Some(&pictures) {
         world.insert_resource(pictures);
+    }
+    let mut motion_maps = ParticleMotionMaps::default();
+    for source in motions {
+        match content.particle_motion(renderer, source) {
+            Ok(texture) => drop(motion_maps.0.insert(source, texture)),
+            Err(error) => tracing::debug!("a Particle System's motion vectors {source:?} could not be read: {error:#}"),
+        }
+    }
+    if world.resource::<ParticleMotionMaps>() != Some(&motion_maps) {
+        world.insert_resource(motion_maps);
     }
     let mut meshes = ParticleMeshes::default();
     for guid in models {

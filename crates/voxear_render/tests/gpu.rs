@@ -6709,6 +6709,94 @@ fn fast_sparks_render(taa: bool, hints: bool) -> Option<Vec<u8>> {
     simulated_render(fast, 40, stir, |_, _| {}).map(|(pixels, _)| pixels)
 }
 
+/// One particle halfway through a flipbook of two pictures, 64 pixels a
+/// side: a round blob at 24 pixels across, then at 40. With `motion`, a
+/// map of its own says the first picture moves a quarter of its width
+/// right. The row through its middle.
+fn flipbook_halfway_render(motion: bool) -> Option<Vec<[i32; 3]>> {
+    use voxear_render::{
+        MotionSource, ParticleBlend, ParticleMotionMaps, ParticlePictures, ParticlePlayback, ParticleSystem,
+        ParticleTexture, Sky, TextureSource,
+    };
+    let mut renderer = renderer()?;
+    let mut rgba = vec![0u8; 128 * 64 * 4];
+    for (frame, middle) in [(0usize, 24.0f32), (1, 40.0)] {
+        for y in 0..64usize {
+            for x in 0..64usize {
+                let d = ((x as f32 + 0.5 - middle).powi(2) + (y as f32 + 0.5 - 32.0).powi(2)).sqrt();
+                let i = (y * 128 + frame * 64 + x) * 4;
+                rgba[i..i + 4].copy_from_slice(&[255, 255, 255, if d < 7.0 { 255 } else { 0 }]);
+            }
+        }
+    }
+    let picture = renderer.add_texture(&TextureSource { name: "blob", width: 128, height: 64, rgba: &rgba, srgb: true });
+    // A quarter right in the first picture, nothing in the last.
+    let moves: Vec<u8> = (0..32 * 16).flat_map(|i| if i % 32 < 16 { [255, 128, 128, 255] } else { [128; 4] }).collect();
+    let map = renderer.add_texture(&TextureSource { name: "blob motion", width: 32, height: 16, rgba: &moves, srgb: false });
+    let (picture, map) = (picture.unwrap(), map.unwrap());
+    let (blob, moved) = (voxear_assets::AssetGuid::new_random(), voxear_assets::AssetGuid::new_random());
+    let mut world = World::new();
+    world.spawn((Camera::default(), Transform::from_position(Vec3::new(0.0, 1.5, -6.0))));
+    world.insert_resource(Sky { ambient: 0.1, ..Sky::default() });
+    // A dark wall behind it.
+    let cube = renderer.primitive(Primitive::Cube).unwrap();
+    let dark = renderer.add_material(&MaterialDesc { base_color: [0.05, 0.05, 0.05, 1.0], ..MaterialDesc::default() });
+    let wall = Transform::new(Vec3::new(0.0, 2.0, 3.0), Quat::IDENTITY, Vec3::new(12.0, 6.0, 0.2));
+    world.spawn((MeshRenderer::new(cube, dark.unwrap()), wall));
+    world.insert_resource(ParticlePictures([(blob, picture)].into()));
+    world.insert_resource(ParticleMotionMaps([(MotionSource::Map(moved), map)].into()));
+    world.insert_resource(steady_post());
+    let system = ParticleSystem {
+        rate: 0.0,
+        burst: 1,
+        looping: false,
+        duration: 20.0,
+        lifetime: [8.0, 8.0],
+        speed: [0.0, 0.0],
+        gravity: 0.0,
+        size: [3.0, 3.0],
+        softness: 0.0,
+        color: [1.0, 1.0, 1.0, 1.0],
+        color_end: [1.0, 1.0, 1.0, 1.0],
+        blend: ParticleBlend::Alpha,
+        lit: false,
+        texture: ParticleTexture::Asset(blob),
+        tiles: [2, 1],
+        animate: true,
+        upright: true,
+        motion_vectors: motion,
+        motion_map: ParticleTexture::Asset(moved),
+        ..ParticleSystem::default()
+    };
+    // Two seconds of its eight: a quarter of its life, halfway from the first picture to the second.
+    let mut time = 10.0 - 2.0 * FRAME;
+    let playback = ParticlePlayback { started: 8.0, stopped: None };
+    world.spawn((system, playback, Transform::from_position(Vec3::new(0.0, 1.5, 0.0))));
+    run(&mut renderer, &world, &mut time, 0);
+    let pixels = renderer.read_pixels().unwrap().2;
+    keep_image(if motion { "flipbook moved.png" } else { "flipbook faded.png" }, &pixels);
+    Some((0..640).map(|x| rgb_at(&pixels, (x, 180))).collect())
+}
+
+#[test]
+fn a_flipbook_moved_by_its_motion_vectors_shows_its_blob_once_halfway() {
+    let Some(faded) = flipbook_halfway_render(false) else { return };
+    let moved = flipbook_halfway_render(true).unwrap();
+    // The blobs along the row in front of the wall: runs of columns more than halfway from the wall to the
+    // brightest, and how bright the brightest is over the wall.
+    let blobs = |row: &[[i32; 3]]| {
+        let row = &row[150..490];
+        let wall = row[50][1];
+        let light = row.iter().map(|rgb| rgb[1] - wall).max().unwrap_or(0);
+        let lit: Vec<bool> = row.iter().map(|rgb| rgb[1] - wall > light / 2).collect();
+        (lit.windows(2).filter(|pair| pair[1] && !pair[0]).count(), light)
+    };
+    let ((faded_runs, faded_light), (moved_runs, moved_light)) = (blobs(&faded), blobs(&moved));
+    assert_eq!(faded_runs, 2, "faded, the blob shows twice");
+    assert_eq!(moved_runs, 1, "moved along its motion vectors, once");
+    assert!(moved_light > faded_light + 15, "whole rather than two halves: {moved_light} against {faded_light}");
+}
+
 #[test]
 #[ignore = "a timing: run alone with --ignored --nocapture"]
 fn particle_motion_timings() {

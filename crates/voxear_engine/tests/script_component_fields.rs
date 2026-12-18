@@ -46,6 +46,8 @@ public sealed class Reaching : SystemBase
 			sparks.Upright = true;
 			sparks.FogVolume = true;
 			sparks.RibbonPicture = RibbonPicture.Tile;
+			sparks.MotionVectors = true;
+			sparks.MotionStrength = 2.5f;
 			sparks.Mesh = ParticleMesh.Chunk;
 			Log.Info($"particles: {sparks.Texture} {sparks.Tiles.Across}x{sparks.Tiles.Down} {sparks.Animate} {sparks.Mesh} {sparks.Graph.IsSet}");
 
@@ -182,6 +184,7 @@ fn a_script_sets_the_fields_the_inspector_has() {
         sparks.map(|system| (system.tiles, system.upright, system.fog_volume, system.ribbon_picture)),
         Some(([4, 2], true, true, voxear_render::RibbonPicture::Tile))
     );
+    assert_eq!(sparks.map(|system| (system.motion_vectors, system.motion_strength)), Some((true, 2.5)));
     let hold = world.query_ref::<&DryArea>().into_iter().find(|area| area.mesh.is_some()).copied();
     assert!(hold.is_some_and(|hold| hold.bounds.is_some()), "its mesh and its box");
 }

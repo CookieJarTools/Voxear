@@ -342,6 +342,34 @@ public readonly struct ParticleSystem : IEquatable<ParticleSystem>, IObjComponen
 	}
 
 	/// <summary>
+	/// Playing through a flipbook's frames, whether each frame's pixels move along their motion vectors as it fades
+	/// into the next, so a few frames play smoothly. A built-in flipbook has its own; a picture of the project's has
+	/// them worked out from its frames, or takes its MotionMap.
+	/// </summary>
+	public bool MotionVectors
+	{
+		get { return Whole()?["motion_vectors"]?.GetValue<bool>() ?? false; }
+		set { ChangeWhole("motion_vectors", value); }
+	}
+
+	/// <summary>
+	/// The motion vectors of the project's picture, a map laid out as its frames are, red across and green down,
+	/// in linear values; Dot to have them worked out from its frames.
+	/// </summary>
+	public ParticleTexture MotionMap
+	{
+		get { return ParticleTexture.FromKey(Whole()?["motion_map"]?.GetValue<string>()); }
+		set { ChangeWhole("motion_map", value.Key); }
+	}
+
+	/// <summary>How far its frames move along their motion vectors: 1 as far as they say, at most 4.</summary>
+	public float MotionStrength
+	{
+		get { return Whole()?["motion_strength"]?.GetValue<float>() ?? 1f; }
+		set { ChangeWhole("motion_strength", Math.Clamp(value, 0f, 4f)); }
+	}
+
+	/// <summary>
 	/// Whether each particle's picture starts upright, turned only by Spin, rather than at a turn of its own: for
 	/// flames and anything else whose picture has an up.
 	/// </summary>

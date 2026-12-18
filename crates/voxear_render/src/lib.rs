@@ -24,6 +24,7 @@ mod cooked_picture;
 mod crowd_search;
 mod debug_pass;
 mod fbx_import;
+pub mod flipbook_motion;
 mod foliage;
 mod frame_debugger;
 mod glass;
@@ -220,7 +221,7 @@ pub use impostors::Impostor;
 pub use model_renderer::{MOST_INSTANCE_GLOW, ModelPart, ModelRenderer, NO_TINT, TINTS, TintSlot};
 pub use seasons::{Leaves, Season, SeasonLook, Seasons};
 pub use effects::{
-    BuiltinTexture, EffectRef, Emitter, MAX_EMITTERS, emitters, fed_rooms, effect_of, shown_values, ends_after as particles_end_after, longest_life as particles_longest_life, ParticleEffect, ParticleEffects, ParticlePictures, ParticleTexture, Starter,
+    BuiltinTexture, EffectRef, Emitter, MAX_EMITTERS, emitters, fed_rooms, effect_of, shown_values, ends_after as particles_end_after, longest_life as particles_longest_life, ParticleEffect, ParticleEffects, ParticlePictures, ParticleMotionMaps, MotionSource, ParticleTexture, Starter,
 };
 pub use forces::{BLAST_TIME, Blast, ForceField, ForceKind, MAX_FORCES, ParticleBlasts};
 pub use particle_meshes::{BuiltinMesh, ParticleMesh, ParticleMeshes};
@@ -5534,6 +5535,14 @@ impl View {
             BuiltinTexture::Puff => Some(assets.puff_light_maps.map(|map| map.0)),
             _ => flipbook(builtin).map(|made| [made[1].0, made[2].0]),
         };
+        // The motion vectors of a system playing its pictures with them: a built-in flipbook's own, or a project's
+        // picture's, worked out or its map, as the engine has loaded them.
+        let motion_maps = world.resource::<ParticleMotionMaps>();
+        let particle_motion = |system: &ParticleSystem| match (system.texture, MotionSource::of(system)) {
+            (ParticleTexture::Builtin(builtin), _) => flipbook(builtin).map(|made| made[3].0),
+            (_, Some(source)) => motion_maps.and_then(|maps| maps.0.get(&source)).map(|id| id.0),
+            _ => None,
+        };
         // The mesh a system's particles are drawn as: a built-in one, or a model's the engine has loaded.
         let models = world.resource::<ParticleMeshes>();
         let particle_mesh = |mesh: ParticleMesh| {
@@ -5547,8 +5556,9 @@ impl View {
             let (first_index, index_count) = assets.first_lod(handle)?;
             Some(particle_meshes::MeshDraw { mesh: handle.0, material: material.0, first_index, index_count })
         };
-        let drawing =
-            (&*setup.simulated.0, particles::Looks { find: &particle_texture, six_way: &six_way, mesh: &particle_mesh });
+        let looks =
+            particles::Looks { find: &particle_texture, six_way: &six_way, mesh: &particle_mesh, motion: &particle_motion };
+        let drawing = (&*setup.simulated.0, looks);
         // Particles, smoke and mist are not drawn through a Portal.
         let (particle_systems, particles, spray, rapids) = match portal {
             Some(_) => Default::default(),

@@ -4075,6 +4075,24 @@ per corner, as a ball's were, so the extra is all in the pixels: the second map'
 maps' reads of the next frame, and the weighted sum. A bake of a built-in flipbook takes 0.6 to 1.4 s on four
 threads in a development build, behind the first frames.
 
+**Flipbooks moved by motion vectors** *(implemented)*. A particle playing through its pictures fades each into the
+next; with **Motion Vectors** on it also moves each picture's pixels along their way as it fades, so eight by eight
+frames play as smoothly as many more. A motion map is laid out as its flipbook is, a picture for each, red how far
+a pixel moves across before the next picture and green how far down, as a share of the picture, 128 none and the
+ends a quarter of it each way (`flipbook_motion`), in linear values. Between picture A and B, a fraction `t` of the
+way, the pixel shader reads A's map once where it draws and samples A that far back along it and B the rest of
+the way on (`uv - m·t` and `uv + m·(1 - t)`), each kept inside its picture, so the two meet where the shape is
+rather than showing it twice half faded; the light maps of a six-way flipbook move with it. **Motion Strength**
+scales the vectors. The built-in flipbooks' maps are worked out on the bake thread after their pictures;
+a project's picture has one worked out from its pictures the first time a system plays it so
+(`Content::particle_motion`), or takes a **Motion Map** of its own. Working one out: each picture is made at most
+32 pixels a side, each pixel's 5×5 patch looked for within 4 pixels in the next picture (least summed
+difference of opacity, lighter for brighter), the best place refined to a share of a pixel by a parabola through
+its neighbours, and the moves averaged with their neighbours twice; a patch with nothing in it stays put. Chose
+working them out on the CPU at load over asking for maps: a picture with no map of its own plays smoothly with
+one tick, the work is done once (68 ms for 8 by 8 pictures of 64 pixels in a release build, on the bake thread for
+the built-in ones and as a project's picture loads), and a map of one's own still wins. The last picture
+has no next and stays still.
 
 **Lights from effects** *(implemented)*. An emitter's Light is a point light at its Obj, worked out on the CPU
 from when it started (`particles::lights`): steady with a flicker while a stream runs, full as a burst goes off
@@ -4270,8 +4288,8 @@ state (`SystemState`) and distance, which the Profiler's side list shows with a 
 
 - **Physics.** Particles stay visual only: gameplay gets hit events a frame or two late for sounds and
   marks, effects start on every machine by RPC with a seed, and a server simulates none.
-- **Drawing.** Flipbooks blended by motion vectors; lighting worked out once a particle rather than once a
-  corner; a coarser LOD for far mesh particles, and their shadows.
+- **Drawing.** Lighting worked out once a particle rather than once a corner; a coarser LOD for far mesh
+  particles, and their shadows.
 - **Scripts.** An event when an effect has finished.
 - **Scaling.** Far systems stepping every other frame, the least significant thinned first when over budget,
   and GPU time for each effect in the debugger.

@@ -25,6 +25,9 @@ struct ParticleOut
     // Playing through its pictures: the next one, and how far toward it, from 0 to 1.
     nointerpolation float4 tileNext : TILENEXT;
     nointerpolation float blend : BLEND;
+    // The motion vectors its pictures move along as one fades into the next, or NO_TEXTURE, and how far.
+    nointerpolation uint motion : MOTION;
+    nointerpolation float motionStrength : MOTIONSTRENGTH;
     // Lit from six sides: its second map, or NO_TEXTURE when it is not; whether the maps light it, 1, or it only
     // glows by the second map's temperature, 0; the light that falls on it from its right, its left, above, below,
     // in front and behind, worked out at each corner, so a lamp beside a large puff lights its near side the more;
@@ -171,6 +174,8 @@ ParticleOut particleNone(ParticleSystem system, float2 corner)
     output.tile = float4(0.0, 0.0, 1.0, 1.0);
     output.tileNext = float4(0.0, 0.0, 1.0, 1.0);
     output.blend = 0.0;
+    output.motion = NO_TEXTURE;
+    output.motionStrength = 0.0;
     output.along = 0;
     output.lightMap = NO_TEXTURE;
     output.sixLit = 0;
@@ -226,6 +231,17 @@ float4 particleFog(Frame* frame, float3 world, float4 clip)
 
 // How wide a particle that has lived `aged` of its life is now, in metres, by the first of its random numbers `h`,
 // which it leaves as they were.
+// How far the pixel `within` picture `tile` of a flipbook moves before the next picture, as a share of a picture, from
+// its motion vectors `map` (src/flipbook_motion.rs): 128 none, 0 and 255 PARTICLE_MOTION_RANGE each way. Read a
+// little inside the picture's edge, so its neighbour in the sheet does not bleed in.
+static const float PARTICLE_MOTION_RANGE = 0.25;
+
+float2 particleMotion(uint map, float4 tile, float2 within)
+{
+    float2 value = sampleTexture(map, tile.xy + clamp(within, 0.02, 0.98) * tile.zw).rg;
+    return (value * 255.0 - 128.0) / 127.0 * PARTICLE_MOTION_RANGE;
+}
+
 float particleWide(ParticleSystem system, float aged, uint h)
 {
     float grown = system.curveCounts.x > 0 ? curveAt(system.sizeCurve, system.curveCounts.x, aged) : lerp(1.0, system.sizeEnd, aged);
@@ -323,6 +339,8 @@ ParticleOut particlePlaceGoing(Frame* frame, ParticleSystem system, float3 world
     output.tile = float4(float2(picture % tiles.x, picture / tiles.x) * share, share);
     output.tileNext = float4(float2(next % tiles.x, next / tiles.x) * share, share);
     output.blend = playing && next != picture ? saturate(played - float(picture)) : 0.0;
+    output.motion = output.blend > 0.0 ? system.motion : NO_TEXTURE;
+    output.motionStrength = system.motionStrength;
     output.along = 0;
 
     float4 centre = transform(frame->viewProj, float4(world, 1.0));
@@ -418,10 +436,18 @@ float4 particleFragment(ParticleOut input) : SV_Target0
             float inset = 0.5 / max(float(width) * input.tile.z, 1.0);
             within = float2(clamp(frac(input.corner.y), inset, 1.0 - inset), input.corner.x * 0.5 + 0.5);
         }
+        // Moved along its motion vectors: this picture that far back along them, the next the rest of the way on.
+        float2 withinNext = within;
+        if (input.motion != NO_TEXTURE)
+        {
+            float2 moved = particleMotion(input.motion, input.tile, within) * input.motionStrength;
+            withinNext = saturate(within + moved * (1.0 - input.blend));
+            within = saturate(within - moved * input.blend);
+        }
         float4 picture = sampleTexture(input.texture, input.tile.xy + within * input.tile.zw);
         if (input.blend > 0.0)
         {
-            picture = lerp(picture, sampleTexture(input.texture, input.tileNext.xy + within * input.tileNext.zw), input.blend);
+            picture = lerp(picture, sampleTexture(input.texture, input.tileNext.xy + withinNext * input.tileNext.zw), input.blend);
         }
         tint = picture.rgb;
         shape = picture.a;
@@ -432,7 +458,7 @@ float4 particleFragment(ParticleOut input) : SV_Target0
             float4 other = sampleTexture(input.lightMap, input.tile.xy + within * input.tile.zw);
             if (input.blend > 0.0)
             {
-                other = lerp(other, sampleTexture(input.lightMap, input.tileNext.xy + within * input.tileNext.zw), input.blend);
+                other = lerp(other, sampleTexture(input.lightMap, input.tileNext.xy + withinNext * input.tileNext.zw), input.blend);
             }
             if (input.sixLit != 0)
             {

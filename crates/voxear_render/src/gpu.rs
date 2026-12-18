@@ -1753,7 +1753,9 @@ pub struct GpuParticleSystem {
     /// Where its particles' order starts in the view's order list, for a
     /// system whose particles are sorted.
     pub sort_first: u32,
-    pub _heat_pad: u32,
+    /// Its texture's motion vectors, playing through its pictures (see
+    /// `flipbook_motion`), or `NO_TEXTURE`.
+    pub motion: u32,
     pub heat_ramp: [[f32; 4]; 8],
     /// Its sub-emitter: the frame's stepped system it sends out more of,
     /// how many for each event, the event (`ParticleEvent` as a number, 0
@@ -1766,7 +1768,10 @@ pub struct GpuParticleSystem {
     /// sends out: where their places start in the frame's list, and how many.
     pub place_first: u32,
     pub place_count: u32,
-    pub _place_pad: [u32; 2],
+    /// How far its pictures move along their motion vectors: 1 as far as
+    /// the map says.
+    pub motion_strength: f32,
+    pub _place_pad: u32,
     /// The values its particle graph reads for its first properties, as
     /// the system sets them or the graph has them.
     pub graph_values: [[f32; 4]; 8],

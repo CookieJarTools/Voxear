@@ -638,6 +638,11 @@ pub enum Prop {
     ParticleTexture,
     ParticleTiles,
     ParticleAnimate,
+    /// Playing through its pictures, each moved along its motion vectors:
+    /// whether, a project's picture's map of them, and how far.
+    ParticleMotionVectors,
+    ParticleMotionMap,
+    ParticleMotionStrength,
     ParticleStretch,
     ParticleDelay,
     /// A picture's second map for being lit from six sides; and the light
@@ -1400,6 +1405,9 @@ impl Prop {
             | Prop::ParticleTexture
             | Prop::ParticleTiles
             | Prop::ParticleAnimate
+            | Prop::ParticleMotionVectors
+            | Prop::ParticleMotionMap
+            | Prop::ParticleMotionStrength
             | Prop::ParticleStretch
             | Prop::ParticleDelay
             | Prop::ParticleLightMap
@@ -1906,6 +1914,9 @@ impl Prop {
             Prop::ParticleTexture => "texture",
             Prop::ParticleTiles => "tiles",
             Prop::ParticleAnimate => "animate",
+            Prop::ParticleMotionVectors => "motion_vectors",
+            Prop::ParticleMotionMap => "motion_map",
+            Prop::ParticleMotionStrength => "motion_strength",
             Prop::ParticleStretch => "stretch",
             Prop::ParticleDelay => "delay",
             Prop::ParticleLightMap => "light_map",
@@ -2953,7 +2964,23 @@ pub fn props(world: &World, entity: Entity, part: &Part, types: &ScriptTypes) ->
                 }
                 // A round dot looks the same however it is turned.
                 if !system.texture.is_builtin(BuiltinTexture::Dot) {
-                    props.extend([Prop::ParticleAnimate, Prop::ParticleUpright]);
+                    props.push(Prop::ParticleAnimate);
+                    // Motion vectors for a flipbook played through: a built-in one's own, a project's worked out
+                    // or its own map.
+                    let flipbook = match system.texture {
+                        ParticleTexture::Builtin(builtin) => BuiltinTexture::FLIPBOOKS.contains(&builtin),
+                        ParticleTexture::Asset(_) => true,
+                    };
+                    if flipbook && system.animate {
+                        props.push(Prop::ParticleMotionVectors);
+                        if system.motion_vectors {
+                            if matches!(system.texture, ParticleTexture::Asset(_)) {
+                                props.push(Prop::ParticleMotionMap);
+                            }
+                            props.push(Prop::ParticleMotionStrength);
+                        }
+                    }
+                    props.push(Prop::ParticleUpright);
                 }
                 props.push(Prop::ParticleStretch);
                 // Smoke and mist, put into the fog volume rather than drawn.
@@ -3401,6 +3428,9 @@ pub fn label(prop: &Prop) -> String {
         Prop::ParticleTexture => "Texture",
         Prop::ParticleTiles => "Tiles",
         Prop::ParticleAnimate => "Animate",
+        Prop::ParticleMotionVectors => "Motion Vectors",
+        Prop::ParticleMotionMap => "Motion Map",
+        Prop::ParticleMotionStrength => "Motion Strength",
         Prop::ParticleStretch => "Stretch",
         Prop::ParticleDelay => "Delay",
         Prop::ParticleLightMap => "Light Map",
@@ -4648,6 +4678,8 @@ pub fn get(game: &Game, types: &ScriptTypes, entity: Entity, prop: &Prop) -> Opt
         | Prop::ParticleForces
         | Prop::ParticleTiles
         | Prop::ParticleAnimate
+        | Prop::ParticleMotionVectors
+        | Prop::ParticleMotionStrength
         | Prop::ParticleStretch
         | Prop::ParticleDelay
         | Prop::ParticleLight
@@ -4674,6 +4706,10 @@ pub fn get(game: &Game, types: &ScriptTypes, entity: Entity, prop: &Prop) -> Opt
         }),
         Prop::ParticleLightMap => Value::Asset(match world.get::<ParticleSystem>(entity)?.light_map {
             ParticleTexture::Builtin(_) => "None".into(),
+            ParticleTexture::Asset(guid) => guid_label(game, Some(guid)),
+        }),
+        Prop::ParticleMotionMap => Value::Asset(match world.get::<ParticleSystem>(entity)?.motion_map {
+            ParticleTexture::Builtin(_) => "Worked Out".into(),
             ParticleTexture::Asset(guid) => guid_label(game, Some(guid)),
         }),
         Prop::ParticleEffect => Value::Asset(match world.get::<ParticleSystem>(entity)?.effect {
@@ -5642,6 +5678,16 @@ pub fn pick(
             };
             with(&mut game.engine.world, entity, |system: &mut ParticleSystem| system.light_map = map)
         }
+        (Prop::ParticleMotionMap, Pick::Asset(choice)) => {
+            let map = match choice {
+                None => ParticleTexture::default(),
+                Some(path) => match game.content.parse(path).ok().and_then(|reference| reference.guid()) {
+                    Some(guid) => ParticleTexture::Asset(guid),
+                    None => return false,
+                },
+            };
+            with(&mut game.engine.world, entity, |system: &mut ParticleSystem| system.motion_map = map)
+        }
         (Prop::GunHandling, Pick::Asset(choice)) => {
             let handling = match choice {
                 None => String::new(),
@@ -6008,6 +6054,12 @@ pub fn choices(game: &Game, types: &ScriptTypes, entity: Entity, prop: &Prop) ->
             return found;
         }
         Prop::ParticleLightMap => return fields::assets_of(game, Some(AssetKind::Texture)),
+        Prop::ParticleMotionMap => {
+            // None worked out from the pictures, the first; then the project's pictures.
+            let mut found = vec![("Worked Out".to_string(), Pick::Asset(None))];
+            found.extend(fields::assets_of(game, Some(AssetKind::Texture)).into_iter().skip(1));
+            return found;
+        }
         Prop::VoxelGenerator => {
             // The project's world generators, then its worlds of blocks, whose ground generators it can run.
             let mut found = fields::assets_of(game, Some(AssetKind::WorldGen));
@@ -7454,6 +7506,8 @@ fn particle_value(system: &ParticleSystem, prop: &Prop) -> Option<Value> {
         Prop::ParticleForces => Value::Number(system.forces),
         Prop::ParticleTiles => Value::Vector(system.tiles.map(|n| n as f32).to_vec()),
         Prop::ParticleAnimate => Value::Toggle(system.animate),
+        Prop::ParticleMotionVectors => Value::Toggle(system.motion_vectors),
+        Prop::ParticleMotionStrength => Value::Number(system.motion_strength),
         Prop::ParticleStretch => Value::Number(system.stretch),
         Prop::ParticleDelay => Value::Number(system.delay),
         Prop::ParticleLight => Value::Number(system.light),
@@ -7558,6 +7612,8 @@ fn set_particle(system: &mut ParticleSystem, prop: &Prop, value: Value) {
             system.tiles = [v[0], v[1]].map(|n| n.round().clamp(1.0, 64.0) as u32);
         }
         (Prop::ParticleAnimate, Value::Toggle(on)) => system.animate = on,
+        (Prop::ParticleMotionVectors, Value::Toggle(on)) => system.motion_vectors = on,
+        (Prop::ParticleMotionStrength, Value::Number(n)) => system.motion_strength = n.clamp(0.0, 4.0),
         (Prop::ParticleStretch, Value::Number(n)) => system.stretch = n.max(0.0),
         (Prop::ParticleDelay, Value::Number(n)) => system.delay = n.max(0.0),
         (Prop::ParticleLight, Value::Number(n)) => system.light = n.max(0.0),
@@ -8154,6 +8210,17 @@ mod tests {
         let puff = ParticleTexture::Builtin(BuiltinTexture::Puff);
         world.get_mut::<ParticleSystem>(entity).unwrap().texture = puff;
         assert!(shown(&world).contains(&Prop::ParticleAnimate) && !shown(&world).contains(&Prop::ParticleTiles));
+        // The Puff's four shapes are no flipbook: no motion vectors for them; the Billow's are.
+        assert!(set_component(&mut world, entity, &Prop::ParticleAnimate, Value::Toggle(true)));
+        assert!(!shown(&world).contains(&Prop::ParticleMotionVectors));
+        world.get_mut::<ParticleSystem>(entity).unwrap().texture = ParticleTexture::Builtin(BuiltinTexture::Billow);
+        assert!(set_component(&mut world, entity, &Prop::ParticleMotionVectors, Value::Toggle(true)));
+        assert!(shown(&world).contains(&Prop::ParticleMotionStrength) && !shown(&world).contains(&Prop::ParticleMotionMap));
+        assert!(set_component(&mut world, entity, &Prop::ParticleMotionStrength, Value::Number(9.0)));
+        let system = world.get::<ParticleSystem>(entity).unwrap();
+        assert!(system.motion_vectors && system.motion_strength == 4.0, "at most four times as far");
+        let system = world.get_mut::<ParticleSystem>(entity).unwrap();
+        (system.texture, system.animate, system.motion_vectors) = (puff, false, false);
         assert!(set_component(&mut world, entity, &Prop::ParticleUpright, Value::Toggle(true)));
         assert!(world.get::<ParticleSystem>(entity).unwrap().upright, "flames stand up");
         // Alpha flat particles can be put into the fog volume; added light cannot.

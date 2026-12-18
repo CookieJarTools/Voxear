@@ -561,6 +561,9 @@ pub struct Content {
     picture_sizes: HashMap<(AssetGuid, bool), [u32; 2]>,
     /// Pictures for UI, their colours multiplied by their alpha, with their sizes.
     ui_pictures: HashMap<AssetGuid, (TextureId, [u32; 2])>,
+    /// Motion vectors worked out from Particle Systems' flipbooks, by their
+    /// pictures and how many pictures they hold across and down.
+    particle_motions: HashMap<(AssetGuid, [u32; 2]), TextureId>,
     /// Box models' looks drawn with another picture for their sheet, by the
     /// model and the picture.
     box_sheets: HashMap<(AssetGuid, AssetGuid), MaterialHandle>,
@@ -765,6 +768,7 @@ impl Content {
             pictures: HashMap::new(),
             picture_sizes: HashMap::new(),
             ui_pictures: HashMap::new(),
+            particle_motions: HashMap::new(),
             box_sheets: HashMap::new(),
             box_models: HashMap::new(),
             light_profiles: HashMap::new(),
@@ -1519,6 +1523,29 @@ impl Content {
     /// they look, read and uploaded on first use.
     pub fn particle_picture(&mut self, renderer: &mut Renderer, guid: AssetGuid) -> Result<TextureId> {
         self.picture(renderer, guid, true)
+    }
+
+    /// The motion vectors of a Particle System's flipbook, uploaded once:
+    /// a map of one's own, read in linear values, or worked out from the
+    /// picture's own pictures (see `voxear_render::flipbook_motion`).
+    pub fn particle_motion(&mut self, renderer: &mut Renderer, source: voxear_render::MotionSource) -> Result<TextureId> {
+        let (guid, tiles) = match source {
+            voxear_render::MotionSource::Map(map) => return self.picture(renderer, map, false),
+            voxear_render::MotionSource::WorkedOut(guid, tiles) => (guid, tiles),
+        };
+        if let Some(&texture) = self.particle_motions.get(&(guid, tiles)) {
+            return Ok(texture);
+        }
+        let entry = self.db.get(guid).with_context(|| format!("no asset with GUID {guid}"))?;
+        ensure!(entry.kind == AssetKind::Texture, "{} is not a picture", entry.path);
+        let path = entry.path.clone();
+        let picture = self.source_picture(&path)?;
+        let (width, height) = picture.dimensions();
+        let (rgba, width, height) = voxear_render::flipbook_motion::motion_vectors(picture.as_raw(), width, height, tiles);
+        let name = format!("{path} motion");
+        let texture = renderer.add_texture(&TextureSource { name: &name, width, height, rgba: &rgba, srgb: false })?;
+        self.particle_motions.insert((guid, tiles), texture);
+        Ok(texture)
     }
 
     /// The Gun Handling at `guid`, read once.

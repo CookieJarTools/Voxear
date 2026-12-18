@@ -58,8 +58,12 @@ A block drawn with a material that is **cut out** is see-through: leaves, a grat
 - It keeps its own faces towards other see-through blocks, its own kind too, so a crown of leaves is leaves all the way in, darker inside.
 - The sun passes where the picture is clear, so its shadow is its picture's: dappled under a crown of leaves.
 - It is a block in every other way: stood on, built on, dug, and it shades the corners of the blocks round it.
+- In a world drawn smooth it is a cube, seen through as it is among cubes, and the smooth ground runs round it as it does round a slab: a crown of leaves stands over smooth hills as it would over blocks.
 
-If any of a block's materials is cut out (its sides', its top's or its bottom's), the whole block is see-through. Far off, in the coarser rings, it is drawn like any block. Bounced light takes it as solid, and a see-through block is lit as any block is: light does not glow through a leaf from behind.
+If any of a block's materials is cut out (its sides', its top's or its bottom's), the whole block is see-through. Far off, in the coarser rings, it is drawn like any block.
+
+- Bounced light passes through it where its picture is clear, as the sun's light does: the ground under a crown of leaves takes the sky's light bounced through it.
+- A block whose material is set as **Foliage** (see [[Materials]]) is lit as leaves are: with the sun behind it, a leaf glows in its own colour.
 
 ### Faces that join
 

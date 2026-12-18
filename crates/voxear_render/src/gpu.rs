@@ -247,6 +247,12 @@ pub const INSTANCE_VOXEL_IMPOSTOR: u32 = 8;
 /// as they draw the ground itself.
 pub const INSTANCE_RAYS_ONLY: u32 = 32;
 
+/// A mesh for rays alone some of whose faces are cut out from their
+/// pictures, as a world of blocks' leaves are: its corners name their
+/// materials (`PROXY_MATERIAL`), and rays pass through it where the
+/// picture there is clear, as through a cut-out instance.
+pub const INSTANCE_CUT_PROXY: u32 = 1 << 17;
+
 /// An instance that has stood still long enough for local lights to keep
 /// its shadow from frame to frame (see `shadow_cache`).
 pub const INSTANCE_STILL: u32 = 64;

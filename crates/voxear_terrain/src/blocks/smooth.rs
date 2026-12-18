@@ -35,7 +35,10 @@
 //! a stair or a fence as round air, and each is drawn as its boxes, in
 //! triangles of their own whose corners face the way their faces do, added
 //! to every level of the chunk ([`part_triangles`]); those that collide are
-//! kept for collision too.
+//! kept for collision too. So are blocks seen through, as leaves are: each
+//! a whole cube, its faces against blocks that hide them left out, last in
+//! each level so the sun's shadows draw them apart, cut from their
+//! pictures (`ChunkMesh::see_through`).
 //!
 //! Water is not ground: the surface runs between the ground and the water
 //! as it does the air, each block of water taken as far out of the ground as
@@ -55,10 +58,16 @@ use super::{
     block::BlockShape,
     chunk::{AIR, BlockId, CHUNK, FULL, Fill, depth_of, fill_of},
     flow::{UP, beside, smooth_surface},
-    is_ground, is_part, is_water,
+    hides, is_ground, is_part, is_see_through, is_water,
     mesh::{ChunkMesh, FACINGS, around_of},
     shape::{BlockState, part_boxes, posed_box},
 };
+
+/// Whether block `block` is drawn as boxes of its own, which the smooth
+/// surface runs round as round air: a block of parts, or one seen through.
+fn boxed(faces: &[BlockFaces], block: BlockId) -> bool {
+    is_part(faces, block) || is_see_through(faces, block)
+}
 
 /// How far into a chunk a block reaches the faces of the chunks beside it:
 /// those before it from its first two blocks, those after it from its last
@@ -139,9 +148,9 @@ impl Padded {
                     if kept.is_none_or(|(k, _)| k != chunk_key) {
                         kept = Some((chunk_key, map.chunk(chunk_key)));
                     }
-                    // A block of parts is drawn as its boxes, and the surface passes it as air.
+                    // A block of parts, or seen through, is drawn as its boxes, and the surface passes it as air.
                     if let Some((_, Some(chunk))) = kept {
-                        match is_part(faces, chunk.get(lx, ly, lz)) {
+                        match boxed(faces, chunk.get(lx, ly, lz)) {
                             true => parted[index] = true,
                             false => {
                                 blocks[index] = chunk.get(lx, ly, lz);
@@ -405,8 +414,11 @@ fn mesh_levels(
         out.quads.extend(corners(&out.positions, &ways, triangle));
     }
     // Its blocks of parts, drawn at every level, those that collide kept for collision.
-    let parts = part_triangles(map, key, faces);
-    for (points, _, solid, _) in &parts {
+    let mut parts = part_triangles(map, key, faces);
+    // Those seen through last, so each level ends with them.
+    parts.sort_by_key(|part| part.4);
+    out.see_through = parts.iter().filter(|part| part.3 && part.4).map(|part| part.0.len() as u32 / 4 * 12).sum();
+    for (points, _, solid, ..) in &parts {
         let first = out.positions.len() as u32;
         if *solid {
             out.positions.extend(points);
@@ -415,7 +427,7 @@ fn mesh_levels(
     }
     let parts_corners: Vec<[u32; 2]> = parts
         .iter()
-        .filter(|(.., drawn)| *drawn)
+        .filter(|(_, _, _, drawn, _)| *drawn)
         .flat_map(|(points, ways, ..)| {
             (0..points.len() as u32 / 4).flat_map(move |f| {
                 [[0, 1, 2], [0, 2, 3]].into_iter().flat_map(move |t| corners(points, ways, t.map(|i| f * 4 + i)))
@@ -451,14 +463,16 @@ const QUAD: [u32; 6] = [0, 1, 2, 0, 2, 3];
 /// The faces of chunk `key`'s blocks of parts as they rest, each block's as
 /// four points a face, in blocks from the chunk's corner, round it facing
 /// out: the points, the way each faces and the block's surfaces, whether
-/// the block collides, and whether it is drawn (a model draws it otherwise).
+/// the block collides, whether it is drawn (a model draws it otherwise),
+/// and whether it is seen through. A block seen through is a whole cube,
+/// without the faces a block beside it hides.
 #[allow(clippy::type_complexity)]
 fn part_triangles(
     map: &BlockMap,
     key: [i32; 3],
     faces: &[BlockFaces],
-) -> Vec<(Vec<[f32; 3]>, Vec<([f32; 3], [u8; 3])>, bool, bool)> {
-    let Some(chunk) = map.chunk(key).filter(|chunk| chunk.may_hold(|block| is_part(faces, block))) else {
+) -> Vec<(Vec<[f32; 3]>, Vec<([f32; 3], [u8; 3])>, bool, bool, bool)> {
+    let Some(chunk) = map.chunk(key).filter(|chunk| chunk.may_hold(|block| boxed(faces, block))) else {
         return Vec::new();
     };
     let corner = key.map(|v| v * CHUNK as i32);
@@ -469,16 +483,21 @@ fn part_triangles(
         for z in 0..side {
             for x in 0..side {
                 let id = chunk.get(x as u32, y as u32, z as u32);
-                if !is_part(faces, id) {
+                if !boxed(faces, id) {
                     continue;
                 }
                 let kind = faces[usize::from(id)];
                 let state = BlockState::from_byte(kind.state);
+                let see_through = !is_part(faces, id);
                 let around = around_of(faces, &block, [x, y, z], &kind);
                 let (turn, shift) = (f32::from(kind.rest[0]) / 10.0, f32::from(kind.rest[1]) / 4.0);
                 let surfaces = [kind.top, kind.sides, kind.bottom];
                 let (mut points, mut ways) = (Vec::new(), Vec::new());
-                for part in part_boxes(kind.shape, state, around, kind.custom.as_ref()) {
+                let boxes = match see_through {
+                    true => vec![super::shape::PartBox::new([0; 3], [16; 3])],
+                    false => part_boxes(kind.shape, state, around, kind.custom.as_ref()),
+                };
+                for part in boxes {
                     let [low, high] = posed_box(&part, turn, shift).map(|c| c.map(|v| v / 16.0));
                     if (0..3).any(|i| low[i] >= high[i]) {
                         continue;
@@ -489,6 +508,12 @@ fn part_triangles(
                     // Each face's corners round it, facing out.
                     for facing in 0..FACINGS {
                         let (axis, out) = (facing / 2, facing % 2 == 0);
+                        // A block seen through shows no face against one that hides it.
+                        let mut next = [x, y, z];
+                        next[axis] += if out { 1 } else { -1 };
+                        if see_through && hides(faces, block(next)) {
+                            continue;
+                        }
                         let (u, v) = ((axis + 1) % 3, (axis + 2) % 3);
                         let mut quad = [[0, 0], [1, 0], [1, 1], [0, 1]].map(|[a, b]| {
                             let mut c = [usize::from(out); 3];
@@ -504,7 +529,8 @@ fn part_triangles(
                         ways.extend([(normal, surfaces); 4]);
                     }
                 }
-                found.push((points, ways, kind.part & PART_SOLID != 0, !kind.model));
+                let solid = see_through || kind.part & PART_SOLID != 0;
+                found.push((points, ways, solid, !kind.model, see_through));
             }
         }
     }
@@ -1016,6 +1042,43 @@ mod tests {
             kept
         };
         assert!(sorted(&both.positions[..bare.positions.len()]) == sorted(&bare.positions), "the ground moved");
+    }
+
+    #[test]
+    fn leaves_on_smooth_ground_are_drawn_as_whole_cubes_last_in_each_level_and_the_ground_runs_on_under_them() {
+        use crate::blocks::file::{BlockFile, BlockKind};
+        let mut file = BlockFile::default();
+        file.blocks.push(BlockKind { cutout: true, ..BlockKind::colored("Leaves", [0.2, 0.5, 0.2]) });
+        let faces = file.faces().1;
+        let leaves = 4;
+        let mut map = ground([16, 16], |_, _| 4.0);
+        let bare = mesh_chunk(&map, [0, 0, 0], &faces);
+        assert_eq!(bare.see_through, 0);
+        // Two blocks of leaves side by side in the air, and one on the ground.
+        map.set([5, 8, 5], leaves);
+        map.set([6, 8, 5], leaves);
+        map.set([9, 4, 9], leaves);
+        let leafy = mesh_chunk(&map, [0, 0, 0], &faces);
+        // Each of the two in the air has all six faces, the faces between them too as through leaves they show;
+        // the one on the ground none against it: seventeen faces, two triangles each, kept to stand on.
+        assert_eq!(leafy.see_through, 17 * 12);
+        assert_eq!(leafy.positions.len(), bare.positions.len() + 17 * 4);
+        assert_eq!(leafy.indices.len(), bare.indices.len() + 17 * 6);
+        // At every level, after the ground, ending with them: the finest level's ground as it was, a coarser one's
+        // kept a little finer round the block on the ground, as round a slab.
+        let drawn = |mesh: &ChunkMesh, level: usize| mesh.buckets[level + 1] - mesh.buckets[level];
+        assert_eq!(drawn(&leafy, 0), drawn(&bare, 0) + 17 * 12);
+        for level in 0..LEVELS {
+            assert!(drawn(&leafy, level) >= drawn(&bare, level) + 17 * 12, "level {level}");
+            let end = leafy.buckets[level + 1] as usize;
+            let last = &leafy.quads[end - 17 * 12..end];
+            let surfaces = |pair: &[[u32; 2]]| (pair[1][1] & 0xFF) as u8;
+            assert!(last.chunks_exact(2).all(|pair| surfaces(pair) == faces[usize::from(leaves)].top));
+        }
+        // The ground under them as flat as it was: merged a little otherwise round the block on it, on its top.
+        let ground = &leafy.positions[..bare.positions.len()];
+        let moved = ground.iter().filter(|point| !bare.positions.contains(point));
+        assert!(moved.clone().all(|point| point[1] == 4.0), "{:?}", moved.collect::<Vec<_>>());
     }
 
     #[test]

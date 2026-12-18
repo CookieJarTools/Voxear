@@ -337,6 +337,9 @@ static float2 terrainBlockLight = float2(1.0, 0.0);
 static float4 terrainGlow = 0.0;
 // What a block's face is, for a shader pack's surface programs (PACK_BLOCK_LEAVES and the rest).
 static uint terrainKind = 0;
+// How deep a block's face drawn with a foliage material is, as leaves are, or 0 for none: lit as a leaf, the sun
+// through it from behind, though the instance's own material, the world's, is none; its sunlit side a block away.
+static float terrainLeafDepth = 0.0;
 #endif
 
 
@@ -1639,12 +1642,17 @@ FragmentOut shadeSurface(VertexOut input, bool frontFacing)
         LightInput sun = { -frame->sunDirection, sunThrough * shadow, s.view };
         color = customLight(input.material, sun, surface);
     }
-    if (!customLit && (material.flags & MATERIAL_FOLIAGE) != 0)
+    // A leaf is thin, so its shaded side takes the light of its sunlit
+    // one: the shadow there, a little way towards the sun, rather than
+    // the leaf's own shadow on itself.
+    bool foliage = (material.flags & MATERIAL_FOLIAGE) != 0;
+    float LEAF_DEPTH = 0.15;
+#ifdef TERRAIN_SHADING
+    foliage = foliage || terrainLeafDepth > 0.0;
+    LEAF_DEPTH = max(LEAF_DEPTH, terrainLeafDepth);
+#endif
+    if (!customLit && foliage)
     {
-        // A leaf is thin, so its shaded side takes the light of its sunlit
-        // one: the shadow there, a little way towards the sun, rather than
-        // the leaf's own shadow on itself.
-        static const float LEAF_DEPTH = 0.15;
         // Light through a leaf is soft already, so its shadow need not be: the hard one costs one look, not 28.
         float leafShadow = sunShadowHard(frame, shadowAt - frame->sunDirection * LEAF_DEPTH, -frame->sunDirection);
         color += foliageLight(s, -frame->sunDirection, sunThrough, leafShadow);

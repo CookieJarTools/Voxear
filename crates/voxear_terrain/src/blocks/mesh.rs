@@ -204,6 +204,12 @@ pub struct ChunkMesh {
     /// `None` where they face every way, or for a chunk of cubes, whose
     /// faces are kept by the way they face.
     pub cone: Option<[f32; 4]>,
+    /// For a chunk drawn smooth, how many of the words at the end of each of
+    /// its levels, two pairs a corner, are of blocks seen through, as leaves
+    /// are: the sun's shadows
+    /// draw them apart, cut from their pictures. None for a chunk of cubes,
+    /// which keeps them by their surface.
+    pub see_through: u32,
     /// Where falling water lands in it, drawn as cubes or smooth: the lowest
     /// block of each fall, in blocks from the chunk's corner, and how many blocks of
     /// falling water stand in it and over it, as far as 255. Nothing draws

@@ -4122,7 +4122,9 @@ impl View {
                 // Cut out, or left out of a lighting bake that traces this frame: its triangles come back as
                 // candidates, each kept or passed through.
                 let skipped = instance.flags & gpu::INSTANCE_NO_BAKE_CAST != 0;
-                let opaque = !assets.is_cut_out(MaterialHandle(instance.material)) && !skipped;
+                let cut = assets.is_cut_out(MaterialHandle(instance.material))
+                    || instance.flags & gpu::INSTANCE_CUT_PROXY != 0;
+                let opaque = !cut && !skipped;
                 Some(voxear_rhi::Instance { mesh, transform, id: id as u32, opaque })
             })
             .collect();

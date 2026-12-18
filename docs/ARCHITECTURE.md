@@ -5092,6 +5092,23 @@ hold chunks, so `near_block` looks across the edge. `grown_plants` keys its kept
 column and those round it, and a column whose rule keeps near blocks remembers each column beside it (`Beside`): its
 highest chunk then and whether it was made; one made since, or made again, grows its plants again.
 
+**Blocks seen through, drawn smooth.** A smooth chunk takes a block seen through (`is_see_through`) out of its ground
+as it does a block of parts (`smooth::boxed`): the surface runs round it as round air, and `part_triangles` draws it as
+a whole cube, without the faces a block that `hides` them stands against, solid to stand on. Its corners go last in
+each level, and `ChunkMesh::see_through` says how many words that is; `blocks::arranged` counts them as each level's
+cut quads, so `cut_runs` gives the sun's cascades them apart, as a chunk of cubes' cut faces. In the shaders a smooth
+fragment takes the surface its face shows (top, sides or bottom by its normal) and drops it under that material's
+cutoff, in `terrainShading` and in `blockShadowFragment`.
+
+**Rays through blocks seen through.** A chunk's mesh for rays names its corners' materials (`PROXY_MATERIAL`). Where
+any of them is cut out (a smooth chunk with `see_through` words, a chunk of cubes with a face of a cut-out surface),
+`blocks::add_proxies` marks its instance `INSTANCE_CUT_PROXY`, and `build_scene` leaves it not opaque. `passesThrough`
+in `ddgi.slang`, which the software rays share, reads the material its triangle's first corner names and its
+picture at the triangle's uv, so a ray goes on through a leaf's holes; `hitSurface` takes such a triangle as a
+sheet. Leaf faces with a foliage material set `terrainLeafDepth` in `terrainShading`, and `shading.slang` lights them
+with `foliageLight`, as a mesh of foliage is, the shadow of their sunlit side taken past their own block
+(`BLOCK_LEAF_DEPTH`).
+
 **The structures list.** A generated Block World's Inspector draws its structures as it does its biomes, a
 collection among its rows (`block_panel::add_structures`, where `BlockField::Structures` would be a row), read by
 reference from `generate.structures` (`block_props::structures`). Add Structure and a drop are the

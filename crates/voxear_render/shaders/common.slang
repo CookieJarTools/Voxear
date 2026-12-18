@@ -351,6 +351,9 @@ static const uint INSTANCE_VOXEL_IMPOSTOR = 8;
 static const uint INSTANCE_RAYS_ONLY = 32;
 // In a mesh for rays alone, a vertex's wind word with this bit is the material its triangles take (src/mesh.rs).
 static const uint PROXY_MATERIAL = 0x80000000u;
+// A mesh for rays alone, some of whose corners name a material cut out from its pictures (src/gpu.rs): rays pass
+// through it where the picture is clear.
+static const uint INSTANCE_CUT_PROXY = 131072;
 // Stood still long enough for local lights to keep its shadow (src/shadow_cache.rs).
 static const uint INSTANCE_STILL = 64;
 // While a lightmap bake traces the scene, an instance that neither shades nor bounces light in it (src/lightmaps.rs).

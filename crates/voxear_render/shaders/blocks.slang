@@ -30,6 +30,9 @@ static const float BLOCK_SWAY_MOST = 0.22;
 // furthest the wind and a push together ever move it.
 static const float BLOCK_PUSH = 0.35;
 static const float BLOCK_MOVE_MOST = 0.45;
+// How far towards the sun a leaf block's face lit as foliage takes the sunlit side's shadow, in blocks: past the far
+// side of its own block, slanted sun and all.
+static const float BLOCK_LEAF_DEPTH = 1.5;
 
 // One of a world's tint points, its near ones' or after them `from` its far ones': its tint `kind` (1 grass, 2
 // foliage), each part out of 2.
@@ -1134,6 +1137,17 @@ bool terrainShading(
             blockCubeShade(layer, square, facing, sunk, grain, shown);
             terrainKind |= PACK_BLOCK_CUBES;
         }
+        // A block seen through, as leaves are, is a cube of its own here (voxear_terrain::blocks::smooth): not there
+        // where its picture is clear.
+        uint own = normal.y > 0.5 ? tops.x : (normal.y < -0.5 ? bottom : sides.x);
+        Material ownMaterial = buffers()->materials[world.surfaces[min(own, world.surfaceCount - 1)].material];
+        float cutoff = ownMaterial.alphaCutoff;
+        terrainLeafDepth = (ownMaterial.flags & MATERIAL_FOLIAGE) != 0 ? world.blockSize * BLOCK_LEAF_DEPTH : 0.0;
+        if (cutoff > 0.0 && layer.base.a < cutoff)
+        {
+            discard;
+        }
+        terrainKind |= cutoff > 0.0 ? PACK_BLOCK_CUT_OUT : 0;
     }
     else if (((input.lod >> 8) & 3) != 0)
     {
@@ -1227,6 +1241,7 @@ bool terrainShading(
         // A face whose material is cut out, as leaves are, is not there where its picture is clear.
         TerrainSurface surface = world.surfaces[min(index, world.surfaceCount - 1)];
         Material material = buffers()->materials[surface.material];
+        terrainLeafDepth = (material.flags & MATERIAL_FOLIAGE) != 0 ? world.blockSize * BLOCK_LEAF_DEPTH : 0.0;
         // Grass and leaves take their biome's tint; the top of what plants grow on, far off, their colour.
         layer.base.rgb *= blockTint(world, surface.flags, spot.place);
         if (grows)
@@ -1421,8 +1436,31 @@ float4 blockLeafLightFragment(BlockShadowOut input) : SV_Target0
 void blockShadowFragment(BlockShadowOut input)
 {
     BlockWorld world = buffers()->blockWorlds[input.world];
-    if (world.surfaceCount == 0 || (world.flags & BLOCKS_SMOOTH) != 0)
+    if (world.surfaceCount == 0)
     {
+        return;
+    }
+    // Drawn smooth, a corner's top, sides and bottom, a byte each: a block seen through is a cube there, cast by the
+    // surface its face shows.
+    float3 normal = normalize(input.normal);
+    if ((world.flags & BLOCKS_SMOOTH) != 0)
+    {
+        uint own = normal.y > 0.5 ? input.surface & 0xFF : (normal.y < -0.5 ? (input.surface >> 16) & 0xFF : (input.surface >> 8) & 0xFF);
+        float cut = buffers()->materials[world.surfaces[min(own, world.surfaceCount - 1)].material].alphaCutoff;
+        if (cut <= 0.0)
+        {
+            return;
+        }
+        TerrainSpot at;
+        at.place = input.place;
+        at.dx = ddx(at.place);
+        at.dy = ddy(at.place);
+        at.distance = 0.0;
+        float4 along = float4(normalizeOr(float3(normal.y, -normal.x, 0.0), float3(1.0, 0.0, 0.0)), 1.0);
+        if (blockLayer(world, own, at, normal, along).base.a < cut)
+        {
+            discard;
+        }
         return;
     }
     // A sheet of leaves or of a vine casts the shadow of its cells.
@@ -1446,7 +1484,6 @@ void blockShadowFragment(BlockShadowOut input)
     spot.dx = ddx(spot.place);
     spot.dy = ddy(spot.place);
     spot.distance = 0.0;
-    float3 normal = normalize(input.normal);
     float4 tangent = float4(normalizeOr(float3(normal.y, -normal.x, 0.0), float3(1.0, 0.0, 0.0)), 1.0);
     spot = blockJoined(world, surface, spot, normal, input.surface >> 24, (input.surface >> 20) & 7);
     if (blockLayer(world, surface, spot, normal, tangent).base.a < cutoff)

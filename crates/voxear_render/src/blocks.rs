@@ -38,7 +38,7 @@ use crate::{
     alloc::{RangeAllocator, SlotAllocator},
     assets::Assets,
     gpu::{
-        GpuInstance, INSTANCE_RAYS_ONLY, LIST_COUNT, LIST_EARLY, LIST_LOCAL_SHADOW, LIST_SHADOW, LOCAL_SHADOW_LIGHTS,
+        GpuInstance, INSTANCE_CUT_PROXY, INSTANCE_RAYS_ONLY, LIST_COUNT, LIST_EARLY, LIST_LOCAL_SHADOW, LIST_SHADOW, LOCAL_SHADOW_LIGHTS,
         Push,
     },
     graph::{BufferAccess, BufferId, FrameGraph, ImageAccess, ImageId, PassContext},
@@ -444,7 +444,8 @@ struct Held {
 /// facing, those of a solid surface first and those of a surface `cut`
 /// out from its pictures last, as leaves are, which the sun's shadows draw
 /// apart (see [`record_shadows`]); and how many are cut out in each. Drawn
-/// smooth, its corners' words as they are, `cut` empty.
+/// smooth, its corners' words as they are, `cut` empty, each level ending
+/// with its blocks seen through (`ChunkMesh::see_through`), counted there.
 /// And each quad's corners' light, in the same order, open sky for a chunk
 /// made with none, with its edges that meet open air beside it
 /// (`ChunkMesh::edges`).
@@ -455,6 +456,13 @@ fn arranged(mesh: &ChunkMesh, slot: u32, cut: &[bool]) -> (Vec<[u32; 2]>, Vec<[u
     let mut light: Vec<[u32; 2]> =
         (0..mesh.quads.len()).map(|at| [lit(at).unwrap_or(OPEN_SKY_WORD), edges(at)]).collect();
     let mut counts = [0; FACINGS];
+    if mesh.see_through > 0 {
+        for (facing, count) in counts.iter_mut().enumerate() {
+            let length = mesh.buckets[facing + 1] - mesh.buckets[facing];
+            *count = if length >= mesh.see_through { mesh.see_through } else { 0 };
+        }
+        return (quads, light, counts);
+    }
     if !cut.iter().any(|&cut| cut) {
         return (quads, light, counts);
     }
@@ -893,11 +901,12 @@ fn pick_water_grouped(
 }
 
 /// The runs of `chunks`' quads cut out from their pictures, in the order
-/// their pool holds them: the last of each facing's (see [`arranged`]), and
-/// every sheet of leaves and block of parts.
+/// their pool holds them: the last of each facing's (see [`arranged`]), or
+/// of each level's drawn smooth, and every sheet of leaves and block of
+/// parts.
 fn cut_runs(chunks: &[ChunkDraw]) -> Vec<[u32; 2]> {
     let mut cut: Vec<[u32; 2]> = Vec::new();
-    for chunk in chunks.iter().filter(|chunk| chunk.cone.is_none()) {
+    for chunk in chunks {
         for (&[first, count], &cut_count) in chunk.facings.iter().zip(&chunk.cut) {
             if cut_count > 0 {
                 cut.push([first + count - cut_count, cut_count]);
@@ -1017,7 +1026,7 @@ struct Pool {
     proxied: Option<(Arc<ChunkMeshes>, Arc<Vec<voxear_terrain::blocks::BlockPlace>>)>,
     /// Its chunks' meshes for rays, each with where its chunk is from the
     /// world's corner, made again as they change.
-    placed: Option<Arc<[(MeshHandle, Vec3, u32)]>>,
+    placed: Option<Arc<[(MeshHandle, Vec3, u32, bool)]>>,
     /// The world as it last drew it, drawn in place of the pool that follows
     /// it until that one has every chunk.
     shown: Option<DrawnBlocks>,
@@ -1256,6 +1265,10 @@ impl Pool {
     /// Every chunk held put in order again where it is, by which of the
     /// world's surfaces are cut out now, where that changed.
     fn arrange(&mut self, cut: Arc<[bool]>, stage: &mut dyn FnMut(&[u8], u64)) {
+        if self.cut != cut {
+            // Which chunks' meshes for rays are cut out goes by it too.
+            self.placed = None;
+        }
         if self.cut == cut {
             return;
         }
@@ -1368,10 +1381,12 @@ pub(crate) struct DrawnBlocks {
     pub cast_shadows: bool,
     /// Its chunks' meshes for rays, each with where its chunk is from the
     /// world's corner.
-    /// Each chunk's mesh for rays, where it is from the world's corner, and
-    /// the acoustic preset sound rays hear it as, plus one: its most common
-    /// surface's material's, or rock's, as most of a world of blocks is.
-    pub proxies: Arc<[(MeshHandle, Vec3, u32)]>,
+    /// Each chunk's mesh for rays, where it is from the world's corner, the
+    /// acoustic preset sound rays hear it as, plus one: its most common
+    /// surface's material's, or rock's, as most of a world of blocks is;
+    /// and whether any of its faces are cut out from their pictures, as
+    /// leaves are, so rays pass through them where those are clear.
+    pub proxies: Arc<[(MeshHandle, Vec3, u32, bool)]>,
     /// Its tints in its pool, where it has any: the point they start from
     /// and how many a side.
     pub tints: Option<([i32; 2], u32, Option<[i32; 2]>)>,
@@ -1890,8 +1905,23 @@ impl BlockWorlds {
                             given => given,
                         }
                     };
+                    // Whether a chunk has faces of a surface cut out from its pictures, which rays pass through where
+                    // its picture is clear: drawn smooth, its blocks seen through.
+                    let cut: Vec<bool> =
+                        look.surfaces.iter().map(|surface| assets.is_cut_out(surface.material)).collect();
+                    let cut_out = |chunk: &ChunkMesh| match blocks.smooth {
+                        true => chunk.see_through > 0,
+                        false => {
+                            cut.iter().any(|&cut| cut)
+                                && chunk.quads[..chunk.water().0 as usize]
+                                    .iter()
+                                    .any(|quad| cut[usize::from(quad[1] as u8).min(cut.len() - 1)])
+                        }
+                    };
                     let proxies = pool.proxies.iter();
-                    proxies.map(|(key, (_, mesh, _, _, surface))| (*mesh, at(key), acoustic(*surface))).collect()
+                    proxies
+                        .map(|(key, (chunk, mesh, _, _, surface))| (*mesh, at(key), acoustic(*surface), cut_out(chunk)))
+                        .collect()
                 })
                 .clone();
             drop(placing);
@@ -2063,7 +2093,7 @@ fn most_common_surface(chunk: &ChunkMesh) -> Option<usize> {
 /// the GI's rays see its blocks.
 pub(crate) fn add_proxies(drawn: &[DrawnBlocks], extracted: &mut ExtractedFrame) {
     for blocks in drawn {
-        for (part, &(mesh, at, acoustic)) in blocks.proxies.iter().enumerate() {
+        for (part, &(mesh, at, acoustic, cut_out)) in blocks.proxies.iter().enumerate() {
             let model = Mat4::from_translation(blocks.corner + at);
             let normal = Mat3::from_mat4(model).inverse().transpose();
             extracted.instances.push(GpuInstance {
@@ -2072,7 +2102,7 @@ pub(crate) fn add_proxies(drawn: &[DrawnBlocks], extracted: &mut ExtractedFrame)
                 normal: [normal.x_axis, normal.y_axis, normal.z_axis].map(|c| Vec4::from((c, 0.0)).to_array()),
                 mesh: mesh.0,
                 material: blocks.look.material.0,
-                flags: INSTANCE_RAYS_ONLY,
+                flags: INSTANCE_RAYS_ONLY | if cut_out { INSTANCE_CUT_PROXY } else { 0 },
                 acoustic,
                 ..GpuInstance::default()
             });

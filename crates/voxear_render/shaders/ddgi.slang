@@ -58,7 +58,9 @@ bool skippedByBake(uint id)
 // against it and pass through.
 bool cutOutMaterial(uint id)
 {
-    return buffers()->materials[buffers()->instances[id].material].alphaCutoff > 0.0 || skippedByBake(id);
+    Instance instance = buffers()->instances[id];
+    return buffers()->materials[instance.material].alphaCutoff > 0.0 || (instance.flags & INSTANCE_CUT_PROXY) != 0
+        || skippedByBake(id);
 }
 
 // Whether a ray passes through a cut-out instance's triangle where it meets
@@ -72,10 +74,17 @@ bool passesThrough(uint id, uint primitive, float2 barycentrics)
         return true;
     }
     Instance instance = buffers()->instances[id];
-    Material material = buffers()->materials[instance.material];
     Mesh mesh = buffers()->meshes[instance.mesh];
     uint first = mesh.lods[0].indexOffset + primitive * 3;
-    float2 a = buffers()->vertices[mesh.vertexOffset + buffers()->indices[first]].uv;
+    Vertex corner = buffers()->vertices[mesh.vertexOffset + buffers()->indices[first]];
+    // A world of blocks' mesh for rays names each corner's material, its leaves' among its ground's.
+    bool painted = (instance.flags & INSTANCE_CUT_PROXY) != 0 && (corner.wind & PROXY_MATERIAL) != 0;
+    Material material = buffers()->materials[painted ? corner.wind & ~PROXY_MATERIAL : instance.material];
+    if (material.alphaCutoff <= 0.0)
+    {
+        return false;
+    }
+    float2 a = corner.uv;
     float2 b = buffers()->vertices[mesh.vertexOffset + buffers()->indices[first + 1]].uv;
     float2 c = buffers()->vertices[mesh.vertexOffset + buffers()->indices[first + 2]].uv;
     float2 uv = a * (1.0 - barycentrics.x - barycentrics.y) + b * barycentrics.x + c * barycentrics.y;
@@ -320,11 +329,11 @@ HitSurface hitSurface(Frame* frame, uint id, uint primitive, float2 barycentrics
     // Its normals, not its winding, say which side is its front. A sheet, a cut-out card of leaves or a plant,
     // has no inside: its back is no sign of a probe within a wall, and probes in a tree's crown were set aside.
     // A terrain's or a world of blocks' mesh for rays says its surfaces' materials point by point (src/mesh.rs's
-    // PROXY_MATERIAL). It is solid ground all the same, a crown of leaf blocks too: its colour is its surface's,
-    // but it is no sheet, whatever its surface's picture cuts out.
+    // PROXY_MATERIAL). It is solid ground all the same, but for blocks seen through, as leaves are: rays pass
+    // through their holes (INSTANCE_CUT_PROXY), and a probe in a crown is no probe in a wall.
     bool painted = (instance.flags & INSTANCE_RAYS_ONLY) != 0 && (a.wind & PROXY_MATERIAL) != 0;
     Material material = buffers()->materials[painted ? a.wind & ~PROXY_MATERIAL : instance.material];
-    bool sheet = !painted && (material.alphaCutoff > 0.0 || (material.flags & MATERIAL_FOLIAGE) != 0);
+    bool sheet = material.alphaCutoff > 0.0 || !painted && (material.flags & MATERIAL_FOLIAGE) != 0;
     HitSurface hit;
     hit.back = dot(normal, direction) > 0.0 && !sheet;
     // Both faces of a surface take light, as its front does.

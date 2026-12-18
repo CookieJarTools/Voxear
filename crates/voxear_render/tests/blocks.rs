@@ -779,6 +779,110 @@ fn bounced_light_off_a_floor_of_blocks_tints_a_white_wall_its_colour() {
     assert!(grey_tint.abs() <= 4, "a grey floor bounces no colour: {grey_tint}");
 }
 
+/// A white floor of blocks seen from head height looking along +z and a little down, with a red wall of blocks
+/// behind the camera, out of view, lit by a low sun ahead, under a dim sky so bounced light shows; with GI. The wall
+/// is drawn with a picture cut out where its alpha, all `alpha` over, is under a half, where there is one. None where
+/// the GPU cannot trace rays.
+fn bounce_off_a_wall_behind(alpha: Option<u8>) -> Option<Vec<u8>> {
+    use voxear_render::GlobalIllumination;
+    use voxear_terrain::blocks::{BlockFaces, BlockMap};
+    let mut renderer = renderer()?;
+    if !renderer.gpu().ray_tracing {
+        eprintln!("skipping: this GPU has no ray tracing");
+        return None;
+    }
+    let mut blocks = BlockMap::default();
+    for z in 0..48 {
+        for x in 0..48 {
+            blocks.set([x, 0, z], 1);
+        }
+    }
+    for y in 1..7 {
+        for x in 16..32 {
+            blocks.set([x, y, 12], 2);
+        }
+    }
+    let faces = [
+        BlockFaces::default(),
+        BlockFaces::new(0, 0, 0),
+        BlockFaces { see_through: alpha.is_some(), ..BlockFaces::new(1, 1, 1) },
+    ];
+    let picture = alpha.map(|alpha| {
+        let rgba: Vec<u8> = (0..16).flat_map(|_| [255, 255, 255, alpha]).collect();
+        let source = voxear_render::TextureSource { name: "holes", width: 4, height: 4, rgba: &rgba, srgb: true };
+        renderer.add_texture(&source).unwrap()
+    });
+    let mut surface = |desc: MaterialDesc| SurfaceLook {
+        material: renderer.add_material(&desc).unwrap(),
+        size: 1.0,
+        sharpness: 0.0,
+        triplanar: true,
+        tracks: 0.0,
+        fills_in: 0.0,
+        liquid: Default::default(),
+        glitter: false,
+        leafy: false,
+        mixed: false,
+        tint: 0,
+        repeats: Default::default(),
+        relief: None,
+    };
+    let white = surface(MaterialDesc { base_color: [0.9, 0.9, 0.9, 1.0], ..MaterialDesc::default() });
+    let red = surface(MaterialDesc {
+        base_color: [0.9, 0.05, 0.05, 1.0],
+        base_color_texture: picture,
+        alpha_cutoff: alpha.map(|_| 0.5),
+        ..MaterialDesc::default()
+    });
+    let plain = renderer.add_material(&MaterialDesc { base_color: [0.5, 0.5, 0.5, 1.0], ..MaterialDesc::default() });
+    let look = BlockLook {
+        material: plain.unwrap(),
+        surfaces: Arc::from([white, red]),
+        voxels: Default::default(),
+        motions: Arc::from([]),
+        light: Default::default(),
+        ground_cover: Default::default(),
+    };
+    let mut world = World::new();
+    world.spawn((BlockWorld::new(blocks, &faces, 1.0), look, Transform::default()));
+    let eye = Transform::new(Vec3::new(24.0, 2.5, 13.5), Quat::from_rotation_x(0.6), Vec3::ONE);
+    world.spawn((Camera::default(), eye));
+    let sun = Quat::from_rotation_arc(Vec3::Z, Vec3::new(0.0, -0.25, -1.0).normalize());
+    world.spawn((Light::directional(Vec3::ONE, 3.0), Transform::new(Vec3::ZERO, sun, Vec3::ONE)));
+    world.insert_resource(Sky { ambient: 0.2, ..Sky::default() });
+    let mut post = PostProcess::neutral();
+    post.anti_aliasing = AntiAliasing { mode: AntiAliasingMode::Off, sharpness: 0.0, ..AntiAliasing::default() };
+    post.ambient_occlusion.enabled = false;
+    post.contact_shadows.enabled = false;
+    post.global_illumination =
+        GlobalIllumination { enabled: true, probe_spacing: 0.5, ..GlobalIllumination::default() };
+    world.insert_resource(post);
+    Some(render(&mut renderer, &world, 34))
+}
+
+#[test]
+fn bounced_light_passes_through_the_holes_of_blocks_seen_through() {
+    let Some(solid) = bounce_off_a_wall_behind(None) else { return };
+    let clear = bounce_off_a_wall_behind(Some(0)).unwrap();
+    let filled = bounce_off_a_wall_behind(Some(255)).unwrap();
+    keep_image("blocks bounce wall solid.png", &solid);
+    keep_image("blocks bounce wall clear.png", &clear);
+    keep_image("blocks bounce wall cut out filled.png", &filled);
+    // How much redder than green and blue the floor in view is.
+    let red = |pixels: &[u8]| {
+        let patch: Vec<[i32; 3]> =
+            (HEIGHT / 3..HEIGHT).flat_map(|y| (WIDTH / 4..WIDTH * 3 / 4).map(move |x| rgb_at(pixels, x, y))).collect();
+        patch.iter().map(|[r, g, b]| r - (g + b) / 2).sum::<i32>() as f32 / patch.len() as f32
+    };
+    let (solid, clear, filled) = (red(&solid), red(&clear), red(&filled));
+    eprintln!("floor redder by {solid:.1} with a solid wall, {clear:.1} with one clear all over, {filled:.1} cut out but filled");
+    // A wall of blocks bounces red onto the floor; one whose picture is clear all over lets the rays through, and
+    // bounces none; one cut out whose picture is solid bounces as a plain one does.
+    assert!(solid > 3.0, "a red wall behind bounces red: {solid:.1}");
+    assert!(clear < solid * 0.3, "rays pass through a clear wall: {clear:.1} against {solid:.1}");
+    assert!((filled - solid).abs() < solid * 0.3, "a cut-out wall with no holes is a wall: {filled:.1} against {solid:.1}");
+}
+
 #[test]
 fn water_blocks_are_drawn_over_the_ground_under_them_which_shows_through_tinted() {
     use voxear_terrain::blocks::{
@@ -3604,6 +3708,10 @@ struct TreeLook {
     wind: Option<f32>,
     /// Whether the tree grows vines of its own, as a `.voxplant` with `vines` does.
     grown_vines: bool,
+    /// Whether its world is drawn smooth.
+    smooth: bool,
+    /// Whether its leaves' material is a foliage one, lit as leaves are.
+    foliage: bool,
 }
 
 /// A birch of blocks on a field of grass, grown from a seed, seen from `eye` looking `towards`, after one second
@@ -3676,6 +3784,8 @@ fn tree_render(look: TreeLook, eye: Vec3, towards: Vec3) -> Option<([Vec<u8>; 2]
                 base_color_texture: picture.filter(|_| pictured),
                 alpha_cutoff: pictured.then_some(0.5),
                 roughness: 1.0,
+                // The leaves alone, picked out by their colour.
+                foliage: look.foliage && face.color == [0.3, 0.62, 0.16],
                 ..MaterialDesc::default()
             };
             SurfaceLook {
@@ -3705,7 +3815,7 @@ fn tree_render(look: TreeLook, eye: Vec3, towards: Vec3) -> Option<([Vec<u8>; 2]
         light: Default::default(),
         ground_cover: Default::default(),
     };
-    let made = BlockWorld::new(blocks, &faces, 1.0);
+    let made = BlockWorld::made(blocks, &faces, 1.0, look.smooth);
     let loose = made.meshes.values().map(|mesh| mesh.loose().1).sum();
     world.spawn((made, block_look, Transform::default()));
     let towards = towards.normalize();
@@ -3734,7 +3844,15 @@ fn tree_render(look: TreeLook, eye: Vec3, towards: Vec3) -> Option<([Vec<u8>; 2]
 #[test]
 fn bushy_leaves_reach_out_past_their_blocks_in_tufts_with_a_picture_or_none_and_sway() {
     let (eye, towards) = (Vec3::new(21.0, 10.5, 14.5), Vec3::new(0.3, 0.0, 1.0));
-    let plain = TreeLook { bushy: false, pictured: false, vines: false, grown_vines: false, wind: None };
+    let plain = TreeLook {
+        bushy: false,
+        pictured: false,
+        vines: false,
+        grown_vines: false,
+        wind: None,
+        smooth: false,
+        foliage: false,
+    };
     let Some(([cubes, _], none)) = tree_render(plain, eye, towards) else { return };
     let ([bushy, bushy_later], loose) = tree_render(TreeLook { bushy: true, ..plain }, eye, towards).unwrap();
     let ([pictured, _], _) = tree_render(TreeLook { bushy: true, pictured: true, ..plain }, eye, towards).unwrap();
@@ -3780,11 +3898,108 @@ fn bushy_leaves_reach_out_past_their_blocks_in_tufts_with_a_picture_or_none_and_
     assert!(stirred > 0.03 && stirred > still * 4.0, "tufts stir in the wind: {stirred} against {still}");
 }
 
+#[test]
+fn a_crown_of_cut_out_leaves_in_a_smooth_world_is_seen_through_as_in_a_world_of_cubes() {
+    let (eye, towards) = (Vec3::new(21.0, 10.5, 14.5), Vec3::new(0.3, 0.0, 1.0));
+    let cubes = TreeLook {
+        bushy: false,
+        pictured: true,
+        vines: false,
+        grown_vines: false,
+        wind: None,
+        smooth: false,
+        foliage: false,
+    };
+    let Some(([flat, _], _)) = tree_render(cubes, eye, towards) else { return };
+    let ([smooth, _], _) = tree_render(TreeLook { smooth: true, ..cubes }, eye, towards).unwrap();
+    let ([solid, _], _) = tree_render(TreeLook { smooth: true, pictured: false, ..cubes }, eye, towards).unwrap();
+    keep_image("leaves smooth pictured.png", &smooth);
+    keep_image("leaves smooth plain.png", &solid);
+    // Of the picture's upper half, the crown and the sky: how much is leaves, and how much sky shows through it.
+    let leafy = |pixels: &[u8]| {
+        let green = |p: &[u8]| i32::from(p[1]) > i32::from(p[0]) + 6 && i32::from(p[1]) > i32::from(p[2]) + 6;
+        let upper = &pixels[..(WIDTH * HEIGHT / 2 * 4) as usize];
+        upper.chunks_exact(4).filter(|p| green(p)).count() as f32 / (WIDTH * HEIGHT / 2) as f32
+    };
+    let (cut, seen, whole) = (leafy(&flat), leafy(&smooth), leafy(&solid));
+    eprintln!("leaves: {cut} cubes cut out, {seen} smooth cut out, {whole} smooth plain");
+    // Smooth, the crown's blocks are cubes as they are among cubes, and cut out as they are: about as much of it.
+    // (With no picture, the same crown is smoothed into a rounder one, through which nothing is seen.)
+    assert!(cut > 0.05 && (seen - cut).abs() < cut * 0.15, "{seen} against {cut}");
+    // Where the sky is seen through the crown of cubes, and not through the plain smooth one, it is through the
+    // smooth world's cut-out crown too, mostly.
+    let sky = |pixels: &[u8], x: u32, y: u32| {
+        let [r, g, b] = rgb_at(pixels, x, y);
+        b > r + 20 && b >= g
+    };
+    let (mut both, mut cubes_only) = (0, 0);
+    for y in 0..HEIGHT / 2 {
+        for x in WIDTH / 4..WIDTH * 3 / 4 {
+            let through = sky(&flat, x, y) && !sky(&solid, x, y);
+            if through {
+                if sky(&smooth, x, y) { both += 1 } else { cubes_only += 1 }
+            }
+        }
+    }
+    assert!(
+        both > 200 && both > cubes_only * 4,
+        "sky through both crowns at {both} pixels, through the cubes alone at {cubes_only}"
+    );
+}
+
+#[test]
+fn a_crown_of_leaf_blocks_with_a_foliage_material_glows_with_the_sun_behind_it() {
+    // Under the crown on its far side from the sun, looking up through it towards the sun.
+    let (eye, towards) = (Vec3::new(31.0, 6.0, 31.0), Vec3::new(-1.0, 0.9, -1.0));
+    let plain = TreeLook {
+        bushy: false,
+        pictured: true,
+        vines: false,
+        grown_vines: false,
+        wind: None,
+        smooth: false,
+        foliage: false,
+    };
+    // How bright its leaves are, where the crown without foliage lighting shows them, against that crown.
+    let glow = |look: TreeLook, name: &str| {
+        let ([dark, _], _) = tree_render(look, eye, towards)?;
+        let ([lit, _], _) = tree_render(TreeLook { foliage: true, ..look }, eye, towards).unwrap();
+        keep_image(&format!("leaves from behind {name}.png"), &dark);
+        keep_image(&format!("leaves from behind {name} foliage.png"), &lit);
+        let leaves: Vec<(u32, u32)> = (0..HEIGHT)
+            .flat_map(|y| (0..WIDTH).map(move |x| (x, y)))
+            .filter(|&(x, y)| {
+                let [r, g, b] = rgb_at(&dark, x, y);
+                g > r + 6 && g > b + 6
+            })
+            .collect();
+        assert!(leaves.len() > 2000, "the crown is in view: {} pixels", leaves.len());
+        let bright = |pixels: &[u8]| {
+            let sum: i32 = leaves.iter().map(|&(x, y)| rgb_at(pixels, x, y).iter().sum::<i32>()).sum();
+            sum as f32 / leaves.len() as f32
+        };
+        Some((bright(&dark), bright(&lit)))
+    };
+    let Some((dark, lit)) = glow(plain, "cubes") else { return };
+    let (smooth_dark, smooth_lit) = glow(TreeLook { smooth: true, ..plain }, "smooth").unwrap();
+    eprintln!("leaves from behind: {dark:.1} to {lit:.1} among cubes, {smooth_dark:.1} to {smooth_lit:.1} smooth");
+    // The sun comes through a leaf's face turned from it, in the leaf's own colour, in either kind of world.
+    assert!(lit > dark * 1.25, "{lit:.1} against {dark:.1}");
+    assert!(smooth_lit > smooth_dark * 1.25, "smooth: {smooth_lit:.1} against {smooth_dark:.1}");
+}
 
 #[test]
 fn vines_cling_to_the_trunk_and_hang_from_the_crown_swaying_where_they_hang_free() {
     let (eye, towards) = (Vec3::new(21.0, 8.5, 15.5), Vec3::new(0.3, 0.0, 1.0));
-    let bare = TreeLook { bushy: true, pictured: false, vines: false, grown_vines: false, wind: None };
+    let bare = TreeLook {
+        bushy: true,
+        pictured: false,
+        vines: false,
+        grown_vines: false,
+        wind: None,
+        smooth: false,
+        foliage: false,
+    };
     let Some(([without, _], tufts)) = tree_render(bare, eye, towards) else { return };
     let ([with, later], loose) = tree_render(TreeLook { vines: true, ..bare }, eye, towards).unwrap();
     let ([windy, windy_later], _) = tree_render(TreeLook { vines: true, wind: Some(2.0), ..bare }, eye, towards).unwrap();
@@ -3809,7 +4024,15 @@ fn vines_cling_to_the_trunk_and_hang_from_the_crown_swaying_where_they_hang_free
 
 #[test]
 fn a_trees_own_vines_hang_from_its_leaves_seen_from_below_and_from_the_side() {
-    let look = TreeLook { bushy: true, pictured: true, vines: false, grown_vines: true, wind: None };
+    let look = TreeLook {
+        bushy: true,
+        pictured: true,
+        vines: false,
+        grown_vines: true,
+        wind: None,
+        smooth: false,
+        foliage: false,
+    };
     // From under the crown's edge looking up into it, and from the side at the crown's foot, near and further off.
     let views = [
         ("below", Vec3::new(21.5, 6.0, 19.0), Vec3::new(0.35, 0.9, 0.6)),

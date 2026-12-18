@@ -4442,9 +4442,18 @@ is worked out on the CPU, the same on every machine; drawing, culling and erosio
   drops a face's fragments under its material's cutoff, in the depth pass, the shaded one and the sun's shadow
   pass (`blockShadowFragment`), so a crown's shadow is dappled. Tests: the faces of a tree of leaves against the
   same tree of solid blocks, the engine (read from the material, stood on), a GPU picture with the sky through a
-  crown and lit ground in its shadow. Manual: Blocks. Not done: the same for a world drawn smooth, rays for
-  bounced light, which take it as solid, and light through a leaf from behind (a material's foliage lighting is
-  not read for block faces).
+  crown and lit ground in its shadow. Manual: Blocks. Smooth worlds: a block seen through is drawn
+  there as a whole cube, the smooth surface running round it as round a block of parts (`smooth::part_triangles`),
+  its faces against blocks that hide them left out, last in each level (`ChunkMesh::see_through`), so the sun's
+  shadows draw them apart cut from their pictures as a chunk of cubes' cut faces are; the smooth branch of
+  `terrainShading` and `blockShadowFragment` drop what its picture leaves clear. Tests: the faces of leaves in the
+  air and on smooth ground, the ground flat under them; a GPU picture of a crown seen through in a smooth world as
+  in one of cubes. Rays for bounced light: a chunk with faces cut out has its mesh for rays marked
+  (`INSTANCE_CUT_PROXY`), not opaque in the scene the rays trace, and a ray reads the material its triangle's
+  corners name, passing through where that picture is clear, by hardware rays and the software ones alike. Light
+  from behind: a block face whose material is a foliage one is lit as a leaf (`terrainLeafDepth`), the sun through it
+  from behind, its sunlit side's shadow taken a block and a half towards the sun. Tests: GPU pictures of bounced light through a wall of blocks clear all over and one cut out but
+  filled, and of a crown lit from behind, of cubes and smooth.
 - ~~**Living trees: logs that thin, trees that come down, saplings that grow:**~~ done.
   - **Logs** (`BlockShape::Log`): a log's placed state keeps the way it lies (`BlockFacing::axis`: up, east, north)
     and how thick it is across (`BlockState::size`, sixteenths, `LOG_SIZES` 4 to 14, 0 whole), set over the

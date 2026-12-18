@@ -2826,14 +2826,26 @@ fn bricks(renderer: &mut Renderer) -> voxear_render::TextureId {
 /// A field of grass with a wall of bricks across it, its faces cut into `voxels`, seen from `eye` looking along
 /// `towards`; and how long the frame's GPU work took at its least over a few frames, in milliseconds.
 fn small_cubes_render(voxels: voxear_render::BlockVoxels, eye: Vec3, towards: Vec3) -> Option<(Vec<u8>, f32)> {
+    small_cubes_wall(voxels, eye, towards, false)
+}
+
+/// As [`small_cubes_render`], the wall of stone slabs, each standing against its side nearer the camera, where
+/// `slabs` says.
+fn small_cubes_wall(voxels: voxear_render::BlockVoxels, eye: Vec3, towards: Vec3, slabs: bool) -> Option<(Vec<u8>, f32)> {
+    use voxear_terrain::blocks::{
+        file::BlockKind,
+        shape::{BlockFacing, BlockState},
+    };
     let mut renderer = renderer()?;
     let mut file = BlockFile::default();
     file.ground.size = [32, 32];
     file.ground.height = 4;
+    let standing = BlockState { facing: BlockFacing::North, ..BlockState::default() };
+    file.blocks.push(BlockKind::slab_placed(&file.blocks[2].clone(), standing.to_byte()));
     let mut blocks = file.make_ground(None);
     for x in 8..24 {
         for y in 4..9 {
-            blocks.set([x, y, 18], 3);
+            blocks.set([x, y, 18], if slabs { 4 } else { 3 });
         }
     }
     let picture = bricks(&mut renderer);
@@ -2936,6 +2948,27 @@ fn a_worlds_faces_are_cut_into_small_cubes_near_the_camera_and_plain_far_off() {
     let (far_cubes, _) = small_cubes_render(BlockVoxels::of(8), above, down).unwrap();
     keep_image("blocks small cubes far.png", &far_cubes);
     assert!(unlike(&far_cubes, &far_plain) < 0.01, "plain far off: {}", unlike(&far_cubes, &far_plain));
+}
+
+#[test]
+fn a_wall_of_slabs_is_cut_into_small_cubes_as_a_wall_of_cubes_is() {
+    use voxear_render::BlockVoxels;
+    let (eye, towards) = (Vec3::new(16.0, 5.7, 11.5), Vec3::new(0.15, -0.2, 1.0));
+    let Some((plain, _)) = small_cubes_wall(BlockVoxels::default(), eye, towards, true) else { return };
+    let (cubes, _) = small_cubes_wall(BlockVoxels::of(8), eye, towards, true).unwrap();
+    keep_image("blocks slabs plain.png", &plain);
+    keep_image("blocks slabs small cubes 8.png", &cubes);
+    // The middle of the view, the wall's face alone.
+    let (xs, ys) = (WIDTH * 2 / 5..WIDTH * 3 / 5, HEIGHT * 3 / 10..HEIGHT / 2);
+    let mut unlike = 0;
+    for y in ys.clone() {
+        for x in xs.clone() {
+            let (a, b) = (rgb_at(&plain, x, y), rgb_at(&cubes, x, y));
+            unlike += usize::from((0..3).any(|c| a[c].abs_diff(b[c]) > 6));
+        }
+    }
+    let share = unlike as f32 / (xs.len() * ys.len()) as f32;
+    assert!(share > 0.2, "small cubes show over the slabs' faces: {share}");
 }
 
 /// A flat field of grass 160 blocks a side, its faces cut into `voxels`, seen from 1.7 m over one edge

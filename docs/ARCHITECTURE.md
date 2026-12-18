@@ -4783,7 +4783,8 @@ them below the face by how dark its part of the picture is, or by a hash of its 
 until the ray meets a top or a side; the face's pictures are then read at that small cube's middle, one small cube
 wide, and its normal is the small cube's own face. Nothing is cut out and no depth is written, so the mesh, the
 shadows, the depth pass and collision are the plain world's, and the pixel takes less of it as the small cubes
-shrink on screen. A block that sways (`BlockFaces::sways`: its `.block`'s **Sways in wind**, or a material that bends
+shrink on screen. A block of parts' faces are walked the same way: their planes lie on sixteenths, so on the
+same grid, and the walk uses the way a face faces as it rests. A block that sways (`BlockFaces::sways`: its `.block`'s **Sways in wind**, or a material that bends
 in the wind) keeps a quad to each of its faces, and four spare bits of the quad's first word say which of its corners
 no still block touches (`mesh::swaying_corners`). `blockSway` moves those corners with the gust over them, each at a
 phase hashed from its whole-number place among the world's corners, so every face meeting at a corner moves it alike

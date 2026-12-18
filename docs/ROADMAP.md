@@ -4146,7 +4146,11 @@ is worked out on the CPU, the same on every machine; drawing, culling and erosio
       pipeline, shadows, the GI's rays and collision (those that collide) take them with no change of their own.
       Tests: a slab and a lever on smooth ground, the ground unmoved, the slab alone collides.
       - Not done: parts in a smooth world do not swing as they are used: a door used shows open at once.
-    - Later: small-cube faces on parts, a box model's own pictures and clips as a block.
+    - **Small-cube faces on parts:** done: a block of parts' faces are cut into the world's small cubes as its
+      cubes' are, on the same grid (their planes lie on sixteenths), by the same walk in `blockCubes`. Test: a wall
+      of brick slabs, plain and in small cubes.
+      - Not done: a part swinging open keeps the small cubes it rests with, their shading read as it rests.
+    - Later: a box model's own pictures and clips as a block.
 - **Smooth voxel terrain**, in parts: smooth ground you can see, stand on, generate and build on; a floating
   origin. Planets (ground all round a middle, with gravity towards it) were built here and taken out again.
   - ~~**Voxel Terrain:**~~ done: a Block World drawn smooth (`BlockFile::smooth`, `BlockWorld::smooth`). Each chunk

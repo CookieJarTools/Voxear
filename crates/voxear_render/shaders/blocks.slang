@@ -982,7 +982,8 @@ bool terrainShading(
         bool blade = false;
         // What the face keeps of the faces round it (cubePoint), and its chunk's level over that; a face of a block
         // of parts, over those, the way it faces as it rests, which its pictures are read by, so they stay on it as
-        // it moves. It is never cut into small cubes.
+        // it moves. Its planes lie on sixteenths of a block, so it is cut into small cubes on the world's grid as a
+        // cube's face is.
         uint round = uint(input.uv.y + 0.5);
         uint level = (round >> 14) & 63;
         bool part = ((round >> 20) & 1) != 0;
@@ -997,7 +998,7 @@ bool terrainShading(
         float4 cover = grows ? blockCoverAt(world, spot.place) : float4(0.0);
         float thick = saturate(cover.a / BLOCK_MOST_COVER);
         float grass = thick * BLOCK_GRASS_CUBES * (grows ? blockCoverGone(world, input.worldPosition) : 0.0);
-        bool cubes = !part && blockCubes(world, index, stands, normal, grass, spot, facing, sunk, grain, shown, blade);
+        bool cubes = blockCubes(world, index, stands, normal, grass, spot, facing, sunk, grain, shown, blade);
         bool mixed = (drawn.flags & TERRAIN_SURFACE_MIXED) != 0;
         // A face that joins those beside it reads its pictures' tile for where on it this is.
         if (!mixed)

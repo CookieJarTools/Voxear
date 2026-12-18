@@ -69,6 +69,10 @@ pub struct TerrainFile {
     /// sample a surface in the place of a dozen; 0 never.
     #[serde(skip_serializing_if = "is_zero")]
     pub basemap_distance: f32,
+    /// Whether the rivers, ponds and lakes of its topmost Generate layer's
+    /// generator are filled with water (see `WorldGen::river_courses`).
+    #[serde(skip_serializing_if = "is_true")]
+    pub river_water: bool,
 }
 
 /// How a terrain without end is made: out to how far round the camera, in
@@ -111,6 +115,7 @@ struct Written {
     grass: Vec<Grass>,
     endless: Option<Endless>,
     basemap_distance: f32,
+    river_water: bool,
     heightmap: Option<String>,
     height: f32,
 }
@@ -128,6 +133,7 @@ impl Default for Written {
             grass: Vec::new(),
             endless: None,
             basemap_distance: 0.0,
+            river_water: true,
             heightmap: None,
             height: 100.0,
         }
@@ -152,12 +158,17 @@ impl From<Written> for TerrainFile {
             grass: written.grass,
             endless: written.endless,
             basemap_distance: written.basemap_distance.max(0.0),
+            river_water: written.river_water,
         }
     }
 }
 
 fn is_zero(value: &f32) -> bool {
     *value == 0.0
+}
+
+fn is_true(value: &bool) -> bool {
+    *value
 }
 
 impl Default for TerrainFile {
@@ -172,6 +183,7 @@ impl Default for TerrainFile {
             grass: Vec::new(),
             endless: None,
             basemap_distance: 0.0,
+            river_water: true,
         }
     }
 }

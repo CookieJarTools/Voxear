@@ -385,3 +385,78 @@ fn a_terrain_without_end_is_made_round_the_camera_and_follows_it() {
     let text = std::fs::read_to_string(dir.path().join("Terrains/World.terrain")).unwrap();
     assert!(TerrainFile::parse(&text).unwrap().endless.is_some());
 }
+
+#[test]
+fn a_terrain_without_end_fills_its_generators_rivers_and_lakes_with_water_round_the_camera() {
+    use voxear_engine::terrain_rivers::water_of;
+    use voxear_render::{Pool, Stream};
+    use voxear_scene::{EditorOnly, Parent, Path, Transform};
+    use voxear_terrain::generate::{WorldGen, starters};
+    let dir = endless_project();
+    // A generator running rivers down its hills.
+    let starter = starters().into_iter().find(|starter| starter.name == "Rolling Hills").unwrap();
+    let hills = starter.world(7, 1.0);
+    assert!(hills.has_rivers());
+    std::fs::write(dir.path().join("Worlds/Hills.worldgen"), hills.to_text()).unwrap();
+    let hills = WorldGen::parse(&hills.to_text()).unwrap();
+    let mut game = Game::new(Project::open(dir.path()).unwrap(), Engine::new()).unwrap();
+    game.start(None).unwrap();
+    let named = |game: &Game, name: &str| {
+        let found = game.engine.world.query_ref::<(voxear_ecs::Entity, &voxear_scene::Name)>().into_iter();
+        found.into_iter().find(|(_, n)| n.0 == name).unwrap().0
+    };
+    let (field, eye) = (named(&game, "World"), named(&game, "Eye"));
+    let settle = |game: &mut Game| {
+        for _ in 0..2000 {
+            game.tick(1.0 / 60.0, None);
+            if voxear_engine::terrain::streamed(&game.engine.world) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        game.tick(1.0 / 60.0, None);
+    };
+    // Each Stream's points on the generator's water there, the terrain's corner its origin less the layer's place.
+    let check = |game: &Game, around: f32| {
+        let world = &game.engine.world;
+        let objs = water_of(world, field);
+        let corner = voxear_terrain::corner(world.get::<Transform>(field).unwrap(), None);
+        let (mut on, mut all, mut streams, mut pools) = (0, 0, 0, 0);
+        for &obj in &objs {
+            assert!(world.has::<EditorOnly>(obj), "the engine's own, never saved");
+            assert_eq!(world.get::<Parent>(obj).map(|parent| parent.0), Some(field));
+            // Where it is in the world, as its place under the terrain puts it.
+            let at = world.get::<voxear_scene::WorldTransform>(obj).unwrap().0.w_axis.truncate();
+            pools += usize::from(world.has::<Pool>(obj));
+            let (Some(_), Some(path)) = (world.get::<Stream>(obj), world.get::<Path>(obj)) else { continue };
+            streams += 1;
+            let places: Vec<[f32; 3]> = path.points.iter().map(|p| (at + glam_vec(p.position)).to_array()).collect();
+            let (xs, zs): (Vec<f32>, Vec<f32>) =
+                places.iter().map(|p| (p[0] - corner.x + 100.0, p[2] - corner.z)).unzip();
+            let (water, _) = hills.water(&xs, &zs).unwrap();
+            on += places.iter().zip(&water).filter(|(p, w)| (p[1] - corner.y - **w).abs() < 0.3).count();
+            all += places.len();
+        }
+        assert!(streams >= 2 && pools >= 1, "{streams} rivers and {pools} pools and lakes round {around}");
+        assert!(on * 10 >= all * 9, "{on} of {all} places along the rivers on their water round {around}");
+        objs
+    };
+    settle(&mut game);
+    let first = check(&game, 5000.0);
+    // The camera gone 3 km on: water round it there, the water left behind gone.
+    game.engine.world.get_mut::<Transform>(eye).unwrap().position.x = 8000.0;
+    settle(&mut game);
+    let then = check(&game, 8000.0);
+    assert!(first.iter().all(|obj| !game.engine.world.is_alive(*obj) && !then.contains(obj)));
+    // Its River Water off: none.
+    let mut asset = game.engine.world.get::<voxear_engine::terrain::TerrainAsset>(field).unwrap().clone();
+    asset.file.river_water = false;
+    game.engine.world.insert(field, (asset,));
+    game.tick(1.0 / 60.0, None);
+    assert!(water_of(&game.engine.world, field).is_empty());
+    assert!(then.iter().all(|obj| !game.engine.world.is_alive(*obj)));
+}
+
+fn glam_vec(v: [f32; 3]) -> voxear_core::math::Vec3 {
+    voxear_core::math::Vec3::from_array(v)
+}

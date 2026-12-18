@@ -714,6 +714,33 @@ impl WorldGen {
         Some((water, falls))
     }
 
+    /// The rivers, spring pools, ponds and lakes whose water reaches the
+    /// area from `low` to `high`, in metres along x and z: the water
+    /// [`Self::water`] reads, laid out as each river's course down its
+    /// middle and each still water's middle and reach. Worked out from the
+    /// same points as the ground, so any area anywhere finds the same
+    /// rivers, running on across its edges. Empty where its water comes of
+    /// no Rivers node.
+    pub fn river_courses(&self, low: [f32; 2], high: [f32; 2]) -> super::nodes::RiverCourses {
+        let mut courses = super::nodes::RiverCourses::default();
+        let Some(water) = self.made.compiled.water.as_ref() else { return courses };
+        let mut seen = Vec::new();
+        for step in &water.steps {
+            let super::eval::Step::Run { kernel, .. } = step else { continue };
+            let Some(finder) = kernel.rivers() else { continue };
+            // Each of a node's outputs runs a kernel of its own over the same points.
+            if seen.contains(&finder.id) {
+                continue;
+            }
+            seen.push(finder.id);
+            let found = finder.courses(low, high);
+            courses.rivers.extend(found.rivers);
+            courses.pools.extend(found.pools);
+            courses.lakes.extend(found.lakes);
+        }
+        courses
+    }
+
     /// Whether its graph runs rivers down its ground: has a Rivers node.
     pub fn has_rivers(&self) -> bool {
         self.graph.nodes.iter().any(|node| matches!(node.kind, super::NodeKind::Rivers(_)))

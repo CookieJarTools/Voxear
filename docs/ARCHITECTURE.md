@@ -4638,7 +4638,15 @@ ground queries and navigation never see it; `terrains_drawn` gives it to the ren
 blades and ray meshes and leaves out its patches inside the window, and its record names its terrain
 (`GpuTerrain::inner`) so `terrainCut` discards it wherever that terrain's own ground is made, holes and tiles
 not yet made showing the ring in their place. The near streamer is handed its file without the far distance,
-so changing that remakes none of the near ground. The editor's Generator panel (`voxear_editor::generator_panel`) edits a
+so changing that remakes none of the near ground. A terrain whose topmost Generate layer's generator has a
+Rivers node has its rivers' valleys in its heights already, the node working them out from points alone; engine
+`terrain_rivers` fills them, for terrains of a set size and endless ones alike: `WorldGen::river_courses` finds
+the Rivers kernels making the program's Water (`Kernel::rivers`), and each node's points (`Finder::courses`) give
+its rivers from head to end, straight or round each turn as `Finder::at` lays them, their water falling as
+`water_along` says and every place unbent from the points' space, with its spring pools, ponds and lakes. Each
+river becomes a Stream along a Path and each still water a Pool, on hidden EditorOnly Objs under the terrain
+(`TerrainRiverWater`), all made again when the made area, the generator or the terrain's place changes, so the
+water, buoyancy and scripts see them as any. The editor's Generator panel (`voxear_editor::generator_panel`) edits a
 generator's graph on a canvas that knows nothing of generators (`graph_canvas`): its owner describes the graph
 each frame as nodes, ports and wires, and carries out the events it hears back (nodes moved, a wire drawn or
 pulled off, a search asked for), deciding itself which wires may be. Voxear UI cannot scale a subtree, so the

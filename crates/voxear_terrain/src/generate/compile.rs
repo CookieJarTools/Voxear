@@ -82,6 +82,12 @@ pub(crate) trait Kernel: fmt::Debug + Send + Sync {
 
     fn run(&self, inputs: &[&[f32]], out: &mut [f32]);
 
+    /// A Rivers node's points, where it is the kernel making its Water: what
+    /// its rivers' courses are read from (see `WorldGen::river_courses`).
+    fn rivers(&self) -> Option<&Arc<super::nodes::rivers::Finder>> {
+        None
+    }
+
     /// Where it is one input alone, to the bit, wherever a third is nothing
     /// or less, and another alone wherever that third is 1 or more: the
     /// three's places among its inputs. Where the third is nothing or less

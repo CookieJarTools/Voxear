@@ -132,6 +132,7 @@ mod stats_overlay;
 pub mod steam_language;
 pub mod terrain;
 pub mod terrain_plants;
+pub mod terrain_rivers;
 pub mod signals;
 pub mod tree_seeding;
 pub mod trees;

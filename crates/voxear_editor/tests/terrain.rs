@@ -1190,6 +1190,65 @@ fn an_endless_terrain_is_made_round_the_scene_view_wherever_it_looks_from() {
     frame(&mut editor, &mut renderer);
     assert!(voxear_engine::terrain::far_ring(&editor.game.engine.world, field).is_none());
     assert!(!editor.game.engine.world.is_alive(ring));
+    // Its generator runs rivers down its hills: they are filled with water round the view, a Stream along each.
+    assert_eq!(prop_rows(&editor.ui, "River water").len(), 1);
+    let rivers = |editor: &voxear_editor::Editor| {
+        let world = &editor.game.engine.world;
+        let water = voxear_engine::terrain_rivers::water_of(world, field);
+        water.into_iter().filter(|obj| world.has::<voxear_render::Stream>(*obj)).collect::<Vec<_>>()
+    };
+    let streams = rivers(&editor);
+    assert!(streams.len() >= 2, "{} rivers round the view", streams.len());
+    // Looked straight down on from over the widest of them, 40 m up, where the ground made at 4 m apart is cut under its water.
+    let (start, along) = {
+        let world = &editor.game.engine.world;
+        let places = streams.iter().flat_map(|&stream| {
+            let at = world.get::<voxear_scene::WorldTransform>(stream).unwrap().0.w_axis.truncate();
+            let path = world.get::<voxear_scene::Path>(stream).unwrap();
+            let count = path.points.len();
+            path.points.iter().map(move |p| (at + voxear_core::math::Vec3::from_array(p.position), p.width, count))
+        });
+        let (place, _, count) = places.max_by(|a, b| a.1.total_cmp(&b.1)).unwrap();
+        let ground = voxear_terrain::ground_at(world, place.x, place.z).expect("ground under it").height;
+        assert!(ground < place.y, "ground {ground} under the water at {}", place.y);
+        (place, count)
+    };
+    {
+        let view = editor.game.engine.world.get_mut::<Transform>(camera).unwrap();
+        view.position = start + voxear_core::math::Vec3::new(0.0, 40.0, 0.0);
+        view.rotation = voxear_core::math::Quat::from_rotation_x(std::f32::consts::FRAC_PI_2);
+    }
+    for _ in 0..30 {
+        frame(&mut editor, &mut renderer);
+    }
+    shot(&mut renderer, "terrain-endless-river.png");
+    let (_, _, wet) = renderer.read_pixels().unwrap();
+    assert!(along >= 2);
+    // River water off: none, the river's valley dry; on again, back.
+    let river_water = first_with(&editor.ui, prop_rows(&editor.ui, "River water")[0], "checkbox").expect("its switch");
+    click(&mut editor.ui, river_water);
+    for _ in 0..30 {
+        frame(&mut editor, &mut renderer);
+    }
+    assert!(!file(&editor).river_water);
+    assert!(rivers(&editor).is_empty());
+    shot(&mut renderer, "terrain-endless-river-dry.png");
+    let (width, _, dry) = renderer.read_pixels().unwrap();
+    // The Scene view's middle, away from its overlays, in the test's window of 1280 by 800.
+    let middle = |x: u32, y: u32| (430..830).contains(&x) && (160..440).contains(&y);
+    let (mut changed, mut all) = (0, 0);
+    for (at, (a, b)) in wet.chunks_exact(4).zip(dry.chunks_exact(4)).enumerate() {
+        if middle(at as u32 % width, at as u32 / width) {
+            all += 1;
+            changed += usize::from(a.iter().zip(b).any(|(a, b)| a.abs_diff(*b) > 6));
+        }
+    }
+    assert!(changed * 20 > all, "{changed} of {all} pixels of the view changed by the river's water");
+    let river_water = first_with(&editor.ui, prop_rows(&editor.ui, "River water")[0], "checkbox").expect("its switch");
+    click(&mut editor.ui, river_water);
+    frame(&mut editor, &mut renderer);
+    frame(&mut editor, &mut renderer);
+    assert!(rivers(&editor).len() >= 2);
     // Only the layers that make ground without end are offered.
     show_tool(&mut editor, &mut renderer, "Layers");
     let add = first_with(&editor.ui, editor.ui.root(), "collection-add").expect("Add Layer");
@@ -1214,9 +1273,10 @@ fn an_endless_terrain_is_made_round_the_scene_view_wherever_it_looks_from() {
     let text = std::fs::read_to_string(dir.path().join(&path)).unwrap();
     assert!(voxear_terrain::file::TerrainFile::parse(&text).unwrap().endless.is_some());
     assert!(!dir.path().join(voxear_terrain::file::heights_file(&path)).exists());
-    // Undone, a terrain of a set size again, made whole from its Obj: three steps, or fewer where the changes came
-    // within the history's merge time of each other, as on a fast machine.
-    for _ in 0..3 {
+    // Undone, a terrain of a set size again, made whole from its Obj: seven steps (Endless, its spacing and view
+    // distance, the far distance twice, River water twice), or fewer where the changes came within the history's
+    // merge time of each other, as on a fast machine.
+    for _ in 0..7 {
         if file(&editor).endless.is_none() {
             break;
         }

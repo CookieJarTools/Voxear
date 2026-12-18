@@ -3853,8 +3853,17 @@ is worked out on the CPU, the same on every machine; drawing, culling and erosio
   none of the near ground. Tests: the ring's heights meet the ground's at shared samples; the engine (a ring of
   16 m samples out to 20 km, the generator's hills 12 km out, not stood on, gone with its distance, the near
   ground kept); the GPU (the ring in a hole and round the terrain, never over its ground). Blocks version: a
-  Block World's far rings already do this. Not done: rivers along valleys without end, cracks where the ring
-  meets the window's edge filled (the ring's coarser edge can leave thin gaps against hills).
+  Block World's far rings already do this. Rivers along valleys without end done: a generator's Rivers node
+  already cuts its valleys from points alone, so an endless terrain's Generate layer has them without end; their
+  water now fills them (`WorldGen::river_courses` reads each river's course, springs, ponds and lakes from the
+  node's own points, unbent into the world; engine `terrain_rivers` keeps a Stream down each river and a Pool over
+  each pond and lake on hidden Objs under the terrain, worked out again as the window moves). Editor row River
+  water (`river_water`, on unless turned off). Tests: courses on the generator's water, never rising, the same
+  from overlapping areas, with and without great rivers; the engine (water round the camera on the generator's
+  water, the old gone 3 km on, none with River water off); the editor (the row, Streams round the Scene view,
+  off and on). Blocks version: Block Worlds and Voxel Volumes fill the same rivers with block water. Not done:
+  cracks where the ring meets the window's edge filled (the ring's coarser edge can leave thin gaps against
+  hills); rivers drawn past the nearest 64 bodies of water.
 - **More terrain generation:** feeding the layer stack so it can be painted and stamped over afterwards:
   - ~~trees and other plants scattered by surface and biome~~ done, with the scatter layers by rule for placed
     plants: a Foliage on a heightmap Terrain's Obj or under it grows by the Block Worlds' rule

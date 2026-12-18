@@ -39,7 +39,7 @@ mod output;
 mod painted_map;
 mod peaks;
 mod plateaus;
-mod rivers;
+pub(crate) mod rivers;
 mod slope_mask;
 mod smooth;
 mod terrace;
@@ -66,7 +66,7 @@ pub use blend::Blend;
 // The Cells node's values: `Cells` by itself is a row of places in space.
 pub use cells::Cellular;
 pub use chasms::{ChasmKind, Chasms};
-pub use rivers::{NO_WATER, Rivers, add_great_rivers, add_rivers};
+pub use rivers::{CoursePoint, NO_WATER, RiverCourse, RiverCourses, Rivers, StillWater, add_great_rivers, add_rivers};
 pub use clamp::Clamp;
 pub use climate_mask::{ClimateMask, RegionOf};
 pub use constant::Constant;

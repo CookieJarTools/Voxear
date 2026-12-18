@@ -37,3 +37,11 @@ They are ordinary Streams and Pools: change their look, or move their Paths' poi
 The ground below the layer is worked on as a grid of points, as [[Erosion]] works on it. Every hollow is filled, in the mind of the layer, to where it would spill, so all water has a way off the ground: each point sends its water to the neighbour it drains through, and the ground draining through each point is counted. A river runs where the count passes **Source**, its bed cut under the filled ground along its course and its banks rising as steeply as they go up. A lake stands where a filled hollow is half a metre deep or more and a fifth of a hectare across or more.
 
 It takes a moment on the CPU, and is the same every time for the same ground. What it cut is kept in the terrain's `.layers` file, as what the [[Sculpting]] brushes paint is, so a game reads the ground as made.
+
+## Rivers from a generator
+
+A world generator can lay its own rivers: a **Rivers** node in its graph (see [[Generator Nodes]]) cuts their valleys into the ground it makes, worked out from where each place is, so they never end at a tile's edge. A terrain whose topmost **Generate** layer's generator has one fills those rivers, springs, ponds and lakes with water by itself: a [[Streams|Stream]] down each river and a [[Pools and Dry Areas|Pool]] over each pond and lake, made as the ground is and kept out of sight under the terrain, never saved with the level. On an [[Endless Worlds|endless terrain]] they follow the camera with its ground, the same rivers wherever it goes.
+
+Untick **River water** under the terrain's **Settings** to leave the valleys dry, as for water of your own. From a terminal, `field.set` with `river_water` does the same; in the terrain's file it is `river_water = false`.
+
+Layers above the Generate layer that raise or lower the ground do not move its water with it. The nearest 64 bodies of water are drawn at once, rivers far off past them are not.

@@ -444,7 +444,7 @@ struct Point {
 /// A Rivers node's settings held to their ranges, for the ground its
 /// program makes, and the points worked out from them.
 #[derive(Debug)]
-struct Finder {
+pub(crate) struct Finder {
     spacing: f32,
     /// How much must drain into a point for a river to start there, and for
     /// a hollow to hold a lake (none at 0), in points of flat ground.
@@ -478,7 +478,7 @@ struct Finder {
     /// where that is wired in.
     ground: Arc<Program>,
     standing: bool,
-    id: u64,
+    pub(crate) id: u64,
 }
 
 /// The tiles of points last worked out, by finder and tile, shared by every
@@ -1216,6 +1216,214 @@ impl Finder {
     }
 }
 
+/// A river's course through the world, from its head or where it comes
+/// into the area asked about, down to where it ends, runs into another, into
+/// a lake or the sea, or leaves the area: places about [`COURSE_STEP`]
+/// metres apart along its middle.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct RiverCourse {
+    pub points: Vec<CoursePoint>,
+}
+
+/// A place along a river's course: where its water's surface is in the
+/// middle of it, in metres in the generator's world, how wide its water is
+/// and how deep it runs there.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct CoursePoint {
+    pub at: [f32; 3],
+    pub width: f32,
+    pub depth: f32,
+}
+
+/// Water standing still: a spring's pool at a river's head, a pond where
+/// one ends, or a lake. Its middle, at its water's height, how far it
+/// reaches round that, at most (the ground round it holds it in nearer),
+/// and how deep it is at its middle.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct StillWater {
+    pub at: [f32; 3],
+    pub reach: f32,
+    pub depth: f32,
+}
+
+/// The rivers, pools and lakes over an area (see
+/// `WorldGen::river_courses`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct RiverCourses {
+    pub rivers: Vec<RiverCourse>,
+    pub pools: Vec<StillWater>,
+    pub lakes: Vec<StillWater>,
+}
+
+/// How far apart the places along a river's course are, in metres.
+pub const COURSE_STEP: f32 = 4.0;
+
+/// How deep a lake is taken to be at its middle, at least, in metres: its
+/// hollow's floor is not kept with its point.
+const LAKE_COURSE_DEPTH: f32 = 4.0;
+
+impl Finder {
+    /// The rivers, pools and lakes whose water reaches the area from `low`
+    /// to `high`, in metres in the world along x and z, as `at` lays them:
+    /// each river along its stretches from point to point, round its turns
+    /// where rivers are carried on, its water falling along each as
+    /// `water_along` says, every place unbent from where the points lie
+    /// into the world.
+    pub(crate) fn courses(&self, low: [f32; 2], high: [f32; 2]) -> RiverCourses {
+        let bend = self.meander * self.spacing * 0.45;
+        let wide = self.spacing * 1.7;
+        let pad = bend + self.spacing * (self.looked as f32 + 1.0) + self.valley;
+        let cell = |v: f32| (v / self.spacing).floor() as i32;
+        let (first, last) = ([cell(low[0] - pad), cell(low[1] - pad)], [cell(high[0] + pad), cell(high[1] + pad)]);
+        let inside = |c: [i32; 2]| (first[0]..=last[0]).contains(&c[0]) && (first[1]..=last[1]).contains(&c[1]);
+        let mut near = Near { finder: self, tiles: Vec::new() };
+        // Where each place the points lie at is in the world: the bend undone a step at a time.
+        let unbend = |[wx, wz]: [f32; 2]| {
+            let (mut x, mut z) = (wx, wz);
+            for _ in 0..6 {
+                x = wx - bend * gradient(x / wide, z / wide, self.seed.wrapping_add(11));
+                z = wz - bend * gradient(x / wide, z / wide, self.seed.wrapping_add(12));
+            }
+            [x, z]
+        };
+        let reaches =
+            |[x, z]: [f32; 2], by: f32| x >= low[0] - by && x <= high[0] + by && z >= low[1] - by && z <= high[1] + by;
+        let mut courses = RiverCourses::default();
+        let mut downs: std::collections::HashMap<[i32; 2], [i32; 2]> = std::collections::HashMap::new();
+        let mut fed: std::collections::HashSet<[i32; 2]> = std::collections::HashSet::new();
+        for z in first[1]..=last[1] {
+            for x in first[0]..=last[0] {
+                let point = near.point([x, z]);
+                let still = |reach: f32, depth: f32| {
+                    let [ux, uz] = unbend(point.at);
+                    reaches([ux, uz], reach).then_some(StillWater { at: [ux, point.level, uz], reach, depth })
+                };
+                if point.pool > 0.0 && point.level > self.sea {
+                    courses.pools.extend(still(point.pool, POOL_DEPTH));
+                }
+                if point.lake {
+                    courses.lakes.extend(still(LAKE_REACH * self.spacing, (self.depth * 2.0).max(LAKE_COURSE_DEPTH)));
+                }
+                if let Some([sx, sz]) = point.down.filter(|_| point.river) {
+                    let next = [x + i32::from(sx), z + i32::from(sz)];
+                    downs.insert([x, z], next);
+                    fed.insert(next);
+                }
+            }
+        }
+        // Each river from its head, or where it comes in, down to where it ends or meets one already followed.
+        let mut heads: Vec<[i32; 2]> = downs.keys().copied().filter(|cell| !fed.contains(cell)).collect();
+        heads.sort();
+        let mut followed: std::collections::HashSet<[i32; 2]> = std::collections::HashSet::new();
+        let mut order: Vec<[i32; 2]> = heads;
+        // Rivers whose heads are outside: every cell fed from outside the cells read.
+        let mut outside: Vec<[i32; 2]> = downs.keys().copied().filter(|cell| fed.contains(cell)).collect();
+        outside.sort();
+        order.extend(outside);
+        for head in order {
+            if followed.contains(&head) {
+                continue;
+            }
+            let mut cells = vec![head];
+            let mut at = head;
+            while let Some(&next) = downs.get(&at) {
+                cells.push(next);
+                if followed.contains(&next) || !inside(next) || cells.len() > 4096 {
+                    break;
+                }
+                followed.insert(at);
+                at = next;
+            }
+            followed.insert(at);
+            let points: Vec<Point> = cells.iter().map(|&cell| near.point(cell)).collect();
+            let course = self.course(&points, &unbend);
+            // Only the stretch of it near the area.
+            let keep: Vec<usize> = (0..course.len())
+                .filter(|&k| reaches([course[k].at[0], course[k].at[2]], self.valley + COURSE_STEP * 2.0))
+                .collect();
+            if let (Some(&from), Some(&to)) = (keep.first(), keep.last())
+                && to > from
+            {
+                courses.rivers.push(RiverCourse { points: course[from..=to].to_vec() });
+            }
+        }
+        courses
+    }
+
+    /// The places along the river through `points`, each draining to the
+    /// next, as `at` lays its water: straight from a head to halfway along
+    /// its first stretch where rivers are carried on, round each turn from
+    /// halfway along the stretch before to halfway along the next, and
+    /// straight on to its last point; straight from point to point where
+    /// they are not.
+    fn course(&self, points: &[Point], unbend: &dyn Fn([f32; 2]) -> [f32; 2]) -> Vec<CoursePoint> {
+        let mut course = Vec::new();
+        let mut add = |at: [f32; 2], from: &Point, to: &Point, t: f32| {
+            let t = t.clamp(0.0, 1.0);
+            let goes_on = to.river || to.lake;
+            let (width, depth) = match goes_on {
+                true => (from.width + (to.width - from.width) * t, from.depth + (to.depth - from.depth) * t),
+                false => (from.width, from.depth),
+            };
+            let level = self.water_along(from.level, to.level.min(from.level), t);
+            let mouth = 1.0 - smooth((level - self.sea) / MOUTH);
+            let [x, z] = unbend(at);
+            let point = CoursePoint { at: [x, level, z], width: width * (1.0 + MOUTH_WIDENS * mouth), depth };
+            course.push(point);
+        };
+        let lerp = |a: [f32; 2], b: [f32; 2], t: f32| [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+        let length = |a: [f32; 2], b: [f32; 2]| (b[0] - a[0]).hypot(b[1] - a[1]);
+        let steps = |long: f32| ((long / COURSE_STEP).ceil() as usize).max(1);
+        let straight =
+            |add: &mut dyn FnMut([f32; 2], &Point, &Point, f32), from: &Point, to: &Point, a: f32, b: f32| {
+                let n = steps(length(from.at, to.at) * (b - a));
+                for k in 0..n {
+                    let t = a + (b - a) * k as f32 / n as f32;
+                    add(lerp(from.at, to.at, t), from, to, t);
+                }
+            };
+        if points.len() < 2 {
+            return course;
+        }
+        let last = points.len() - 1;
+        match self.run > 0 {
+            false => {
+                for k in 0..last {
+                    straight(&mut add, &points[k], &points[k + 1], 0.0, 1.0);
+                }
+            }
+            true => {
+                straight(&mut add, &points[0], &points[1], 0.0, 0.5);
+                for k in 1..last {
+                    let (from, to, after) = (&points[k - 1], &points[k], &points[k + 1]);
+                    if !to.river || to.lake {
+                        break;
+                    }
+                    let start = lerp(from.at, to.at, 0.5);
+                    let end = lerp(to.at, after.at, 0.5);
+                    let n = steps(length(start, to.at) + length(to.at, end));
+                    for piece in 0..n {
+                        let u = piece as f32 / n as f32;
+                        let (a, b, c) = ((1.0 - u) * (1.0 - u), 2.0 * u * (1.0 - u), u * u);
+                        let at = [a * start[0] + b * to.at[0] + c * end[0], a * start[1] + b * to.at[1] + c * end[1]];
+                        match u < 0.5 {
+                            true => add(at, from, to, 0.5 + u),
+                            false => add(at, to, after, u - 0.5),
+                        }
+                    }
+                }
+                straight(&mut add, &points[last - 1], &points[last], 0.5, 1.0);
+            }
+        }
+        add(points[last].at, &points[last - 1], &points[last], 1.0);
+        // Round a turn the stretch after may start higher than the one before ends: the water drawn never rises.
+        for k in 1..course.len() {
+            course[k].at[1] = course[k].at[1].min(course[k - 1].at[1]);
+        }
+        course
+    }
+}
+
 /// Points looked up by their place in the grid, the tiles they are in kept
 /// at hand while a row is worked out.
 struct Near<'a> {
@@ -1555,6 +1763,11 @@ impl Kernel for Ran {
         Some(step.leaving_out("rivers"))
     }
 
+    fn rivers(&self) -> Option<&Arc<Finder>> {
+        // Its Water's kernel: a node whose ground alone is read further on lays no water there.
+        (usize::from(self.what) == Rivers::WATER).then_some(&self.finder)
+    }
+
     fn key(&self, key: &mut Key) {
         key.name("rivers ran").whole(self.finder.id as u32).whole((self.finder.id >> 32) as u32);
         key.whole(u32::from(self.what));
@@ -1656,6 +1869,56 @@ mod tests {
         let ground = *graph.link_into(rivers, Rivers::GROUND).expect("its rivers' ground");
         assert!(graph.connect(ground.from, ground.output, output, Output::HEIGHT));
         (starter.world(7, 1.0), WorldGen::new(7, 1.0, starter.sea_level, graph))
+    }
+
+    /// How many of `points` lie on the water `world` reads there, within
+    /// `close` metres, and how many there are.
+    fn on_its_water(world: &WorldGen, points: &[CoursePoint], close: f32) -> (usize, usize) {
+        let (xs, zs): (Vec<f32>, Vec<f32>) = points.iter().map(|point| (point.at[0], point.at[2])).unzip();
+        let (water, _) = world.water(&xs, &zs).expect("its water wired in");
+        let on = points.iter().zip(&water).filter(|(point, water)| (point.at[1] - **water).abs() <= close).count();
+        (on, points.len())
+    }
+
+    #[test]
+    fn a_rivers_course_runs_down_the_middle_of_its_water_the_same_from_any_area() {
+        for (name, world) in
+            [("rivers", rivered("Rolling Hills", Rivers::default())), ("great", with_great_rivers("Rolling Hills"))]
+        {
+            let courses = world.river_courses([0.0, 0.0], [1500.0, 1500.0]);
+            assert!(courses.rivers.len() >= 2, "{name}: {} rivers", courses.rivers.len());
+            assert!(!courses.pools.is_empty(), "{name}: springs at the rivers' heads");
+            let (mut on, mut all) = (0, 0);
+            for river in &courses.rivers {
+                assert!(river.points.len() >= 2);
+                for pair in river.points.windows(2) {
+                    assert!(
+                        pair[1].at[1] <= pair[0].at[1] + 0.01,
+                        "{name}: water rising {:?} to {:?}",
+                        pair[0],
+                        pair[1]
+                    );
+                    let apart = (pair[1].at[0] - pair[0].at[0]).hypot(pair[1].at[2] - pair[0].at[2]);
+                    assert!(apart < COURSE_STEP * 3.0, "{name}: places {apart} m apart");
+                }
+                assert!(river.points.iter().all(|point| point.width > 0.5 && point.depth > 0.0));
+                let (o, a) = on_its_water(&world, &river.points, 0.3);
+                (on, all) = (on + o, all + a);
+            }
+            assert!(on * 10 >= all * 9, "{name}: {on} of {all} places along the rivers on their water");
+            // Asked over another area overlapping it, the same rivers, through the same places.
+            let other = world.river_courses([700.0, 700.0], [2500.0, 2500.0]);
+            let middle =
+                |point: &CoursePoint| (900.0..1300.0).contains(&point.at[0]) && (900.0..1300.0).contains(&point.at[2]);
+            let mine: Vec<CoursePoint> =
+                courses.rivers.iter().flat_map(|r| r.points.iter().copied()).filter(middle).collect();
+            let theirs: Vec<CoursePoint> = other.rivers.iter().flat_map(|r| r.points.iter().copied()).collect();
+            assert!(!mine.is_empty(), "{name}: rivers in the middle");
+            for point in &mine {
+                let found = theirs.iter().any(|other| (0..3).all(|k| (other.at[k] - point.at[k]).abs() < 1e-3));
+                assert!(found, "{name}: {point:?} found again");
+            }
+        }
     }
 
     #[test]

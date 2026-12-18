@@ -14,7 +14,7 @@ Under **Settings**, tick **Endless**. Its **Size** and **Resolution** give way t
 | View distance | How far round the camera its ground is made, in metres |
 | Far distance | How far its far ring reaches, coarser, past the View distance, in metres. 0, or no further than the View distance, for none |
 
-Give it a **Generate** layer (see [[Generating Terrain]]), and its generator's world goes on wherever you look, mountains, coasts and climate with it. Untick **Endless** and it is a terrain of a set size again, made from its Obj. Each change is one step to undo.
+Give it a **Generate** layer (see [[Generating Terrain]]), and its generator's world goes on wherever you look, mountains, coasts and climate with it, and its rivers and lakes, filled with water (see [[Rivers and Lakes#Rivers from a generator]]). Untick **Endless** and it is a terrain of a set size again, made from its Obj. Each change is one step to undo.
 
 ## How the ground is made
 

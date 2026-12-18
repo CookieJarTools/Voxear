@@ -131,6 +131,9 @@ pub enum TerrainField {
     ViewDistance,
     /// How far its far ring reaches, coarser, past its view distance.
     FarDistance,
+    /// Whether its Generate layer's rivers, ponds and lakes are filled with
+    /// water.
+    RiverWater,
     Size,
     Resolution,
     Base,
@@ -374,6 +377,10 @@ pub fn props(world: &World, entity: Entity) -> Vec<Prop> {
                     Some(_) => fields.extend([F::Spacing, F::ViewDistance, F::FarDistance, F::Base]),
                     None => fields.extend([F::Size, F::Resolution, F::Base]),
                 }
+                let generated = asset.file.layers.iter().any(|layer| matches!(layer.kind, LayerKind::Generate { .. }));
+                if generated {
+                    fields.push(F::RiverWater);
+                }
             }
             fields.extend([F::Material, F::TextureSize, F::Detail, F::Shadows]);
             if world.get::<TerrainAsset>(entity).is_some() {
@@ -463,6 +470,7 @@ pub fn label(field: TerrainField) -> &'static str {
         F::Spacing => "Spacing",
         F::ViewDistance => "View distance",
         F::FarDistance => "Far distance",
+        F::RiverWater => "River water",
         F::Size => "Size",
         F::Resolution => "Resolution",
         F::Base => "Base height",
@@ -659,6 +667,7 @@ pub fn get(game: &Game, entity: Entity, field: TerrainField) -> Option<Value> {
         }
         F::ViewDistance => Value::Number(asset()?.file.endless?.distance),
         F::FarDistance => Value::Number(asset()?.file.endless?.far),
+        F::RiverWater => Value::Toggle(asset()?.file.river_water),
         F::Size => Value::Number(asset()?.file.size),
         F::Resolution => {
             let resolution = asset()?.file.resolution;
@@ -915,6 +924,10 @@ pub fn set(game: &mut Game, entity: Entity, field: TerrainField, value: Value) -
         F::Size => {
             let Some(size) = number(&value) else { return false };
             return reshape(game, entity, |file| file.size = size.clamp(1.0, 100_000.0));
+        }
+        F::RiverWater => {
+            let Value::Toggle(on) = value else { return false };
+            return change(world, entity, |asset: &mut TerrainAsset| asset.file.river_water = on);
         }
         F::Basemap => {
             let Some(distance) = number(&value) else { return false };

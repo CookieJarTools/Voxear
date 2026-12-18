@@ -476,6 +476,30 @@ impl BlockEdits {
         placed
     }
 
+    /// Each place these changes make air, block by block: ground taken out.
+    /// A chunk changed whole says nothing of what it held before, and is
+    /// left out.
+    pub fn taken(&self) -> Vec<[i32; 3]> {
+        let mut taken = Vec::new();
+        for (key, change) in &self.chunks {
+            let base = key.map(|v| v * CHUNK as i32);
+            let at = |index: usize| {
+                let [x, y, z] = place(index);
+                [base[0] + x as i32, base[1] + y as i32, base[2] + z as i32]
+            };
+            match change {
+                ChunkChange::Blocks(changed) => {
+                    taken.extend(changed.iter().filter(|(_, b)| *b == AIR).map(|&(i, _)| at(usize::from(i))));
+                }
+                ChunkChange::Cells(changed) => {
+                    taken.extend(changed.iter().filter(|(_, b, _)| *b == AIR).map(|&(i, _, _)| at(usize::from(i))));
+                }
+                ChunkChange::Whole(_) => {}
+            }
+        }
+        taken
+    }
+
     pub fn apply(&self, blocks: &mut BlockMap) -> Vec<[i32; 3]> {
         for (key, change) in &self.chunks {
             match change {

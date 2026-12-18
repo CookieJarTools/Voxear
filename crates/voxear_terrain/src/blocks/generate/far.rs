@@ -1,10 +1,11 @@
 //! The far view of a world of blocks without end: past its second ring of
 //! coarser chunks, its ground is kept as columns of runs, each a block from
 //! one height to another, made straight from the generator's heights,
-//! climate and sea a level's chunk column (a tile) at a time, with no
-//! block's depth asked of the generator's Volume. So the far view shows the
-//! ground's surface, its layers and its sea, and none of the overhangs or
-//! caves a Volume makes, too small to see so far off.
+//! climate and sea a level's chunk column (a tile) at a time. Of the
+//! generator's Volume, only a band of blocks round each column's surface is
+//! asked about: so the far view shows the ground's surface, its layers and
+//! its sea, and the overhangs and caves a Volume makes where they reach
+//! that surface and are at least a block of the tile's level across.
 //!
 //! A tile is made into chunks (see [`far_chunks`]) and meshed as a coarse
 //! ring's are, kept small on disk (see [`FarTile::to_bytes`]), and takes
@@ -24,7 +25,7 @@ use crate::{
         file::BlockFile,
         flow::{Water, surface_fill},
     },
-    generate::WorldGen,
+    generate::{Cells, WorldGen},
 };
 
 /// Blocks from `from` up to `to`, not reached, in the tile's level's blocks.
@@ -55,7 +56,16 @@ const VERSION: u8 = 1;
 
 /// The way tiles are made, counted up when it changes, so tiles kept on
 /// disk made another way are made again (see `stream::BlockMaking`).
-pub const MADE_AS: u32 = 6;
+pub const MADE_AS: u32 = 7;
+
+/// How many blocks under a far column's surface the generator's Volume is
+/// asked about, for the caves that open there.
+const FAR_UNDER: i32 = 2;
+
+/// How far into the open a far block's middle must lie, as a part of a
+/// block, to be taken out by a cave: so a passage narrower than a block of
+/// the tile's level leaves no hole, its middle falling in it by chance.
+const FAR_OPEN: f32 = 0.25;
 
 /// How the sea of `block`, its top `top` blocks up, stands at block `y` of
 /// a far tile's column whose ground's surface is `surface`: as `Sea::at`
@@ -412,6 +422,49 @@ pub fn far_tile_from(
             }
         }
     }
+    // The overhangs and caves of the generator's Volume where they reach the ground's surface, from a few blocks
+    // under it to as high as the Volume reaches over it: blocks whose middles it puts in the ground are ground, and
+    // those it puts in the open by more than a quarter of a block are air.
+    let shaped = world.volume().filter(|volume| !volume.plain() || volume.caved());
+    if let Some(volume) = shaped {
+        let carried = volume.carried(&xs, &zs, &heights);
+        let over = (volume.reach() / size).ceil().max(1.0) as i32;
+        // Column `at`'s place among the level's blocks along x or z.
+        let corner = tile.at;
+        let at_in = |at: usize, axis: usize| corner[axis] * side + [at as i32 % side, at as i32 / side][axis];
+        for (at, column) in columns.iter().enumerate() {
+            let place = [at as u32 % CHUNK, at as u32 / CHUNK];
+            let top = (column.surface - 0.5).floor() as i32;
+            let (from, to) = ((top - FAR_UNDER).max(low), top + over + 1);
+            if from >= to {
+                continue;
+            }
+            let ys: Vec<f32> = (from..to).map(|y| (y as f32 + 0.5) * size).collect();
+            let (mut inside, mut whole) = (vec![0.0f32; ys.len()], vec![0.0f32; ys.len()]);
+            let carried = carried.column(at);
+            // The generator's own Volume is read where the world lies in the generator's world; the world's own
+            // overhangs and caves from the world's corner, as near by.
+            let (x, z) = match source.own() {
+                true => (xs[at], zs[at]),
+                false => [0, 1].map(|axis| (at_in(at, axis) as f32 + 0.5) * size).into(),
+            };
+            let cells = Cells { x: &[x], y: &ys, z: &[z], carried: &carried, size };
+            volume.densities(cells, false, &mut inside, &mut whole);
+            for (k, y) in (from..to).enumerate() {
+                let held = tile.column(place).iter().find(|run| run.from <= y && y < run.to).map(|run| run.block);
+                let ground = held.is_some_and(|block| block != tile.sea.0);
+                let solid = inside[k] > 0.0;
+                if solid && !ground {
+                    // Its top block where the block over it is open, as the ground's top is.
+                    let open_over = inside.get(k + 1).is_none_or(|over| *over <= 0.0);
+                    let block = if open_over { column.layers[0].0 } else { column.bottom_at(y) };
+                    tile.add(place, y, y + 1, block);
+                } else if ground && inside[k] < -FAR_OPEN * size && y <= top {
+                    tile.add(place, y, y + 1, AIR);
+                }
+            }
+        }
+    }
     // The floor, under whatever the ground or its water put there: its coarser blocks may hold the ground's top or
     // the sea (see `columns::lay_floor`).
     let floor = generate.floor_top().map(|top| (top.div_euclid(scale as i32), generate.floor_block(file)));
@@ -699,6 +752,44 @@ mod tests {
             }
         }
         assert!(wet > 100, "sea far off: {wet} columns");
+    }
+
+    #[test]
+    fn overhangs_and_caves_that_reach_the_surface_show_in_the_far_view_where_a_block_across() {
+        // Highlands' leaning crags, and the same ground as heights alone: blocks 8 m a side, tiles 256 m.
+        let (file, plain, _) = plain_with(false, false);
+        use crate::generate::nodes::Output;
+        let highlands = crate::generate::starters().into_iter().find(|starter| starter.name == "Highlands");
+        let world = highlands.expect("the Highlands starter").world(4, 1.0);
+        let mut graph = world.graph().clone();
+        let output = graph.output().expect("an output").id;
+        assert!(graph.disconnect(output, Output::VOLUME), "Highlands has a Volume");
+        let heights_alone = WorldGen::new(world.seed(), world.scale(), world.sea_level(), graph);
+        let (mut added, mut taken, mut columns) = (0, 0, 0);
+        for at in [[0, 0], [1, -1], [-2, 3], [4, 2]] {
+            let before = far_tile(&file, &plain, &heights_alone, 3, at);
+            let after = far_tile(&file, &plain, &world, 3, at);
+            for column in (0..CHUNK * CHUNK).map(|at| [at % CHUNK, at / CHUNK]) {
+                let solid = |tile: &FarTile, y: i32| tile.column(column).iter().any(|run| run.from <= y && y < run.to);
+                let top = (before.surface(column) - 0.5).floor() as i32;
+                let changed = (top - 4..top + 8).filter(|&y| solid(&before, y) != solid(&after, y));
+                let (more, less) = changed.fold((0, 0), |(more, less), y| match solid(&after, y) {
+                    true => (more + 1, less),
+                    false => (more, less + 1),
+                });
+                added += more;
+                taken += less;
+                columns += usize::from(more + less > 0);
+                // Nothing changes far under the surface: only a band round it is asked about.
+                let deep = top - FAR_UNDER - 1;
+                assert_eq!(solid(&before, deep), solid(&after, deep), "column {column:?} of tile {at:?}");
+            }
+        }
+        eprintln!("{added} blocks added, {taken} taken out, over {columns} of 4096 columns");
+        assert!(added > 20 && taken > 20, "{added} blocks added and {taken} taken out");
+        assert!(columns < 2048, "most columns as they were: {columns}");
+        // Asked again, the same tile.
+        assert_eq!(far_tile(&file, &plain, &world, 3, [1, -1]), far_tile(&file, &plain, &world, 3, [1, -1]));
     }
 
     #[test]

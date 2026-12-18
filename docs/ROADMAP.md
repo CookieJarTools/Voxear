@@ -4338,8 +4338,13 @@ is worked out on the CPU, the same on every machine; drawing, culling and erosio
   16 km costs 118k triangles in view against 92k at 4 km, 636 MB against 556 MB, and is made by frame 192 against 148
   (a second), a second visit by frame 155. The presets reach 1 km on Low to 16 km on Ultra. Tests: a far tile's chunks
   against a coarse column's, its bytes and blocks added, tiles read back from disk, a tower built near kept in the
-  rings, and mountains on the horizon 16 km off with no sky through the ground. Not done: a dithered overlap between
-  levels in place of skirts; overhangs and caves far off (the manual says so); ground taken out showing far off.
+  rings, and mountains on the horizon 16 km off with no sky through the ground. ~~Not done:~~ done since: a Voxel
+  Terrain's rings fade into each other on the dither a world of cubes' do, in place of skirts (its chunk's slot
+  carried to the pixel); overhangs and caves far off, a band of blocks round each far column's surface asked of the
+  Volume, a cave taking a block out only where its middle is a quarter of a block into the open; ground taken out
+  showing far off where half a ring's block was dug (`BlockEdits::taken`, `stream::raise`). Tests: Highlands' crags
+  and caves in its far tiles, nothing changed under the band; a pit dug showing in a coarse ring and a hole a block
+  across not; the GPU drawing a smooth world's rings to the horizon with no sky through them.
   A far column of cubes takes water wherever its ground lies under the sea, its top block at least an eighth full or
   the ground's own top block the sea's, as 64 m blocks and more rounded a shallow sea away to its floor.
 - ~~**Maps:**~~ done: a world of blocks drawn as a small model of itself, a minimap on the HUD and a map opened over

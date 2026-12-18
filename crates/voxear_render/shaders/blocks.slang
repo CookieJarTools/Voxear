@@ -280,6 +280,12 @@ VertexOut blockVertex(uint vertexId : SV_VertexID, uint runStart : SV_StartInsta
     // A world lit by the light kept for its blocks carries each corner's sky light and block light in place of a
     // lightmap's place, for terrainShading.
     o.lightmapUv = (world.flags & BLOCKS_LIT) != 0 ? b.lit : 0.0;
+    // A world drawn smooth is never lit so, and its corners' words fill the rest: its chunk's slot, for where its
+    // rings fade (blockRingHidden), goes there.
+    if ((world.flags & BLOCKS_SMOOTH) != 0)
+    {
+        o.lightmapUv = float2(float(b.slot), 0.0);
+    }
     o.tint = 0;
     o.varying = varyingAt(push.frame, o, 0.0);
     return o;
@@ -1041,7 +1047,8 @@ bool terrainShading(
     BlockWorld world = buffers()->blockWorlds[input.cluster & 0xFF];
     bool smooth = (world.flags & BLOCKS_SMOOTH) != 0;
     terrainKind = smooth ? PACK_BLOCK_SMOOTH : 0;
-    if (!smooth && blockRingHidden(world, (input.cluster >> 8) & 0xFFFF, input.worldPosition - world.corner, input.position.xy))
+    uint slot = smooth ? uint(round(input.lightmapUv.x)) : (input.cluster >> 8) & 0xFFFF;
+    if (blockRingHidden(world, slot, input.worldPosition - world.corner, input.position.xy))
     {
         discard;
     }

@@ -25,9 +25,9 @@
 //! out than they are drawn, as the near ones' are, and kept; a column's
 //! faces are made once the eight columns round it have their blocks, so a
 //! ring's ground runs on across its columns. Where a ring meets the finer
-//! ring inside it, the two are the same ground at two sizes of block, and
-//! the coarser has skirts to close what lies between (see
-//! `smooth::mesh_skirted`).
+//! ring inside it, the two are the same ground at two sizes of block: they
+//! overlap over a band and fade into each other there, each over the other
+//! half of one dither (see `RingFades`), as a world of cubes' rings do.
 
 use std::{
     collections::HashMap,
@@ -1419,7 +1419,7 @@ impl BlockStreamer {
                         from.chunks().map(|(key, _)| *key).filter(|key| [key[0], key[2]] == at).collect();
                     let meshes = keys
                         .into_iter()
-                        .map(|key| (key, super::smooth::mesh_skirted(&from, key, &making.faces, &|_| true)))
+                        .map(|key| (key, super::smooth::mesh_made(&from, key, &making.faces, &|_| true)))
                         .collect();
                     let _ = send.send(Finished::Joined { number, level, at, meshes });
                 }
@@ -1657,7 +1657,7 @@ impl BlockStreamer {
             // Round where the world is looked at from, its rings fade into each other (see `RingFades`): out to as far
             // as its own blocks' window always reaches, the last column of it a band.
             let rings =
-                self.making.as_ref().filter(|making| number == 0 && top > 0 && !making.file.smooth).map(|making| {
+                self.making.as_ref().filter(|_| number == 0 && top > 0).map(|making| {
                     let column = CHUNK as f32 * making.file.block_size.max(0.01);
                     let reach = (place.distance / column).ceil().max(1.0) as i32;
                     (pushed_reach(reach, place.pushed()) as f32 * column, column)
@@ -1811,21 +1811,43 @@ fn put_built(chunks: &mut Vec<([i32; 3], Chunk)>, bare: &FarTile, built: &FarTil
 /// building shows far off and a pole does not grow into a tower.
 const BUILT_SHOWS: u32 = 8;
 
+/// How many of a coarse block's blocks must have been taken out for it to
+/// be air, as a part of all of them: half, so a quarry or a crater shows far
+/// off and a dug cellar does not hollow the hill over it.
+const TAKEN_SHOWS: u32 = 2;
+
 /// Puts what `built` placed into `chunks`, of level `level`'s coarser
 /// blocks: each coarse block that was air made of the last block built in
 /// it, where at least an eighth of it was built, so what was built near
-/// shows from far off. Taking ground out shows only once it is near.
+/// shows from far off; and each made air where at least half of it was
+/// taken out, so ground dug away shows too.
 fn raise(chunks: &mut Vec<([i32; 3], Chunk)>, built: &BlockEdits, level: u32, smooth: bool) {
     if built.chunks.is_empty() {
         return;
     }
     let side = CHUNK as i32;
+    let whole = 1u32 << (3 * level.min(10));
+    let mut dug: HashMap<[i32; 3], u32> = HashMap::new();
+    for place in built.taken() {
+        *dug.entry(place.map(|v| v >> level)).or_default() += 1;
+    }
+    for (cell, count) in dug {
+        if count * TAKEN_SHOWS < whole {
+            continue;
+        }
+        let key = cell.map(|v| v.div_euclid(side));
+        let Some((_, chunk)) = chunks.iter_mut().find(|(at, _)| *at == key) else { continue };
+        let [x, y, z] = cell.map(|v| v.rem_euclid(side) as u32);
+        match smooth {
+            true => chunk.set_cell(x, y, z, super::chunk::AIR, super::chunk::EMPTY),
+            false => chunk.set(x, y, z, super::chunk::AIR),
+        }
+    }
     let mut cells: HashMap<[i32; 3], (u32, super::chunk::BlockId)> = HashMap::new();
     for (place, block) in built.placed() {
         let cell = cells.entry(place.map(|v| v >> level)).or_insert((0, block));
         *cell = (cell.0 + 1, block);
     }
-    let whole = 1u32 << (3 * level.min(10));
     let mut found: HashMap<[i32; 3], usize> = chunks.iter().enumerate().map(|(at, (key, _))| (*key, at)).collect();
     for (cell, (count, block)) in cells {
         if count * BUILT_SHOWS < whole {
@@ -1967,6 +1989,42 @@ mod tests {
         assert_eq!(block([16, 5, 16]), 1, "ground already there kept");
         assert_eq!((block([16, 13, 16]), block([17, 4, 16])), (AIR, AIR), "nothing past it");
         assert!((0..16).all(|y| block([25, y, 25]) == AIR), "a pole a sixteenth of a block across shows not");
+    }
+
+    #[test]
+    fn ground_taken_out_shows_in_coarse_chunks_where_half_a_coarse_block_was_dug() {
+        // A pit eight blocks square and six deep in ground twelve high, and a hole a block square beside it.
+        let mut before = BlockMap::default();
+        for (x, z) in (60..110).flat_map(|x| (60..110).map(move |z| (x, z))) {
+            for y in 0..12 {
+                before.set([x, y, z], 1);
+            }
+        }
+        let mut after = before.clone();
+        for (x, z) in (64..72).flat_map(|x| (64..72).map(move |z| (x, z))) {
+            for y in 6..12 {
+                after.set([x, y, z], AIR);
+            }
+        }
+        for y in 4..12 {
+            after.set([100, y, 100], AIR);
+        }
+        let dug = BlockEdits::between(&before, &after);
+        // Blocks four times as large, ground three of them high: the pit a coarse block and a half deep, half of
+        // its upper one dug at its rim, the hole too thin to show.
+        let mut chunks = vec![([0, 0, 0], Chunk::filled(AIR))];
+        for (x, z) in (15..28).flat_map(|x| (15..28).map(move |z| (x, z))) {
+            for y in 0..3 {
+                chunks[0].1.set(x, y, z, 1);
+            }
+        }
+        raise(&mut chunks, &dug, 2, false);
+        let block = |cell: [i32; 3]| chunks[0].1.get(cell[0] as u32, cell[1] as u32, cell[2] as u32);
+        assert!((16..18).all(|x| block([x, 2, 16]) == AIR && block([x, 2, 17]) == AIR), "the pit's top block gone");
+        assert_eq!(block([16, 1, 16]), AIR, "half of the one under it dug: gone too");
+        assert_eq!(block([16, 0, 16]), 1, "the ground under the pit kept");
+        assert_eq!(block([18, 2, 16]), 1, "the ground beside it kept");
+        assert!((0..3).all(|y| block([25, y, 25]) == 1), "a hole a sixteenth of a block across shows not");
     }
 
     #[test]

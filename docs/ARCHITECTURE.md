@@ -4883,7 +4883,9 @@ again. A preset's threads are a share of the machine's cores (`WorldQuality::bud
 High all but two, Ultra all but one, two at the least) and its columns at once a multiple of them, so how far a preset
 draws is the same everywhere and a machine of more cores makes it sooner; the terrain's threads and a bake's lower
 their own priority (`workers::lower_priority`, nice 5 on Unix) so the game's threads come first. From the third ring out (`stream::FAR_FROM`) a ring's columns come from the far view (`blocks::generate::far`):
-columns of runs made from the generator's heights, climate and sea, with no block's depth asked of its Volume, kept
+columns of runs made from the generator's heights, climate and sea, of the Volume only a band of blocks from
+`FAR_UNDER` under each column's surface to as high as the Volume reaches over it asked about (caves left in, a block
+taken out only where its middle is a quarter of a block into the open, `FAR_OPEN`), kept
 compressed under `.voxear/FarView/<world>/<hash>`, the hash of what makes its ground (`BlockMaking::far_tiles`: its
 file without its lighting, glow, voxels, relief or distances, its generator, `far::MADE_AS`), so changing how it looks
 or how far it reaches keeps the tiles; when a world is made anew, folders made another way are removed but the two last
@@ -4914,15 +4916,18 @@ them to `workers::spawn_quick`: a queue of their own taken before the rest, run 
 12 ms never waits behind columns made in 400. A bake keeps the built tiles alone, not their bare ground. The editor starts one from the palette (Bake Far View, Stop Far View Bake) or `blocks.bake_far`
 (`blocks.bake_far_status`, `blocks.bake_far_stop`), shows it in the status bar, and notes how it ended.
 Changes kept for ground not near are raised into every ring's chunks (`stream::raise`) where they fill an eighth of a
-ring's block. Whether a world is made from what it was last frame is asked once a frame (`BlockMaking::same`), the
+ring's block, and ground taken out (`BlockEdits::taken`, from changes block by block) makes a ring's block air where
+half of it was dug (`TAKEN_SHOWS`). Whether a world is made from what it was last frame is asked once a frame (`BlockMaking::same`), the
 biomes', structures' and slabs' tables compared by pointer first (`same_file`): compared whole, three times a frame,
 they took 8.5 ms of the Realm's frame. Rings fade into each other round where the world is looked at from (`blocks::RingFades`): each ring is
 drawn whole out to as far as its window always reaches and fades out over its last column, the next ring kept
 showing under that band; and a coarse column whose finer columns all come after it fades out over
 `RING_FADE_SECONDS` as they fade in, the finer columns waiting unseen till then. The streamer says which coarse
 columns show and since when; the renderer gives each chunk slot its two times and drops a face on the dither TAA
-blends, the two rings on its two halves (`blockRingHidden`), or without TAA cuts halfway. A view through a Portal
-and a world drawn smooth draw their rings as before. With a Far block size (`WorldBudget::far_pushed_for`), the first coarser ring is pushed
+blends, the two rings on its two halves (`blockRingHidden`), or without TAA cuts halfway. A world drawn smooth does
+the same, its chunk's slot carried to the pixel where a lightmap's place would be (it is never lit by its blocks), and
+its coarse columns are meshed without skirts (`smooth::mesh_made`). A view through a Portal draws its rings as
+before. With a Far block size (`WorldBudget::far_pushed_for`), the first coarser ring is pushed
 out `pushed` times as far round where the world is looked at from (`StreamFrom::pushed`), each ring after it twice as
 far as the one before, and the world's own
 blocks are drawn on past its made columns out to the first ring: columns of them asked for and made at `FINE`, from

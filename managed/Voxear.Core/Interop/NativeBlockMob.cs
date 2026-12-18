@@ -20,6 +20,8 @@ internal static unsafe class NativeBlockMob
 	public const int TurnSpeed = 9;
 	public const int Swims = 10;
 	public const int Goal = 11;
+	public const int OpensDoors = 12;
+	public const int Climbs = 13;
 
 	/// <summary>A value of an Obj's Block Mob, or false when the Obj has none.</summary>
 	public static bool Get(Obj obj, int what, out Vector4 value)

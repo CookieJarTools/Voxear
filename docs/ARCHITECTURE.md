@@ -5509,7 +5509,8 @@ engine's glue is `voxear_engine::navigation`.
   among them, are gone round but do not go round. Then each moves: by its Character Controller, along the nav
   (`blocks::moving::slide`, sliding along what it cannot step into), or not at all.
 - **Block Mob** sets a destination by its goal (`block_mob::set_destinations`, just before the agents step) and
-  walks as an agent made of its own settings, or by the Obj's own Nav Agent where it has one.
+  walks as an agent made of its own settings (`BlockMob::as_agent`: its speed, swimming, **Opens Doors** and
+  **Climbs**), or by the Obj's own Nav Agent where it has one.
 - **Scripts** reach agents through `ComponentKind::NavAgent` and ways through `ComponentKind::Navigation`, four
   numbers at a time: a way's corners are read one by one after it is found, so nothing crosses as text.
 - **Nav Obstacles** (`nav_obstacle`) are followed in the fixed step just before the agents. `NavCuts` keeps each

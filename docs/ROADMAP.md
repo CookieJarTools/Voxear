@@ -4105,8 +4105,11 @@ is worked out on the CPU, the same on every machine; drawing, culling and erosio
       plate opening a door down a wire and a lever behind a delay; a C# script.
       - Not done: a delay's wait is not saved (a world loaded mid-wait settles again at its next change); parts
         draw on or off only by their state's motion, with no light or colour of their own when on.
-    - Later: water inside part blocks, part shapes in Voxel Terrain, small-cube faces on parts, mobs opening doors,
-      links in structures, climbing ropes and ladders, blocks holding things, a box model's own pictures and clips
+    - **Mobs opening doors:** done: a Block Mob's **Opens Doors** and **Climbs** (`BlockMob::opens_doors`,
+      `climbs`, default off) are those of the agent it walks as, so it opens a shut door, trap door or gate on its
+      way, and climbs vines, ropes and ladders. C# `BlockMob.OpensDoors`, `Climbs`; the Inspector; `vox` sets them
+      as any field. Tests: a mob through a shut door and one that stops at the wall; one up a vine and one below.
+    - Later: water inside part blocks, part shapes in Voxel Terrain, small-cube faces on parts, links in structures, climbing ropes and ladders, blocks holding things, a box model's own pictures and clips
       as a block.
 - **Smooth voxel terrain**, in parts: smooth ground you can see, stand on, generate and build on; a floating
   origin. Planets (ground all round a middle, with gravity towards it) were built here and taken out again.

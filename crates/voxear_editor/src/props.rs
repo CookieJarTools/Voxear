@@ -878,6 +878,8 @@ pub enum Prop {
     BlockMobSpeed,
     BlockMobTurnSpeed,
     BlockMobSwims,
+    BlockMobOpensDoors,
+    BlockMobClimbs,
     BlockMobWander,
     /// A Motion Matcher's settings: the clip it stands with and below what
     /// speed, how often it searches, how its clips fade and pace, and how
@@ -1562,7 +1564,12 @@ impl Prop {
             | Prop::MobLookSpeed
             | Prop::MobLookLimit
             | Prop::MobLag => Part::MobMotion,
-            Prop::BlockMobSpeed | Prop::BlockMobTurnSpeed | Prop::BlockMobSwims | Prop::BlockMobWander => Part::BlockMob,
+            Prop::BlockMobSpeed
+            | Prop::BlockMobTurnSpeed
+            | Prop::BlockMobSwims
+            | Prop::BlockMobOpensDoors
+            | Prop::BlockMobClimbs
+            | Prop::BlockMobWander => Part::BlockMob,
             Prop::MatcherMotionSet
             | Prop::MatcherIdleSpeed
             | Prop::MatcherSearchEvery
@@ -2083,6 +2090,8 @@ impl Prop {
             Prop::BlockMobSpeed => "speed",
             Prop::BlockMobTurnSpeed => "turn_speed",
             Prop::BlockMobSwims => "swims",
+            Prop::BlockMobOpensDoors => "opens_doors",
+            Prop::BlockMobClimbs => "climbs",
             Prop::BlockMobWander => "wander",
             Prop::MatcherMotionSet => "motion_set",
             Prop::MatcherIdleSpeed => "idle_speed",
@@ -2857,7 +2866,14 @@ pub fn props(world: &World, entity: Entity, part: &Part, types: &ScriptTypes) ->
             Prop::MobLookLimit,
             Prop::MobLag,
         ],
-        Part::BlockMob => vec![Prop::BlockMobSpeed, Prop::BlockMobTurnSpeed, Prop::BlockMobSwims, Prop::BlockMobWander],
+        Part::BlockMob => vec![
+            Prop::BlockMobSpeed,
+            Prop::BlockMobTurnSpeed,
+            Prop::BlockMobSwims,
+            Prop::BlockMobOpensDoors,
+            Prop::BlockMobClimbs,
+            Prop::BlockMobWander,
+        ],
         Part::MotionMatcher => vec![
             Prop::MatcherMotionSet,
             Prop::MatcherIdleSpeed,
@@ -3617,6 +3633,8 @@ pub fn label(prop: &Prop) -> String {
         Prop::BlockMobSpeed => "Speed",
         Prop::BlockMobTurnSpeed => "Turn Speed",
         Prop::BlockMobSwims => "Swims",
+        Prop::BlockMobOpensDoors => "Opens Doors",
+        Prop::BlockMobClimbs => "Climbs",
         Prop::BlockMobWander => "Wander",
         Prop::MatcherMotionSet => "Motion Set",
         Prop::MatcherRootMotion => "Root Motion",
@@ -4980,6 +4998,8 @@ pub fn get(game: &Game, types: &ScriptTypes, entity: Entity, prop: &Prop) -> Opt
         Prop::BlockMobSpeed => Value::Number(world.get::<voxear_engine::block_mob::BlockMob>(entity)?.speed),
         Prop::BlockMobTurnSpeed => Value::Number(world.get::<voxear_engine::block_mob::BlockMob>(entity)?.turn_speed),
         Prop::BlockMobSwims => Value::Toggle(world.get::<voxear_engine::block_mob::BlockMob>(entity)?.swims),
+        Prop::BlockMobOpensDoors => Value::Toggle(world.get::<voxear_engine::block_mob::BlockMob>(entity)?.opens_doors),
+        Prop::BlockMobClimbs => Value::Toggle(world.get::<voxear_engine::block_mob::BlockMob>(entity)?.climbs),
         Prop::BlockMobWander => Value::Number(world.get::<voxear_engine::block_mob::BlockMob>(entity)?.wander),
         Prop::AttachBone => {
             // The parent's model's bones, none first.
@@ -6733,6 +6753,10 @@ fn set_component(world: &mut World, entity: Entity, prop: &Prop, value: Value) -
         (Prop::BlockMobSpeed, Value::Number(n)) => with(world, entity, |m: &mut voxear_engine::block_mob::BlockMob| m.speed = n.clamp(0.0, 50.0)),
         (Prop::BlockMobTurnSpeed, Value::Number(n)) => with(world, entity, |m: &mut voxear_engine::block_mob::BlockMob| m.turn_speed = n.clamp(0.0, 3600.0)),
         (Prop::BlockMobSwims, Value::Toggle(on)) => with(world, entity, |m: &mut voxear_engine::block_mob::BlockMob| m.swims = on),
+        (Prop::BlockMobOpensDoors, Value::Toggle(on)) => {
+            with(world, entity, |m: &mut voxear_engine::block_mob::BlockMob| m.opens_doors = on)
+        }
+        (Prop::BlockMobClimbs, Value::Toggle(on)) => with(world, entity, |m: &mut voxear_engine::block_mob::BlockMob| m.climbs = on),
         (Prop::BlockMobWander, Value::Number(n)) => with(world, entity, |m: &mut voxear_engine::block_mob::BlockMob| m.wander = n.clamp(0.0, 1000.0)),
         (Prop::AttachBone, Value::Choice(index, _)) => {
             let parent = world.get::<voxear_scene::Parent>(entity).map(|parent| parent.0);

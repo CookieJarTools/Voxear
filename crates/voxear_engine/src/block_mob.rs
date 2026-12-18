@@ -9,8 +9,11 @@
 //! head out.
 //!
 //! A Block Mob says where to go; the agent's steps do the walking, at the
-//! Block Mob's own speed, turn speed and swimming, unless the Obj has a Nav
-//! Agent of its own, whose settings it then walks by. It moves the Obj and
+//! Block Mob's own speed, turn speed, swimming, doors and climbing, unless
+//! the Obj has a Nav Agent of its own, whose settings it then walks by. One
+//! that opens doors opens a shut door, trap door or gate of blocks as it
+//! comes to it and goes on through; one that climbs goes up and down vines,
+//! ropes and ladders on its way. It moves the Obj and
 //! nothing else. A Mob Motion on the same Obj sees it move and animates its
 //! model; a game tells it where to go.
 
@@ -52,6 +55,10 @@ pub struct BlockMob {
     pub turn_speed: f32,
     /// Whether it swims up in water too deep to stand in, or sinks.
     pub swims: bool,
+    /// Whether it opens shut doors and gates on its way, or goes round them.
+    pub opens_doors: bool,
+    /// Whether it climbs vines, ropes and ladders on its way.
+    pub climbs: bool,
     /// Wanders from the start, without a game telling it to: how far from
     /// where it began, in metres, or 0 to stand until told.
     pub wander: f32,
@@ -67,7 +74,16 @@ impl Component for BlockMob {}
 
 impl Default for BlockMob {
     fn default() -> Self {
-        Self { speed: 2.2, turn_speed: 480.0, swims: true, wander: 0.0, goal: MobGoal::Stand, arrived: true }
+        Self {
+            speed: 2.2,
+            turn_speed: 480.0,
+            swims: true,
+            opens_doors: false,
+            climbs: false,
+            wander: 0.0,
+            goal: MobGoal::Stand,
+            arrived: true,
+        }
     }
 }
 
@@ -142,10 +158,10 @@ impl BlockMob {
             priority: 0.5,
             moves: NavMoves::CharacterController,
             swims: self.swims,
-            // Animals and monsters jump gaps, but open no doors: a game gives one a Nav Agent of its own for that.
-            opens_doors: false,
+            // Animals and monsters jump gaps; doors and ladders are as its settings say.
+            opens_doors: self.opens_doors,
             jumps: true,
-            climbs: false,
+            climbs: self.climbs,
             agent_type: 0,
             destination,
             destination_dimension: None,
@@ -399,6 +415,8 @@ const SPEED: i32 = 8;
 const TURN_SPEED: i32 = 9;
 const SWIMS: i32 = 10;
 const GOAL: i32 = 11;
+const OPENS_DOORS: i32 = 12;
+const CLIMBS: i32 = 13;
 
 /// Sets what answers `BlockMob` in scripts.
 pub fn register() {
@@ -458,6 +476,10 @@ fn values(world: &mut World, entity: Entity, what: i32, written: Option<[f32; 4]
         (TURN_SPEED, None) => return Some(number(mob.turn_speed)),
         (SWIMS, Some([on, ..])) => mob.swims = on != 0.0,
         (SWIMS, None) => return Some(toggle(mob.swims)),
+        (OPENS_DOORS, Some([on, ..])) => mob.opens_doors = on != 0.0,
+        (OPENS_DOORS, None) => return Some(toggle(mob.opens_doors)),
+        (CLIMBS, Some([on, ..])) => mob.climbs = on != 0.0,
+        (CLIMBS, None) => return Some(toggle(mob.climbs)),
         _ => return None,
     }
     Some([0.0; 4])

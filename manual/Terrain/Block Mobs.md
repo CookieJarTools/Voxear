@@ -22,6 +22,8 @@ Press Play. The creature walks to somewhere nearby, stands a while, and goes som
 | Speed | How fast it walks, in metres a second |
 | Turn Speed | How fast it turns to face the way it goes, in degrees a second |
 | Swims | On, it swims up in water too deep to stand in. Off, it sinks and walks the bottom |
+| Opens Doors | On, it opens a shut door, trap door or fence gate as it comes to it and walks through. Off, it goes round |
+| Climbs | On, it climbs vines, ropes, chains and ladders on its way. Off, it goes round |
 | Wander | How far from where it starts it wanders by itself, in metres. 0 stands still until a script tells it where to go |
 
 ## How a Block Mob finds its way
@@ -32,7 +34,8 @@ Press Play. The creature walks to somewhere nearby, stands a while, and goes som
 - It needs as many clear blocks over the ground as its Character Controller is high.
 - It wades water one block deep, but would rather not. With **Swims** on it swims across deeper water; off, it goes round. If it ends up in deep water anyway, it swims.
 - It jumps a gap one or two blocks across rather than go the long way round.
-- It stops at a shut door. To have a creature open doors, give its Obj a [[Nav Agents|Nav Agent]] of its own with **Opens Doors** on.
+- It stops at a shut door, unless **Opens Doors** is on: then it opens the door as it comes to it, leaves it open, and walks through. A villager opens doors; a pig does not.
+- With **Climbs** on, it climbs vines, ropes, chains and blocks marked **Climbable**, up a cliff and over its top (see [[Climbing]]).
 - It finds its way in the background, so a field full of mobs costs the frame little. A long way, across many chunks, is worked out a few chunks at a time as it walks.
 - It goes round other mobs, [[Nav Agents]] and the player, and they go round it.
 - It looks for a new way when blocks along its way are placed or dug, when what it follows moves, and about once a second.
@@ -78,13 +81,12 @@ public sealed class Pet : Behaviour
 | `Stop()` | Stands where it is |
 | `Arrived` | True when it is where it was sent, or has nowhere to go |
 | `Goal` | What it is doing: `Stand`, `MoveTo`, `Follow` or `Wander` |
-| `Speed`, `TurnSpeed`, `Swims` | Its settings |
+| `Speed`, `TurnSpeed`, `Swims`, `OpensDoors`, `Climbs` | Its settings |
 
 [[Mob Motion]] has its own calls for what a Block Mob cannot know: `LookAt(point)` and `LookAhead()`, `Attack()` and `Hurt()`.
 
 ## Not done yet
 
 - Health, damage, drops, spawning and what a creature decides to do. A Block Mob walks where it is told; deciding is a game's own, or a package's.
-- Climbing ladders, vines and ropes.
 - Flying and swimming creatures that find ways through air or water.
 - Block Mobs over the network sent by the engine. Only the machine with authority over a mob moves it, the server for a server's mobs; a game sends where each one is and calls `MobMotion.MoveAs` so it walks as it moves.

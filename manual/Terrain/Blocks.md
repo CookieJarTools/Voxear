@@ -230,7 +230,7 @@ How they join what is round them is read from the blocks beside them as their fa
 - **Standing on them.** What is put on a block of parts stands on its parts: on a slab lying low, half a block down. That holds for an Obj let go of or stood on the ground in the Scene view, new Portals or a Car made there, an item dropped in a game, and a ray from **Blocks.Raycast**, which meets a slab on its top and passes through the empty half of its block. A block built on a slab goes where the face clicked is, its top as it shows. A lever, a button, a chain, a rope or an open door is met by its whole block, so it is easy to point at.
 - **Water.** Water keeps out of blocks of parts, and flows round them.
 - **Far off.** In a world's far view, slabs, stairs and walls are drawn as whole blocks, and thinner blocks of parts not at all, nor on its maps.
-- **Block Mobs** stand on slabs and stairs, go no further than a fence, a wall or a shut door, and walk through open doors and gates. They open no doors themselves.
+- **Block Mobs** stand on slabs and stairs, go no further than a fence, a wall or a shut door, and walk through open doors and gates. One whose **Opens Doors** is on opens a shut door as it comes to it.
 - **Their faces** are drawn as the block's materials say, with its pictures. They are not cut into small cubes (see [[Block Worlds#Faces of small cubes|Faces of small cubes]]).
 
 A [[Voxel Terrain]] draws a block of parts as a whole block.

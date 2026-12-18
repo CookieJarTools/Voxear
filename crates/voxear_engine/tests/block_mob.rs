@@ -43,6 +43,8 @@ fn game() -> (tempfile::TempDir, Game, Entity, Entity) {
         ("Scenes/Field.scene", FIELD.to_string()),
         ("Blocks/Field.blockworld", file.to_text()),
         ("Mobs/Walker.boxmodel", walker()),
+        ("Blocks/Door.block", "color = [0.5, 0.35, 0.2]\nshape = \"door\"\n".to_string()),
+        ("Blocks/Vine.block", "color = [0.2, 0.5, 0.2]\nshape = \"vine\"\n".to_string()),
     ];
     for (path, text) in files {
         let path = dir.path().join(path);
@@ -172,4 +174,65 @@ fn a_block_mob_set_to_wander_goes_here_and_there_and_no_further_than_it_may() {
         game.tick(1.0 / 60.0, None);
     }
     assert!((at(&game, walker) - stood).length() < 0.05);
+}
+
+#[test]
+fn a_block_mob_that_opens_doors_goes_through_a_shut_one_and_one_that_climbs_goes_up_a_vine() {
+    use voxear_engine::blocks::{block_number_state, with_door_halves};
+    use voxear_terrain::blocks::shape::{BlockFacing, BlockState};
+    for opens in [true, false] {
+        let (_dir, mut game, field, walker) = game();
+        // A wall three blocks high across the field at x = 20, its only way through a shut door at z = 16.
+        let mut wall = Vec::new();
+        for z in (0..32).filter(|&z| z != 16) {
+            wall.extend((6..9).map(|y| ([20, y, z], 1)));
+        }
+        wall.push(([20, 8, 16], 1));
+        let state = BlockState { facing: BlockFacing::East, ..BlockState::default() }.to_byte();
+        let world = &mut game.engine.world;
+        let door = block_number_state(world, &mut game.content, field, "Blocks/Door.block", state, true).unwrap();
+        wall.extend(with_door_halves(world, &mut game.content, field, vec![([20, 6, 16], door)]));
+        world.get_mut::<BlockWorld>(field).unwrap().set_blocks(wall);
+        world.get_mut::<BlockMob>(walker).unwrap().opens_doors = opens;
+        game.tick(1.0 / 60.0, None);
+        // From the middle, west of the wall, to the far side of it.
+        let to = Vec3::new(9.5, 6.0, 0.5);
+        game.engine.world.get_mut::<BlockMob>(walker).unwrap().move_to(to);
+        let frames = until_arrived(&mut game, walker, 1200);
+        let now = at(&game, walker);
+        let blocks = game.engine.world.get::<BlockWorld>(field).unwrap();
+        let open = BlockState::from_byte(blocks.faces[usize::from(blocks.blocks.get([20, 6, 16]))].state).open;
+        if opens {
+            assert!(frames < 1200 && (now - to).length() < 0.5, "through the door: {now} after {frames} frames");
+            assert!(open, "the door it opened stands open");
+        } else {
+            assert!(now.x < 4.0, "one that opens no doors stays this side of the wall: {now}");
+            assert!(!open, "and the door stays shut");
+        }
+    }
+
+    for climbs in [true, false] {
+        let (_dir, mut game, field, walker) = game();
+        // A cliff four blocks high over the far half of the field, and a vine up its face.
+        let world = &mut game.engine.world;
+        let vine = block_number_state(world, &mut game.content, field, "Blocks/Vine.block", 0, true).unwrap();
+        let mut cliff = Vec::new();
+        for x in 22..32 {
+            for z in 0..32 {
+                cliff.extend((6..10).map(|y| ([x, y, z], 1)));
+            }
+        }
+        cliff.extend((6..10).map(|y| ([21, y, 16], vine)));
+        world.get_mut::<BlockWorld>(field).unwrap().set_blocks(cliff);
+        world.get_mut::<BlockMob>(walker).unwrap().climbs = climbs;
+        game.tick(1.0 / 60.0, None);
+        let to = Vec3::new(10.5, 10.0, 0.5);
+        game.engine.world.get_mut::<BlockMob>(walker).unwrap().move_to(to);
+        let frames = until_arrived(&mut game, walker, 1800);
+        let now = at(&game, walker);
+        match climbs {
+            true => assert!((now - to).length() < 0.6, "up the vine and on: {now} after {frames} frames"),
+            false => assert!(now.y < 6.5, "one that does not climb stays below: {now}"),
+        }
+    }
 }

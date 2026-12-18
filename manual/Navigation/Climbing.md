@@ -19,6 +19,6 @@ A way up a vine is a climb from its foot to its top, all of it at once, and a st
 
 Each block climbed costs twice what a block walked does, so a way round of no more than twice as far is taken first.
 
-Turn **Climbs** off on a Nav Agent for one that does not climb, as a horse. [[Block Mobs]] walking as agents of their own do not climb.
+Turn **Climbs** off on a Nav Agent for one that does not climb, as a horse. A [[Block Mobs|Block Mob]] climbs when its own **Climbs** is on.
 
 Turn on **Gizmos ▸ Navigation** to see what is climbed: a light green square at each hold.

@@ -64,6 +64,20 @@ public readonly struct BlockMob : IEquatable<BlockMob>, IObjComponent
 		set { Set(NativeBlockMob.Swims, new Vector4(value ? 1f : 0f, 0f, 0f, 0f)); }
 	}
 
+	/// <summary>Whether it opens shut doors, trap doors and gates of blocks on its way, or goes round them.</summary>
+	public bool OpensDoors
+	{
+		get { return NativeBlockMob.Number(Obj, NativeBlockMob.OpensDoors, 0f) != 0f; }
+		set { Set(NativeBlockMob.OpensDoors, new Vector4(value ? 1f : 0f, 0f, 0f, 0f)); }
+	}
+
+	/// <summary>Whether it climbs vines, ropes and ladders on its way.</summary>
+	public bool Climbs
+	{
+		get { return NativeBlockMob.Number(Obj, NativeBlockMob.Climbs, 0f) != 0f; }
+		set { Set(NativeBlockMob.Climbs, new Vector4(value ? 1f : 0f, 0f, 0f, 0f)); }
+	}
+
 	/// <summary>Walks to a point in the world, by whatever way over the blocks there is.</summary>
 	public void MoveTo(Vector3 point)
 	{

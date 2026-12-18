@@ -14,6 +14,7 @@ pub mod caves;
 pub mod dungeons;
 pub mod far_meshes;
 pub mod towns;
+pub mod two_d;
 mod clip_reads;
 mod content;
 pub mod material_variants;

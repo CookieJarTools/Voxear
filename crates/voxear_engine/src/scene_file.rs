@@ -628,6 +628,22 @@ pub struct ObjData {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rigidbody2d: Option<Rigidbody2D>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sprite_renderer: Option<voxear_render::SpriteRenderer>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sprite_animator: Option<voxear_render::SpriteAnimator>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grid: Option<crate::two_d::tilemaps::Grid>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tilemap: Option<crate::two_d::tilemaps::Tilemap>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tilemap_collider2d: Option<crate::two_d::tilemaps::TilemapCollider2D>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub light2d: Option<voxear_render::Light2D>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shadow_caster2d: Option<voxear_render::ShadowCaster2D>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pixel_perfect_camera: Option<crate::two_d::pixel_camera::PixelPerfectCamera>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub vehicle: Option<Vehicle>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wheel: Option<Wheel>,
@@ -741,6 +757,14 @@ impl ObjData {
             camera_rig: None,
             collider2d: None,
             rigidbody2d: None,
+            sprite_renderer: None,
+            sprite_animator: None,
+            grid: None,
+            tilemap: None,
+            tilemap_collider2d: None,
+            light2d: None,
+            shadow_caster2d: None,
+            pixel_perfect_camera: None,
             vehicle: None,
             wheel: None,
             lod_group: None,
@@ -2806,6 +2830,30 @@ fn capture_instance(
     if root.rigidbody2d.is_some() && root.rigidbody2d != prefab_root.rigidbody2d {
         instance.rigidbody2d = root.rigidbody2d;
     }
+    if root.sprite_renderer.is_some() && root.sprite_renderer != prefab_root.sprite_renderer {
+        instance.sprite_renderer = root.sprite_renderer.clone();
+    }
+    if root.sprite_animator.is_some() && root.sprite_animator != prefab_root.sprite_animator {
+        instance.sprite_animator = root.sprite_animator;
+    }
+    if root.grid.is_some() && root.grid != prefab_root.grid {
+        instance.grid = root.grid.clone();
+    }
+    if root.tilemap.is_some() && root.tilemap != prefab_root.tilemap {
+        instance.tilemap = root.tilemap.clone();
+    }
+    if root.tilemap_collider2d.is_some() && root.tilemap_collider2d != prefab_root.tilemap_collider2d {
+        instance.tilemap_collider2d = root.tilemap_collider2d.clone();
+    }
+    if root.light2d.is_some() && root.light2d != prefab_root.light2d {
+        instance.light2d = root.light2d.clone();
+    }
+    if root.shadow_caster2d.is_some() && root.shadow_caster2d != prefab_root.shadow_caster2d {
+        instance.shadow_caster2d = root.shadow_caster2d.clone();
+    }
+    if root.pixel_perfect_camera.is_some() && root.pixel_perfect_camera != prefab_root.pixel_perfect_camera {
+        instance.pixel_perfect_camera = root.pixel_perfect_camera.clone();
+    }
     if root.vehicle.is_some() && root.vehicle != prefab_root.vehicle {
         instance.vehicle = root.vehicle;
     }
@@ -3133,6 +3181,30 @@ pub(crate) fn differences(content: &Content, expected: &ObjData, actual: &ObjDat
     }
     if let Some(body) = actual.rigidbody2d.filter(|b| Some(*b) != expected.rigidbody2d) {
         put("rigidbody2d", whole(&body, &Rigidbody2D::default())?);
+    }
+    if let Some(part) = actual.sprite_renderer.as_ref().filter(|p| Some(*p) != expected.sprite_renderer.as_ref()) {
+        put("sprite_renderer", whole(part, &voxear_render::SpriteRenderer::default())?);
+    }
+    if let Some(part) = actual.sprite_animator.as_ref().filter(|p| Some(*p) != expected.sprite_animator.as_ref()) {
+        put("sprite_animator", whole(part, &voxear_render::SpriteAnimator::default())?);
+    }
+    if let Some(part) = actual.grid.as_ref().filter(|p| Some(*p) != expected.grid.as_ref()) {
+        put("grid", whole(part, &crate::two_d::tilemaps::Grid::default())?);
+    }
+    if let Some(part) = actual.tilemap.as_ref().filter(|p| Some(*p) != expected.tilemap.as_ref()) {
+        put("tilemap", whole(part, &crate::two_d::tilemaps::Tilemap::default())?);
+    }
+    if let Some(part) = actual.tilemap_collider2d.as_ref().filter(|p| Some(*p) != expected.tilemap_collider2d.as_ref()) {
+        put("tilemap_collider2d", whole(part, &crate::two_d::tilemaps::TilemapCollider2D::default())?);
+    }
+    if let Some(part) = actual.light2d.as_ref().filter(|p| Some(*p) != expected.light2d.as_ref()) {
+        put("light2d", whole(part, &voxear_render::Light2D::default())?);
+    }
+    if let Some(part) = actual.shadow_caster2d.as_ref().filter(|p| Some(*p) != expected.shadow_caster2d.as_ref()) {
+        put("shadow_caster2d", whole(part, &voxear_render::ShadowCaster2D::default())?);
+    }
+    if let Some(part) = actual.pixel_perfect_camera.as_ref().filter(|p| Some(*p) != expected.pixel_perfect_camera.as_ref()) {
+        put("pixel_perfect_camera", whole(part, &crate::two_d::pixel_camera::PixelPerfectCamera::default())?);
     }
     if let Some(vehicle) = actual.vehicle.filter(|v| Some(*v) != expected.vehicle) {
         put("vehicle", whole(&vehicle, &Vehicle::default())?);
@@ -3490,6 +3562,14 @@ pub(crate) fn capture_obj(world: &World, content: &Content, entity: Entity, ids:
     });
     obj.collider2d = world.get::<Collider2D>(entity).copied();
     obj.rigidbody2d = world.get::<Rigidbody2D>(entity).copied();
+    obj.sprite_renderer = world.get::<voxear_render::SpriteRenderer>(entity).copied();
+    obj.sprite_animator = world.get::<voxear_render::SpriteAnimator>(entity).copied();
+    obj.grid = world.get::<crate::two_d::tilemaps::Grid>(entity).copied();
+    obj.tilemap = world.get::<crate::two_d::tilemaps::Tilemap>(entity).cloned();
+    obj.tilemap_collider2d = world.get::<crate::two_d::tilemaps::TilemapCollider2D>(entity).copied();
+    obj.light2d = world.get::<voxear_render::Light2D>(entity).cloned();
+    obj.shadow_caster2d = world.get::<voxear_render::ShadowCaster2D>(entity).cloned();
+    obj.pixel_perfect_camera = world.get::<crate::two_d::pixel_camera::PixelPerfectCamera>(entity).copied();
     // What drives a Vehicle and how it goes are the game's, not the scene's.
     obj.vehicle = world.get::<Vehicle>(entity).map(|vehicle| Vehicle {
         throttle: 0.0,

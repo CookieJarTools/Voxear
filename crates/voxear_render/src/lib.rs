@@ -25,6 +25,8 @@ mod crowd_search;
 mod debug_pass;
 pub mod decals;
 pub mod far_meshes;
+pub mod sprites;
+pub mod sprite_frames;
 mod fbx_import;
 pub mod flipbook_motion;
 mod foliage;
@@ -235,6 +237,11 @@ pub use particles::{
     ParticleAnyOrder, ParticleDistortion, ParticleHalfSize, ParticleMotionHints, ParticleSorting, ParticleTrails,
     RibbonPicture, MOST_SORTED, SORTED_SYSTEMS,
 };
+pub use sprites::{
+    Gathered2D, Light2D, Light2DKind, ShadowCaster2D, SortingLayers, SpriteDrawMode, SpriteLook, SpritePictures, SpriteRef,
+    SpriteRenderer, TileChunk, TileTerrain, TileQuad, TileQuads,
+};
+pub use sprite_frames::{Flipbook, FlipbookMode, SpriteAnimator, SpriteAnimatorState, SpriteClock};
 pub use decals::{BuiltinDecal, Decal, DecalPicture, HitDecal, HitMark, HitMarks, MAX_DECALS, MAX_HIT_MARKS};
 pub use mist::{MAX_MIST_POINTS, MIST_RISE, Mist, MistTrail};
 pub use print_ghost::{GHOST_GREEN, GHOST_RED, MAX_PRINT_GHOSTS, PrintGhost, PrintGhostLook, PrintGhosts};
@@ -249,7 +256,7 @@ pub use wind::{WindShape, WindZone, level_air, plants_wind};
 pub use ocean::{Ocean, OceanSampler, SeaEasing, SeaNow, SeaState, Weather, WindSource};
 pub use water_bodies::{DryArea, DryShape, Liquid, Pool, Stream, StreamPoint, stream_over};
 pub use camera::{
-    Background, CameraFinish, CameraOver, CameraScreen, CameraTarget, CameraView, EVERY_LAYER, FovAxis, GateFit,
+    Background, CameraFinish, CameraOver, CameraPixels, CameraScreen, CameraTarget, CameraView, EVERY_LAYER, FovAxis, GateFit,
     PhysicalLens, camera_views, far_plane, sees_layer, seen_camera, viewport_rect,
 };
 pub use lens::{Lens, ORTHO_DEPTH, Projection};
@@ -635,6 +642,11 @@ struct FrameBuffers {
     particle_motion: Buffer,
     /// The decals this view draws (see `decals`).
     decals: Buffer,
+    /// This view's 2D quads, lights, edges and terrains (see `sprites`).
+    sprites: Buffer,
+    lights2d: Buffer,
+    edges2d: Buffer,
+    terrains2d: Buffer,
     smokes: Buffer,
     smoke_cells: Buffer,
     smoke_holes: Buffer,
@@ -3982,6 +3994,10 @@ impl View {
                 particle_fog,
                 particle_motion,
                 decals,
+                sprites,
+                lights2d,
+                edges2d,
+                terrains2d,
                 smokes,
                 smoke_cells,
                 smoke_holes,
@@ -4035,6 +4051,10 @@ impl View {
                 particle_fog,
                 particle_motion,
                 decals,
+                sprites,
+                lights2d,
+                edges2d,
+                terrains2d,
                 smokes,
                 smoke_cells,
                 smoke_holes,
@@ -5496,6 +5516,10 @@ impl View {
                 particle_fog: buffers.particle_fog.address,
                 particle_motion: buffers.particle_motion.address,
                 decals: buffers.decals.address,
+                sprites: buffers.sprites.address,
+                lights2d: buffers.lights2d.address,
+                edges2d: buffers.edges2d.address,
+                terrains2d: buffers.terrains2d.address,
                 smokes: buffers.smokes.address,
                 smoke_cells: buffers.smoke_cells.address,
                 smoke_holes: buffers.smoke_holes.address,
@@ -5642,6 +5666,15 @@ impl View {
         buffers.particle_systems.write(0, &particle_systems);
         let (decal_list, decal_glows) = decals::gather(world, camera, particles::time_of(world, setup.time));
         buffers.decals.write(0, &decal_list);
+        // 2D is drawn as its camera sees it, not through a Portal.
+        let two_d = match portal {
+            Some(_) => sprites::Gathered2D::default(),
+            None => sprites::gather(world, &extracted.frame.planes, &|entity| extracted.sees(entity)),
+        };
+        buffers.sprites.write(0, &two_d.sprites);
+        buffers.lights2d.write(0, &two_d.lights);
+        buffers.edges2d.write(0, &two_d.edges);
+        buffers.terrains2d.write(0, &two_d.terrains);
         let (smokes, smoke_cells, smoke_holes) = match portal {
             Some(_) => Default::default(),
             None => smoke::gather(world, (camera, &|entity| extracted.sees(entity)), setup.time),
@@ -5949,6 +5982,7 @@ impl View {
             glass,
             particles,
             decals: (decal_list.len() as u32, decal_glows),
+            sprites: (two_d.sprites.len() as u32, two_d.push_numbers()),
             particle_pool: setup.simulated.2,
             particle_order,
             particle_fog,
@@ -6556,6 +6590,30 @@ fn create_frame_buffers(gpu: &Gpu, prefix: &str, slot: usize) -> Result<FrameBuf
         decals: gpu.create_buffer(
             &format!("{prefix}decals {slot}"),
             decals::MAX_DECALS as u64 * size_of::<gpu::GpuDecal>() as u64,
+            storage,
+            host,
+        )?,
+        sprites: gpu.create_buffer(
+            &format!("{prefix}sprites {slot}"),
+            sprites::MAX_SPRITES as u64 * size_of::<sprites::GpuSprite>() as u64,
+            storage,
+            host,
+        )?,
+        lights2d: gpu.create_buffer(
+            &format!("{prefix}2D lights {slot}"),
+            sprites::MAX_LIGHTS_2D as u64 * size_of::<sprites::GpuLight2D>() as u64,
+            storage,
+            host,
+        )?,
+        edges2d: gpu.create_buffer(
+            &format!("{prefix}2D edges {slot}"),
+            sprites::MAX_EDGES_2D as u64 * size_of::<sprites::GpuEdge2D>() as u64,
+            storage,
+            host,
+        )?,
+        terrains2d: gpu.create_buffer(
+            &format!("{prefix}2D terrains {slot}"),
+            sprites::MAX_TERRAINS_2D as u64 * size_of::<sprites::GpuTerrain2D>() as u64,
             storage,
             host,
         )?,

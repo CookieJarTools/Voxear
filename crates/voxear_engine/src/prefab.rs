@@ -515,6 +515,28 @@ fn apply_instance(root: &mut ObjData, instance: &ObjData) {
     }
     root.collider2d = instance.collider2d.or(root.collider2d);
     root.rigidbody2d = instance.rigidbody2d.or(root.rigidbody2d);
+    if instance.sprite_renderer.is_some() {
+        root.sprite_renderer = instance.sprite_renderer.clone();
+    }
+    root.sprite_animator = instance.sprite_animator.or(root.sprite_animator);
+    if instance.grid.is_some() {
+        root.grid = instance.grid.clone();
+    }
+    if instance.tilemap.is_some() {
+        root.tilemap = instance.tilemap.clone();
+    }
+    if instance.tilemap_collider2d.is_some() {
+        root.tilemap_collider2d = instance.tilemap_collider2d.clone();
+    }
+    if instance.light2d.is_some() {
+        root.light2d = instance.light2d.clone();
+    }
+    if instance.shadow_caster2d.is_some() {
+        root.shadow_caster2d = instance.shadow_caster2d.clone();
+    }
+    if instance.pixel_perfect_camera.is_some() {
+        root.pixel_perfect_camera = instance.pixel_perfect_camera.clone();
+    }
     root.vehicle = instance.vehicle.or(root.vehicle);
     root.wheel = instance.wheel.or(root.wheel);
 }
@@ -644,6 +666,14 @@ pub struct TemplateObj {
     pub camera_screen: Option<crate::scene_file::CameraScreenData>,
     pub collider2d: Option<Collider2D>,
     pub rigidbody2d: Option<Rigidbody2D>,
+    pub sprite_renderer: Option<voxear_render::SpriteRenderer>,
+    pub sprite_animator: Option<voxear_render::SpriteAnimator>,
+    pub grid: Option<crate::two_d::tilemaps::Grid>,
+    pub tilemap: Option<crate::two_d::tilemaps::Tilemap>,
+    pub tilemap_collider2d: Option<crate::two_d::tilemaps::TilemapCollider2D>,
+    pub light2d: Option<voxear_render::Light2D>,
+    pub shadow_caster2d: Option<voxear_render::ShadowCaster2D>,
+    pub pixel_perfect_camera: Option<crate::two_d::pixel_camera::PixelPerfectCamera>,
     pub vehicle: Option<Vehicle>,
     pub wheel: Option<Wheel>,
     /// Its levels by path, bound to entities when spawned.
@@ -1001,6 +1031,30 @@ impl Template {
             }
             if let Some(body) = obj.rigidbody2d {
                 world.insert(entity, body);
+            }
+            if let Some(part) = &obj.sprite_renderer {
+                world.insert(entity, part.clone());
+            }
+            if let Some(part) = obj.sprite_animator {
+                world.insert(entity, part);
+            }
+            if let Some(part) = &obj.grid {
+                world.insert(entity, part.clone());
+            }
+            if let Some(part) = &obj.tilemap {
+                world.insert(entity, part.clone());
+            }
+            if let Some(part) = &obj.tilemap_collider2d {
+                world.insert(entity, part.clone());
+            }
+            if let Some(part) = &obj.light2d {
+                world.insert(entity, part.clone());
+            }
+            if let Some(part) = &obj.shadow_caster2d {
+                world.insert(entity, part.clone());
+            }
+            if let Some(part) = &obj.pixel_perfect_camera {
+                world.insert(entity, part.clone());
             }
             if let Some(vehicle) = obj.vehicle {
                 world.insert(entity, vehicle);
@@ -1644,6 +1698,14 @@ pub(crate) fn resolve_obj(
         camera_screen: data.camera_screen.clone(),
         collider2d: data.collider2d,
         rigidbody2d: data.rigidbody2d,
+        sprite_renderer: data.sprite_renderer.clone(),
+        sprite_animator: data.sprite_animator,
+        grid: data.grid.clone(),
+        tilemap: data.tilemap.clone(),
+        tilemap_collider2d: data.tilemap_collider2d.clone(),
+        light2d: data.light2d.clone(),
+        shadow_caster2d: data.shadow_caster2d.clone(),
+        pixel_perfect_camera: data.pixel_perfect_camera.clone(),
         vehicle: data.vehicle,
         wheel: data.wheel,
         lod_group: data.lod_group.clone(),

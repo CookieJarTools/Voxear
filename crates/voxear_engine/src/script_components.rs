@@ -17,6 +17,7 @@ use voxear_render::{
     WindZone,
 };
 use voxear_scripting::ComponentKind;
+use voxear_render::{Light2D, ShadowCaster2D, SpriteRenderer};
 
 use crate::{
     animation::{Animator, BoneAttachment},
@@ -31,6 +32,10 @@ use crate::{
     navigation::{NavArea, NavLink},
     scene_file::PostVolumeData,
     storms::StormRules,
+    two_d::{
+        pixel_camera::PixelPerfectCamera,
+        tilemaps::{Grid, Tilemap, TilemapCollider2D},
+    },
 };
 
 /// Sets what answers each kind in scripts.
@@ -71,6 +76,17 @@ const ROUTE: i32 = 19;
 const ROUTE_STOP: i32 = 20;
 const DISTORTION: i32 = 21;
 const DECAL: i32 = 22;
+// 2D: a Sprite Renderer, a Grid, a Tilemap (its cells as one text), a Tilemap Collider 2D, a 2D Light, a Shadow Caster
+// 2D and a Pixel Perfect Camera; and a tilemap's cells, a command a call (`two_d::scripts`).
+const SPRITE_RENDERER: i32 = 23;
+const GRID: i32 = 24;
+const TILEMAP: i32 = 25;
+const TILEMAP_COLLIDER_2D: i32 = 26;
+const LIGHT_2D: i32 = 27;
+const SHADOW_CASTER_2D: i32 = 28;
+const PIXEL_PERFECT_CAMERA: i32 = 29;
+const TILEMAP_CELLS: i32 = 30;
+const SPRITE_ANIMATOR: i32 = 31;
 
 /// Whether an Obj has one, and adding and taking off those scripts may add:
 /// the component in the number's bits above the lowest two.
@@ -93,6 +109,14 @@ fn whole_values(world: &mut World, entity: Entity, what: i32, written: Option<[f
         ROUTE_STOP => values::<RouteStop>(world, entity, asked, written),
         DISTORTION => values::<voxear_render::Distortion>(world, entity, asked, written),
         DECAL => values::<voxear_render::Decal>(world, entity, asked, written),
+        SPRITE_RENDERER => values::<SpriteRenderer>(world, entity, asked, written),
+        SPRITE_ANIMATOR => values::<voxear_render::SpriteAnimator>(world, entity, asked, written),
+        GRID => values::<Grid>(world, entity, asked, written),
+        TILEMAP => values::<Tilemap>(world, entity, asked, written),
+        TILEMAP_COLLIDER_2D => values::<TilemapCollider2D>(world, entity, asked, written),
+        LIGHT_2D => values::<Light2D>(world, entity, asked, written),
+        SHADOW_CASTER_2D => values::<ShadowCaster2D>(world, entity, asked, written),
+        PIXEL_PERFECT_CAMERA => values::<PixelPerfectCamera>(world, entity, asked, written),
         BONE_ATTACHMENT => has::<BoneAttachment>(world, entity, asked, written),
         PARTICLE_SYSTEM => has::<ParticleSystem>(world, entity, asked, written),
         FOLIAGE => has::<Foliage>(world, entity, asked, written),
@@ -124,6 +148,21 @@ fn whole_texts(world: &mut World, entity: Entity, what: i32, text: &str) -> Opti
         ROUTE_STOP => texts::<RouteStop>(world, entity, asked, text),
         DISTORTION => texts::<voxear_render::Distortion>(world, entity, asked, text),
         DECAL => texts::<voxear_render::Decal>(world, entity, asked, text),
+        SPRITE_RENDERER => texts::<SpriteRenderer>(world, entity, asked, text),
+        SPRITE_ANIMATOR => texts::<voxear_render::SpriteAnimator>(world, entity, asked, text),
+        GRID => texts::<Grid>(world, entity, asked, text),
+        TILEMAP => texts::<Tilemap>(world, entity, asked, text),
+        TILEMAP_COLLIDER_2D => texts::<TilemapCollider2D>(world, entity, asked, text),
+        LIGHT_2D => texts::<Light2D>(world, entity, asked, text),
+        SHADOW_CASTER_2D => texts::<ShadowCaster2D>(world, entity, asked, text),
+        PIXEL_PERFECT_CAMERA => texts::<PixelPerfectCamera>(world, entity, asked, text),
+        TILEMAP_CELLS => match crate::two_d::scripts::cells(world, entity, text) {
+            Ok(answer) => Some(answer),
+            Err(error) => {
+                tracing::error!(target: "script", "{error:#}");
+                None
+            }
+        },
         FOLIAGE => texts::<Foliage>(world, entity, asked, text),
         LOD_GROUP => texts::<LodGroup>(world, entity, asked, text),
         DRY_AREA_MESH | LIGHT_COOKIE | LIGHT_PROFILE => {
@@ -273,8 +312,26 @@ written_as_is!(
     WorldArea,
     AreaDefaults,
     Route,
-    RouteStop
+    RouteStop,
+    SpriteRenderer,
+    voxear_render::SpriteAnimator,
+    Grid,
+    TilemapCollider2D,
+    Light2D,
+    ShadowCaster2D,
+    PixelPerfectCamera
 );
+
+impl AsData for Tilemap {
+    type Data = Tilemap;
+    fn data(&self) -> Tilemap {
+        self.clone()
+    }
+    /// Counted as changed, so its quads and collider are made again.
+    fn from_data(data: Tilemap, _: &Self) -> Result<Self> {
+        Ok(Tilemap { revision: crate::two_d::tilemaps::fresh(), ..data })
+    }
+}
 
 /// A Foliage's settings scripts change: how far its plants are drawn, cast
 /// shadows and fade, the colours they are tinted between, and their

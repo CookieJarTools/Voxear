@@ -1472,6 +1472,13 @@ pub struct GpuBuffers {
     pub particle_motion: u64,
     /// The decals this view draws, `push.max_draws` of them (see `decals`).
     pub decals: u64,
+    /// This view's 2D quads, `push.max_draws` of them, its 2D lights and
+    /// their edges, and the terrains its blended tilemaps draw from (see
+    /// `sprites`).
+    pub sprites: u64,
+    pub lights2d: u64,
+    pub edges2d: u64,
+    pub terrains2d: u64,
 }
 
 /// A decal as the GPU draws it: its box from a cube a unit across, and back;
@@ -2173,7 +2180,7 @@ mod tests {
         assert_eq!(size_of::<GpuDdgi>(), 48 * DDGI_CASCADES + 32 + 48);
         assert_eq!(size_of::<GpuLighting>(), lighting);
         assert_eq!(size_of::<GpuPost>(), post);
-        assert_eq!(size_of::<GpuBuffers>(), 97 * 8);
+        assert_eq!(size_of::<GpuBuffers>(), 101 * 8);
         assert_eq!(size_of::<GpuDecal>(), 176);
         assert_eq!(size_of::<GpuPlant>(), 32);
         assert_eq!(size_of::<GpuPlantKind>(), 64 + 32 + 16);

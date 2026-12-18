@@ -954,6 +954,41 @@ impl Content {
         })
     }
 
+    /// The picture a game's build packed a sprite atlas's sheets into,
+    /// shipped beside it (see `two_d::atlases`), uploaded once.
+    pub fn atlas_picture(&mut self, renderer: &mut Renderer, atlas: AssetGuid) -> Result<TextureId> {
+        if let Some(&texture) = self.pictures.get(&(atlas, true)) {
+            return Ok(texture);
+        }
+        let entry = self.db.get(atlas).with_context(|| format!("no asset with GUID {atlas}"))?;
+        ensure!(entry.kind == AssetKind::SpriteAtlas, "{} is not a sprite atlas", entry.path);
+        let path = crate::two_d::atlases::packed_file(&entry.path);
+        let bytes = self.read(&path)?;
+        let picture = image::load_from_memory(&bytes).with_context(|| format!("reading {path}"))?.to_rgba8();
+        let (width, height) = picture.dimensions();
+        let texture = renderer.add_texture(&TextureSource { name: &path, width, height, rgba: picture.as_raw(), srgb: true })?;
+        self.pictures.insert((atlas, true), texture);
+        self.picture_sizes.insert((atlas, true), [width, height]);
+        Ok(texture)
+    }
+
+    /// How many pixels across and up a picture loaded through
+    /// [`picture`](Self::picture) is.
+    pub fn picture_size(&self, guid: AssetGuid, srgb: bool) -> Option<[u32; 2]> {
+        self.picture_sizes.get(&(guid, srgb)).copied()
+    }
+
+    /// A picture's colours as its file has them, read as its import
+    /// settings say: sRGB bytes with alpha, rows from the top, and its size.
+    pub fn picture_pixels(&mut self, guid: AssetGuid) -> Result<(Vec<u8>, [u32; 2])> {
+        let entry = self.db.get(guid).with_context(|| format!("no asset with GUID {guid}"))?;
+        ensure!(entry.kind == AssetKind::Texture, "{} is not a picture", entry.path);
+        let path = entry.path.clone();
+        let picture = self.source_picture(&path)?;
+        let (width, height) = picture.dimensions();
+        Ok((picture.into_raw(), [width, height]))
+    }
+
     pub fn db(&self) -> &AssetDb {
         &self.db
     }

@@ -855,7 +855,9 @@ pub fn extract(
     let output_height = height;
     let output_size = (width, height);
     // A shader pack may ask for the scene drawn in pixels, in place of the settings' own.
-    let pixels = worn_pack_pixels(world).unwrap_or(post.pixels);
+    // A camera's own, as a Pixel Perfect Camera sets it, before either.
+    let own_pixels = filming.and_then(|entity| world.get::<crate::CameraPixels>(entity)).map(|own| own.0);
+    let pixels = own_pixels.or_else(|| worn_pack_pixels(world)).unwrap_or(post.pixels);
     // The camera's own finish: no post-processing at all, as a debug view has it, its own anti-aliasing.
     let post = match camera.finish.post || options.debug_view != DEBUG_VIEW_NONE {
         true => post,

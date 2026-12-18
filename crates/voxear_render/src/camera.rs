@@ -176,6 +176,13 @@ impl Default for CameraFinish {
     }
 }
 
+/// A camera's own way of drawing in pixels, in place of the level's
+/// `[post.pixels]` and a shader pack's: as a Pixel Perfect Camera sets it,
+/// so the art's pixels are whole blocks of the screen's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CameraPixels(pub crate::Pixels);
+impl voxear_ecs::Component for CameraPixels {}
+
 /// A camera drawn over another's picture, after it, in the same place on
 /// the same screen: a first-person view's weapon or hands, or a UI drawn in
 /// the world, never cut into by the world. Its background is nothing, and

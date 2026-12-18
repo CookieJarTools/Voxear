@@ -1512,6 +1512,10 @@ impl Game {
             profile_scope!("Particles");
             crate::particles::resolve(&mut self.engine.world, &mut self.content, renderer.as_deref_mut());
         }
+        {
+            profile_scope!("2D");
+            crate::two_d::update(&mut self.engine.world, &mut self.content, renderer.as_deref_mut(), delta);
+        }
         // Before physics steps, so ground made round the camera stands things on it this frame.
         {
             profile_scope!("Terrain Streaming");

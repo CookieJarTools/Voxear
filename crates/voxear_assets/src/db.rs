@@ -131,6 +131,15 @@ pub enum AssetKind {
     /// A `.dimension` file: a world of its own beside the level's, its Objs
     /// written as a scene's are and its settings, which Portals lead into.
     Dimension,
+    /// A `.sprites` file: a picture and the sprites cut from it, which
+    /// Sprite Renderers and tiles draw.
+    SpriteSheet,
+    /// A `.tile` file: what a tilemap's cells hold, a plain tile, a rule
+    /// tile or a terrain.
+    Tile,
+    /// A `.spriteatlas` file: sprite sheets packed into one picture as a
+    /// game is built.
+    SpriteAtlas,
 }
 
 impl AssetKind {
@@ -178,6 +187,9 @@ impl AssetKind {
             "particles" => Self::Particles,
             "voxshade" => Self::VoxShade,
             "dimension" => Self::Dimension,
+            "sprites" => Self::SpriteSheet,
+            "tile" => Self::Tile,
+            "spriteatlas" => Self::SpriteAtlas,
             _ => return None,
         })
     }

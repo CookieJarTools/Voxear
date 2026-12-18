@@ -431,8 +431,12 @@ fn gather(
                 // when it starts, and its sound the paths round the level's walls once it plays. A level reads
                 // its reflection probes' bakes as it opens.
                 // Shaders are compiled into the renderer's own before anything loads, and scripts read data
-                // assets as they load them.
-                AssetKind::Texture
+                // assets as they load them. The 2D update reads sprite sheets and tiles as Objs need them, and a
+                // sprite atlas's packed picture with them.
+                AssetKind::SpriteSheet
+                | AssetKind::Tile
+                | AssetKind::SpriteAtlas
+                | AssetKind::Texture
                 | AssetKind::LightProfile
                 | AssetKind::LookPack
                 | AssetKind::TexturePack

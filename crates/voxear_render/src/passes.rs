@@ -226,6 +226,9 @@ pub struct Frame {
     pub particles: Vec<crate::particles::Drawn>,
     /// How many decals the view draws, and whether any glows (see `decals`).
     pub decals: (u32, bool),
+    /// How many 2D quads the view draws, and the 2D pass's numbers (see
+    /// `sprites`).
+    pub sprites: (u32, [u32; 4]),
     pub particle_pool: Option<BufferId>,
     /// The order list the sorted systems' particles are sorted into, when
     /// any are.
@@ -1107,6 +1110,8 @@ pub fn record(
         begin_rendering(ctx, extent, &color, Some(&depth));
         fullscreen(ctx, pipelines.sky, &push);
     });
+    // 2D over what is opaque and the sky, before glass and particles.
+    crate::sprites::record(fg, (pipelines, push), frame.sprites, (hdr, depth), extent);
     // The voxels' glass over everything opaque and the sky, which writes no depth: before it, the sky would be drawn
     // over glass with nothing behind it.
     if let Some(voxels) = &frame.voxels {

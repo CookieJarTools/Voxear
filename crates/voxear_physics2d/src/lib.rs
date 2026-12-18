@@ -6,4 +6,4 @@
 pub mod scene;
 pub mod world;
 
-pub use world::{Body2D, BodyDesc2D, Contact2D, Motion2D, PhysicsWorld2D, Push2D, RayHit2D, Shape2D};
+pub use world::{Body2D, BodyDesc2D, Contact2D, Motion2D, PhysicsWorld2D, Push2D, RayHit2D, Shape2D, ShapePart2D};

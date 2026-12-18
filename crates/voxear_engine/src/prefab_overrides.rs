@@ -232,6 +232,14 @@ pub fn put(
     set::<CharacterController>(world, entity, obj.character);
     set::<Collider2D>(world, entity, obj.collider2d);
     set::<Rigidbody2D>(world, entity, obj.rigidbody2d);
+    set::<voxear_render::SpriteRenderer>(world, entity, obj.sprite_renderer);
+    set::<voxear_render::SpriteAnimator>(world, entity, obj.sprite_animator);
+    set::<crate::two_d::tilemaps::Grid>(world, entity, obj.grid);
+    set::<crate::two_d::tilemaps::Tilemap>(world, entity, obj.tilemap);
+    set::<crate::two_d::tilemaps::TilemapCollider2D>(world, entity, obj.tilemap_collider2d);
+    set::<voxear_render::Light2D>(world, entity, obj.light2d);
+    set::<voxear_render::ShadowCaster2D>(world, entity, obj.shadow_caster2d);
+    set::<crate::two_d::pixel_camera::PixelPerfectCamera>(world, entity, obj.pixel_perfect_camera);
     set::<Vehicle>(world, entity, obj.vehicle);
     set::<Wheel>(world, entity, obj.wheel);
     set::<LodGroup>(world, entity, obj.lod_group.map(|lod| lod.bind(&lookup)));

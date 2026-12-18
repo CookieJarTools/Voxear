@@ -67,6 +67,15 @@ pub enum Shape2D {
     },
 }
 
+/// One part of a body made of several, in the body's own space: a box, or
+/// a closed chain of edges, solid on its left as it goes round, which only
+/// a still body may have.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ShapePart2D {
+    Box { half: Vec2, center: Vec2 },
+    Chain { points: Vec<Vec2> },
+}
+
 /// What a body is made as.
 #[derive(Clone, Copy, Debug)]
 pub struct BodyDesc2D {
@@ -261,6 +270,63 @@ impl PhysicsWorld2D {
                 b2::b2Body_SetMassData(body, mass);
             }
             b2::b2Body_SetBullet(body, desc.bullet);
+        }
+        Body2D(body)
+    }
+
+    /// A body made of several parts, as a tilemap's solid cells: `desc`
+    /// says how it moves and what it is made of, and its own shape is
+    /// not used.
+    pub fn add_parts(&mut self, desc: &BodyDesc2D, parts: &[ShapePart2D]) -> Body2D {
+        let mut def = unsafe { b2::b2DefaultBodyDef() };
+        def.type_ = match desc.motion {
+            Motion2D::Static => b2::b2BodyType_b2_staticBody,
+            Motion2D::Kinematic => b2::b2BodyType_b2_kinematicBody,
+            Motion2D::Dynamic => b2::b2BodyType_b2_dynamicBody,
+        };
+        def.position = vec(desc.position);
+        def.rotation = rot(desc.angle);
+        def.userData = desc.user_data as usize as *mut c_void;
+        let body = unsafe { b2::b2CreateBody(self.id, &def) };
+        let mut shape = unsafe { b2::b2DefaultShapeDef() };
+        shape.userData = desc.user_data as usize as *mut c_void;
+        shape.material.friction = desc.friction;
+        shape.material.restitution = desc.restitution;
+        shape.isSensor = desc.sensor;
+        shape.filter.categoryBits = 1 << (desc.layer % 32);
+        shape.filter.maskBits = u64::from(desc.collides) | QUERY;
+        shape.enableSensorEvents = true;
+        shape.enableContactEvents = true;
+        for part in parts {
+            match part {
+                ShapePart2D::Box { half, center } => unsafe {
+                    let polygon = b2::b2MakeOffsetBox(half.x, half.y, vec(*center), rot(0.0));
+                    b2::b2CreatePolygonShape(body, &shape, &polygon);
+                },
+                // A chain needs four points or more; a sensor cannot be one.
+                ShapePart2D::Chain { points } if points.len() >= 4 && !desc.sensor => unsafe {
+                    let points: Vec<b2::b2Vec2> = points.iter().map(|&p| vec(p)).collect();
+                    let mut chain = b2::b2DefaultChainDef();
+                    chain.userData = shape.userData;
+                    chain.points = points.as_ptr();
+                    chain.count = points.len() as i32;
+                    chain.materials = &shape.material;
+                    chain.materialCount = 1;
+                    chain.filter = shape.filter;
+                    chain.isLoop = true;
+                    chain.enableSensorEvents = true;
+                    let made = b2::b2CreateChain(body, &chain);
+                    // Each edge of the chain is a shape of its own, which tells whose it is as the body's others do.
+                    let count = b2::b2Chain_GetSegmentCount(made).max(0) as usize;
+                    let mut segments = vec![b2::b2ShapeId { index1: 0, world0: 0, generation: 0 }; count];
+                    let got = b2::b2Chain_GetSegments(made, segments.as_mut_ptr(), count as i32).max(0) as usize;
+                    for segment in &segments[..got] {
+                        b2::b2Shape_SetUserData(*segment, shape.userData);
+                        b2::b2Shape_EnableContactEvents(*segment, true);
+                    }
+                },
+                ShapePart2D::Chain { .. } => {}
+            }
         }
         Body2D(body)
     }

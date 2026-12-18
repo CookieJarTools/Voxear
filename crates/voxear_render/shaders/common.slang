@@ -2605,6 +2605,68 @@ struct GpuDecal
     uint pad;
 };
 
+// A 2D quad (src/sprites.rs's GpuSprite): where its middle is and its two half sides in the world, its flags, the
+// part of its picture it shows (corner and size, a size below 0 flipped), its tint, its picture and normal map, the
+// terrains at its four corners for a blended tile (SPRITE_BLENDED), the shadow caster it belongs to, and for a
+// blended tile its display cell and how many art pixels a cell is.
+struct GpuSprite
+{
+    float3 center;
+    uint flags;
+    float2 axisX;
+    float2 axisY;
+    float4 uv;
+    float4 color;
+    uint texture;
+    uint normal;
+    uint corners;
+    uint caster;
+    float4 extra;
+};
+
+// A 2D light (src/sprites.rs's GpuLight2D): global, point, spot or freeform, and the edges of a freeform one's
+// shape among the 2D edges.
+struct GpuLight2D
+{
+    float2 position;
+    float inner;
+    float outer;
+    float3 color;
+    float intensity;
+    float2 direction;
+    float cosInner;
+    float cosOuter;
+    uint kind;
+    float shadow;
+    uint firstEdge;
+    uint edgeCount;
+    float height;
+    float falloff;
+    float2 pad;
+};
+
+// An edge in the 2D plane: of a freeform light's shape, or of a shadow caster, which it names.
+struct GpuEdge2D
+{
+    float2 a;
+    float2 b;
+    uint caster;
+    uint3 pad;
+};
+
+// A terrain a blended tilemap draws from (src/sprites.rs's GpuTerrain2D): its plain tile, how rough its edge is and
+// over how many art pixels its noise changes, and the tile's place in its picture and size in pixels.
+struct GpuTerrain2D
+{
+    uint texture;
+    uint flags;
+    float noise;
+    float scale;
+    float4 uv;
+    float2 pixels;
+    float2 pad;
+};
+
 struct Buffers
 {
     Instance* instances;
@@ -2761,6 +2823,12 @@ struct Buffers
     uint* particleMotion;
     // The decals this view draws, push.maxDraws of them (src/decals.rs).
     GpuDecal* decals;
+    // This view's 2D quads, push.maxDraws of them, its 2D lights and their edges, and the terrains its blended
+    // tilemaps draw from (src/sprites.rs).
+    GpuSprite* sprites;
+    GpuLight2D* lights2d;
+    GpuEdge2D* edges2d;
+    GpuTerrain2D* terrains2d;
 };
 
 static const uint PARTICLE_MOTION_TILE = 16;

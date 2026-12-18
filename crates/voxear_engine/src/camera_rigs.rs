@@ -121,10 +121,20 @@ impl Component for RigMotion {}
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ViewAspect(pub f32);
 
-/// Sets the shape of the picture the game is drawn into.
+/// How many pixels across and up the picture the game is drawn into is,
+/// as the window, `vox render` and the editor's Game view set it with its
+/// shape; 1920×1080 until then.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ViewPixels(pub [u32; 2]);
+
+/// Sets the shape of the picture the game is drawn into, and its size.
 pub fn set_view_aspect(world: &mut World, width: f32, height: f32) {
     if width > 0.0 && height > 0.0 {
         world.insert_resource(ViewAspect(width / height));
+        let pixels = ViewPixels([width.round() as u32, height.round() as u32]);
+        if world.resource::<ViewPixels>() != Some(&pixels) {
+            world.insert_resource(pixels);
+        }
     }
 }
 

@@ -27,7 +27,7 @@ use serde::{Deserialize, Serialize};
 use voxear_ecs::{Component, Entity, World};
 use voxear_scene::{Destroying, Layer, Layers, Parent, Transform};
 
-use crate::{Body2D, BodyDesc2D, Motion2D, PhysicsWorld2D, Push2D, Shape2D};
+use crate::{Body2D, BodyDesc2D, Motion2D, PhysicsWorld2D, Push2D, Shape2D, world::ShapePart2D};
 
 /// A Collider 2D's shape.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -135,6 +135,39 @@ impl Default for Rigidbody2D {
 
 impl Component for Rigidbody2D {}
 
+/// A still body of many parts, made by the engine from something larger
+/// than one shape, as a Tilemap Collider 2D's merged cells: its parts in
+/// the Obj's own space, scaled with it. `revision` changes whenever the
+/// parts do, so the body is made again.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PartsCollider2D {
+    pub parts: std::sync::Arc<Vec<ShapePart2D>>,
+    pub friction: f32,
+    pub bounciness: f32,
+    pub trigger: bool,
+    pub revision: u64,
+}
+
+impl Component for PartsCollider2D {}
+
+/// What a body of parts was made from.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct PartsKey {
+    revision: u64,
+    friction: f32,
+    bounciness: f32,
+    trigger: bool,
+    scale: Vec2,
+    layer: u8,
+    collides: u32,
+}
+
+struct KeptParts {
+    body: Body2D,
+    key: PartsKey,
+    placed: (Vec2, f32),
+}
+
 /// What a body was made from, to make it again when any of it changes.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct BodyKey {
@@ -198,6 +231,7 @@ fn same_place(a: (Vec2, f32), b: (Vec2, f32)) -> bool {
 pub struct PhysicsScene2D {
     world: PhysicsWorld2D,
     bodies: HashMap<Entity, Kept>,
+    parts: HashMap<Entity, KeptParts>,
     events: Vec<PhysicsEvent2D>,
     touching: HashSet<(Entity, Entity)>,
     /// Touching pairs of a body made again since the last step, which
@@ -218,6 +252,7 @@ impl PhysicsScene2D {
         Self {
             world: PhysicsWorld2D::default(),
             bodies: HashMap::new(),
+            parts: HashMap::new(),
             events: Vec::new(),
             touching: HashSet::new(),
             unsure: HashSet::new(),
@@ -229,6 +264,7 @@ impl PhysicsScene2D {
     /// Whether a world has anything for 2D physics to do.
     pub fn wanted(world: &World) -> bool {
         world.query_ref::<&Collider2D>().into_iter().next().is_some()
+            || world.query_ref::<&PartsCollider2D>().into_iter().next().is_some()
     }
 
     pub fn world(&self) -> &PhysicsWorld2D {
@@ -346,6 +382,72 @@ impl PhysicsScene2D {
         for (entity, collider) in colliders {
             self.sync_body(world, entity, collider, dt);
         }
+        self.sync_parts(world);
+    }
+
+    /// Brings the bodies of parts to their Objs: made again when their
+    /// parts change, moved where the game put them, let go when gone.
+    fn sync_parts(&mut self, world: &World) {
+        let switched = voxear_scene::Switched::of(world);
+        let wanted: Vec<(Entity, PartsCollider2D)> = world
+            .query_ref::<(Entity, &PartsCollider2D)>()
+            .without::<Destroying>()
+            .into_iter()
+            .filter(|(entity, _)| switched.is_on(world, *entity, voxear_scene::Switch::Collider2d))
+            .map(|(entity, parts)| (entity, parts.clone()))
+            .collect();
+        let gone: Vec<Entity> = self.parts.keys().copied().filter(|e| !wanted.iter().any(|(w, _)| w == e)).collect();
+        for entity in gone {
+            if let Some(kept) = self.parts.remove(&entity) {
+                self.world.remove_body(kept.body);
+            }
+            self.touching.retain(|(a, b)| *a != entity && *b != entity);
+        }
+        for (entity, parts) in wanted {
+            let (scale, rotation, position) = voxear_scene::world_matrix(world, entity).to_scale_rotation_translation();
+            let place = flat(rotation, position);
+            let scale = (scale.truncate() * 1e4).round() / 1e4;
+            let layer = world.get::<Layer>(entity).map_or(0, |layer| layer.0);
+            let collides = world.resource::<Layers>().map_or(u32::MAX, |layers| layers.matrix()[usize::from(layer % 32)]);
+            let key = PartsKey {
+                revision: parts.revision,
+                friction: parts.friction,
+                bounciness: parts.bounciness,
+                trigger: parts.trigger,
+                scale,
+                layer,
+                collides,
+            };
+            if let Some(kept) = self.parts.get_mut(&entity).filter(|kept| kept.key == key) {
+                if !same_place(kept.placed, place) {
+                    kept.placed = place;
+                    self.world.set_transform(kept.body, place.0, place.1);
+                }
+                continue;
+            }
+            if let Some(kept) = self.parts.remove(&entity) {
+                self.world.remove_body(kept.body);
+                let pairs = self.touching.iter().filter(|(a, b)| *a == entity || *b == entity);
+                self.unsure.extend(pairs.copied());
+            }
+            let scaled: Vec<ShapePart2D> = parts
+                .parts
+                .iter()
+                .map(|part| match part {
+                    ShapePart2D::Box { half, center } => ShapePart2D::Box { half: *half * scale.abs(), center: *center * scale },
+                    ShapePart2D::Chain { points } => ShapePart2D::Chain { points: points.iter().map(|p| *p * scale).collect() },
+                })
+                .collect();
+            let mut desc = BodyDesc2D::new(Shape2D::Circle { radius: 0.0, center: Vec2::ZERO }, Motion2D::Static);
+            (desc.position, desc.angle) = place;
+            desc.friction = parts.friction;
+            desc.restitution = parts.bounciness;
+            desc.sensor = parts.trigger;
+            desc.user_data = entity.to_bits();
+            (desc.layer, desc.collides) = (layer, collides);
+            let body = self.world.add_parts(&desc, &scaled);
+            self.parts.insert(entity, KeptParts { body, key, placed: place });
+        }
     }
 
     /// Brings an Obj's body to its Collider 2D and its Obj: made again
@@ -418,7 +520,8 @@ impl PhysicsScene2D {
         }
         for contact in contacts.iter().filter(|c| c.began) {
             let (a, b) = (Entity::from_bits(contact.a), Entity::from_bits(contact.b));
-            let known = self.bodies.contains_key(&a) && self.bodies.contains_key(&b);
+            let known = |e: &Entity| self.bodies.contains_key(e) || self.parts.contains_key(e);
+            let known = known(&a) && known(&b);
             if self.unsure.remove(&pair(a, b)) {
                 continue;
             }
@@ -435,7 +538,11 @@ impl PhysicsScene2D {
     }
 
     fn tell(&mut self, began: bool, sensor: bool, a: Entity, b: Entity, point: Vec2, normal: Vec2) {
-        let trigger = sensor || [a, b].iter().any(|e| self.bodies.get(e).is_some_and(|kept| kept.key.collider.trigger));
+        let trigger = sensor
+            || [a, b].iter().any(|e| {
+                self.bodies.get(e).is_some_and(|kept| kept.key.collider.trigger)
+                    || self.parts.get(e).is_some_and(|kept| kept.key.trigger)
+            });
         self.events.push(PhysicsEvent2D { began, trigger, a, b, point, normal });
     }
 
@@ -591,6 +698,44 @@ mod tests {
         physics.step(&mut world, 1.0 / 60.0);
         physics.step(&mut world, 1.0 / 60.0);
         assert!(physics.take_events().is_empty() && physics.touching(ground, ball));
+    }
+
+    #[test]
+    fn a_body_of_parts_holds_up_what_falls_on_it_as_boxes_or_as_an_outline() {
+        for chain in [false, true] {
+            let mut world = World::new();
+            voxear_scene::register_obj_components(&mut world);
+            // A floor 6 m wide and 1 m deep, its top at y = 0, its Obj scaled 2 across.
+            let part = match chain {
+                false => ShapePart2D::Box { half: Vec2::new(1.5, 0.5), center: Vec2::new(0.0, -0.5) },
+                true => ShapePart2D::Chain {
+                    points: vec![Vec2::new(-1.5, -1.0), Vec2::new(1.5, -1.0), Vec2::new(1.5, 0.0), Vec2::new(-1.5, 0.0)],
+                },
+            };
+            let floor = world.spawn((Transform::new(Vec3::ZERO, Quat::IDENTITY, Vec3::new(2.0, 1.0, 1.0)),));
+            let parts = PartsCollider2D { parts: std::sync::Arc::new(vec![part]), friction: 0.6, bounciness: 0.0, trigger: false, revision: 1 };
+            world.insert(floor, parts);
+            let ball = obj(&mut world, Vec3::new(2.5, 3.0, 0.0), Collider2D { shape: ColliderShape2D::Circle, ..Default::default() });
+            world.insert(ball, Rigidbody2D::default());
+            let mut physics = PhysicsScene2D::new();
+            assert!(PhysicsScene2D::wanted(&world));
+            let mut events = Vec::new();
+            for _ in 0..180 {
+                physics.step(&mut world, 1.0 / 60.0);
+                events.extend(physics.take_events());
+            }
+            let at = world.get::<Transform>(ball).unwrap().position;
+            assert!((at.y - 0.5).abs() < 0.03 && (at.x - 2.5).abs() < 0.05, "it rests on the floor (chain {chain}): {at}");
+            assert!(events.iter().any(|e| e.began && (e.a, e.b) == (floor, ball) || (e.b, e.a) == (floor, ball)), "{events:?}");
+            let hit = physics.raycast(Vec2::new(-2.0, 5.0), Vec2::NEG_Y, f32::INFINITY, u32::MAX, false).unwrap();
+            assert_eq!(hit.obj, floor, "a ray finds the floor");
+            // Gone, it lets go of its body and the ball falls.
+            world.remove::<PartsCollider2D>(floor);
+            for _ in 0..30 {
+                physics.step(&mut world, 1.0 / 60.0);
+            }
+            assert!(world.get::<Transform>(ball).unwrap().position.y < 0.0);
+        }
     }
 
     #[test]

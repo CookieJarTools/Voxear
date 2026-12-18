@@ -229,6 +229,8 @@ pub struct Pipelines {
     /// Decals tinting what they lie on, and the glow of those that glow
     /// (see `decals`).
     pub decals: vk::Pipeline,
+    /// 2D quads: sprites and tiles (see `sprites`).
+    pub sprites: vk::Pipeline,
     pub decal_glow: vk::Pipeline,
     /// Lays the particles drawn at half size over the scene.
     pub particle_composite: vk::Pipeline,
@@ -552,7 +554,7 @@ impl Pipelines {
     fn modules(
         gpu: &Gpu,
         shaders: &ShaderSet,
-    ) -> Result<([ShaderModule; 35], Option<[ShaderModule; 3]>, Option<ShaderModule>, HashMap<vk::ShaderModule, usize>)>
+    ) -> Result<([ShaderModule; 36], Option<[ShaderModule; 3]>, Option<ShaderModule>, HashMap<vk::ShaderModule, usize>)>
     {
         let mut sizes = HashMap::new();
         let mut module = |name: &str| {
@@ -597,6 +599,7 @@ impl Pipelines {
             module("print_ghost")?,
             module("crowd_search")?,
             module("plant_voxels")?,
+            module("sprites")?,
         ];
         // Only a GPU with mesh shaders can load their modules.
         let meshlets = match gpu.mesh_shader {
@@ -743,6 +746,7 @@ impl Pipelines {
             print_ghost,
             crowd_search,
             plant_voxels,
+            sprites,
         ] = modules;
 
         let graphics = |desc: &GraphicsPipelineDesc| maker.graphics(desc);
@@ -1190,6 +1194,14 @@ impl Pipelines {
                 cull: vk::CullModeFlags::NONE,
                 blend: Blend::Filter,
                 ..GraphicsPipelineDesc::new("Decals", particles, c"decalVertex", c"decalFragment")
+            })?,
+            sprites: graphics(&GraphicsPipelineDesc {
+                color_formats: hdr,
+                depth_format: Some(DEPTH_FORMAT),
+                depth_compare: vk::CompareOp::GREATER_OR_EQUAL,
+                cull: vk::CullModeFlags::NONE,
+                blend: Blend::Premultiplied,
+                ..GraphicsPipelineDesc::new("2D", sprites, c"spriteVertex", c"spriteFragment")
             })?,
             decal_glow: graphics(&GraphicsPipelineDesc {
                 color_formats: hdr,
@@ -1925,6 +1937,7 @@ impl Pipelines {
             self.particle_shadow,
             self.decals,
             self.decal_glow,
+            self.sprites,
             self.particle_composite,
             self.particles_any_order,
             self.particle_trails_any_order,
@@ -2179,7 +2192,7 @@ fn mesh_pipelines(
 
 /// The shader modules [`Pipelines::make`] makes pipelines of: every GPU's,
 /// the mesh shaders' where it has them, and ray queries' where it can trace.
-type Modules<'a> = (&'a [ShaderModule; 35], &'a Option<[ShaderModule; 3]>, &'a Option<ShaderModule>);
+type Modules<'a> = (&'a [ShaderModule; 36], &'a Option<[ShaderModule; 3]>, &'a Option<ShaderModule>);
 
 /// What [`Pipelines::make`] asks for each pipeline: first noting each down,
 /// to make them all at once, then handing back what was made, in the order

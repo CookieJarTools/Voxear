@@ -44,7 +44,7 @@
 //! `[ContentRoot]` asks for them.
 
 use std::{
-    collections::{BTreeMap, BTreeSet, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     path::{Path, PathBuf},
 };
 
@@ -256,6 +256,49 @@ pub fn build_mounted(
         }
     }
 
+    // Sprite atlases packed: each one's picture beside it, and the sheets it lists shipped drawing from it.
+    let mut packed_sheets = HashSet::new();
+    for guid in usage.keys().copied().collect::<Vec<_>>() {
+        let entry = db.get(guid).expect("from the database");
+        if entry.kind != AssetKind::SpriteAtlas || settings.server {
+            continue;
+        }
+        let atlas = crate::two_d::atlases::SpriteAtlas::from_toml(&String::from_utf8_lossy(&stored[&guid]))
+            .with_context(|| format!("reading {}", entry.path))?;
+        let shipped = |sheet: &AssetGuid| stored.contains_key(sheet);
+        let atlas = crate::two_d::atlases::SpriteAtlas { sheets: atlas.sheets.into_iter().filter(shipped).collect(), ..atlas };
+        let sheet_of = |sheet: AssetGuid| crate::two_d::sheets::SpriteSheet::from_toml(&String::from_utf8_lossy(&stored[&sheet]));
+        let picture_of = |picture: AssetGuid| -> Result<(Vec<u8>, [u32; 2])> {
+            let path = &db.get(picture).context("a sheet's picture is not in the project")?.path;
+            let read = image::load_from_memory(&read(db.mounts(), path)?).with_context(|| format!("reading {path}"))?.to_rgba8();
+            let size = [read.width(), read.height()];
+            Ok((read.into_raw(), size))
+        };
+        let (png, sheets) = crate::two_d::atlases::build(guid, &atlas, &sheet_of, &picture_of)
+            .with_context(|| format!("packing {}", entry.path))?;
+        beside.entry(guid).or_default().push((crate::two_d::atlases::packed_file(&entry.path), png));
+        for (sheet, packed) in sheets {
+            stored.insert(sheet, packed.to_toml()?.into_bytes());
+            packed_sheets.insert(sheet);
+        }
+    }
+    // A picture every sheet drawing from it was packed from need not ship on its own.
+    let pictures: BTreeSet<AssetGuid> = packed_sheets
+        .iter()
+        .filter_map(|sheet| crate::two_d::sheets::SpriteSheet::from_toml(&String::from_utf8_lossy(&stored[sheet])).ok())
+        .filter_map(|sheet| sheet.picture)
+        .collect();
+    for picture in pictures {
+        let needed = |owner: &AssetGuid| {
+            !packed_sheets.contains(owner) && needs.get(owner).is_some_and(|found| found.direct.contains(&picture))
+        };
+        if !usage.keys().any(needed) && !needs.values().any(|found| found.named.contains(&picture)) {
+            usage.remove(&picture);
+            stored.remove(&picture);
+            beside.remove(&picture);
+        }
+    }
+
     // One bundle per distinct usage set, then split and merged to size.
     let mut groups: BTreeMap<Vec<String>, Vec<AssetGuid>> = BTreeMap::new();
     for (guid, roots) in &usage {
@@ -403,8 +446,12 @@ pub fn server_reads(kind: AssetKind) -> bool {
         | AssetKind::Plant
         | AssetKind::VoxModel
         | AssetKind::VoxelPrint
-        | AssetKind::Dimension => true,
+        | AssetKind::Dimension
+        // Which cells of a tilemap are solid is its tiles'.
+        | AssetKind::Tile => true,
         AssetKind::Texture
+        | AssetKind::SpriteSheet
+        | AssetKind::SpriteAtlas
         | AssetKind::Material
         | AssetKind::Ui
         | AssetKind::Sound
@@ -529,6 +576,7 @@ fn usage_sets(
                         | AssetKind::LookPack
                         | AssetKind::TexturePack
                         | AssetKind::ShaderPack
+                        | AssetKind::SpriteAtlas
                 ),
                 Mount::Package(_) => matches!(e.kind, AssetKind::Strings | AssetKind::AssetTable | AssetKind::Font),
             } || matches(&settings.include, &e.path);
@@ -795,6 +843,10 @@ fn find_needs(db: &AssetDb, guid: AssetGuid, kind: AssetKind, path: &str) -> Res
         | AssetKind::TexturePack
         // The pictures a set of prompt icons shows, and the set the input actions name.
         | AssetKind::PromptIcons
+        // A sprite sheet's picture and normal map, a tile's sprites. An atlas needs none of its sheets: it packs
+        // those that ship for something else.
+        | AssetKind::SpriteSheet
+        | AssetKind::Tile
         | AssetKind::InputActions => {
             let text = std::fs::read_to_string(db.file(path))?;
             let table: toml::Table = toml::from_str(&text)?;
@@ -893,7 +945,8 @@ fn find_needs(db: &AssetDb, guid: AssetGuid, kind: AssetKind, path: &str) -> Res
         | AssetKind::VoxShade
         | AssetKind::WorldGen
         | AssetKind::VoxModel
-        | AssetKind::VoxelPrint => {}
+        | AssetKind::VoxelPrint
+        | AssetKind::SpriteAtlas => {}
     }
     needs.direct.remove(&guid);
     needs.named.remove(&guid);
@@ -924,6 +977,11 @@ pub(crate) fn direct_needs(db: &AssetDb, table: &toml::Table) -> BTreeSet<AssetG
 fn collect(db: &AssetDb, in_fields: bool, key: &str, value: &toml::Value, needs: &mut Needs) {
     match value {
         toml::Value::String(text) => {
+            // A sprite of a sheet is named by the sheet and its number in it.
+            let text = match text.split_once('#') {
+                Some((sheet, number)) if number.parse::<u32>().is_ok() => sheet,
+                _ => text.as_str(),
+            };
             let Some(guid) = AssetRef::parse(text, db).ok().and_then(|r| r.guid()) else { return };
             let Some(entry) = db.get(guid) else { return };
             if entry.kind == AssetKind::Texture {

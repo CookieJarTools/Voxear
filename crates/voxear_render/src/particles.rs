@@ -2161,7 +2161,7 @@ pub fn shadow_spheres(world: &World) -> Vec<[f32; 4]> {
 /// How many pixels each way a tile of the particles' motion covers for
 /// TAA, and how many tiles its list holds: a 4K picture's.
 pub const MOTION_TILE: u32 = 16;
-pub const MOTION_TILES: u64 = 240 * 135;
+pub const MOTION_TILES: u64 = (3840 / MOTION_TILE * (2160 / MOTION_TILE)) as u64;
 
 /// Records where flat particles move fast across the screen this frame,
 /// for TAA, once the step has moved them: `motion` emptied, then a thread

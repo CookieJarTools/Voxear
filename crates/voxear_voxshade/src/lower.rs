@@ -239,7 +239,8 @@ impl Lowering<'_, '_> {
     ) -> Result<ValueId, CompileError> {
         self.mark(node);
         let value = match kind {
-            NodeKind::SurfaceOutput
+            NodeKind::SpawnOutput
+            | NodeKind::SurfaceOutput
             | NodeKind::VertexOutput
             | NodeKind::LightOutput
             | NodeKind::UpdateOutput
@@ -257,7 +258,8 @@ impl Lowering<'_, '_> {
             NodeKind::Property { .. } | NodeKind::SamplePicture { .. } if self.graph.sub_graph => {
                 return Err(error(Some(node), "a sub-graph has no properties: bring values in through its inputs"));
             }
-            // A particle graph's properties are its own settings, worked in as the numbers they are.
+            // A particle graph's first properties are its systems' to set, read as they set them; any
+            // past those are worked in as the numbers they are.
             NodeKind::Property { property } if self.graph.particles => {
                 let Some(found) = self.graph.property(*property) else {
                     return Err(error(Some(node), "it reads a property the graph no longer has"));
@@ -265,6 +267,9 @@ impl Lowering<'_, '_> {
                 let Some(ty) = found.kind.ty() else {
                     return Err(error(Some(node), "a particle graph reads no pictures yet"));
                 };
+                if crate::particle_value_slot(self.graph, *property).is_some() {
+                    return Ok(self.build.property(*property, ty));
+                }
                 let value = match found.kind {
                     PropertyKind::Color | PropertyKind::ColorAlpha => linear(found.default),
                     _ => found.default,
@@ -590,7 +595,7 @@ impl Lowering<'_, '_> {
 
 /// A colour as it looks on screen, as light: what a Color node's numbers
 /// are worked out in.
-fn linear(srgb: [f32; 4]) -> [f32; 4] {
+pub(crate) fn linear(srgb: [f32; 4]) -> [f32; 4] {
     let channel = |c: f32| if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) };
     [channel(srgb[0]), channel(srgb[1]), channel(srgb[2]), srgb[3]]
 }

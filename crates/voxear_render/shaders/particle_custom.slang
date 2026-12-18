@@ -1,7 +1,7 @@
 // Particle graphs: VoxShade graphs a Particle System picks to move and draw
 // its particles, compiled in when a project has any. Each is a number of
-// its own (ParticleSystem.graph, 0 for none), which customParticleUpdate
-// and customParticleLook call it by.
+// its own (ParticleSystem.graph, 0 for none), which customParticleUpdate,
+// customParticleLook and customParticleSpawn call it by.
 
 // A particle as a graph's Update sees it, each step of the simulation: its
 // age in seconds and as a share of its life, its number from 0 to 1, how
@@ -18,6 +18,8 @@ struct ParticleUpdateInput
     float3 objectPosition;
     float time;
     float deltaTime;
+    // The values its system hands its graph for its first properties, in their order.
+    float4 values[8];
     // The pictures its graph reads, by their textures (particleGraphPicture).
     uint3 pictures;
 };
@@ -44,6 +46,7 @@ struct ParticleLookInput
     float time;
     float4 color;
     float size;
+    float4 values[8];
     uint3 pictures;
 };
 
@@ -52,6 +55,27 @@ struct ParticleLookOutput
     float3 color;
     float alpha;
     float size;
+};
+
+// A particle as a graph's Spawn sees it, as it is sent out: its number, where its system's shape starts it and how
+// fast it sets it off, in the world, where its system's Obj is and the particles' time.
+struct ParticleSpawnInput
+{
+    float seed;
+    float3 position;
+    float3 velocity;
+    float3 objectPosition;
+    float time;
+    float4 values[8];
+    uint3 pictures;
+};
+
+// What the Spawn gives: where the particle starts and how fast it sets off, in the world. Left as they come, as its
+// system's shape and speed say.
+struct ParticleSpawnOutput
+{
+    float3 position;
+    float3 velocity;
 };
 
 // A particle graph's picture `index` at `uv`, wrapping round, as linear light: white for none. Read at its full
@@ -83,6 +107,10 @@ void customParticleUpdate(uint graph, ParticleUpdateInput input, inout ParticleU
 }
 
 void customParticleLook(uint graph, ParticleLookInput input, inout ParticleLookOutput output)
+{
+}
+
+void customParticleSpawn(uint graph, ParticleSpawnInput input, inout ParticleSpawnOutput output)
 {
 }
 #endif

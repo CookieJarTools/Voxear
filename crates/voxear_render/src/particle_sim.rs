@@ -555,6 +555,7 @@ impl ParticleSim {
                     trail_new: if delta_time > 0.0 { ticks.min(particles::TRAIL_POINTS) } else { 0 },
                     graph: graph.0,
                     graph_pictures: graph.1,
+                    graph_values: particles::graph_values_of(world, system),
                     // Its sub-emitter, by the emitter it feeds until that is found among the frame's.
                     sub_system: system.sub_emitter.emitter,
                     sub_count: system.sub_emitter.count.min(particles::MAX_SUB_COUNT),

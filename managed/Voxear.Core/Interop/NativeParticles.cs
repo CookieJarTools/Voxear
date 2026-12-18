@@ -63,6 +63,10 @@ internal static unsafe class NativeParticles
 	public const int DistortionWidth = 50;
 	public const int EmitRoom = 51;
 
+	// One of its particle graph's properties, by its place among those a system sets, read or set; and set back.
+	public const int GraphValue = 3000;
+	public const int ResetGraphValue = 3100;
+
 	/// <summary>
 	/// A value the effect a system plays shows: EffectValue, plus 16 for each emitter before the one it is of, plus
 	/// the ParticleValue; or from ResetEffectValue, set back to the effect's own.

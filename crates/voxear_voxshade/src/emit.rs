@@ -234,6 +234,17 @@ impl Writer<'_> {
             Op::Const(value) => constant(step.ty, *value),
             Op::Given(Given::Argument(n)) => self.graph.inputs.get(*n).map_or("missing".into(), |pin| pin.name.clone()),
             Op::Given(what) => given(self.stage, *what),
+            // A particle graph's property, as the system that runs it sets it.
+            Op::Property(property) if self.stage.is_particles() => {
+                let slot = crate::particle_value_slot(self.graph, *property).unwrap_or(0);
+                let pick = match step.ty.width() {
+                    1 => ".x",
+                    2 => ".xy",
+                    3 => ".xyz",
+                    _ => "",
+                };
+                format!("input.values[{slot}]{pick}")
+            }
             Op::Property(property) => {
                 format!("props.{}", self.graph.property(*property).map_or("missing", |p| p.name.as_str()))
             }
@@ -411,6 +422,7 @@ pub fn body(graph: &Graph, program: &Program, stage: Stage, plan: &Plan) -> Stri
             Stage::Vertex | Stage::Light => writeln!(writer.text, "    return {value};"),
             Stage::Update => writeln!(writer.text, "    output.{} = {value};", ["force", "velocity"][slot]),
             Stage::Look => writeln!(writer.text, "    output.{} = {value};", ["color", "alpha", "size"][slot]),
+            Stage::Spawn => writeln!(writer.text, "    output.{} = {value};", ["position", "velocity"][slot]),
         };
     }
     writer.text

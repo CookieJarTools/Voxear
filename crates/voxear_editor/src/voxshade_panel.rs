@@ -1834,6 +1834,7 @@ pub fn offers(graph: &Graph, sub_graphs: &SubGraphs) -> Vec<Offer> {
     if graph.particles {
         offer("Update Output".into(), "Outputs", NodeKind::UpdateOutput);
         offer("Look Output".into(), "Outputs", NodeKind::LookOutput);
+        offer("Spawn Output".into(), "Outputs", NodeKind::SpawnOutput);
     } else if !graph.sub_graph {
         offer("Surface Output".into(), "Outputs", NodeKind::SurfaceOutput);
         offer("Vertex Output".into(), "Outputs", NodeKind::VertexOutput);
@@ -1961,7 +1962,7 @@ mod tests {
         let offered = offers(&graph, &Vec::new());
         let has = |kind: NodeKind| offered.iter().any(|offer| offer.kind == kind);
         assert!(has(NodeKind::Input { input: Input::Age }) && has(NodeKind::Input { input: Input::DeltaTime }));
-        assert!(has(NodeKind::UpdateOutput) && has(NodeKind::LookOutput));
+        assert!(has(NodeKind::UpdateOutput) && has(NodeKind::LookOutput) && has(NodeKind::SpawnOutput));
         assert!(!has(NodeKind::Input { input: Input::Uv }) && !has(NodeKind::SurfaceOutput) && !has(NodeKind::Surface));
         assert!(offered.iter().any(|offer| offer.label == "Sample map"));
         // And a shader is offered none of a particle's.

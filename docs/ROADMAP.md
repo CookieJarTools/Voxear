@@ -2859,7 +2859,7 @@ plain C# in a package (see Packages). They build on input and physics (M4) and, 
   either way. Manual: VoxShade's From a terminal. Tests: a pulsing glow built, wired and compiled through the
   calls, a loop and a missing port refused, a node's kind and numbers changed, a property taken out with its node,
   and a node added to a graph open in its panel.
-- VoxShade to come: a particle graph's properties set for each system, material variants, and work moved
+- VoxShade to come: material variants, and work moved
   to the vertex stage: the shader interface hands nothing from `vertex` to `surface` yet, and the vertex output
   every pass shares (mesh shaders included) would need values of the graph's own first (see
   [ARCHITECTURE.md](ARCHITECTURE.md#materials-and-voxshade)).
@@ -2933,6 +2933,16 @@ plain C# in a package (see Packages). They build on input and physics (M4) and, 
   `LifeLost`, `Forces`. `samples/Effects` has sparks bouncing down steps and a whirl in its dust. The manual's
   Force Fields. Tests: fields and blasts gathered without a GPU; on one, sparks landing, dying and bouncing on
   a floor, a field pulling either way, and a blast.
+- **Particle graphs' values on each system, and a Spawn Output ✅.** A particle graph's first eight numbers,
+  vectors and colours are read from the system that runs it (`input.values[n]`,
+  `GpuParticleSystem::graph_values`): each the system's own (`ParticleSystem::graph_values`, by the property's
+  number) or the graph's, which the engine hands over (`ParticleGraphInfo::values`). Rows under the system's
+  **Graph**, named as the graph names them; C# `SetGraphValue`, `GetGraphValue` and `ResetGraphValue` by place;
+  `field.set` from `vox`. A **Spawn Output** (Position, Velocity) is a third stage, `particleSpawn`, run for
+  each particle as it is born, from where the shape starts it; a graph with one has its system simulated. Manual:
+  Particle graphs. Tests: values read where the graph reads its properties, the ninth worked in, Spawn compiled
+  and its inputs kept to it, the script words, the Inspector's rows; on a GPU, one graph orange and in place on
+  one system, green and lifted on another.
 - **Particles sent out at a place ✅.** A playing Particle System sends out a burst anywhere: C#
   `ParticleSystem.Emit(count, position, velocity)`, or from one of its effect's emitters; `particles::emit` in
   Rust; `particles.emit` from `vox`. Each sets out from the system's shape round the place, on top of what it sends
@@ -3088,7 +3098,6 @@ plain C# in a package (see Packages). They build on input and physics (M4) and, 
   - particles in the fog volume, flipbooks blended by motion vectors, and anti-aliasing told about
     fast flat particles; a picture along a ribbon; a mesh's LODs and shadows for
     mesh particles
-  - particle graphs that take their properties from each system and say how particles are sent out
   - sleeping off screen, level of detail by distance, and the particle debugger
   - decals on hit, shadows cast by particles, blending in any order
 

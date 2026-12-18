@@ -1068,6 +1068,12 @@ pub enum Prop {
     /// A Particle System's row that only means something with an effect
     /// (see `particle_fx_props`).
     ParticleEffectField(crate::particle_fx_props::EffectField),
+    /// One of its particle graph's properties a Particle System sets for
+    /// itself, by its number in the graph; named as the graph names it.
+    ParticleGraphValue {
+        property: u32,
+        name: String,
+    },
     /// A value of the level's Storms (see `storm_props`).
     Storm(crate::storm_props::StormField),
     /// A value of an Obj's Nav Agent (see `nav_props`).
@@ -1271,7 +1277,7 @@ impl Prop {
             Prop::BlockWorld(_) => Part::BlockWorld,
             Prop::Plants(_) => Part::Foliage,
             Prop::Heat(field) => crate::heat_props::part(*field),
-            Prop::ParticleEffectField(_) => Part::ParticleSystem,
+            Prop::ParticleEffectField(_) | Prop::ParticleGraphValue { .. } => Part::ParticleSystem,
             Prop::Storm(_) => Part::Storms,
             Prop::Nav(_) => Part::NavAgent,
             Prop::NavArea(_) => Part::NavArea,
@@ -1771,6 +1777,7 @@ impl Prop {
             Prop::Plants(field) => crate::plants_props::key(*field),
             Prop::Heat(field) => crate::heat_props::key(*field),
             Prop::ParticleEffectField(field) => return crate::particle_fx_props::key(*field),
+            Prop::ParticleGraphValue { name, .. } => return crate::particle_fx_props::graph_key(name),
             Prop::Storm(field) => crate::storm_props::key(*field),
             Prop::Nav(field) => crate::nav_props::key(*field),
             Prop::NavArea(field) => crate::nav_props::area_key(*field),
@@ -2944,6 +2951,7 @@ pub fn props(world: &World, entity: Entity, part: &Part, types: &ScriptTypes) ->
                 ParticleTrails::Ribbon => vec![Prop::ParticleTrailWidth],
             });
             props.push(Prop::ParticleGraph);
+            props.extend(crate::particle_fx_props::graph_props(world, &system));
             props.push(Prop::ParticleLight);
             // How far its light reaches only while it casts one.
             if system.light > 0.0 {
@@ -3245,6 +3253,7 @@ pub fn label(prop: &Prop) -> String {
     let label = match prop {
         Prop::Heat(field) => return crate::heat_props::label(*field),
         Prop::ParticleEffectField(field) => return crate::particle_fx_props::label(*field),
+        Prop::ParticleGraphValue { name, .. } => return name.clone(),
         Prop::Storm(field) => return crate::storm_props::label(*field),
         Prop::Nav(field) => return crate::nav_props::label(*field),
         Prop::NavArea(field) => return crate::nav_props::area_label(*field),
@@ -4279,6 +4288,9 @@ pub fn get(game: &Game, types: &ScriptTypes, entity: Entity, prop: &Prop) -> Opt
         Prop::Plants(field) => return crate::plants_props::get(game, entity, *field),
         Prop::Heat(field) => return crate::heat_props::get(game, entity, *field),
         Prop::ParticleEffectField(field) => return crate::particle_fx_props::get(&game.engine.world, entity, *field),
+        Prop::ParticleGraphValue { property, .. } => {
+            return crate::particle_fx_props::graph_get(&game.engine.world, entity, *property);
+        }
         Prop::Storm(field) => return crate::storm_props::get(game, entity, *field),
         Prop::Nav(field) => return crate::nav_props::get(game, entity, *field),
         Prop::NavArea(field) => return crate::nav_props::area_get(game, entity, *field),
@@ -5230,6 +5242,9 @@ pub fn set(
         (Prop::Heat(field), value) => crate::heat_props::set(game, entity, *field, value),
         (Prop::ParticleEffectField(field), value) => {
             crate::particle_fx_props::set(&mut game.engine.world, entity, *field, value)
+        }
+        (Prop::ParticleGraphValue { property, .. }, value) => {
+            crate::particle_fx_props::graph_set(&mut game.engine.world, entity, *property, value)
         }
         (Prop::GroundFit(field), Value::Asset(label)) if crate::fit_props::is_picked(*field) => {
             let choice = crate::fit_props::choices(game, *field).into_iter().find(|(l, _)| *l == label);

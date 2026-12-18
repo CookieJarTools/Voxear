@@ -481,6 +481,57 @@ public readonly struct ParticleSystem : IEquatable<ParticleSystem>, IObjComponen
 	}
 
 	/// <summary>
+	/// Sets one of its particle graph's properties for this system alone, by the property's place among the graph's
+	/// numbers, vectors and colours, from 0, as the Inspector lists them under Graph: the first eight. One graph,
+	/// a swirl harder on each system.
+	/// <code>
+	/// whirl.SetGraphValue(0, 6f);
+	/// </code>
+	/// </summary>
+	public void SetGraphValue(int place, float number)
+	{
+		SetGraphValue(place, new Vector4(number, 0f, 0f, 0f));
+	}
+
+	/// <summary>Sets one of its particle graph's vector properties, as many numbers as it has.</summary>
+	public void SetGraphValue(int place, Vector4 value)
+	{
+		if (place >= 0)
+		{
+			NativeParticles.Set(Obj, NativeParticles.GraphValue + place, value);
+		}
+	}
+
+	/// <summary>Sets one of its particle graph's colour properties, as it looks on screen.</summary>
+	public void SetGraphValue(int place, Color color)
+	{
+		SetGraphValue(place, new Vector4(color.R, color.G, color.B, color.A));
+	}
+
+	/// <summary>
+	/// One of its particle graph's properties as this system has it: its own, or the graph's. A number in X, a colour as
+	/// it looks on screen; zero past the graph's.
+	/// </summary>
+	public Vector4 GetGraphValue(int place)
+	{
+		if (place < 0 || !NativeParticles.Get(Obj, NativeParticles.GraphValue + place, out var value))
+		{
+			return Vector4.Zero;
+		}
+
+		return value;
+	}
+
+	/// <summary>Sets one of its particle graph's properties back to the graph's own.</summary>
+	public void ResetGraphValue(int place)
+	{
+		if (place >= 0)
+		{
+			NativeParticles.Set(Obj, NativeParticles.ResetGraphValue + place, Vector4.Zero);
+		}
+	}
+
+	/// <summary>
 	/// Sends out <paramref name="count"/> particles at once, at its Obj, on top of what it sends out itself, as the
 	/// next frame steps it: a burst whenever something happens. Each sets out as its shape and speed say.
 	/// </summary>

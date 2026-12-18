@@ -403,6 +403,10 @@ pub struct ParticleSystem {
     /// Look where each is drawn.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub graph: Option<voxear_assets::AssetGuid>,
+    /// What it sets its particle graph's first properties to, in place of
+    /// the graph's own: one swirl harder than the next, from one graph.
+    #[serde(skip_serializing_if = "GraphValues::is_empty")]
+    pub graph_values: GraphValues,
     /// How its particles bend the picture when it is drawn as Distortion.
     #[serde(skip_serializing_if = "ParticleDistortion::is_default")]
     pub distortion: ParticleDistortion,
@@ -730,16 +734,155 @@ impl ParticleDistortion {
 /// Update, which only simulated particles run. A resource of the world,
 /// kept by whoever compiles the project's shaders; a graph not listed is
 /// not run.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct ParticleGraphs(pub std::collections::HashMap<voxear_assets::AssetGuid, ParticleGraphInfo>);
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct ParticleGraphInfo {
     pub number: u32,
     pub update: bool,
+    /// Whether it has a Spawn, which says where each particle starts and
+    /// how fast; only simulated particles run it, as an Update.
+    pub spawn: bool,
     /// The pictures its picture properties name, in their order, which a
     /// system using it hands it.
     pub pictures: [Option<voxear_assets::AssetGuid>; 3],
+    /// Its first properties that are not pictures, at most
+    /// [`PARTICLE_GRAPH_VALUES`], in its order, which each system using it
+    /// may set for itself.
+    pub values: Vec<ParticleGraphValue>,
+}
+
+/// How many of a particle graph's properties each system sets for itself.
+pub const PARTICLE_GRAPH_VALUES: usize = 8;
+
+/// One of a particle graph's properties that its systems set: its number
+/// in the graph, its name and kind, its default, a colour in linear light,
+/// and the range a slider shows, if it has one.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ParticleGraphValue {
+    pub property: u32,
+    pub name: String,
+    pub kind: GraphValueKind,
+    pub default: [f32; 4],
+    pub range: Option<[f32; 2]>,
+}
+
+/// What a particle graph's property holds, as a system sets it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum GraphValueKind {
+    #[default]
+    Number,
+    Vector2,
+    Vector3,
+    Vector4,
+    /// A colour, picked as it looks, without alpha or with it.
+    Color,
+    ColorAlpha,
+}
+
+impl GraphValueKind {
+    /// How many numbers it has.
+    pub fn width(self) -> usize {
+        match self {
+            Self::Number => 1,
+            Self::Vector2 => 2,
+            Self::Vector3 | Self::Color => 3,
+            Self::Vector4 | Self::ColorAlpha => 4,
+        }
+    }
+
+    pub fn is_color(self) -> bool {
+        matches!(self, Self::Color | Self::ColorAlpha)
+    }
+}
+
+/// What a Particle System sets one of its particle graph's properties to:
+/// the property by its number in the graph, and the value, a colour in
+/// linear light.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GraphValue {
+    pub property: u32,
+    pub set: [f32; 4],
+}
+
+/// What a Particle System sets of its particle graph's properties, at most
+/// [`PARTICLE_GRAPH_VALUES`], kept in place so a system copies as a plain
+/// value; written as a list.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct GraphValues([Option<GraphValue>; PARTICLE_GRAPH_VALUES]);
+
+/// The same values, in whatever places they are kept.
+impl PartialEq for GraphValues {
+    fn eq(&self, other: &Self) -> bool {
+        let same = |value: &GraphValue| other.get(value.property) == Some(value.set);
+        self.iter().count() == other.iter().count() && self.iter().all(same)
+    }
+}
+
+impl GraphValues {
+    pub fn is_empty(&self) -> bool {
+        self.0.iter().all(Option::is_none)
+    }
+
+    /// What it sets property `property` to, if it sets it.
+    pub fn get(&self, property: u32) -> Option<[f32; 4]> {
+        self.iter().find(|value| value.property == property).map(|value| value.set)
+    }
+
+    /// Sets property `property` to `set`, or with none, back to the
+    /// graph's own. False when it already sets as many as it can.
+    pub fn set(&mut self, property: u32, set: Option<[f32; 4]>) -> bool {
+        let at = self.0.iter().position(|kept| kept.is_some_and(|kept| kept.property == property));
+        let Some(set) = set else {
+            if let Some(at) = at {
+                self.0[at] = None;
+            }
+            return true;
+        };
+        let Some(at) = at.or_else(|| self.0.iter().position(Option::is_none)) else { return false };
+        self.0[at] = Some(GraphValue { property, set });
+        true
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = &GraphValue> {
+        self.0.iter().flatten()
+    }
+
+    /// The values a graph is handed: each of `graph`'s as this sets it, or its own.
+    pub fn handed(&self, graph: &ParticleGraphInfo) -> [[f32; 4]; PARTICLE_GRAPH_VALUES] {
+        let mut handed = [[0.0; 4]; PARTICLE_GRAPH_VALUES];
+        for (slot, value) in handed.iter_mut().zip(&graph.values) {
+            *slot = self.get(value.property).unwrap_or(value.default);
+        }
+        handed
+    }
+}
+
+impl Serialize for GraphValues {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_seq(self.iter())
+    }
+}
+
+impl<'de> Deserialize<'de> for GraphValues {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let values = Vec::<GraphValue>::deserialize(deserializer)?;
+        let mut kept = Self::default();
+        for value in values.into_iter().take(PARTICLE_GRAPH_VALUES) {
+            kept.set(value.property, Some(value.set));
+        }
+        Ok(kept)
+    }
+}
+
+/// The values `system`'s particle graph is handed, as it sets them or the
+/// graph has them; nothing for one without a graph the world knows.
+pub(crate) fn graph_values_of(world: &World, system: &ParticleSystem) -> [[f32; 4]; PARTICLE_GRAPH_VALUES] {
+    let graphs = world.resource::<ParticleGraphs>();
+    let found = system.graph.and_then(|guid| graphs.and_then(|graphs| graphs.0.get(&guid)));
+    found.map_or([[0.0; 4]; PARTICLE_GRAPH_VALUES], |graph| system.graph_values.handed(graph))
 }
 
 /// The particle graph `graph` names in `graphs`, and the textures of the
@@ -870,6 +1013,7 @@ impl Default for ParticleSystem {
             mesh: None,
             effect: None,
             graph: None,
+            graph_values: GraphValues::default(),
             distortion: ParticleDistortion::default(),
             sub_emitter: SubEmitter::default(),
             shown: ShownValues::default(),
@@ -921,7 +1065,7 @@ impl ParticleSystem {
         let mut needs = self.simulated_for();
         let known = self.graph.and_then(|guid| graphs.map(|graphs| graphs.0.get(&guid)));
         if let Some(found) = known
-            && !found.is_some_and(|graph| graph.update)
+            && !found.is_some_and(|graph| graph.update || graph.spawn)
         {
             needs.retain(|&need| need != "Graph");
         }
@@ -1183,6 +1327,7 @@ pub(crate) fn gather(
             let mut drawn = GpuParticleSystem { seed: seed_of(own, system, emitter), ..drawn };
             // Its particle graph, by its number; and kept or worked out where drawn, as the graph's Update says.
             (drawn.graph, drawn.graph_pictures) = graph_of(world, system.graph);
+            drawn.graph_values = graph_values_of(world, system);
             let simulated = system.is_simulated_with(graphs);
             drawn.flags = if simulated { drawn.flags | SIMULATED } else { drawn.flags & !SIMULATED };
             // Drawn as meshes: nothing until its model is loaded.

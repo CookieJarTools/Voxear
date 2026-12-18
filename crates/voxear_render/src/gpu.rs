@@ -1761,6 +1761,9 @@ pub struct GpuParticleSystem {
     pub place_first: u32,
     pub place_count: u32,
     pub _place_pad: [u32; 2],
+    /// The values its particle graph reads for its first properties, as
+    /// the system sets them or the graph has them.
+    pub graph_values: [[f32; 4]; 8],
 }
 
 /// A particle striking what the main view sees, as the step writes it for a
@@ -2137,7 +2140,10 @@ mod tests {
         assert_eq!(size_of::<GpuUiPanel>(), 48);
         assert_eq!(size_of::<GpuSmoke>(), 96);
         assert_eq!(size_of::<GpuMist>(), 64);
-        assert_eq!(size_of::<GpuParticleSystem>(), 64 + 16 * 9 + 64 * 3 + 128 + 16 + 64 + 16 * 10 + 16 + 128 + 16 + 16);
+        assert_eq!(
+            size_of::<GpuParticleSystem>(),
+            64 + 16 * 9 + 64 * 3 + 128 + 16 + 64 + 16 * 10 + 16 + 128 + 16 + 16 + 128
+        );
         assert_eq!(size_of::<GpuParticle>(), 36);
         assert_eq!(
             size_of::<GpuParticleSim>(),

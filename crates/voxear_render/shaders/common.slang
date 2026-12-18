@@ -1882,6 +1882,9 @@ struct ParticleSystem
     uint placeFirst;
     uint placeCount;
     uint2 placePad;
+    // The values its particle graph reads for its first properties (PARTICLE_GRAPH_VALUES), as the system sets them
+    // or the graph has them.
+    float4 graphValues[8];
 };
 
 // A simulated particle, kept from frame to frame (GpuParticle in src/gpu.rs): where it is and how fast it goes, in

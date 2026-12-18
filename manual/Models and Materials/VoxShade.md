@@ -57,7 +57,7 @@ Pick a node and its values show at the top of the side:
 | Noise | **Random**: a number from 0 to 1 that looks random and is the same for the same seed |
 | Custom | **Slang**: code of your own (see [Slang nodes](#slang-nodes)) |
 | Sub-graphs | Each of the project's sub-graphs |
-| Outputs | **Surface Output** sets the surface's colour, alpha, normal, metallic, roughness and emission. **Vertex Output** moves each vertex. **Light Output** replaces the standard lighting with your own. In a particle graph, **Update Output** and **Look Output** instead |
+| Outputs | **Surface Output** sets the surface's colour, alpha, normal, metallic, roughness and emission. **Vertex Output** moves each vertex. **Light Output** replaces the standard lighting with your own. In a particle graph, **Update Output**, **Look Output** and **Spawn Output** instead |
 
 Most Math nodes work on numbers of any width: wire a Vector 3 into an Add and it adds Vector 3s. A single number wired in beside a vector stands for that number in every place.
 
@@ -75,7 +75,7 @@ The shader declares the code once as a function, and calls it once for the same 
 
 ## Particle graphs
 
-A particle graph moves and draws a Particle System's particles where its settings leave off: its **Update Output** each step of the simulation, its **Look Output** where each particle is drawn. Its search offers a particle's inputs, Age, Life, Seed, Velocity, Delta Time, Particle Color and Particle Size, in place of a surface's, and its previews show a particle's life lived from left to right across the ball. Its properties are worked into it as the numbers they are set to. A picture property names its picture on its **Picture** row, as no material picks one for it; a particle graph reads three pictures at most, at their full size. How a system picks one and what each output does is in [[Particle Systems]].
+A particle graph moves and draws a Particle System's particles where its settings leave off: its **Update Output** each step of the simulation, its **Look Output** where each particle is drawn, its **Spawn Output** as each is sent out. Its search offers a particle's inputs, Age, Life, Seed, Velocity, Delta Time, Particle Color and Particle Size, in place of a surface's, and its previews show a particle's life lived from left to right across the ball. Its first eight numbers, vectors and colours are each system's to set, starting as the graph has them; any after those are worked into it as the numbers they are set to. A picture property names its picture on its **Picture** row, as no material picks one for it; a particle graph reads three pictures at most, at their full size. How a system picks one and what each output does is in [[Particle Systems]].
 
 ## Sub-graphs
 

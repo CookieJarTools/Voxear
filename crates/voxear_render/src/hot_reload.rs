@@ -129,7 +129,7 @@ pub struct CustomCode {
     /// `shaders/look_custom.slang`). Empty compiles to none.
     pub look: String,
     /// `project_particle_graphs.slang`, which defines
-    /// `customParticleUpdate` and `customParticleLook` (see
+    /// `customParticleUpdate`, `customParticleLook` and `customParticleSpawn` (see
     /// `shaders/particle_custom.slang`). Empty compiles to none.
     pub particles: String,
 }
@@ -159,6 +159,10 @@ void customParticleUpdate(uint graph, ParticleUpdateInput input, inout ParticleU
 }
 
 void customParticleLook(uint graph, ParticleLookInput input, inout ParticleLookOutput output)
+{
+}
+
+void customParticleSpawn(uint graph, ParticleSpawnInput input, inout ParticleSpawnOutput output)
 {
 }
 ";

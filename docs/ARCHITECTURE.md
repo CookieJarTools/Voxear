@@ -3969,11 +3969,18 @@ effect: the project's graphs go into `project_particle_graphs.slang`, a switch o
 project's custom shaders, so stepping and drawing stay one dispatch and one pipeline for every system, and a
 system without a graph pays one branch on a number the same for its whole chunk. The registry keeps particle
 graphs apart from shaders and numbers them by path (`shaders::ParticleGraph`); the engine hands the numbers to
-the renderer as the `ParticleGraphs` resource, which also says which graphs have an Update, so a system knows
+the renderer as the `ParticleGraphs` resource, which also says which graphs have an Update or a Spawn, so a system knows
 whether to keep its particles (`ParticleSystem::simulated_by`). A graph's Update reads the particle in the
 world, whatever its system's space, and its Seed is made from the same number in the step and in drawing, so
-the two stages see one particle. A particle graph's properties are folded in as constants for now: values set
-for each system wait on a store of them beside the system's own. Its picture properties name their pictures in
+the two stages see one particle. A particle graph's first eight properties that are not pictures are read from
+the system (`input.values[n]`, `GpuParticleSystem::graph_values`), each the system's own
+(`ParticleSystem::graph_values`, kept by the property's number in the graph so a rename keeps it) or the graph's
+default, which the engine hands over with the graph's number (`ParticleGraphInfo::values`); any after them are
+folded in as constants. Chose a fixed eight float4s on each system over a buffer of the graph's own: the system's
+record is read anyway, a graph rarely has more, and a system's values copy with it as plain data. A **Spawn
+Output** is a third stage, `particleSpawn`, which the step calls for each particle born, after the shape and speed
+place it and before it is flown to its age, in the world; a graph with one has its system simulated, as with an
+Update. Its picture properties name their pictures in
 the graph; the engine loads them with the system's own pictures, and the system hands its graph up to three by
 their textures in the room left beside its graph's number, which `particleGraphPicture` reads at full size, as
 the step and the vertices have no pixels to choose a smaller one by.

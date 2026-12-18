@@ -187,8 +187,9 @@ pub struct ShaderRegistry {
 }
 
 /// A VoxShade particle graph as the particle shaders call it: its asset,
-/// path and number, its compiled Slang, whether it has an Update and a
-/// Look, or what stops it compiling.
+/// path and number, its compiled Slang, whether it has an Update, a Look
+/// and a Spawn, or what stops it compiling, and the properties its systems
+/// set for themselves.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ParticleGraph {
     pub guid: AssetGuid,
@@ -197,7 +198,9 @@ pub struct ParticleGraph {
     pub source: String,
     pub update: bool,
     pub look: bool,
+    pub spawn: bool,
     pub error: Option<String>,
+    pub values: Vec<voxear_render::ParticleGraphValue>,
     /// The pictures its picture properties name, in their order.
     pub pictures: [Option<AssetGuid>; 3],
 }
@@ -230,6 +233,7 @@ impl ShaderRegistry {
                     .map_err(|errors| graph_errors(&graph, &errors));
                 let has = |stage| compiled.as_ref().is_ok_and(|c| c.stages.iter().any(|(s, _)| *s == stage));
                 let (update, look) = (has(voxear_voxshade::Stage::Update), has(voxear_voxshade::Stage::Look));
+                let spawn = has(voxear_voxshade::Stage::Spawn);
                 let (source, error) = match compiled {
                     Ok(compiled) => (compiled.source, None),
                     Err(error) => (String::new(), Some(error)),
@@ -239,7 +243,8 @@ impl ShaderRegistry {
                 for (slot, property) in pictures.iter_mut().zip(named) {
                     *slot = property.picture;
                 }
-                ParticleGraph { guid, path, number, source, update, look, error, pictures }
+                let values = graph_values(&graph);
+                ParticleGraph { guid, path, number, source, update, look, spawn, error, pictures, values }
             })
             .collect();
         let builtin = BuiltinShader::ALL.into_iter().map(|shader| {
@@ -274,7 +279,9 @@ impl ShaderRegistry {
         let info = |graph: &ParticleGraph| voxear_render::ParticleGraphInfo {
             number: graph.number,
             update: graph.update,
+            spawn: graph.spawn,
             pictures: graph.pictures,
+            values: graph.values.clone(),
         };
         voxear_render::ParticleGraphs(compiled.map(|graph| (graph.guid, info(graph))).collect())
     }
@@ -436,10 +443,36 @@ fn graph_errors(graph: &voxear_voxshade::Graph, errors: &[voxear_voxshade::Compi
     errors.iter().map(at).collect::<Vec<_>>().join("; ")
 }
 
+/// A particle graph's first properties that are not pictures, which each
+/// system that runs it sets for itself.
+fn graph_values(graph: &voxear_voxshade::Graph) -> Vec<voxear_render::ParticleGraphValue> {
+    use voxear_render::GraphValueKind as Kind;
+    use voxear_voxshade::PropertyKind;
+    let kind = |kind: PropertyKind| match kind {
+        PropertyKind::Vector2 => Kind::Vector2,
+        PropertyKind::Vector3 => Kind::Vector3,
+        PropertyKind::Vector4 => Kind::Vector4,
+        PropertyKind::Color => Kind::Color,
+        PropertyKind::ColorAlpha => Kind::ColorAlpha,
+        _ => Kind::Number,
+    };
+    let values = graph.properties.iter().filter(|property| property.kind != PropertyKind::Picture);
+    values
+        .take(voxear_voxshade::PARTICLE_VALUES)
+        .map(|property| voxear_render::ParticleGraphValue {
+            property: property.id.0,
+            name: property.name.clone(),
+            kind: kind(property.kind),
+            default: voxear_voxshade::particle_value_default(property),
+            range: property.range,
+        })
+        .collect()
+}
+
 /// The code a project's particle graphs compile into the particle shaders
 /// as (`project_particle_graphs.slang`; see `shaders/particle_custom.slang`):
 /// each in a namespace of its own, named for its number, and
-/// `customParticleUpdate` and `customParticleLook`, which call the one a
+/// `customParticleUpdate`, `customParticleLook` and `customParticleSpawn`, which call the one a
 /// system names by its number. Empty for a project without any, which
 /// compiles to none.
 pub fn particle_dispatch_code(registry: &ShaderRegistry) -> String {
@@ -453,7 +486,8 @@ pub fn particle_dispatch_code(registry: &ShaderRegistry) -> String {
         let n = graph.number;
         code += &format!("namespace particle_graph_{n}\n{{\n#line 1 \"{}\"\n{}\n}}\n\n", graph.path, graph.source);
     }
-    let stages: [(&str, fn(&ParticleGraph) -> bool); 2] = [("Update", |graph| graph.update), ("Look", |graph| graph.look)];
+    let stages: [(&str, fn(&ParticleGraph) -> bool); 3] =
+        [("Update", |graph| graph.update), ("Look", |graph| graph.look), ("Spawn", |graph| graph.spawn)];
     for (stage, has) in stages {
         code += &format!(
             "void customParticle{stage}(uint graph, Particle{stage}Input input, inout Particle{stage}Output output)\n\

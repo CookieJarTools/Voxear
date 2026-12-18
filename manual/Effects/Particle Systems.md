@@ -166,14 +166,29 @@ Trails are coloured and lit as their particles are, and drawn soft-edged without
 
 When the settings can't do what you want, a **particle graph** can: a VoxShade graph (see [[VoxShade]]) that moves and draws the particles, where the settings leave off. Make one with **New Shader… > Particle Graph**, and pick it in the system's **Graph** row.
 
-A particle graph has two outputs, each optional:
+A particle graph has three outputs, each optional:
 
 - **Update Output** runs for every particle at each step of the simulation. Its **Force** pushes the particle, in metres a second each second; its **Velocity** sets how fast and which way it goes after that. Wind, turbulence, Force Fields and gravity move it first, and Drag and collision still apply after.
 - **Look Output** runs where each particle is drawn. Its **Color**, **Alpha** and **Size** take the place of what the system's colour and size over life give.
+- **Spawn Output** runs once for each particle as it's sent out. Its **Position** says where the particle starts, in the world, and its **Velocity** how fast and which way it sets off. Its **Position** and **Velocity** inputs are where the system's shape starts it and how fast its speed sends it, so a graph can add to them, or start particles in a shape of its own: a spiral, a word, the points of a star.
 
-An output's input left empty keeps what the settings give. The graph's nodes read the particle's **Age**, its **Life** lived from 0 to 1, a **Seed** of its own from 0 to 1, its **Velocity** and **Position**, the **Object Position** of the system's Obj, **Time**, and in the Update **Delta Time**, in the Look the **Particle Color** and **Particle Size** the settings give.
+An output's input left empty keeps what the settings give. The graph's nodes read the particle's **Age**, its **Life** lived from 0 to 1, a **Seed** of its own from 0 to 1, its **Velocity** and **Position**, the **Object Position** of the system's Obj, **Time**, and in the Update **Delta Time**, in the Look the **Particle Color** and **Particle Size** the settings give. As it's sent out a particle has no Age or Life yet.
 
-A graph with an Update has its system simulated; one with only a Look leaves it worked out from its age. A graph's properties are its own settings, set in the graph and worked into it as numbers. It can read up to three pictures, each named on its picture property's **Picture** row, for colours or patterns along a particle's life. The Look draws flat particles; meshes and trails are drawn as the settings say.
+A graph with an Update or a Spawn has its system simulated; one with only a Look leaves it worked out from its age.
+
+### A graph's values on each system
+
+A graph's numbers, vectors and colours are each system's to set: they're listed under the system's **Graph** row, named as the graph names them, each starting as the graph has it. One swirl graph can pull one fire hard and another gently. Set one back to the graph's value and it follows the graph again when you change it there. The first eight of a graph's properties, pictures aside, are set this way; any after them are worked in as the graph has them.
+
+```csharp
+// The graph's first value, the swirl, harder on this fire; its second, a colour, blue.
+fire.SetGraphValue(0, 6f);
+fire.SetGraphValue(1, new Color(0.3f, 0.5f, 1f));
+fire.ResetGraphValue(0);
+```
+
+A value is named by its place among the graph's values, from 0, in the order the Inspector lists them. `vox editor call field.set` sets them by their rows, `graph_` and the property's name, such as `graph_swirl`.
+ It can read up to three pictures, each named on its picture property's **Picture** row, for colours or patterns along a particle's life. The Look draws flat particles; meshes and trails are drawn as the settings say.
 
 From a script, `system.Graph` takes a `ParticleGraph` field picked in the Inspector, and `ParticleGraph.None` takes it off. `system.Texture` takes a built-in texture such as `ParticleTexture.Puff`, or one of the project's pictures with `ParticleTexture.Of`, with its `Tiles`, `Animate` and `Upright`; `system.Mesh` a built-in mesh such as `ParticleMesh.Chunk`, or a model's with `ParticleMesh.Of`.
 
@@ -425,4 +440,4 @@ A `ParticleHit` has the `Point` struck, the `Normal` of the surface there, the `
 
 ## What's coming
 
-Still to come: a picture along a ribbon, mesh particles that cast shadows, mist and dust in the fog, and particle graphs that take their properties from each system.
+Still to come: a picture along a ribbon, mesh particles that cast shadows, and mist and dust in the fog.

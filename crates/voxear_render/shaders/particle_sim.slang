@@ -499,6 +499,26 @@ void simulateMain(uint3 id : SV_DispatchThreadID)
             start = transform(system->model, float4(from, 1.0)).xyz - system->moved * back;
             velocity = transform(system->model, float4(velocity, 0.0)).xyz;
         }
+        if (system->graph != 0)
+        {
+            // The particle graph's say on where it starts and how fast it sets off, in the world.
+            // Kept in its Obj's space unless in the world, at a place or not.
+            ParticleSpawnInput given;
+            uint numbered = (flags & PARTICLES_MESH) != 0 ? particle.seed & ~PARTICLE_TURNED : particle.seed;
+            given.seed = particleGraphSeed(particleHash(numbered));
+            given.position = inWorld ? start : transform(system->model, float4(start, 1.0)).xyz;
+            given.velocity = inWorld ? velocity : transform(system->model, float4(velocity, 0.0)).xyz;
+            given.objectPosition = transform(system->model, float4(0.0, 0.0, 0.0, 1.0)).xyz;
+            given.time = sim->time;
+            given.values = system->graphValues;
+            given.pictures = system->graphPictures;
+            ParticleSpawnOutput made;
+            made.position = given.position;
+            made.velocity = given.velocity;
+            customParticleSpawn(system->graph, given, made);
+            start = inWorld ? made.position : transform(system->toLocal, float4(made.position, 1.0)).xyz;
+            velocity = inWorld ? made.velocity : transform(system->toLocal, float4(made.velocity, 0.0)).xyz;
+        }
         particle.age = age;
         particle.position = particleFlown(pull, drag, system->speedCurve, speedKeys, start, velocity, age, particle.life);
         particle.velocity = particleSpeedAfter(pull, drag, velocity, age);
@@ -584,6 +604,7 @@ void simulateMain(uint3 id : SV_DispatchThreadID)
             given.objectPosition = transform(system->model, float4(0.0, 0.0, 0.0, 1.0)).xyz;
             given.time = sim->time;
             given.deltaTime = step;
+            given.values = system->graphValues;
             given.pictures = system->graphPictures;
             ParticleUpdateOutput made;
             made.force = 0.0;

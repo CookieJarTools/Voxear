@@ -8,7 +8,8 @@
 use voxear_ecs::{Entity, World};
 use voxear_engine::{linear, srgb};
 use voxear_render::{
-    EffectValue, EffectValueKind, MAX_SUB_COUNT, ParticleEffectOpen, ParticleEffects, ParticleEvent, ParticleSystem,
+    EffectValue, EffectValueKind, GraphValueKind, MAX_SUB_COUNT, ParticleEffectOpen, ParticleEffects, ParticleEvent,
+    ParticleSystem,
 };
 use voxear_scene::Name;
 
@@ -172,10 +173,124 @@ pub fn set(world: &mut World, entity: Entity, field: EffectField, value: Value) 
     true
 }
 
+/// The particle graph `system` runs, as the world knows it.
+fn graph_of<'a>(world: &'a World, system: &ParticleSystem) -> Option<&'a voxear_render::ParticleGraphInfo> {
+    world.resource::<voxear_render::ParticleGraphs>()?.0.get(&system.graph?)
+}
+
+/// A row for each of its particle graph's properties that a system sets
+/// for itself, under its Graph, named as the graph names it.
+pub fn graph_props(world: &World, system: &ParticleSystem) -> Vec<Prop> {
+    let Some(graph) = graph_of(world, system) else { return Vec::new() };
+    let row = |value: &voxear_render::ParticleGraphValue| Prop::ParticleGraphValue {
+        property: value.property,
+        name: value.name.clone(),
+    };
+    graph.values.iter().map(row).collect()
+}
+
+/// The row's name for `field.set` and a prefab's locks: `graph_` and the
+/// property's name, in lower case with underscores.
+pub fn graph_key(name: &str) -> String {
+    let words: Vec<String> =
+        name.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(str::to_lowercase).collect();
+    format!("graph_{}", words.join("_"))
+}
+
+pub fn graph_get(world: &World, entity: Entity, property: u32) -> Option<Value> {
+    let system = world.get::<ParticleSystem>(entity)?;
+    let found = graph_of(world, system)?.values.iter().find(|value| value.property == property)?;
+    let set = system.graph_values.get(property).unwrap_or(found.default);
+    Some(match found.kind {
+        GraphValueKind::Number => Value::Number(set[0]),
+        GraphValueKind::Color | GraphValueKind::ColorAlpha => {
+            Value::Color(srgb([set[0], set[1], set[2]]).map(|c| (c * 1000.0).round() / 1000.0))
+        }
+        kind => Value::Vector(set[..kind.width()].to_vec()),
+    })
+}
+
+/// Sets one of its graph's values from the Inspector: its own again once
+/// set back to the graph's, and so following the graph's changes.
+pub fn graph_set(world: &mut World, entity: Entity, property: u32, value: Value) -> bool {
+    let Some(system) = world.get::<ParticleSystem>(entity) else { return false };
+    let Some(found) = graph_of(world, system).and_then(|graph| graph.values.iter().find(|v| v.property == property))
+    else {
+        return false;
+    };
+    let mut set = system.graph_values.get(property).unwrap_or(found.default);
+    match (found.kind, value) {
+        (GraphValueKind::Number, Value::Number(n)) => set[0] = found.range.map_or(n, |[low, high]| n.clamp(low, high)),
+        (GraphValueKind::Color | GraphValueKind::ColorAlpha, Value::Color(c)) => {
+            let [r, g, b] = linear(c.map(|c| c.max(0.0)));
+            set[..3].copy_from_slice(&[r, g, b]);
+        }
+        (kind, Value::Vector(v)) if v.len() == kind.width() && !kind.is_color() => set[..v.len()].copy_from_slice(&v),
+        _ => return false,
+    }
+    let own = (set != found.default).then_some(set);
+    world.get_mut::<ParticleSystem>(entity).is_some_and(|system| system.graph_values.set(property, own))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use voxear_render::{EffectRef, Emitter, ParticleEffect, SubEmitter};
+
+    #[test]
+    fn a_systems_graph_values_are_rows_named_by_the_graph_set_by_the_propertys_number() {
+        use voxear_render::{ParticleGraphInfo, ParticleGraphValue, ParticleGraphs};
+        let mut world = World::new();
+        let guid = voxear_assets::AssetGuid::new_random();
+        let value = |property: u32, name: &str, kind, default| ParticleGraphValue {
+            property,
+            name: name.into(),
+            kind,
+            default,
+            range: Some([0.0, 10.0]),
+        };
+        let values = vec![
+            value(3, "Swirl Strength", GraphValueKind::Number, [2.0; 4]),
+            value(7, "tint", GraphValueKind::Color, [1.0, 1.0, 1.0, 1.0]),
+            value(8, "push", GraphValueKind::Vector3, [0.0; 4]),
+        ];
+        world.insert_resource(ParticleGraphs([(guid, ParticleGraphInfo { values, ..Default::default() })].into()));
+        let obj = world.spawn((ParticleSystem { graph: Some(guid), ..ParticleSystem::default() },));
+        let system = *world.get::<ParticleSystem>(obj).unwrap();
+        let rows = graph_props(&world, &system);
+        let keys: Vec<String> = rows
+            .iter()
+            .map(|row| match row {
+                Prop::ParticleGraphValue { name, .. } => graph_key(name),
+                _ => unreachable!(),
+            })
+            .collect();
+        assert_eq!(keys, ["graph_swirl_strength", "graph_tint", "graph_push"]);
+        assert_eq!(graph_get(&world, obj, 3), Some(Value::Number(2.0)), "the graph's own");
+        assert!(graph_set(&mut world, obj, 3, Value::Number(40.0)));
+        assert_eq!(graph_get(&world, obj, 3), Some(Value::Number(10.0)), "kept within its range");
+        assert!(graph_set(&mut world, obj, 7, Value::Color([0.5, 0.5, 0.5])));
+        assert_eq!(graph_get(&world, obj, 7), Some(Value::Color([0.5, 0.5, 0.5])), "as it looks");
+        assert!(graph_set(&mut world, obj, 8, Value::Vector(vec![0.0, 1.0, 0.0])));
+        assert!(!graph_set(&mut world, obj, 8, Value::Vector(vec![1.0])), "three numbers");
+        assert!(!graph_set(&mut world, obj, 99, Value::Number(1.0)), "not the graph's");
+        let kept = world.get::<ParticleSystem>(obj).unwrap().graph_values;
+        assert_eq!(kept.get(8), Some([0.0, 1.0, 0.0, 0.0]));
+        assert!((kept.get(7).unwrap()[0] - 0.214).abs() < 0.01, "kept in linear light");
+        // Set back to the graph's, it is the graph's again.
+        assert!(graph_set(&mut world, obj, 3, Value::Number(2.0)));
+        assert_eq!(world.get::<ParticleSystem>(obj).unwrap().graph_values.get(3), None);
+        // Written in the scene by the property's number, and read back so.
+        let toml = toml::to_string(world.get::<ParticleSystem>(obj).unwrap()).unwrap();
+        assert!(toml.contains("property = 8"), "{toml}");
+        let read: ParticleSystem = toml::from_str(&toml).unwrap();
+        assert_eq!(read.graph_values, kept_without(kept, 3));
+    }
+
+    fn kept_without(mut values: voxear_render::GraphValues, property: u32) -> voxear_render::GraphValues {
+        values.set(property, None);
+        values
+    }
 
     #[test]
     fn an_open_effects_emitters_pick_their_sub_emitter_and_what_they_show_and_its_player_sets_those() {

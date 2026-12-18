@@ -150,7 +150,7 @@ pub fn compile_with(graph: &Graph, options: Options) -> Result<Compiled, Vec<Com
             }
             Stage::Vertex => format!("float3 vertex({} props, VertexInput input)", graph.name),
             Stage::Light => format!("float3 light({} props, LightInput light, SurfaceOutput surface)", graph.name),
-            Stage::Update | Stage::Look => unreachable!("a shader has no particle stages"),
+            Stage::Update | Stage::Look | Stage::Spawn => unreachable!("a shader has no particle stages"),
         };
         let _ = write!(source, "\n{head}\n{{\n{}}}\n", emit::body(graph, program, *stage, plan));
     }
@@ -190,9 +190,10 @@ fn misplaced_outputs(graph: &Graph) -> Vec<CompileError> {
     let what = if graph.sub_graph {
         "a sub-graph gives what it works out through its Sub-graph Output"
     } else if graph.particles {
-        "a particle graph draws no surface: it ends in an Update Output or a Look Output"
+        "a particle graph draws no surface: it ends in an Update, Look or Spawn Output"
     } else {
-        "a shader's graph ends in a Surface, Vertex or Light Output; an Update or Look Output is a particle graph's"
+        "a shader's graph ends in a Surface, Vertex or Light Output; \
+         an Update, Look or Spawn Output is a particle graph's"
     };
     graph
         .nodes
@@ -208,10 +209,34 @@ fn misplaced_outputs(graph: &Graph) -> Vec<CompileError> {
 /// to its graph in the room of three numbers.
 pub const PARTICLE_PICTURES: usize = 3;
 
+/// How many of a particle graph's properties each system that runs it sets
+/// for itself: its first numbers, vectors and colours, in its order. Any
+/// past them are worked in as their defaults.
+pub const PARTICLE_VALUES: usize = 8;
+
+/// Where a particle graph's property `property` is among the values a
+/// system hands its graph: its place among the graph's properties that are
+/// not pictures, when within `PARTICLE_VALUES`.
+pub fn particle_value_slot(graph: &Graph, property: PropertyId) -> Option<usize> {
+    let values = graph.properties.iter().filter(|p| p.kind != PropertyKind::Picture);
+    values.take(PARTICLE_VALUES).position(|p| p.id == property)
+}
+
+/// The value a system hands a particle graph for `property` when it sets
+/// none of its own: its default, a colour in linear light.
+pub fn particle_value_default(property: &graph::Property) -> [f32; 4] {
+    match property.kind {
+        PropertyKind::Color | PropertyKind::ColorAlpha => lower::linear(property.default),
+        _ => property.default,
+    }
+}
+
 /// A particle graph compiled: its Update stage as `particleUpdate`, which
-/// the simulation calls for each particle at each step, and its Look stage
-/// as `particleLook`, which drawing calls; either left out when it sets
-/// nothing. Its properties are its own settings, worked into it as numbers.
+/// the simulation calls for each particle at each step, its Look stage as
+/// `particleLook`, which drawing calls, and its Spawn stage as
+/// `particleSpawn`, which the simulation calls as each is sent out; any
+/// left out that sets nothing. Its first properties are read from the
+/// values its system hands it (`PARTICLE_VALUES`).
 fn compile_particles(graph: &Graph, options: Options) -> Result<Compiled, Vec<CompileError>> {
     let pictures = graph.properties.iter().filter(|p| p.kind == PropertyKind::Picture).count();
     if pictures > PARTICLE_PICTURES {
@@ -232,7 +257,7 @@ fn compile_particles(graph: &Graph, options: Options) -> Result<Compiled, Vec<Co
         return Err(errors);
     }
     if programs.is_empty() {
-        let message = "wire something into an Update Output or a Look Output".to_string();
+        let message = "wire something into an Update, Look or Spawn Output".to_string();
         return Err(vec![CompileError { node: None, message }]);
     }
     let mut nodes = HashMap::new();
@@ -244,6 +269,7 @@ fn compile_particles(graph: &Graph, options: Options) -> Result<Compiled, Vec<Co
         stages.push((*stage, cost::program(program, &plan, &mut nodes)));
         let head = match stage {
             Stage::Update => "void particleUpdate(ParticleUpdateInput input, inout ParticleUpdateOutput output)",
+            Stage::Spawn => "void particleSpawn(ParticleSpawnInput input, inout ParticleSpawnOutput output)",
             _ => "void particleLook(ParticleLookInput input, inout ParticleLookOutput output)",
         };
         let _ = write!(source, "\n{head}\n{{\n{}}}\n", emit::body(graph, program, *stage, &plan));
@@ -256,7 +282,7 @@ fn compile_particles(graph: &Graph, options: Options) -> Result<Compiled, Vec<Co
 /// inputs. It is compiled in the first stage its nodes can all run in.
 fn compile_sub_graph(graph: &Graph, options: Options) -> Result<Compiled, Vec<CompileError>> {
     let mut first_wrong = None;
-    for stage in [Stage::Surface, Stage::Light, Stage::Vertex, Stage::Update, Stage::Look] {
+    for stage in [Stage::Surface, Stage::Light, Stage::Vertex, Stage::Update, Stage::Look, Stage::Spawn] {
         let program = match lower::lower(graph, stage, options.library) {
             Ok(Some(program)) => program,
             Ok(None) => {
@@ -279,6 +305,7 @@ fn compile_sub_graph(graph: &Graph, options: Options) -> Result<Compiled, Vec<Co
             Stage::Vertex => "VertexInput input",
             Stage::Update => "ParticleUpdateInput input",
             Stage::Look => "ParticleLookInput input",
+            Stage::Spawn => "ParticleSpawnInput input",
         };
         let inputs = graph.inputs.iter().map(|pin| match pin.picture {
             true => format!("Picture {}", pin.name),

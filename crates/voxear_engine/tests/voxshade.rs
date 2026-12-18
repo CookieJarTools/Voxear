@@ -357,6 +357,17 @@ fn particles_seen(
     graph: Option<AssetGuid>,
     pictures: Option<voxear_render::ParticlePictures>,
 ) -> (usize, f32, Vec<u8>) {
+    particles_set(renderer, graphs, graph, pictures, voxear_render::GraphValues::default())
+}
+
+/// The same, with the system setting its graph's values as `graph_values` say.
+fn particles_set(
+    renderer: &mut Renderer,
+    graphs: &voxear_render::ParticleGraphs,
+    graph: Option<AssetGuid>,
+    pictures: Option<voxear_render::ParticlePictures>,
+    graph_values: voxear_render::GraphValues,
+) -> (usize, f32, Vec<u8>) {
     use voxear_render::{ParticleBlend, ParticlePlayback, ParticleSystem};
     let mut world = World::new();
     if let Some(pictures) = pictures {
@@ -384,6 +395,7 @@ fn particles_seen(
         blend: ParticleBlend::Additive,
         lit: false,
         graph,
+        graph_values,
         ..ParticleSystem::default()
     };
     let mut time = 10.0;
@@ -477,6 +489,75 @@ fn a_particle_graph_colours_particles_where_drawn_and_moves_them_each_step() {
     assert!(rising_height + 40.0 < plain_height, "{rising_height} against {plain_height}");
     // The Look alone moves nothing: drawn where they fall, as without a graph.
     assert!((tint_height - plain_height).abs() < 15.0, "{tint_height} against {plain_height}");
+}
+
+/// A particle graph whose systems set its two properties: the colour its
+/// Look draws particles, orange unless set, and how far above where its
+/// system's shape starts them its Spawn sends them out, none unless set.
+fn lifted() -> Graph {
+    let mut g = Graph { name: "Lifted".into(), particles: true, ..Graph::default() };
+    let tint = g.add_property("tint", PropertyKind::Color, [1.0, 0.7, 0.4, 1.0]);
+    let lift = g.add_property("lift", PropertyKind::Number, [0.0; 4]);
+    let look = g.add(NodeKind::LookOutput, [0.0; 2]);
+    let colour = g.add(NodeKind::Property { property: tint }, [0.0; 2]);
+    g.link(colour, 0, look, 0);
+    let start = g.add(NodeKind::Input { input: Input::Position }, [0.0; 2]);
+    let up = g.add(NodeKind::Combine { ty: Ty::Float3 }, [0.0; 2]);
+    let height = g.add(NodeKind::Property { property: lift }, [0.0; 2]);
+    g.link(height, 0, up, 1);
+    let raised = g.add(NodeKind::Math { op: MathOp::Add }, [0.0; 2]);
+    g.link(start, 0, raised, 0);
+    g.link(up, 0, raised, 1);
+    let spawn = g.add(NodeKind::SpawnOutput, [0.0; 2]);
+    g.link(raised, 0, spawn, 0);
+    g
+}
+
+#[test]
+fn one_particle_graph_draws_each_system_as_it_sets_its_values_and_its_spawn_says_where_particles_start() {
+    let guid = |n: u32| format!("{n:032x}").parse::<AssetGuid>().unwrap();
+    let project = vec![(guid(1), "Effects/Lifted.voxshade".to_string(), lifted().to_toml())];
+    let registry = ShaderRegistry::new(project, &BTreeSet::new());
+    let graph = &registry.particle_graphs[0];
+    assert!(graph.error.is_none() && graph.spawn && graph.look && !graph.update, "{graph:?}");
+    let names: Vec<&str> = graph.values.iter().map(|value| value.name.as_str()).collect();
+    assert_eq!(names, ["tint", "lift"]);
+    let graphs = registry.particle_graph_numbers();
+    let system = voxear_render::ParticleSystem { graph: Some(guid(1)), ..Default::default() };
+    assert!(system.is_simulated_with(Some(&graphs)), "its Spawn runs as particles are kept");
+    let Ok(mut renderer) = Renderer::new_offscreen(SIZE.0, SIZE.1, &RendererSettings::default()) else {
+        eprintln!("skipping: no usable GPU");
+        return;
+    };
+    let code = voxear_render::CustomCode {
+        materials: dispatch_code(&registry),
+        particles: voxear_engine::shaders::particle_dispatch_code(&registry),
+        ..Default::default()
+    };
+    renderer.set_custom_shaders(code);
+    for _ in 0..1200 {
+        let _ = renderer.render(&World::new(), 0.0);
+        match renderer.custom_shaders() {
+            CustomShaderState::Compiling => std::thread::sleep(std::time::Duration::from_millis(50)),
+            CustomShaderState::Failed(error) => panic!("the particle shaders did not compile: {error}"),
+            _ => break,
+        }
+    }
+    assert_eq!(*renderer.custom_shaders(), CustomShaderState::Ready);
+    let own_values = voxear_render::GraphValues::default();
+    let (green_own, own_height, own) = particles_set(&mut renderer, &graphs, Some(guid(1)), None, own_values);
+    let mut values = voxear_render::GraphValues::default();
+    let [tint, lift] = [graph.values[0].property, graph.values[1].property];
+    values.set(tint, Some([0.05, 1.0, 0.05, 1.0]));
+    values.set(lift, Some([1.5, 0.0, 0.0, 0.0]));
+    let (green_set, set_height, set) = particles_set(&mut renderer, &graphs, Some(guid(1)), None, values);
+    keep_image("particles graph own values.png", &own);
+    keep_image("particles graph set values.png", &set);
+    println!("green pixels {green_own} {green_set}; height {own_height} {set_height}");
+    assert_eq!(green_own, 0, "orange as the graph has it");
+    assert!(green_set > 200, "green as the system sets it: {green_set}");
+    // Sent out a metre and a half higher, they are drawn higher.
+    assert!(set_height + 40.0 < own_height, "{set_height} against {own_height}");
 }
 
 /// The least GPU time of sixty frames with 300,000 small particles kept and

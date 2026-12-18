@@ -75,6 +75,10 @@ const EMIT_ROOM: i32 = 51;
 // to the effect's own.
 const EFFECT_VALUE: i32 = 1000;
 const EFFECT_VALUE_RESET: i32 = 2000;
+// One of its particle graph's properties the system sets for itself: GRAPH_VALUE plus its place among them; read or
+// set, or with GRAPH_VALUE_RESET in its place, set back to the graph's own.
+const GRAPH_VALUE: i32 = 3000;
+const GRAPH_VALUE_RESET: i32 = 3100;
 
 /// The time Particle Systems are played and stopped by, and blasts go off
 /// in: the engine's, but for how the editor's preview holds it back; and
@@ -674,6 +678,9 @@ fn values(world: &mut World, entity: Entity, what: i32, written: Option<[f32; 4]
         _ => {}
     }
     world.get::<ParticleSystem>(entity)?;
+    if what >= GRAPH_VALUE {
+        return graph_value(world, entity, what, written);
+    }
     if what >= EFFECT_VALUE {
         return effect_value(world, entity, what, written);
     }
@@ -689,6 +696,33 @@ fn values(world: &mut World, entity: Entity, what: i32, written: Option<[f32; 4]
         (_, Some(value)) => write(world.get_mut::<ParticleSystem>(entity)?, what, value),
     }
     Some(written.unwrap_or_default())
+}
+
+/// Reads or sets one of the values `entity`'s Particle System hands its
+/// particle graph, by its place among them; a colour as it looks on
+/// screen. `None` past those the graph has, or with no graph.
+fn graph_value(world: &mut World, entity: Entity, what: i32, written: Option<[f32; 4]>) -> Option<[f32; 4]> {
+    let reset = what >= GRAPH_VALUE_RESET;
+    let place = usize::try_from(what - if reset { GRAPH_VALUE_RESET } else { GRAPH_VALUE }).ok()?;
+    let system = world.get::<ParticleSystem>(entity)?;
+    let graphs = world.resource::<voxear_render::ParticleGraphs>()?;
+    let found = graphs.0.get(&system.graph?)?.values.get(place)?;
+    let (property, own, color) = (found.property, found.default, found.kind.is_color());
+    let Some(set) = written else {
+        let [r, g, b, a] = system.graph_values.get(property).unwrap_or(own);
+        let [r, g, b] = if color { srgb([r, g, b]) } else { [r, g, b] };
+        return Some([r, g, b, a]);
+    };
+    let set = match color {
+        true => {
+            let [r, g, b] = linear([set[0], set[1], set[2]]);
+            [r, g, b, set[3]]
+        }
+        false => set,
+    };
+    let set = (!reset && set != own).then_some(set);
+    let system = world.get_mut::<ParticleSystem>(entity)?;
+    system.graph_values.set(property, set).then_some(written.unwrap_or_default())
 }
 
 /// Reads or sets a value the effect `entity`'s Particle System plays shows,
@@ -1089,6 +1123,39 @@ mod tests {
         let field = *world.get::<ForceField>(obj).unwrap();
         assert_eq!((field.kind, field.radius), (ForceKind::Vortex, 0.0));
         assert_eq!(field_values(&mut world, obj, FIELD_KIND, None), Some([2.0, 0.0, 0.0, 0.0]));
+    }
+
+    #[test]
+    fn scripts_set_a_systems_particle_graph_values_by_their_place() {
+        use voxear_render::{GraphValueKind, ParticleGraphInfo, ParticleGraphValue, ParticleGraphs};
+        let mut world = World::new();
+        let guid = voxear_assets::AssetGuid::new_random();
+        let value = |property: u32, kind, default| ParticleGraphValue {
+            property,
+            name: format!("p{property}"),
+            kind,
+            default,
+            range: None,
+        };
+        let graph = ParticleGraphInfo {
+            number: 1,
+            update: true,
+            values: vec![value(4, GraphValueKind::Number, [2.0; 4]), value(9, GraphValueKind::Color, [1.0; 4])],
+            ..ParticleGraphInfo::default()
+        };
+        world.insert_resource(ParticleGraphs([(guid, graph)].into()));
+        let obj = world.spawn((ParticleSystem { graph: Some(guid), ..ParticleSystem::default() },));
+        assert_eq!(values(&mut world, obj, GRAPH_VALUE, None), Some([2.0; 4]), "the graph's own");
+        assert!(values(&mut world, obj, GRAPH_VALUE, Some([5.0, 0.0, 0.0, 0.0])).is_some());
+        assert!(values(&mut world, obj, GRAPH_VALUE + 1, Some([0.5, 0.5, 0.5, 1.0])).is_some());
+        assert_eq!(values(&mut world, obj, GRAPH_VALUE + 2, None), None, "past the graph's");
+        let system = *world.get::<ParticleSystem>(obj).unwrap();
+        assert_eq!(system.graph_values.get(4), Some([5.0, 0.0, 0.0, 0.0]), "by the property's number");
+        assert!((system.graph_values.get(9).unwrap()[0] - 0.214).abs() < 0.01, "a colour kept in linear light");
+        let read = values(&mut world, obj, GRAPH_VALUE + 1, None).unwrap();
+        assert!((read[0] - 0.5).abs() < 0.001, "read as it looks: {read:?}");
+        values(&mut world, obj, GRAPH_VALUE_RESET, Some([0.0; 4]));
+        assert_eq!(world.get::<ParticleSystem>(obj).unwrap().graph_values.get(4), None, "the graph's own again");
     }
 
     #[test]

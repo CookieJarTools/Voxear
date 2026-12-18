@@ -26,13 +26,16 @@ pub enum Stage {
     /// A particle graph's, once a particle where it is drawn: its colour,
     /// how opaque and how wide.
     Look,
+    /// A particle graph's, once a particle as it is sent out: where it
+    /// starts and how fast it sets off.
+    Spawn,
 }
 
 impl Stage {
     /// A material shader's stages.
     pub const ALL: [Self; 3] = [Self::Surface, Self::Vertex, Self::Light];
     /// A particle graph's.
-    pub const PARTICLES: [Self; 2] = [Self::Update, Self::Look];
+    pub const PARTICLES: [Self; 3] = [Self::Update, Self::Look, Self::Spawn];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -41,11 +44,12 @@ impl Stage {
             Self::Light => "Light",
             Self::Update => "Update",
             Self::Look => "Look",
+            Self::Spawn => "Spawn",
         }
     }
 
     pub fn is_particles(self) -> bool {
-        matches!(self, Self::Update | Self::Look)
+        matches!(self, Self::Update | Self::Look | Self::Spawn)
     }
 }
 
@@ -156,7 +160,8 @@ impl Input {
             Self::Uv | Self::Normal | Self::LevelPosition => matches!(stage, Stage::Surface | Stage::Vertex),
             Self::View | Self::Thickness => stage == Stage::Surface,
             Self::LightDirection | Self::LightColor | Self::LightView => stage == Stage::Light,
-            Self::Age | Self::Life | Self::Seed | Self::Velocity => stage.is_particles(),
+            Self::Age | Self::Life => matches!(stage, Stage::Update | Stage::Look),
+            Self::Seed | Self::Velocity => stage.is_particles(),
             Self::DeltaTime => stage == Stage::Update,
             Self::ParticleColor | Self::ParticleSize => stage == Stage::Look,
         }
@@ -373,6 +378,10 @@ pub enum NodeKind {
     /// How a particle graph's particle is drawn: its colour, opacity and
     /// width. Left unwired, its system's own settings say.
     LookOutput,
+    /// Where a particle graph's particle starts, in the world, and how fast
+    /// it sets off, as it is sent out. Left unwired, its system's shape and
+    /// speed say.
+    SpawnOutput,
     /// Something the shader is given where it runs.
     Input {
         input: Input,
@@ -526,6 +535,7 @@ fn port(label: &'static str, ty: PortTy, default: f32) -> Port {
 /// What an Update Output's and a Look Output's inputs set, in order.
 pub const UPDATE_OUTPUTS: [(&str, Ty); 2] = [("Force", Ty::Float3), ("Velocity", Ty::Float3)];
 pub const LOOK_OUTPUTS: [(&str, Ty); 3] = [("Color", Ty::Float3), ("Alpha", Ty::Float), ("Size", Ty::Float)];
+pub const SPAWN_OUTPUTS: [(&str, Ty); 2] = [("Position", Ty::Float3), ("Velocity", Ty::Float3)];
 
 /// What a surface output's inputs set, in order.
 pub const SURFACE_OUTPUTS: [(&str, Ty); 6] = [
@@ -546,6 +556,7 @@ impl NodeKind {
             Self::LightOutput => "Light Output".into(),
             Self::UpdateOutput => "Update Output".into(),
             Self::LookOutput => "Look Output".into(),
+            Self::SpawnOutput => "Spawn Output".into(),
             Self::Input { input } => input.name().into(),
             Self::Surface => "Surface".into(),
             Self::Constant { ty, .. } => ty.name().into(),
@@ -575,6 +586,7 @@ impl NodeKind {
             Self::LightOutput => Some(Stage::Light),
             Self::UpdateOutput => Some(Stage::Update),
             Self::LookOutput => Some(Stage::Look),
+            Self::SpawnOutput => Some(Stage::Spawn),
             _ => None,
         }
     }
@@ -598,6 +610,7 @@ impl NodeKind {
             Self::LightOutput => vec![port("Light", Fixed(Ty::Float3), 0.0)],
             Self::UpdateOutput => UPDATE_OUTPUTS.iter().map(|&(label, ty)| port(label, Fixed(ty), 0.0)).collect(),
             Self::LookOutput => LOOK_OUTPUTS.iter().map(|&(label, ty)| port(label, Fixed(ty), 0.0)).collect(),
+            Self::SpawnOutput => SPAWN_OUTPUTS.iter().map(|&(label, ty)| port(label, Fixed(ty), 0.0)).collect(),
             Self::SamplePicture { .. } => vec![port("UV", Fixed(Ty::Float2), 0.0)],
             Self::Sample => vec![port("Picture", PortTy::Picture, 0.0), port("UV", Fixed(Ty::Float2), 0.0)],
             Self::Math { op } => {
@@ -631,6 +644,7 @@ impl NodeKind {
             | Self::LightOutput
             | Self::UpdateOutput
             | Self::LookOutput
+            | Self::SpawnOutput
             | Self::SubGraphOutput => Vec::new(),
             Self::Input { input } => out("Out", Fixed(input.ty())),
             Self::Surface => SURFACE_OUTPUTS.iter().map(|&(label, ty)| port(label, Fixed(ty), 0.0)).collect(),

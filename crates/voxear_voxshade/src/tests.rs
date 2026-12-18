@@ -382,7 +382,7 @@ fn a_sub_graph_compiled_on_its_own_is_a_function_of_its_inputs() {
 }
 
 #[test]
-fn a_particle_graph_compiles_to_an_update_and_a_look_with_its_properties_as_numbers() {
+fn a_particle_graph_compiles_to_an_update_and_a_look_with_its_properties_as_its_systems_set_them() {
     let out = compiled(&starters::particles("Swirl"));
     let source = &out.source;
     assert!(
@@ -398,11 +398,53 @@ fn a_particle_graph_compiles_to_an_update_and_a_look_with_its_properties_as_numb
         !source.contains("output.velocity") && !source.contains("output.color"),
         "unwired, kept as the system has them"
     );
-    assert!(!source.contains("struct") && !source.contains("props."), "its swirl worked in as a number: {source}");
-    assert!(source.contains("2.0"), "{source}");
+    assert!(!source.contains("struct") && !source.contains("props."), "{source}");
+    assert!(source.contains("input.values[0].x"), "its swirl, as its system sets it: {source}");
     assert_eq!(out.stages.iter().map(|(stage, _)| *stage).collect::<Vec<_>>(), [Stage::Update, Stage::Look]);
     let graph = starters::particles("Swirl");
     assert_eq!(Graph::from_toml(&graph.to_toml()).unwrap(), graph);
+}
+
+#[test]
+fn a_particle_graphs_spawn_says_where_particles_start_and_its_systems_set_its_first_eight_properties() {
+    let mut graph = starters::particles("Swirl");
+    // Nine more properties: a picture, which takes no place, and eight numbers, the last worked in as its default.
+    graph.add_property("map", PropertyKind::Picture, [0.0; 4]);
+    let numbers: Vec<PropertyId> =
+        (0..8).map(|n| graph.add_property(&format!("n{n}"), PropertyKind::Number, [n as f32 + 0.5; 4])).collect();
+    let tint = graph.add_property("tint", PropertyKind::Color, [0.5, 0.5, 0.5, 1.0]);
+    assert_eq!(crate::particle_value_slot(&graph, numbers[0]), Some(1), "after the swirl");
+    assert_eq!(crate::particle_value_slot(&graph, numbers[7]), None, "past the eight");
+    assert_eq!(crate::particle_value_slot(&graph, tint), None);
+    let tint_default = crate::particle_value_default(graph.property(tint).unwrap());
+    assert!((tint_default[0] - 0.214).abs() < 0.01, "a colour in linear light: {tint_default:?}");
+    // The Spawn Output: from the shape's start, raised by the first number and the last; set off upwards.
+    let start = graph.add(NodeKind::Input { input: Input::Position }, [0.0; 2]);
+    let first = graph.add(NodeKind::Property { property: numbers[0] }, [0.0; 2]);
+    let last = graph.add(NodeKind::Property { property: numbers[7] }, [0.0; 2]);
+    let both = graph.add(NodeKind::Math { op: MathOp::Add }, [0.0; 2]);
+    graph.link(first, 0, both, 0);
+    graph.link(last, 0, both, 1);
+    let raised = graph.add(NodeKind::Math { op: MathOp::Add }, [0.0; 2]);
+    graph.link(start, 0, raised, 0);
+    graph.link(both, 0, raised, 1);
+    let seed = graph.add(NodeKind::Input { input: Input::Seed }, [0.0; 2]);
+    let up = graph.add(NodeKind::Combine { ty: Ty::Float3 }, [0.0; 2]);
+    graph.link(seed, 0, up, 1);
+    let spawn = graph.add(NodeKind::SpawnOutput, [0.0; 2]);
+    graph.link(raised, 0, spawn, 0);
+    graph.link(up, 0, spawn, 1);
+    let out = compiled(&graph);
+    let source = &out.source;
+    assert!(source.contains("void particleSpawn(ParticleSpawnInput input, inout ParticleSpawnOutput output)"));
+    assert!(source.contains("input.values[1].x") && source.contains("7.5"), "{source}");
+    assert!(source.contains("    output.position = ") && source.contains("    output.velocity = "), "{source}");
+    let stages: Vec<Stage> = out.stages.iter().map(|(stage, _)| *stage).collect();
+    assert_eq!(stages, [Stage::Update, Stage::Look, Stage::Spawn]);
+    // A particle's age is not there as it is sent out.
+    let age = graph.add(NodeKind::Input { input: Input::Age }, [0.0; 2]);
+    graph.link(age, 0, both, 1);
+    assert!(compile(&graph).unwrap_err()[0].message.contains("Spawn"));
 }
 
 #[test]

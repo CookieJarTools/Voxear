@@ -2861,7 +2861,7 @@ plain C# in a package (see Packages). They build on input and physics (M4) and, 
   `voxear_core::curve` has a `Curve` and a `Gradient` of up to eight keys, kept in place so they copy as plain
   values; a Particle System's size, opacity and speed over life and colour over life use them, the shaders reading
   their keys; the Inspector edits them on a graph and a strip in their rows (`curve_fields`), the field Vehicles'
-  tyre curves were waiting for. Still to come: curves from C#.
+  tyre curves were waiting for. Curves from C# came with Particle hits and curves from scripts.
 - **Smoke, stage 1 ✅.** A `Smoke` component fills a grid of 32³ cells out from its Obj, nearest first in half
   cells across the 26 round each, as much as a ball of its size holds, against the colliders that stay put and past
   none in the way (`voxear_engine::smoke`; in the editor, colliders made for the fill), noting how far out each cell
@@ -3491,7 +3491,8 @@ is worked out on the CPU, the same on every machine; drawing, culling and erosio
     broad middle, and its banks stand a quarter of a block over its water, so in a world laid in half blocks one
     walks straight out; in some stretches the land rises at once from the bank, as on the outside of a bend, in
     others along a low strip. Where the land is lower than the water a low sloping rim holds it in, for ponds and
-    lakes too, in place of flat-topped walls. Rivers do not yet run on to the sea across wide lowland.
+    lakes too, in place of flat-topped walls. Running on to the sea across wide lowland came with Great rivers to
+    the sea.
   - ~~**Water that sits in the ground:**~~ done: rivers, pools and lakes no longer stand on raised rims of their
     own. The Rivers node reads the ground a few metres either side of each stretch and round each pool and lake,
     and keeps the water a quarter of a block under the lowest of it, falling along the stretch as the river does,

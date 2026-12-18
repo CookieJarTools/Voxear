@@ -2029,7 +2029,7 @@ more than eight deep. Variants are of material files; a material written into a 
 - Hand-written Slang shaders can implement the same surface interface, so graph and code materials mix freely.
 
 **The graph compiler** *(the compiler, the `.voxshade` asset and its panel, previews, work moved to the CPU,
-sub-graphs and Slang nodes implemented; moving work to the vertex stage planned)*. One graph tool serves materials and particle effects, on the canvas generator
+sub-graphs, Slang nodes and work moved to the vertex stage implemented)*. One graph tool serves materials and particle effects, on the canvas generator
 graphs use (`graph_canvas`), and what it makes must cost what a hand-written shader costs. Graph tools lose that
 in five places, and each has its answer here:
 
@@ -2074,9 +2074,18 @@ shader's stages), become plain fields `worked0` on after the properties in the s
 are not written, and the shader registry keeps the steps (`Derived`) beside the shader. Whenever a material's
 values are made for the GPU (`content.look`), `shaders::fill_worked` runs those steps on its property values with
 the same evaluator the previews use (`eval`) and writes the answers in the slots after them, which the
-properties reader reads into the struct. A `.shader` copied from the Slang gets no such values filled. Moving
-work to the vertex stage waits on a way for `vertex` to hand values to `surface`: the vertex output every pass
-shares, mesh shaders included, has no room for a graph's own.
+properties reader reads into the struct. A `.shader` copied from the Slang gets no such values filled.
+
+A surface's work that changes across a triangle in a straight line is moved to the vertex stage (`moved`): a
+step is straight when it is a UV, a place or the time, or adds, takes away, puts together or picks from straight
+steps, or scales one by what is the same all over a draw. The straight steps the rest of the surface reads, the
+costliest first, are packed into four numbers that the shader's `varying(props, VertexInput)` function works
+out and `surface` reads from `SurfaceInput.varying`; the steps only they need are not written in `surface`, and
+their cost is counted as `vertex`, apart from the pixel's. Every pass's vertex output carries the four numbers
+(`VertexOut.varying`): the mesh vertex function, which the mesh shaders share, calls `customVarying` beside
+`customVertex`, and the passes that build their vertices their own way, blocks, terrain, grass, dice, impostors
+and plant voxels, call `varyingAt` on what they built, so a custom material reads the same numbers whatever
+draws it. A hand-written `.shader` may declare `varying` too. `Options::vertex_stage` turns the move off.
 
 Previews are worked out on the CPU, not drawn on the GPU: a node's value at each pixel of a 72-pixel ball,
 from the same steps lowered with every node's value kept (`lower_all`), so a preview is what the shader works

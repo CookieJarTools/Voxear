@@ -22,6 +22,7 @@ struct PreviewOut
     float3 normal : NORMAL;
     float2 uv : TEXCOORD0;
     nointerpolation uint material : MATERIAL;
+    float4 varying : VARYING;
 };
 
 [shader("vertex")]
@@ -34,12 +35,14 @@ PreviewOut previewVertex(uint vertexId : SV_VertexID)
     float3 normal =
         instance.normal0.xyz * v.normal.x + instance.normal1.xyz * v.normal.y + instance.normal2.xyz * v.normal.z;
     // A custom shader moves its vertices in its preview as anywhere, at the preview's own time.
+    PreviewOut o;
+    o.varying = 0.0;
     if (buffers()->materials[instance.material].shader != STANDARD_SHADER)
     {
         VertexInput moved = { world.xyz, normalize(normal), v.uv, instance.model.c3.xyz, push.frame->time, world.xyz };
+        o.varying = customVarying(instance.material, moved);
         world.xyz += customVertex(instance.material, moved);
     }
-    PreviewOut o;
     o.position = transform(push.frame->viewProj, world);
     o.world = world.xyz;
     o.normal = normal;
@@ -70,7 +73,10 @@ float4 previewFragment(PreviewOut input) : SV_Target
     SurfaceOutput surface = materialSurface(base.rgb, base.a, normal, metallic, roughness, emission);
     if (custom)
     {
-        SurfaceInput at = { input.uv, input.world, normal, view, float3(0.0), frame->time, SOLID_THICKNESS, false, input.world };
+        float3 world = input.world;
+        float time = frame->time;
+        float thick = SOLID_THICKNESS;
+        SurfaceInput at = { input.uv, world, normal, view, float3(0.0), time, thick, false, world, input.varying };
         customSurface(input.material, at, surface);
         if (material.alphaCutoff > 0.0 && surface.alpha < material.alphaCutoff)
         {

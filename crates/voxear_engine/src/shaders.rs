@@ -380,6 +380,9 @@ pub struct ShaderInfo {
     pub properties: Vec<ShaderProperty>,
     pub surface: bool,
     pub vertex: bool,
+    /// Whether it hands `surface` four values worked out once a vertex,
+    /// by a `varying` function.
+    pub varying: bool,
     pub light: bool,
     /// A UI shader: its `ui` function draws a UI element's background (see
     /// [`ui_dispatch_code`]). It draws UI or materials, never both.
@@ -511,6 +514,7 @@ pub fn read(source: &str) -> Result<ShaderInfo> {
         properties: Vec::new(),
         surface: declares(&code, "surface"),
         vertex: declares(&code, "vertex"),
+        varying: declares(&code, "varying"),
         light: declares(&code, "light"),
         ui: declares(&code, "ui"),
         look: declares(&code, "look"),
@@ -783,6 +787,12 @@ pub fn dispatch_code(registry: &ShaderRegistry) -> String {
     code += switch;
     code += &calls(|info| info.vertex, &|n| {
         format!("return shader_{n}::vertex(shader_{n}_properties(material), input);")
+    });
+    code += "    default:\n        return 0.0;\n    }\n}\n\n";
+    code += "float4 customVarying(uint material, VertexInput input)\n{\n";
+    code += switch;
+    code += &calls(|info| info.varying, &|n| {
+        format!("return shader_{n}::varying(shader_{n}_properties(material), input);")
     });
     code += "    default:\n        return 0.0;\n    }\n}\n\n";
     code += "bool customUnlit(uint material)\n{\n";

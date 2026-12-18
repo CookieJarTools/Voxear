@@ -27,6 +27,7 @@ pub mod graph;
 pub mod hoist;
 pub mod ir;
 pub mod lower;
+mod moved;
 pub mod nodes;
 pub mod starters;
 pub mod types;
@@ -59,11 +60,14 @@ pub struct Options<'a> {
     pub hoist: bool,
     /// The project's sub-graphs, which its Sub-graph nodes use.
     pub library: Option<&'a dyn Library>,
+    /// A surface's work that changes across a triangle as a straight line
+    /// does is worked out at its vertices, rather than at every pixel.
+    pub vertex_stage: bool,
 }
 
 impl Default for Options<'_> {
     fn default() -> Self {
-        Self { hoist: true, library: None }
+        Self { hoist: true, library: None, vertex_stage: true }
     }
 }
 
@@ -112,11 +116,23 @@ pub fn compile_with(graph: &Graph, options: Options) -> Result<Compiled, Vec<Com
     let mut room = if options.hoist { hoist::SLOTS.saturating_sub(graph.properties.len()) } else { 0 };
     let mut derived = hoist::Derived { runs: Vec::new(), properties: graph.properties.iter().map(|p| p.id).collect() };
     let mut plans = Vec::new();
-    for (_, program) in &programs {
+    // A surface's work that changes across a triangle as a straight line does, worked out at its vertices.
+    let mut varying = None;
+    for (stage, program) in &programs {
         let roots = hoist::roots(program, room);
         room -= roots.len();
         let first = derived.types().len();
-        plans.push(emit::Plan::new(program, &roots, first));
+        let moved = match (stage, options.vertex_stage) {
+            (Stage::Surface, true) => moved::roots(program),
+            _ => Vec::new(),
+        };
+        plans.push(emit::Plan::with_moved(program, &roots, first, &moved));
+        if !moved.is_empty() {
+            let outputs = (0..).zip(moved.iter().map(|(id, _)| *id)).collect();
+            let at_vertices = ir::Program { outputs, ..program.clone() };
+            let plan = emit::Plan::new(&at_vertices, &roots, first);
+            varying = Some(emit::varying_body(graph, &at_vertices, &plan, &moved));
+        }
         derived.runs.push((program.clone(), roots));
     }
     let mut nodes = HashMap::new();
@@ -153,6 +169,9 @@ pub fn compile_with(graph: &Graph, options: Options) -> Result<Compiled, Vec<Com
             Stage::Update | Stage::Look | Stage::Spawn => unreachable!("a shader has no particle stages"),
         };
         let _ = write!(source, "\n{head}\n{{\n{}}}\n", emit::body(graph, program, *stage, plan));
+    }
+    if let Some(body) = varying {
+        let _ = write!(source, "\nfloat4 varying({} props, VertexInput input)\n{{\n{body}}}\n", graph.name);
     }
     if derived.is_empty() {
         derived.runs.clear();

@@ -104,6 +104,7 @@ A shader has any of these three functions, each taking its struct, with the mate
 | `glass` | Whether the material is **Glass** |
 | `thickness` | For **Glass**, how far the view goes through it to what lies behind, in metres: shallow water at the shore, deep water further out. 1000 for anything else |
 | `levelPosition` | Its place measured from the level's middle, repeating every 4096 m. Read patterns from it, rather than from `position`, and they stay where they are when the [[Floating Origin]] moves the world's middle |
+| `varying` | The four numbers your `varying` function worked out at the triangle's corners, in between as the pixel lies between them; 0 without one |
 
 `surface` starts as the material makes it, for you to change:
 
@@ -137,6 +138,31 @@ float3 vertex(Bob shader, VertexInput input)
 ```
 
 Put `[MaxOffset(metres)]` on the struct to say how far the function moves a vertex at most. The engine skips drawing what is out of view, and needs to know how far outside its shape a moved mesh may reach; without it, a mesh moved far may vanish at the edge of the screen. Shadows move with the vertices.
+
+### The varying function
+
+`varying(shader, input)` works out four numbers once a vertex, from the same `VertexInput`, and `surface` reads them as `input.varying`, in between as each pixel lies between the triangle's corners. Work that changes across a triangle in a straight line, as a UV tiled and scrolled does, comes out the same and costs a vertex's work rather than a pixel's:
+
+```slang
+struct Scroll
+{
+    [Property] float2 tiling = float2(4.0, 4.0);
+    [Property] float2 speed = float2(0.1, 0.0);
+    [Property] Picture map;
+}
+
+float4 varying(Scroll shader, VertexInput input)
+{
+    return float4(input.uv * shader.tiling + shader.speed * input.time, 0.0, 0.0);
+}
+
+void surface(Scroll shader, SurfaceInput input, inout SurfaceOutput surface)
+{
+    surface.color *= shader.map.sample(input.varying.xy).rgb;
+}
+```
+
+Work that bends between the corners, a sine or a picture read, belongs in `surface`: worked out at the corners and carried between them it would come out wrong.
 
 ### The light function
 

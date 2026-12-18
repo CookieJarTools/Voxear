@@ -1735,6 +1735,9 @@ fn cost_text(alu: u32, samples: u32) -> String {
 /// A node's cost, as its small text: what it does on the GPU, and what is
 /// worked out once a material on the CPU; empty for a node that costs nothing.
 fn node_cost_text(cost: &voxear_voxshade::NodeCost) -> String {
+    if cost.vertex > 0 && cost.alu == 0 && cost.samples == 0 {
+        return "Once a vertex".into();
+    }
     match (cost.alu > 0 || cost.samples > 0, cost.once > 0) {
         (true, true) => format!("{}, {} once", cost_text(cost.alu, cost.samples), cost.once),
         (true, false) => cost_text(cost.alu, cost.samples),
@@ -1752,6 +1755,9 @@ fn summary(compiled: &Compiled) -> String {
         }
         if cost.once > 0 {
             text += &format!(", {} once a material", cost.once);
+        }
+        if cost.vertex > 0 {
+            text += &format!(", {} once a vertex", cost.vertex);
         }
         text
     };

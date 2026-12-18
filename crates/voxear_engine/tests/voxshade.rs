@@ -658,3 +658,97 @@ fn a_particle_graph_reads_the_picture_its_property_names() {
     println!("blue particle pixels: {unloaded} before the picture is loaded, {loaded} after");
     assert!(unloaded < 20 && loaded > 200, "{unloaded} {loaded}");
 }
+
+/// A UV scaled and moved two hundred times over, by properties, made into
+/// squares: the long chain changes across a triangle as a straight line does.
+fn uv_heavy() -> Graph {
+    let mut g = Graph::new("Squares");
+    let scale = g.add_property("scale", PropertyKind::Vector2, [1.004, 0.997, 0.0, 0.0]);
+    let shift = g.add_property("shift", PropertyKind::Vector2, [0.003, -0.002, 0.0, 0.0]);
+    let scale = g.add(NodeKind::Property { property: scale }, [0.0; 2]);
+    let shift = g.add(NodeKind::Property { property: shift }, [0.0; 2]);
+    let math = |op| NodeKind::Math { op };
+    let mut uv = g.add(NodeKind::Input { input: Input::Uv }, [0.0; 2]);
+    for _ in 0..100 {
+        let times = g.add(math(MathOp::Multiply), [0.0; 2]);
+        g.link(uv, 0, times, 0);
+        g.link(scale, 0, times, 1);
+        let plus = g.add(math(MathOp::Add), [0.0; 2]);
+        g.link(times, 0, plus, 0);
+        g.link(shift, 0, plus, 1);
+        uv = plus;
+    }
+    let many = g.add(math(MathOp::Multiply), [0.0; 2]);
+    g.link(uv, 0, many, 0);
+    g.set_literal(many, 1, [12.0; 4]);
+    let fraction = g.add(math(MathOp::Fraction), [0.0; 2]);
+    g.link(many, 0, fraction, 0);
+    let twice = g.add(math(MathOp::Multiply), [0.0; 2]);
+    g.link(fraction, 0, twice, 0);
+    g.set_literal(twice, 1, [2.0; 4]);
+    let squares = g.add(math(MathOp::Floor), [0.0; 2]);
+    g.link(twice, 0, squares, 0);
+    let color = g.add(NodeKind::Combine { ty: Ty::Float3 }, [0.0; 2]);
+    let split = g.add(NodeKind::Split, [0.0; 2]);
+    g.link(squares, 0, split, 0);
+    g.link(split, 0, color, 0);
+    g.link(split, 1, color, 1);
+    g.set_literal(color, 2, [0.2; 4]);
+    let out = g.nodes.iter().find(|n| n.kind == NodeKind::SurfaceOutput).unwrap().id;
+    g.link(color, 0, out, 0);
+    g
+}
+
+#[test]
+fn a_surfaces_straight_uv_work_moved_to_its_vertices_draws_the_same() {
+    let graph = uv_heavy();
+    let moved = compile(&graph).unwrap_or_else(|errors| panic!("{errors:?}"));
+    let every_pixel = compile_with(&graph, Options { vertex_stage: false, ..Options::default() }).unwrap();
+    assert!(moved.source.contains("float4 varying(Squares props"), "{}", moved.source);
+    let surface = &moved.source[moved.source.find("void surface(").unwrap()..];
+    let surface = &surface[..surface.find("float4 varying(").unwrap()];
+    assert!(!surface.contains("props.scale"), "the chain is left to the vertices: {surface}");
+    assert!(!every_pixel.source.contains("varying"));
+    let guid = |n: u32| format!("{n:032x}").parse::<AssetGuid>().unwrap();
+    let project = vec![
+        (guid(1), "Shaders/Squares.voxshade".to_string(), graph.to_toml()),
+        (guid(2), "Shaders/Squares everywhere.shader".to_string(), every_pixel.source.clone()),
+    ];
+    let Ok(mut renderer) = Renderer::new_offscreen(SIZE.0, SIZE.1, &RendererSettings::default()) else {
+        eprintln!("skipping: no usable GPU");
+        return;
+    };
+    let registry = ShaderRegistry::new(project, &BTreeSet::new());
+    renderer.set_custom_shaders(dispatch_code(&registry));
+    let world = World::new();
+    for _ in 0..1200 {
+        let _ = renderer.render(&world, 0.0);
+        match renderer.custom_shaders() {
+            CustomShaderState::Compiling => std::thread::sleep(std::time::Duration::from_millis(50)),
+            CustomShaderState::Failed(error) => panic!("the shaders did not compile: {error}"),
+            _ => break,
+        }
+    }
+    assert_eq!(*renderer.custom_shaders(), CustomShaderState::Ready);
+    let (at_vertices, _) = ball(&mut renderer, &registry, ShaderRef::Asset(guid(1)), 1.0, 2.4, false);
+    let (everywhere, _) = ball(&mut renderer, &registry, ShaderRef::Asset(guid(2)), 1.0, 2.4, false);
+    keep_image("squares at vertices.png", &at_vertices);
+    keep_image("squares everywhere.png", &everywhere);
+    let all = (SIZE.0 * SIZE.1) as usize;
+    // A square's edge may fall a pixel apart where the numbers round differently; the rest matches.
+    let (apart, far_apart) = (differing(&at_vertices, &everywhere, 2), differing(&at_vertices, &everywhere, 24));
+    assert!(apart * 50 < all, "{apart} pixels differ by more than 2 levels");
+    assert!(far_apart * 200 < all, "{far_apart} pixels differ by more than 24 levels");
+    // Squares of both kinds: some red, some green.
+    let red = at_vertices.chunks_exact(4).filter(|p| p[0] > p[1] + 40).count();
+    let green = at_vertices.chunks_exact(4).filter(|p| p[1] > p[0] + 40).count();
+    assert!(red > 500 && green > 500, "{red} red pixels, {green} green");
+    let (mut vertex, mut pixel) = (f32::INFINITY, f32::INFINITY);
+    for _ in 0..2 {
+        vertex = vertex.min(ball(&mut renderer, &registry, ShaderRef::Asset(guid(1)), 1.0, 1.3, true).1);
+        pixel = pixel.min(ball(&mut renderer, &registry, ShaderRef::Asset(guid(2)), 1.0, 1.3, true).1);
+    }
+    println!("Squares: {vertex:.3} ms with its UV work at the vertices, {pixel:.3} ms with it at every pixel");
+    // A ball's vertices are fewer than its pixels: never slower, if by little at this size.
+    assert!(vertex <= pixel * 1.05 + 0.02, "at the vertices: {vertex} ms against {pixel} ms");
+}

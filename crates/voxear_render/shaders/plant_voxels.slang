@@ -301,6 +301,7 @@ bool plantVoxelSurface(PlantVoxelVertex input, out VertexOut surface, out float 
     surface.moved = world - unleantHit;
     surface.hidden = 0.0;
     surface.lightmapUv = 0.0;
+    surface.varying = varyingAt(frame, surface, foot);
     float4 clip = transform(frame->viewProj, float4(world, 1.0));
     depth = clip.z / clip.w;
     return true;

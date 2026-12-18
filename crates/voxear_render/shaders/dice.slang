@@ -445,6 +445,7 @@ VertexOut dicedPoint(uint vertexId, uint drawId)
     o.moved = 0.0;
     o.hidden = 0.0;
     o.lightmapUv = 0.0;
+    o.varying = varyingAt(push.frame, o, instance.model.c3.xyz);
     return o;
 }
 

@@ -279,6 +279,7 @@ VertexOut blockVertex(uint vertexId : SV_VertexID, uint runStart : SV_StartInsta
     // A world lit by the light kept for its blocks carries each corner's sky light and block light in place of a
     // lightmap's place, for terrainShading.
     o.lightmapUv = (world.flags & BLOCKS_LIT) != 0 ? b.lit : 0.0;
+    o.varying = varyingAt(push.frame, o, 0.0);
     return o;
 }
 

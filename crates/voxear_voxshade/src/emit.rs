@@ -227,6 +227,9 @@ impl Writer<'_> {
     /// How step `id` is read where it is used.
     fn read(&self, id: ValueId) -> String {
         let step = self.program.step(id);
+        if let Some(how) = &self.plan.moved[id.0 as usize] {
+            return how.clone();
+        }
         if let Some(slot) = self.plan.hoisted[id.0 as usize] {
             return format!("props.{}", derived_name(slot));
         }
@@ -375,23 +378,58 @@ impl Writer<'_> {
 pub struct Plan {
     placing: Placing,
     hoisted: Vec<Option<usize>>,
+    /// How a step worked out at the vertices is read, `input.varying.xy`.
+    moved: Vec<Option<String>>,
+    /// The steps worked out at the vertices: those moved, and what only they read.
+    at_vertices: Vec<bool>,
 }
 
 impl Plan {
     /// Plans `program`, its steps `hoisted` read from hidden properties
     /// numbered from `first`.
     pub fn new(program: &Program, hoisted: &[ValueId], first: usize) -> Self {
+        Self::with_moved(program, hoisted, first, &[])
+    }
+
+    /// As [`new`](Self::new), and the steps `moved` read as each says,
+    /// worked out at the vertices.
+    pub fn with_moved(program: &Program, hoisted: &[ValueId], first: usize, moved: &[(ValueId, String)]) -> Self {
         let mut slots = vec![None; program.steps.len()];
         for (n, id) in hoisted.iter().enumerate() {
             slots[id.0 as usize] = Some(first + n);
         }
+        let mut read = vec![None; program.steps.len()];
+        for (id, how) in moved {
+            read[id.0 as usize] = Some(how.clone());
+            // Not worked out here: placed as a hoisted step is, its work left out.
+            slots[id.0 as usize] = slots[id.0 as usize].or(Some(usize::MAX));
+        }
         let real = real_branches(program, &slots);
-        Self { placing: place(program, &real, &slots), hoisted: slots }
+        let placing = place(program, &real, &slots);
+        // From each step moved back through what it reads, as far as what is worked out once a material.
+        let mut at_vertices = vec![false; program.steps.len()];
+        let mut stack: Vec<ValueId> = moved.iter().map(|(id, _)| *id).collect();
+        while let Some(id) = stack.pop() {
+            let index = id.0 as usize;
+            let elsewhere = placing.of_step[index].is_some() && read[index].is_none();
+            let hoisted = slots[index].is_some_and(|slot| slot != usize::MAX);
+            if at_vertices[index] || elsewhere || hoisted {
+                continue;
+            }
+            at_vertices[index] = true;
+            stack.extend(program.step(id).args.iter().copied());
+        }
+        Self { placing, hoisted: slots, moved: read, at_vertices }
+    }
+
+    /// Whether step `index` is worked out at the vertices, not at each pixel.
+    pub fn at_vertices(&self, index: usize) -> bool {
+        self.at_vertices[index]
     }
 
     /// Whether step `index` is worked out on the GPU.
     pub fn on_gpu(&self, index: usize) -> bool {
-        self.placing.of_step[index].is_some() && self.hoisted[index].is_none()
+        self.placing.of_step[index].is_some() && self.hoisted[index].is_none() && !self.at_vertices[index]
     }
 
     /// How many of its branches are real.
@@ -403,6 +441,21 @@ impl Plan {
 /// The name a hidden property worked out on the CPU has in the shader's struct.
 pub fn derived_name(slot: usize) -> String {
     format!("worked{slot}")
+}
+
+/// The body of a shader's `varying` function: `program`'s outputs, each
+/// set into the numbers `surface` reads it from, as `packed` says.
+pub fn varying_body(graph: &Graph, program: &Program, plan: &Plan, packed: &[(ValueId, String)]) -> String {
+    let mut writer = Writer { graph, program, stage: Stage::Vertex, plan, text: String::new() };
+    writer.block(0, 1);
+    let _ = writeln!(writer.text, "    float4 varying = 0.0;");
+    for (id, how) in packed {
+        let fields = how.rsplit('.').next().unwrap_or("x");
+        let value = writer.read(*id);
+        let _ = writeln!(writer.text, "    varying.{fields} = {value};");
+    }
+    let _ = writeln!(writer.text, "    return varying;");
+    writer.text
 }
 
 /// The body of a stage's function, its outputs set at its end.

@@ -61,7 +61,9 @@ static const float SOLID_THICKNESS = 1000.0;
 // at a shore, deep in the middle. For any other, SOLID_THICKNESS. Last,
 // its place measured from the level's middle, wrapped every 4096 metres:
 // patterns read from it rather than from `position` stay where they are as
-// the world's middle moves with the camera, and as exact far out.
+// the world's middle moves with the camera, and as exact far out. Then the
+// four values its shader's `varying` worked out at the triangle's corners,
+// in between as this pixel lies between them; 0 for a shader without one.
 struct SurfaceInput
 {
     float2 uv;
@@ -73,6 +75,7 @@ struct SurfaceInput
     float thickness;
     bool glass;
     float3 levelPosition;
+    float4 varying;
 };
 
 // A surface as `surface` sets it, starting as the material's own: its
@@ -130,6 +133,11 @@ struct LightInput
 void customSurface(uint material, SurfaceInput input, inout SurfaceOutput surface) {}
 
 float3 customVertex(uint material, VertexInput input)
+{
+    return 0.0;
+}
+
+float4 customVarying(uint material, VertexInput input)
 {
     return 0.0;
 }

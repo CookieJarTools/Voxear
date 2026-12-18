@@ -568,3 +568,50 @@ fn comments_are_kept_in_the_file_and_change_nothing_compiled() {
     let twice = format!("{}\n[[comment]]\nid = 4\n\n[[comment]]\nid = 4\n", plain);
     assert!(Graph::from_toml(&twice).is_err());
 }
+
+/// A picture read at the UV scaled by a tiling property and moved by `shift`'s
+/// node, or bent by a sine when `bent`.
+fn tiled(bent: bool) -> Graph {
+    let mut g = Graph::new("Test");
+    let tiling = g.add_property("tiling", PropertyKind::Vector2, [4.0; 4]);
+    let map = g.add_property("map", PropertyKind::Picture, [0.0; 4]);
+    let uv = g.add(NodeKind::Input { input: Input::Uv }, [0.0, 0.0]);
+    let scale = g.add(NodeKind::Property { property: tiling }, [0.0, 0.0]);
+    let times = g.add(math(MathOp::Multiply), [0.0, 0.0]);
+    let time = g.add(NodeKind::Input { input: Input::Time }, [0.0, 0.0]);
+    let plus = g.add(math(if bent { MathOp::Sine } else { MathOp::Add }), [0.0, 0.0]);
+    let read = g.add(NodeKind::SamplePicture { property: map }, [0.0, 0.0]);
+    g.link(uv, 0, times, 0);
+    g.link(scale, 0, times, 1);
+    g.link(times, 0, plus, 0);
+    if !bent {
+        g.link(time, 0, plus, 1);
+    }
+    g.link(plus, 0, read, 0);
+    g.link(read, 1, SURFACE, COLOR);
+    g
+}
+
+#[test]
+fn a_uv_tiled_and_moved_is_worked_out_at_the_vertices() {
+    let out = compiled(&tiled(false));
+    let source = &out.source;
+    assert!(source.contains("float4 varying(Test props, VertexInput input)"), "{source}");
+    assert!(source.contains(".sample(input.varying.xy)"), "the surface reads it from its vertices: {source}");
+    let surface = &source[source.find("void surface(").unwrap()..source.find("float4 varying(").unwrap()];
+    assert!(!surface.contains("input.uv") && !surface.contains("input.time"), "{surface}");
+    assert!(source.contains("varying.xy = "), "{source}");
+    // Its cost is counted at the vertices, not in the surface's instructions.
+    let surface_cost = out.stages[0].1;
+    assert!(surface_cost.vertex > 0 && surface_cost.once == 0, "{surface_cost:?}");
+    let kept = compile_with(&tiled(false), Options { vertex_stage: false, ..Options::default() }).unwrap();
+    assert_eq!(surface_cost.alu + surface_cost.vertex, kept.stages[0].1.alu);
+    // Bent by a sine, it changes across a triangle as no straight line does: the sine is worked out at
+    // each pixel, of the tiled UV still worked out at the vertices.
+    let bent = compiled(&tiled(true));
+    assert!(bent.source.contains("sin(input.varying.xy)"), "{}", bent.source);
+    assert!(bent.source.contains("= input.uv * props.tiling;"), "{}", bent.source);
+    // And not at all when asked not to.
+    let kept = compile_with(&tiled(false), Options { vertex_stage: false, ..Options::default() }).unwrap();
+    assert!(!kept.source.contains("varying"), "{}", kept.source);
+}

@@ -46,6 +46,8 @@ struct VertexOut
     float cuts[2] : SV_ClipDistance;
     // Its lightmap UVs, where its instance has baked light (lightmaps.slang).
     float2 lightmapUv : TEXCOORD1;
+    // What its custom shader's `varying` worked out at its vertices, for `surface` to read in between (custom.slang).
+    float4 varying : VARYING;
 };
 
 struct FragmentOut
@@ -62,6 +64,20 @@ float2 motion(float4 currentClip, float4 previousClip)
 
 // Vertex `vertexIndex` of an instance's mesh, drawn at a LOD in a role in
 // its fade, with what the meshlets debug view colours it by.
+// What a custom shader's `varying` works out at a vertex built as `o` is, its Obj at `origin`; 0 for any other
+// material. A pass that does not move its vertices by the shader's vertex function hands its surface this.
+float4 varyingAt(Frame* frame, VertexOut o, float3 origin)
+{
+    if (buffers()->materials[o.material].shader == STANDARD_SHADER)
+    {
+        return 0.0;
+    }
+    float3 level = levelPosition(frame, o.worldPosition, 4096.0);
+    float3 normal = normalizeOr(o.normal, float3(0.0, 1.0, 0.0));
+    VertexInput at = { o.worldPosition, normal, o.uv, origin, frame->time, level };
+    return customVarying(o.material, at);
+}
+
 VertexOut forwardVertex(uint instanceIndex, uint lod, uint fade, uint cluster, uint vertexIndex)
 {
     Instance instance = buffers()->instances[instanceIndex];
@@ -84,13 +100,15 @@ VertexOut forwardVertex(uint instanceIndex, uint lod, uint fade, uint cluster, u
     world.xyz += swayed;
     float earlier = frame->time - frame->deltaTime;
     previous.xyz += windOffset(frame, material, instance.prevModel.c3.xyz, height, length(instance.prevModel.c1.xyz), previous.xyz, normal, v.wind, earlier);
-    // A custom shader's vertex function, now and a frame ago.
+    // A custom shader's vertex function, now and a frame ago, and what it hands its surface from each vertex.
     float3 moved = 0.0;
+    float4 varying = 0.0;
     if (material.shader != STANDARD_SHADER)
     {
         float3 level = levelPosition(frame, world.xyz, 4096.0);
         VertexInput now = { world.xyz, normal, v.uv, instance.model.c3.xyz, frame->time, level };
         moved = customVertex(instance.material, now);
+        varying = customVarying(instance.material, now);
         world.xyz += moved;
         float3 levelBefore = levelPosition(frame, previous.xyz, 4096.0);
         VertexInput before = { previous.xyz, normal, v.uv, instance.prevModel.c3.xyz, earlier, levelBefore };
@@ -113,6 +131,7 @@ VertexOut forwardVertex(uint instanceIndex, uint lod, uint fade, uint cluster, u
     o.currentClip = transform(push.frame->unjitteredViewProj, world);
     o.previousClip = transform(push.frame->prevViewProj, previous);
     o.moved = moved + swayed;
+    o.varying = varying;
     o.hidden = float(v.wind >> 24) / 255.0;
     // A rigid mesh's own lightmap UVs, beside its vertices.
     o.lightmapUv = instance.baked != 0 && instance.posed == 0 && instance.bones == 0 ? buffers()->lightmapUvs[mesh.vertexOffset + vertexIndex] : 0.0;
@@ -143,6 +162,7 @@ VertexOut impostorVertex(Instance instance, uint instanceIndex, float2 corner, u
     o.moved = 0.0;
     o.hidden = 0.0;
     o.lightmapUv = 0.0;
+    o.varying = varyingAt(frame, o, instance.model.c3.xyz);
     return o;
 }
 
@@ -1401,7 +1421,9 @@ SurfaceOutput customSurfaceAt(Frame* frame, VertexOut input, SurfaceOutput surfa
 {
     float3 view = towardsEye(frame, input.worldPosition);
     float3 level = levelPosition(frame, input.worldPosition, 4096.0);
-    SurfaceInput at = { input.uv, input.worldPosition, normalize(input.normal), view, origin, frame->time, thickness, glass, level };
+    float3 normal = normalize(input.normal);
+    float3 at0 = input.worldPosition;
+    SurfaceInput at = { input.uv, at0, normal, view, origin, frame->time, thickness, glass, level, input.varying };
     customSurface(input.material, at, surface);
     surface.normal = normalizeOr(surface.normal, at.normal);
     surface.metallic = saturate(surface.metallic);

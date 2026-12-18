@@ -2868,10 +2868,14 @@ plain C# in a package (see Packages). They build on input and physics (M4) and, 
   before. Manual: Materials' Material variants. Tests: values laid over a parent's, written back as only what
   differs, a chain and a loop, a custom shader's properties one by one; through the calls, a variant made, changed,
   following its parent's change, refused as its own parent, and made whole.
-- VoxShade to come: work moved
-  to the vertex stage: the shader interface hands nothing from `vertex` to `surface` yet, and the vertex output
-  every pass shares (mesh shaders included) would need values of the graph's own first (see
-  [ARCHITECTURE.md](ARCHITECTURE.md#materials-and-voxshade)).
+- **VoxShade work moved to the vertex stage ✅.** A surface's work that changes across a triangle in a straight
+  line, a UV tiled and scrolled by properties and the time, is worked out at the vertices and carried to the
+  pixels in four numbers, the costliest first; its nodes say **Once a vertex** and the bar counts it apart. A
+  shader's `varying` function, which hand-written shaders may declare too, and `SurfaceInput.varying`, carried by
+  every pass that draws a custom material. Manual: Custom Shaders' The varying function, VoxShade's What a node
+  costs. Tests: a tiled, moved UV moved and a sine left at the pixel, its cost counted apart, turned off; on a GPU,
+  a UV moved two hundred times drawing the same squares as at every pixel, and no slower (0.343 ms against
+  0.346 ms, least of 60 frames).
 - **Particle Systems, the stateless path ✅.** A `ParticleSystem` component (`voxear_render::particles`): a round
   with a stream and a burst, looping or once; each particle's lifetime, speed and size ranges, its end size, colours
   and opacity as it starts and dies, intensity, gravity, drag and spin; Point, Sphere, Cone or Box shapes; Alpha or

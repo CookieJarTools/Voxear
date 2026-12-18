@@ -76,6 +76,8 @@ pub struct NodeCost {
     pub samples: u32,
     /// Its instructions worked out once a material, on the CPU, rather than on the GPU.
     pub once: u32,
+    /// Its instructions worked out at a surface's vertices rather than at each pixel.
+    pub vertex: u32,
 }
 
 /// What a stage costs: its instructions and picture reads, how many of the
@@ -90,6 +92,8 @@ pub struct StageCost {
     pub branches: u32,
     /// Instructions worked out once a material, on the CPU, rather than here.
     pub once: u32,
+    /// Instructions worked out at the vertices, before this stage.
+    pub vertex: u32,
 }
 
 /// What `program` costs, as a whole and node by node, written as `plan`
@@ -100,6 +104,13 @@ pub fn program(program: &Program, plan: &crate::emit::Plan, nodes: &mut HashMap<
     for (index, step) in program.steps.iter().enumerate() {
         let (alu, samples) = of(step, program);
         let cost = step.node.map(|node| nodes.entry(node).or_default());
+        if plan.at_vertices(index) {
+            total.vertex += alu;
+            if let Some(cost) = cost {
+                cost.vertex += alu;
+            }
+            continue;
+        }
         if !plan.on_gpu(index) {
             total.once += alu;
             if let Some(cost) = cost {

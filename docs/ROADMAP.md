@@ -3135,8 +3135,15 @@ plain C# in a package (see Packages). They build on input and physics (M4) and, 
   shockwave, glitch); `distortion.play` and `distortion.pulse` from the command line; the Inspector and the
   Lighting page. Manual: Distortion. Tests: the shapes, presets and pulses, the settings, and on a GPU each kind
   bending a picture.
+- **Decals ✅.** A **Decal** lays a picture onto whatever stands in its Obj's box: Scorch, Hole, Splat, Crack or a
+  project's picture, tinting what it lies on and glowing, faded on surfaces turned away, and drawn in square pixels
+  for block worlds. A Particle System's **Hit Decals** leave one where each particle strikes, sized, turned and
+  chanced, fading over their life and cooling. `Obj.AddDecal`, `DecalPicture` and `ParticleSystem.HitDecal` in C#;
+  `decal` and `hit_decal` from `vox editor call`. Manual: Decals. Tests: pictures read back, marks fading and the
+  oldest going, the box along the surface; strikes leaving marks; the Inspector's rows; the C# fields; on a GPU,
+  decals darkening and glowing on a floor, and a mark faded by its age.
 - Particles, still to come, in this order (the design is in [ARCHITECTURE.md](ARCHITECTURE.md#particles)):
-  - decals on hit, shadows cast by particles, blending in any order
+  - shadows cast by particles, blending in any order
 
 ## M8 — Terrain (in progress)
 

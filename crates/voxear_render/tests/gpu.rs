@@ -6962,6 +6962,75 @@ fn mesh_particles_cast_the_suns_shadows_in_pages_and_cascades() {
     }
 }
 
+/// A grey floor seen from above at a slant under a high sun, with `decals`
+/// placed on it, each at a place along X, and `marks` left as strikes.
+fn decals_render(decals: &[(f32, voxear_render::Decal)], marks: &[voxear_render::HitMark]) -> Option<Vec<u8>> {
+    use voxear_render::{HitMarks, ParticleTime, Sky};
+    let mut renderer = renderer()?;
+    let mut world = World::new();
+    let look_down = Quat::from_rotation_x(0.6);
+    world.spawn((Camera::default(), Transform::new(Vec3::new(0.0, 4.0, -5.0), look_down, Vec3::ONE)));
+    world.insert_resource(Sky { ambient: 0.2, ..Sky::default() });
+    let cube = renderer.primitive(Primitive::Cube).unwrap();
+    let grey = renderer.add_material(&MaterialDesc { base_color: [0.6, 0.6, 0.6, 1.0], ..MaterialDesc::default() });
+    let slab = Transform::new(Vec3::new(0.0, -0.5, 0.0), Quat::IDENTITY, Vec3::new(20.0, 1.0, 20.0));
+    world.spawn((MeshRenderer::new(cube, grey.unwrap()), slab));
+    let sun = Quat::from_rotation_arc(Vec3::Z, Vec3::new(0.2, -1.0, 0.3).normalize());
+    world.spawn((Light::directional(Vec3::ONE, 2.0), Transform::new(Vec3::ZERO, sun, Vec3::ONE)));
+    // Laid along their Z, which points down into the floor.
+    let down = Quat::from_rotation_x(std::f32::consts::FRAC_PI_2);
+    for &(x, decal) in decals {
+        world.spawn((decal, Transform::new(Vec3::new(x, 0.0, 0.0), down, Vec3::new(2.0, 2.0, 1.0))));
+    }
+    world.insert_resource(HitMarks(marks.iter().copied().collect()));
+    world.insert_resource(ParticleTime(1.0));
+    world.insert_resource(steady_post());
+    run(&mut renderer, &world, &mut 0.0, 8);
+    Some(renderer.read_pixels().unwrap().2)
+}
+
+#[test]
+fn decals_darken_and_glow_on_what_they_lie_on_placed_or_left_by_strikes() {
+    use voxear_render::{BuiltinDecal, Decal, DecalPicture, HitDecal, HitMark};
+    let Some(bare) = decals_render(&[], &[]) else { return };
+    let sum = |pixels: &[u8], i: usize| pixels[i * 4..i * 4 + 3].iter().map(|&c| i32::from(c)).sum::<i32>();
+    let darker = |pixels: &[u8], columns: std::ops::Range<usize>| {
+        (0..640 * 360).filter(|&i| columns.contains(&(i % 640)) && sum(pixels, i) + 60 < sum(&bare, i)).count()
+    };
+    let lighter = |pixels: &[u8]| (0..640 * 360).filter(|&i| sum(pixels, i) > sum(&bare, i) + 60).count();
+    // A scorch on the left and a hole on the right darken the floor under each, and nothing else.
+    let scorch = Decal { picture: DecalPicture::Builtin(BuiltinDecal::Scorch), ..Decal::default() };
+    let hole = Decal { picture: DecalPicture::Builtin(BuiltinDecal::Hole), ..Decal::default() };
+    let marked = decals_render(&[(-2.5, scorch), (2.5, hole)], &[]).unwrap();
+    keep_image("decals.png", &marked);
+    let (left, right, middle) = (darker(&marked, 0..300), darker(&marked, 340..640), darker(&marked, 300..340));
+    assert!(left > 800 && right > 60, "under each: {left} and {right} pixels darker");
+    assert!(middle * 50 < left, "between them the floor as it was: {middle} pixels darker");
+    assert_eq!(lighter(&marked), 0, "nothing lighter");
+    // In square pixels for a block world: the same scorch, in steps.
+    let blocky = decals_render(&[(-2.5, Decal { pixels: 8, ..scorch })], &[]).unwrap();
+    keep_image("decal in pixels.png", &blocky);
+    let apart = (0..640 * 360).filter(|&i| sum(&blocky, i).abs_diff(sum(&marked, i)) > 30 && i % 640 < 300).count();
+    assert!(apart > 200 && darker(&blocky, 0..300) > 1000, "{apart} pixels apart from the smooth one");
+    // One that glows lights the floor in its glow's colour.
+    let hot = Decal { glow: 4.0, ..scorch };
+    let glowing = decals_render(&[(0.0, hot)], &[]).unwrap();
+    keep_image("decal glowing.png", &glowing);
+    let warm = |i: usize| glowing[i * 4] > bare[i * 4].saturating_add(60) && glowing[i * 4 + 2] < glowing[i * 4];
+    let orange = (0..640 * 360).filter(|&i| warm(i)).count();
+    assert!(orange > 300, "glowing orange: {orange} pixels");
+    // A mark a strike left, faded by its age.
+    let splat = DecalPicture::Builtin(BuiltinDecal::Splat);
+    let look = HitDecal { picture: splat, size: [2.0, 2.0], life: 10.0, ..HitDecal::default() };
+    let mark = HitMark { at: Vec3::ZERO, normal: Vec3::Y, size: 2.0, turn: 0.0, born: 0.0, look };
+    let fresh = decals_render(&[], &[mark]).unwrap();
+    let fading = decals_render(&[], &[HitMark { born: -8.5, ..mark }]).unwrap();
+    let gone = decals_render(&[], &[HitMark { born: -20.0, ..mark }]).unwrap();
+    keep_image("decal left by a strike.png", &fresh);
+    let (whole, faded, none) = (darker(&fresh, 0..640), darker(&fading, 0..640), darker(&gone, 0..640));
+    assert!(whole > 1000 && faded < whole && none == 0, "fresh {whole}, fading {faded}, gone {none} pixels darker");
+}
+
 /// The same, `frames` frames after they started, and again `more` frames later.
 fn meshes_render_twice(systems: &[voxear_render::ParticleSystem], frames: u32, more: u32) -> Option<(Vec<u8>, Vec<u8>)> {
     use voxear_render::{ParticlePlayback, Sky};

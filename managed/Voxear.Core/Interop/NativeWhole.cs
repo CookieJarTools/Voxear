@@ -38,6 +38,7 @@ internal static class NativeWhole
 	public const int Route = 19;
 	public const int RouteStop = 20;
 	public const int Distortion = 21;
+	public const int Decal = 22;
 
 	private const int ReadAll = 0;
 	private const int ChangeSome = 1;

@@ -1978,6 +1978,30 @@ are in `distortion_shapes.slang`. The composite's `screenBend` sums the image wi
 for three shockwaves, and the composite 0.062 ms with a lens, a fringe and their bends against 0.065 ms with nothing
 bent: its extra reads are lost in the noise, a spectrum's seven included.
 
+### Decals *(implemented)*
+
+Pictures laid onto whatever stands in a box (`voxear_render::decals`). A **`Decal`** component makes one of its Obj:
+the Transform's scale is the box, laid along the Obj's Z, with a picture (`DecalPicture`: built in, `Scorch`,
+`Hole`, `Splat`, `Crack`, drawn by the shader from integer-hashed noise; or a project picture's GUID), a tint
+colour, opacity, glow and its colour, how much it fades on surfaces turned away, and `pixels` for a blocky picture
+on block worlds. A Particle System's **`hit_decal`** (`HitDecal`) leaves one where each particle strikes: the engine
+reads the strikes back as it does for Hit Events (`ParticleHit`, a frame or two late), finds the system that made
+each (its Obj's own or its effect's emitter), and keeps a mark (`HitMark`) in the world's `HitMarks`, sized and
+turned by numbers hashed from where it struck, which fades over the last fifth of its life and cools its glow over
+the first. The newest 512 are kept.
+
+Drawing is deferred onto the lit picture, as the renderer shades forward: after the opaque passes and before the
+sky (`decals::record`), each decal's box is drawn as a cube of 36 corners, only its faces turned from the camera, so
+each pixel is drawn once whether the camera is inside the box or out; which faces those are is worked out in the box,
+not by winding. Each pixel finds the surface behind it from the depth, places it in the box, and if inside, reads the
+picture there with gradients taken before any pixel leaves; the surface's facing comes from how its place changes
+pixel to pixel. The picture multiplies the lit colour (`Blend::Filter`), so a surface keeps its own light and shade
+and black darkens it; a second pipeline adds the glow of those that glow. Chose multiplying the lit picture over
+writing into the surfaces' material before lighting: the opaque passes light as they draw, with no buffer of
+materials between, and a mark that darkens and tints is what decals are mostly for. What it costs: a decal cannot
+make a surface shinier or rougher, nor change its normal. The 1,024 nearest are drawn each frame, placed and left
+together (`MAX_DECALS`).
+
 ## Materials and VoxShade
 
 **Shaders.** Shaders are Slang modules. A material is a Definition: a shader plus parameter values. Material
@@ -4305,7 +4329,7 @@ state (`SystemState`) and distance, which the Profiler's side list shows with a 
 - **Scripts.** An event when an effect has finished.
 - **Scaling.** Far systems stepping every other frame, the least significant thinned first when over budget,
   and GPU time for each effect in the debugger.
-- **Later.** Decals on hit (with a decal renderer), shadows cast by particles, blending in any
+- **Later.** Shadows cast by particles, blending in any
   order through the fog volume, and a grid of air speed round the camera that gameplay pushes and particles,
   smoke and fog read.
 

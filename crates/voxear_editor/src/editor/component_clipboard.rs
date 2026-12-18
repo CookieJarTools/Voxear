@@ -46,6 +46,7 @@ pub(super) enum Copied {
     Smoke(voxear_render::Smoke),
     Mist(voxear_render::Mist),
     Distortion(voxear_render::Distortion),
+    Decal(voxear_render::Decal),
     VoxelVolume(Box<(voxear_render::VoxelVolume, voxear_engine::voxel_volumes::VoxelVolumeSource)>),
     UiPanel(voxear_render::UiPanel),
     ScreenUi(voxear_engine::screen_ui::ScreenUi),
@@ -134,6 +135,7 @@ impl Copied {
             Part::Smoke => Self::Smoke(*world.get::<voxear_render::Smoke>(entity)?),
             Part::Mist => Self::Mist(*world.get::<voxear_render::Mist>(entity)?),
             Part::Distortion => Self::Distortion(*world.get::<voxear_render::Distortion>(entity)?),
+            Part::Decal => Self::Decal(*world.get::<voxear_render::Decal>(entity)?),
             Part::VoxelVolume => Self::VoxelVolume(Box::new((
                 world.get::<voxear_render::VoxelVolume>(entity)?.clone(),
                 world.get::<voxear_engine::voxel_volumes::VoxelVolumeSource>(entity)?.clone(),
@@ -230,6 +232,7 @@ impl Copied {
             Self::Smoke(smoke) => drop(world.insert(entity, *smoke)),
             Self::Mist(mist) => drop(world.insert(entity, *mist)),
             Self::Distortion(distortion) => drop(world.insert(entity, *distortion)),
+            Self::Decal(decal) => drop(world.insert(entity, *decal)),
             Self::VoxelVolume(parts) => {
                 world.insert(entity, parts.0.clone());
                 world.insert(entity, parts.1.clone());

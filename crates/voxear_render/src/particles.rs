@@ -342,6 +342,10 @@ pub struct ParticleSystem {
     /// hiss and shells that should clink where they land.
     #[serde(skip_serializing_if = "is_false")]
     pub hit_events: bool,
+    /// Leaves a decal where each of its particles strikes something (see
+    /// `decals`); none leaves none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hit_decal: Option<crate::decals::HitDecal>,
     /// Kept out from under roofs: a particle under anything that stops
     /// rain, as the weather's cover near the viewer says
     /// (`weather_maps`), is not drawn, so rain and snow end on a roof and
@@ -1097,6 +1101,7 @@ impl Default for ParticleSystem {
             collision: ParticleCollision::Off,
             bounce: BOUNCE,
             hit_events: false,
+            hit_decal: None,
             sheltered: false,
             upright: false,
             fog_volume: false,
@@ -2266,7 +2271,8 @@ pub(crate) fn gpu(
         (system.collision == ParticleCollision::Rays, COLLIDE_RAYS),
         (system.animate, ANIMATE),
         (system.mesh.is_some(), MESH),
-        (system.hit_events && system.collision != ParticleCollision::Off, HITS),
+        // Strikes are read back for scripts to hear of, or to leave decals.
+        ((system.hit_events || system.hit_decal.is_some()) && system.collision != ParticleCollision::Off, HITS),
         (system.sheltered, SHELTERED),
         (system.upright, UPRIGHT),
         (system.fog_volume, FOG),

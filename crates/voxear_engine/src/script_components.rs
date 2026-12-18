@@ -70,6 +70,7 @@ const AREA_DEFAULTS: i32 = 18;
 const ROUTE: i32 = 19;
 const ROUTE_STOP: i32 = 20;
 const DISTORTION: i32 = 21;
+const DECAL: i32 = 22;
 
 /// Whether an Obj has one, and adding and taking off those scripts may add:
 /// the component in the number's bits above the lowest two.
@@ -91,6 +92,7 @@ fn whole_values(world: &mut World, entity: Entity, what: i32, written: Option<[f
         ROUTE => values::<Route>(world, entity, asked, written),
         ROUTE_STOP => values::<RouteStop>(world, entity, asked, written),
         DISTORTION => values::<voxear_render::Distortion>(world, entity, asked, written),
+        DECAL => values::<voxear_render::Decal>(world, entity, asked, written),
         BONE_ATTACHMENT => has::<BoneAttachment>(world, entity, asked, written),
         PARTICLE_SYSTEM => has::<ParticleSystem>(world, entity, asked, written),
         FOLIAGE => has::<Foliage>(world, entity, asked, written),
@@ -121,6 +123,7 @@ fn whole_texts(world: &mut World, entity: Entity, what: i32, text: &str) -> Opti
         ROUTE => texts::<Route>(world, entity, asked, text),
         ROUTE_STOP => texts::<RouteStop>(world, entity, asked, text),
         DISTORTION => texts::<voxear_render::Distortion>(world, entity, asked, text),
+        DECAL => texts::<voxear_render::Decal>(world, entity, asked, text),
         FOLIAGE => texts::<Foliage>(world, entity, asked, text),
         LOD_GROUP => texts::<LodGroup>(world, entity, asked, text),
         DRY_AREA_MESH | LIGHT_COOKIE | LIGHT_PROFILE => {
@@ -247,6 +250,7 @@ macro_rules! written_as_is {
 
 written_as_is!(
     voxear_render::Distortion,
+    voxear_render::Decal,
     WindZone,
     Ocean,
     Pool,

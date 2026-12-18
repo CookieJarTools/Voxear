@@ -50,6 +50,12 @@ public sealed class Reaching : SystemBase
 			sparks.MotionStrength = 2.5f;
 			sparks.CastShadows = false;
 			sparks.MeshLodBias = 2f;
+			sparks.HitDecal = new HitDecal { Picture = DecalPicture.Hole, Size = new Vector2(0.1f, 0.2f), Glow = 3f };
+			var mark = Obj.Instantiate(lamp).AddDecal();
+			mark.Picture = DecalPicture.Splat;
+			mark.Opacity = 0.75f;
+			mark.GlowColor = new Color(0.2f, 0.9f, 0.3f);
+			mark.Pixels = 16;
 			sparks.Mesh = ParticleMesh.Chunk;
 			Log.Info($"particles: {sparks.Texture} {sparks.Tiles.Across}x{sparks.Tiles.Down} {sparks.Animate} {sparks.Mesh} {sparks.Graph.IsSet}");
 
@@ -188,6 +194,12 @@ fn a_script_sets_the_fields_the_inspector_has() {
     );
     assert_eq!(sparks.map(|system| (system.motion_vectors, system.motion_strength)), Some((true, 2.5)));
     assert_eq!(sparks.map(|system| (system.cast_shadows, system.mesh_lod_bias)), Some((false, 2.0)));
+    let hit = sparks.and_then(|system| system.hit_decal).expect("a hit decal");
+    let builtin = |decal| voxear_render::DecalPicture::Builtin(decal);
+    assert_eq!((hit.picture, hit.size, hit.glow), (builtin(voxear_render::BuiltinDecal::Hole), [0.1, 0.2], 3.0));
+    let mark = world.query_ref::<&voxear_render::Decal>().into_iter().next().copied().expect("a decal");
+    assert_eq!((mark.picture, mark.opacity, mark.pixels), (builtin(voxear_render::BuiltinDecal::Splat), 0.75, 16));
+    assert!((mark.glow_color[1] - 0.9).abs() < 1e-5, "{mark:?}");
     let hold = world.query_ref::<&DryArea>().into_iter().find(|area| area.mesh.is_some()).copied();
     assert!(hold.is_some_and(|hold| hold.bounds.is_some()), "its mesh and its box");
 }

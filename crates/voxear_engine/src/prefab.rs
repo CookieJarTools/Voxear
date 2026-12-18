@@ -440,6 +440,7 @@ fn apply_instance(root: &mut ObjData, instance: &ObjData) {
     root.smoke = instance.smoke.or(root.smoke);
     root.mist = instance.mist.or(root.mist);
     root.distortion = instance.distortion.or(root.distortion);
+    root.decal = instance.decal.or(root.decal);
     root.net = instance.net.or(root.net);
     root.animator = instance.animator.clone().or(root.animator.clone());
     root.mob_motion = instance.mob_motion.clone().or(root.mob_motion.clone());
@@ -572,6 +573,7 @@ pub struct TemplateObj {
     pub smoke: Option<voxear_render::Smoke>,
     pub mist: Option<voxear_render::Mist>,
     pub distortion: Option<voxear_render::Distortion>,
+    pub decal: Option<voxear_render::Decal>,
     pub net: Option<crate::net::NetObject>,
     pub animator: Option<crate::animation::Animator>,
     pub mob_motion: Option<crate::animation::MobMotion>,
@@ -814,6 +816,9 @@ impl Template {
             }
             if let Some(distortion) = obj.distortion {
                 world.insert(entity, distortion);
+            }
+            if let Some(decal) = obj.decal {
+                world.insert(entity, decal);
             }
             if let Some(net) = obj.net {
                 world.insert(entity, net);
@@ -1579,6 +1584,7 @@ pub(crate) fn resolve_obj(
         smoke: data.smoke,
         mist: data.mist,
         distortion: data.distortion,
+        decal: data.decal,
         net: data.net,
         animator: data.animator.clone(),
         mob_motion: data.mob_motion.clone(),

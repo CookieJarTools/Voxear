@@ -1457,6 +1457,27 @@ pub struct GpuBuffers {
     /// How fast flat particles crossed each tile of this view since last
     /// frame, for TAA (see `particles::record_motion`).
     pub particle_motion: u64,
+    /// The decals this view draws, `push.max_draws` of them (see `decals`).
+    pub decals: u64,
+}
+
+/// A decal as the GPU draws it: its box from a cube a unit across, and back;
+/// the colour it tints what it lies on and how much it shows; the colour it
+/// glows, as bright as it glows, and how much it fades on surfaces turned
+/// away; its picture, a texture or `NO_TEXTURE`, and which built-in one;
+/// and how many square pixels across it is drawn in, 0 for smooth
+/// (`shaders/particles.slang`'s `decalFragment`).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct GpuDecal {
+    pub model: [[f32; 4]; 4],
+    pub inverse: [[f32; 4]; 4],
+    pub color: [f32; 4],
+    pub glow: [f32; 4],
+    pub picture: u32,
+    pub builtin: u32,
+    pub pixels: u32,
+    pub _pad: u32,
 }
 
 /// A plant of a Foliage as the GPU keeps it, 32 bytes where its instance
@@ -2132,7 +2153,8 @@ mod tests {
         assert_eq!(size_of::<GpuDdgi>(), 32 * DDGI_CASCADES + 32 + 48);
         assert_eq!(size_of::<GpuLighting>(), lighting);
         assert_eq!(size_of::<GpuPost>(), post);
-        assert_eq!(size_of::<GpuBuffers>(), 94 * 8);
+        assert_eq!(size_of::<GpuBuffers>(), 97 * 8);
+        assert_eq!(size_of::<GpuDecal>(), 176);
         assert_eq!(size_of::<GpuPlant>(), 32);
         assert_eq!(size_of::<GpuPlantKind>(), 64 + 32 + 16);
         assert_eq!(size_of::<GpuPlantJob>(), 32);

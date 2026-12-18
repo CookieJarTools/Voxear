@@ -221,6 +221,10 @@ pub struct Pipelines {
     pub particle_meshes: vk::Pipeline,
     /// Their shadows, into a sun cascade or a virtual shadow page.
     pub particle_mesh_shadow: vk::Pipeline,
+    /// Decals tinting what they lie on, and the glow of those that glow
+    /// (see `decals`).
+    pub decals: vk::Pipeline,
+    pub decal_glow: vk::Pipeline,
     /// Lays the particles drawn at half size over the scene.
     pub particle_composite: vk::Pipeline,
     /// Particles drawn as Distortion, and the world's Distortions, each
@@ -1160,6 +1164,19 @@ impl Pipelines {
                 depth_compare: vk::CompareOp::GREATER_OR_EQUAL,
                 ..GraphicsPipelineDesc::new("Particle meshes", particles, c"particleMeshVertex", c"particleMeshFragment")
             })?,
+            decals: graphics(&GraphicsPipelineDesc {
+                color_formats: hdr,
+                // The vertex shader keeps only the faces turned away from the camera.
+                cull: vk::CullModeFlags::NONE,
+                blend: Blend::Filter,
+                ..GraphicsPipelineDesc::new("Decals", particles, c"decalVertex", c"decalFragment")
+            })?,
+            decal_glow: graphics(&GraphicsPipelineDesc {
+                color_formats: hdr,
+                cull: vk::CullModeFlags::NONE,
+                blend: Blend::Additive,
+                ..GraphicsPipelineDesc::new("Decal glow", particles, c"decalVertex", c"decalGlowFragment")
+            })?,
             particle_mesh_shadow: graphics(&GraphicsPipelineDesc {
                 // Tumbling, any face may be towards the sun.
                 cull: vk::CullModeFlags::NONE,
@@ -1820,6 +1837,8 @@ impl Pipelines {
             self.particle_ribbon,
             self.particle_meshes,
             self.particle_mesh_shadow,
+            self.decals,
+            self.decal_glow,
             self.particle_composite,
             self.particle_distortion,
             self.distortion,

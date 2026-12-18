@@ -140,6 +140,42 @@ pub(crate) fn scene_effect(scene: &crate::scene_file::SceneFile) -> voxear_rende
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ParticleHits(pub Vec<voxear_render::ParticleHit>);
 
+/// The Particle System that made `hit`: its Obj's own, or the emitter of
+/// the effect it plays.
+fn struck_by(world: &World, hit: &voxear_render::ParticleHit) -> Option<ParticleSystem> {
+    let own = world.get::<ParticleSystem>(hit.entity)?;
+    voxear_render::particles_played_by(world, hit.entity, own).get(hit.emitter as usize).copied()
+}
+
+/// A number from 0 to 1 that belongs to a strike, the same wherever it is
+/// worked out: which strikes leave a decal, how wide it is and how turned.
+fn strike_number(hit: &voxear_render::ParticleHit, salt: u32) -> f32 {
+    let bits = hit.position.to_array().map(f32::to_bits);
+    let mut mixed = bits[0] ^ bits[1].rotate_left(11) ^ bits[2].rotate_left(22) ^ salt.wrapping_mul(0x9E37_79B9);
+    mixed = (mixed ^ (mixed >> 16)).wrapping_mul(0x7FEB_352D);
+    mixed = (mixed ^ (mixed >> 15)).wrapping_mul(0x846C_A68B);
+    (mixed ^ (mixed >> 16)) as f32 / u32::MAX as f32
+}
+
+/// Leaves a decal where each of `struck` was made by a system that leaves
+/// them, struck fast enough, and is among its Decal Chance; kept in the
+/// world's `HitMarks` until it fades.
+pub fn leave_marks(world: &mut World, struck: &[voxear_render::ParticleHit], now: f32) {
+    let mut marks = world.remove_resource::<voxear_render::HitMarks>().unwrap_or_default();
+    for hit in struck {
+        let Some(look) = struck_by(world, hit).and_then(|system| system.hit_decal) else { continue };
+        if hit.speed < look.least_speed || strike_number(hit, 1) >= look.chance {
+            continue;
+        }
+        let size = look.size[0] + (look.size[1] - look.size[0]) * strike_number(hit, 2);
+        let turn = strike_number(hit, 3) * std::f32::consts::TAU;
+        marks.push(voxear_render::HitMark { at: hit.position, normal: hit.normal, size, turn, born: now, look });
+    }
+    if !marks.0.is_empty() {
+        world.insert_resource(marks);
+    }
+}
+
 /// The strikes waiting to be told to scripts, as they are told of them;
 /// those of systems that have gone are left out.
 pub fn take_hits(world: &mut World) -> Vec<voxear_scripting::ParticleHitData> {
@@ -450,12 +486,30 @@ pub fn resolve(world: &mut World, content: &mut crate::content::Content, rendere
             ParticleMesh::Builtin(_) => None,
         }));
     }
+    // The decals' pictures: those placed, and those strikes leave.
+    let mut decal_pictures = Vec::new();
+    for (decal,) in world.query_ref::<(&voxear_render::Decal,)>() {
+        decal_pictures.push(decal.picture);
+    }
+    for (system,) in world.query_ref::<(&ParticleSystem,)>() {
+        decal_pictures.extend(system.hit_decal.map(|look| look.picture));
+    }
+    let emitters = effects.0.values().flat_map(|effect| effect.emitters.iter());
+    decal_pictures.extend(emitters.filter_map(|emitter| emitter.system.hit_decal.map(|look| look.picture)));
+    wanted.extend(decal_pictures.into_iter().filter_map(voxear_render::DecalPicture::asset));
     if world.resource::<ParticleEffects>() != Some(&effects) {
         world.insert_resource(effects);
     }
+    let now = world.resource::<voxear_render::ParticleTime>().map_or(0.0, |time| time.0);
+    if let Some(marks) = world.resource_mut::<voxear_render::HitMarks>() {
+        marks.fade(now);
+    }
     let Some(renderer) = renderer else { return };
-    // The strikes read back since last frame, for scripts to hear of this one.
-    let struck = renderer.take_particle_hits();
+    // The strikes read back since last frame: decals where their systems leave them, and those whose systems tell
+    // scripts, for scripts to hear of this one.
+    let mut struck = renderer.take_particle_hits();
+    leave_marks(world, &struck, now);
+    struck.retain(|hit| struck_by(world, hit).is_some_and(|system| system.hit_events));
     if !struck.is_empty() {
         let mut hits = world.remove_resource::<ParticleHits>().unwrap_or_default();
         hits.0.extend(struck);
@@ -1059,6 +1113,32 @@ mod tests {
         assert_eq!(told.len(), 1);
         assert_eq!((told[0].entity, told[0].emitter, told[0].speed, told[0].normal), (obj.to_bits(), 1, 4.0, [0.0, 1.0, 0.0]));
         assert!(take_hits(&mut world).is_empty(), "told once");
+    }
+
+    #[test]
+    fn strikes_leave_decals_where_their_systems_leave_them() {
+        use voxear_render::{HitDecal, HitMarks, ParticleCollision, ParticleHit};
+        let mut world = World::new();
+        let look = HitDecal { size: [0.2, 0.4], least_speed: 2.0, ..HitDecal::default() };
+        let marking =
+            ParticleSystem { collision: ParticleCollision::Depth, hit_decal: Some(look), ..ParticleSystem::default() };
+        let marks_left = world.spawn((marking,));
+        let plain = world.spawn((ParticleSystem::default(),));
+        let hit = |entity, x: f32, speed| {
+            ParticleHit { entity, emitter: 0, position: Vec3::new(x, 0.0, 0.0), normal: Vec3::Y, speed }
+        };
+        // Fast strikes of the marking system each leave one; slow ones and the plain system's leave none.
+        let struck =
+            [hit(marks_left, 1.0, 5.0), hit(marks_left, 2.0, 5.0), hit(marks_left, 3.0, 1.0), hit(plain, 4.0, 5.0)];
+        leave_marks(&mut world, &struck, 7.0);
+        let marks = world.resource::<HitMarks>().unwrap();
+        assert_eq!(marks.0.len(), 2);
+        let laid = |mark: &voxear_render::HitMark| mark.born == 7.0 && (0.2..=0.4).contains(&mark.size);
+        assert!(marks.0.iter().all(|mark| laid(mark) && mark.normal == Vec3::Y));
+        // None at all at no chance.
+        world.get_mut::<ParticleSystem>(marks_left).unwrap().hit_decal = Some(HitDecal { chance: 0.0, ..look });
+        leave_marks(&mut world, &struck, 8.0);
+        assert_eq!(world.resource::<HitMarks>().unwrap().0.len(), 2);
     }
 
     #[test]

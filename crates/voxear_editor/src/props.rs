@@ -172,6 +172,8 @@ pub enum Part {
     CameraRig,
     /// Bends the picture behind its Obj and splits its colours (see `distortion_props`).
     Distortion,
+    /// A picture laid onto whatever stands in its Obj's box (see `decal_props`).
+    Decal,
     /// An Obj's own place in a crowd: its tier, or how much it matters (see `nav_props`).
     CrowdMember,
     HeatSource,
@@ -273,6 +275,7 @@ impl Part {
             Part::NavObstacle => "nav_obstacle".into(),
             Part::CameraRig => "camera_rig".into(),
             Part::Distortion => "distortion".into(),
+            Part::Decal => "decal".into(),
             Part::CrowdMember => "crowd_member".into(),
             Part::HeatSource => "heat_source".into(),
             Part::HeatZone => "heat_zone".into(),
@@ -375,6 +378,7 @@ impl Part {
             Part::NavObstacle => "Nav Obstacle",
             Part::CameraRig => "Camera Rig",
             Part::Distortion => "Distortion",
+            Part::Decal => "Decal",
             Part::CrowdMember => "Crowd Member",
             Part::HeatSource => "Heat Source",
             Part::HeatZone => "Heat Zone",
@@ -492,6 +496,7 @@ impl Part {
             Part::NavObstacle => "box",
             Part::CameraRig => "camera",
             Part::Distortion => "particles",
+            Part::Decal => "box",
             Part::CrowdMember => "map-player",
             Part::HeatSource | Part::HeatBody => "sun",
             Part::HeatZone => "box",
@@ -1119,6 +1124,9 @@ pub enum Prop {
     Rig(crate::rig_props::RigField),
     /// A value of an Obj's Distortion (see `distortion_props`).
     Distortion(crate::distortion_props::DistortionField),
+    /// A value of an Obj's Decal, or of the decals a Particle System leaves
+    /// where its particles strike (see `decal_props`).
+    Decal(crate::decal_props::DecalField),
     /// A value of an Obj's Crowd Member (see `nav_props`).
     CrowdMember(crate::nav_props::CrowdMemberField),
     /// A Camera's projection: perspective or orthographic.
@@ -1307,6 +1315,7 @@ impl Prop {
             Prop::NavObstacle(_) => Part::NavObstacle,
             Prop::Rig(_) => Part::CameraRig,
             Prop::Distortion(_) => Part::Distortion,
+            Prop::Decal(field) => crate::decal_props::part(*field),
             Prop::CrowdMember(_) => Part::CrowdMember,
             Prop::LightKind
             | Prop::LightAppearance
@@ -1819,6 +1828,7 @@ impl Prop {
             Prop::NavObstacle(field) => crate::nav_props::obstacle_key(*field),
             Prop::Rig(field) => crate::rig_props::key(*field),
             Prop::Distortion(field) => crate::distortion_props::key(*field),
+            Prop::Decal(field) => crate::decal_props::key(*field),
             Prop::CrowdMember(field) => crate::nav_props::crowd_key(*field),
             Prop::Mesh => "mesh",
             Prop::Material => "material",
@@ -2438,6 +2448,7 @@ pub fn parts(world: &World, entity: Entity) -> Vec<Part> {
     crate::nav_props::obstacle_parts(world, entity, &mut parts);
     crate::rig_props::parts(world, entity, &mut parts);
     crate::distortion_props::parts(world, entity, &mut parts);
+    crate::decal_props::parts(world, entity, &mut parts);
     crate::nav_props::crowd_parts(world, entity, &mut parts);
     if world.has::<voxear_engine::net::NetObject>(entity) {
         parts.push(Part::NetObject);
@@ -2812,6 +2823,7 @@ pub fn props(world: &World, entity: Entity, part: &Part, types: &ScriptTypes) ->
         Part::NavObstacle => crate::nav_props::obstacle_props(),
         Part::CameraRig => crate::rig_props::props(world, entity),
         Part::Distortion => crate::distortion_props::props(world, entity),
+        Part::Decal => crate::decal_props::props(world, entity),
         Part::CrowdMember => crate::nav_props::crowd_props(),
         Part::NetObject => vec![Prop::NetPriority, Prop::NetRange],
         // With a graph, its parameters in place of the clip and its looping.
@@ -3037,6 +3049,7 @@ pub fn props(world: &World, entity: Entity, part: &Part, types: &ScriptTypes) ->
             if system.collision != ParticleCollision::Off {
                 props.extend([Prop::ParticleBounce, Prop::ParticleFriction, Prop::ParticleLifeLost, Prop::ParticleHitEvents]);
             }
+            props.extend(crate::decal_props::particle_props(&system));
             props.extend([Prop::ParticleSheltered, Prop::ParticleSeed, Prop::ParticleSimulated]);
             props.extend([Prop::ParticleOffScreen, Prop::ParticleLodDistance, Prop::ParticleMaxDistance]);
             props.extend(crate::particle_fx_props::props(world, entity, &system));
@@ -3333,6 +3346,7 @@ pub fn label(prop: &Prop) -> String {
         Prop::NavObstacle(field) => return crate::nav_props::obstacle_label(*field),
         Prop::Rig(field) => return crate::rig_props::label(*field),
         Prop::Distortion(field) => return crate::distortion_props::label(*field),
+        Prop::Decal(field) => return crate::decal_props::label(*field),
         Prop::CrowdMember(field) => return crate::nav_props::crowd_label(*field),
         Prop::Terrain(field) => crate::terrain_props::label(*field),
         Prop::BlockWorld(field) => crate::block_props::label(*field),
@@ -3896,6 +3910,7 @@ pub fn unit_on(world: &World, entity: Entity, prop: &Prop) -> Option<&'static st
         (Prop::NavObstacle(crate::nav_props::NavObstacleField::StillTime), _) => Some("s"),
         (Prop::Rig(field), _) => crate::rig_props::unit(*field),
         (Prop::Distortion(field), _) => crate::distortion_props::unit(*field),
+        (Prop::Decal(field), _) => crate::decal_props::unit(*field),
         (Prop::Camera(field), _) => crate::camera_props::unit(*field),
         (Prop::JointMin | Prop::JointMax, _) => match world.get::<Joint>(entity)?.kind {
             JointType::Hinge => Some("°"),
@@ -4083,6 +4098,7 @@ pub fn add(
         Part::NavObstacle => crate::nav_props::obstacle_add(world, entity),
         Part::CameraRig => crate::rig_props::add(world, entity),
         Part::Distortion => crate::distortion_props::add(world, entity),
+        Part::Decal => crate::decal_props::add(world, entity),
         Part::CrowdMember => crate::nav_props::crowd_add(world, entity),
         Part::NetObject => {
             world.insert(entity, voxear_engine::net::NetObject::default());
@@ -4248,6 +4264,7 @@ pub fn remove(world: &mut World, entity: Entity, part: &Part) {
         Part::NavObstacle => crate::nav_props::obstacle_remove(world, entity),
         Part::CameraRig => crate::rig_props::remove(world, entity),
         Part::Distortion => crate::distortion_props::remove(world, entity),
+        Part::Decal => crate::decal_props::remove(world, entity),
         Part::CrowdMember => crate::nav_props::crowd_remove(world, entity),
         Part::NetObject => {
             world.remove::<voxear_engine::net::NetObject>(entity);
@@ -4383,6 +4400,7 @@ pub fn get(game: &Game, types: &ScriptTypes, entity: Entity, prop: &Prop) -> Opt
         Prop::NavObstacle(field) => return crate::nav_props::obstacle_get(game, entity, *field),
         Prop::Rig(field) => return crate::rig_props::get(game, entity, *field),
         Prop::Distortion(field) => return crate::distortion_props::get(game, entity, *field),
+        Prop::Decal(field) => return crate::decal_props::get(game, entity, *field),
         Prop::CrowdMember(field) => return crate::nav_props::crowd_get(game, entity, *field),
         Prop::Shape2D => {
             let shape = collider2d()?.shape;
@@ -5391,6 +5409,7 @@ pub fn set(
         (Prop::NavObstacle(field), value) => crate::nav_props::obstacle_set(game, entity, *field, value),
         (Prop::Rig(field), value) => crate::rig_props::set(game, entity, *field, value),
         (Prop::Distortion(field), value) => crate::distortion_props::set(game, entity, *field, value),
+        (Prop::Decal(field), value) => crate::decal_props::set(game, entity, *field, value),
         (Prop::CrowdMember(field), value) => crate::nav_props::crowd_set(game, entity, *field, value),
         (prop, value) => set_component(&mut game.engine.world, entity, prop, value),
     };
@@ -5439,6 +5458,9 @@ pub fn pick(
     }
     if let Prop::Heat(field) = prop {
         return crate::heat_props::pick(game, entity, *field, choice);
+    }
+    if let (Prop::Decal(field), Pick::Asset(choice)) = (prop, choice) {
+        return crate::decal_props::pick(game, entity, *field, choice.as_ref());
     }
     if let Prop::GroundFit(field) = prop {
         return crate::fit_props::pick(game, entity, *field, choice);
@@ -6003,6 +6025,7 @@ pub fn choices(game: &Game, types: &ScriptTypes, entity: Entity, prop: &Prop) ->
         Prop::BlockWorld(field) => return crate::block_props::choices(game, *field),
         Prop::Plants(field) => return crate::plants_props::choices(game, *field),
         Prop::Heat(field) => return crate::heat_props::choices(game, *field),
+        Prop::Decal(_) => return crate::decal_props::picks(game),
         Prop::GroundFit(field) => return crate::fit_props::choices(game, *field),
         Prop::Road(field) if crate::road_props::road_picked(*field) => {
             return crate::road_props::block_choices(game);
@@ -7941,7 +7964,7 @@ fn put_locks(world: &mut World, entity: Entity, locks: Locks) {
 }
 
 /// An asset by GUID as a field shows it: its path, or "None".
-fn guid_label(game: &Game, guid: Option<voxear_assets::AssetGuid>) -> String {
+pub(crate) fn guid_label(game: &Game, guid: Option<voxear_assets::AssetGuid>) -> String {
     match guid {
         Some(guid) => game.content.db().get(guid).map_or_else(|| guid.to_string(), |e| e.path.clone()),
         None => "None".into(),

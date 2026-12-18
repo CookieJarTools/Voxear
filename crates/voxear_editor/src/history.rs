@@ -128,6 +128,7 @@ pub struct ObjState {
     pub camera_follows: Option<voxear_render::CameraFollows>,
     pub camera_rig: Option<Box<voxear_engine::camera_rigs::CameraRig>>,
     pub distortion: Option<Box<voxear_render::Distortion>>,
+    pub decal: Option<Box<voxear_render::Decal>>,
     pub collider2d: Option<Box<Collider2D>>,
     pub rigidbody2d: Option<Box<Rigidbody2D>>,
     pub vehicle: Option<Box<Vehicle>>,
@@ -279,6 +280,7 @@ impl ObjState {
             camera_follows: world.get::<voxear_render::CameraFollows>(entity).copied(),
             camera_rig: world.get::<voxear_engine::camera_rigs::CameraRig>(entity).cloned().map(Box::new),
             distortion: world.get::<voxear_render::Distortion>(entity).copied().map(Box::new),
+            decal: world.get::<voxear_render::Decal>(entity).copied().map(Box::new),
             collider2d: world.get::<Collider2D>(entity).copied().map(Box::new),
             rigidbody2d: world.get::<Rigidbody2D>(entity).copied().map(Box::new),
             vehicle: world.get::<Vehicle>(entity).copied().map(Box::new),
@@ -410,6 +412,7 @@ impl ObjState {
         put(world, entity, self.camera_follows);
         put(world, entity, self.camera_rig.as_deref().cloned());
         put(world, entity, self.distortion.as_deref().copied());
+        put(world, entity, self.decal.as_deref().copied());
         put(world, entity, self.collider2d.as_deref().copied());
         put(world, entity, self.rigidbody2d.as_deref().copied());
         put(world, entity, self.vehicle.as_deref().copied());

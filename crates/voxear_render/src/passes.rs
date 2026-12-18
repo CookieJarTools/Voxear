@@ -224,6 +224,8 @@ pub struct Frame {
     /// How each Particle System is drawn, in the order they are listed,
     /// after glass; and the pool the simulated ones' particles are in.
     pub particles: Vec<crate::particles::Drawn>,
+    /// How many decals the view draws, and whether any glows (see `decals`).
+    pub decals: (u32, bool),
     pub particle_pool: Option<BufferId>,
     /// The order list the sorted systems' particles are sorted into, when
     /// any are.
@@ -1063,6 +1065,8 @@ pub fn record(
     far_sides(fg);
 
     let extent = frame.extent;
+    // Decals over the opaque surfaces, before the sky: what lies behind each pixel is all drawn by now.
+    crate::decals::record(fg, (pipelines, push), frame.decals, (hdr, depth), extent);
     let mut sky_images = vec![
         (hdr, ImageAccess::ColorAttachment),
         (velocity, ImageAccess::ColorAttachment),

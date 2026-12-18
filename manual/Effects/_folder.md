@@ -9,3 +9,4 @@ Effects are the moving touches that make a place feel alive: sparks off a grinde
 3. [[Smoke]]: clouds that fill a room and pour out of its doors, as smoke grenades do
 4. [[Mist]]: a trail of fog left behind a moving Obj, as a wizard's dash leaves
 5. [[Distortion]]: bends in the picture, from shockwaves, heat, portals and hits, in the world and across the screen
+6. [[Decals]]: marks laid onto surfaces, placed or left where particles strike

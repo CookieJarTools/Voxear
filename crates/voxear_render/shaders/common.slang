@@ -2547,6 +2547,21 @@ struct PlantHeader
     uint2 pad;
 };
 
+// A decal (src/decals.rs's GpuDecal): its box from a cube a unit across and back, the colour it tints with and how
+// much it shows, the colour it glows as bright as it glows and how much it fades on surfaces turned away, its
+// picture or NO_TEXTURE and which built-in one, and how many square pixels across it is drawn in, 0 for smooth.
+struct GpuDecal
+{
+    Mat4 model;
+    Mat4 inverse;
+    float4 color;
+    float4 glow;
+    uint picture;
+    uint builtin;
+    uint pixels;
+    uint pad;
+};
+
 struct Buffers
 {
     Instance* instances;
@@ -2701,6 +2716,8 @@ struct Buffers
     // How fast flat particles crossed each tile of PARTICLE_MOTION_TILE pixels of this view since last frame, from 0
     // to 255, rows of the view's width in tiles (particles.slang's motionMain); TAA keeps less history there.
     uint* particleMotion;
+    // The decals this view draws, push.maxDraws of them (src/decals.rs).
+    GpuDecal* decals;
 };
 
 static const uint PARTICLE_MOTION_TILE = 16;

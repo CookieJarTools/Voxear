@@ -23,6 +23,7 @@ mod cooked;
 mod cooked_picture;
 mod crowd_search;
 mod debug_pass;
+pub mod decals;
 mod fbx_import;
 pub mod flipbook_motion;
 mod foliage;
@@ -231,6 +232,7 @@ pub use particles::{
     MAX_PARTICLE_LIGHTS, EmitShape, ParticleBlend, ParticleCollision, ParticleGraphInfo, ParticleGraphs, ParticleGraphValue, OffScreen, GraphValueKind, GraphValue, GraphValues, PARTICLE_GRAPH_VALUES, ParticlePlayback, ParticleSpace, ParticleSystem, ParticleTime, ParticleEffectOpen, ParticleEmit, ParticleEmits, MAX_PLACED as MAX_PARTICLES_PLACED, played_by as particles_played_by, ParticleEvent, SubEmitter, MAX_SUB_COUNT, EffectValue, EffectValueKind, ShownValues, EffectValues, EffectSetting, MAX_EFFECT_VALUES,
     ParticleDistortion, ParticleHalfSize, ParticleMotionHints, ParticleSorting, ParticleTrails, RibbonPicture, MOST_SORTED, SORTED_SYSTEMS,
 };
+pub use decals::{BuiltinDecal, Decal, DecalPicture, HitDecal, HitMark, HitMarks, MAX_DECALS, MAX_HIT_MARKS};
 pub use mist::{MAX_MIST_POINTS, MIST_RISE, Mist, MistTrail};
 pub use print_ghost::{GHOST_GREEN, GHOST_RED, MAX_PRINT_GHOSTS, PrintGhost, PrintGhostLook, PrintGhosts};
 pub use smoke::{SMOKE_GRID, Smoke, SmokeBlast, SmokeCue, SmokeFill, SmokeHoles, SmokeShot, smoke_origin};
@@ -624,6 +626,8 @@ struct FrameBuffers {
     /// How fast flat particles crossed each tile of this view, for TAA (see
     /// `particles::record_motion`).
     particle_motion: Buffer,
+    /// The decals this view draws (see `decals`).
+    decals: Buffer,
     smokes: Buffer,
     smoke_cells: Buffer,
     smoke_holes: Buffer,
@@ -3934,6 +3938,7 @@ impl View {
                 particle_order,
                 particle_fog,
                 particle_motion,
+                decals,
                 smokes,
                 smoke_cells,
                 smoke_holes,
@@ -3986,6 +3991,7 @@ impl View {
                 particle_order,
                 particle_fog,
                 particle_motion,
+                decals,
                 smokes,
                 smoke_cells,
                 smoke_holes,
@@ -5447,6 +5453,7 @@ impl View {
                 particle_order: buffers.particle_order.address,
                 particle_fog: buffers.particle_fog.address,
                 particle_motion: buffers.particle_motion.address,
+                decals: buffers.decals.address,
                 smokes: buffers.smokes.address,
                 smoke_cells: buffers.smoke_cells.address,
                 smoke_holes: buffers.smoke_holes.address,
@@ -5591,6 +5598,8 @@ impl View {
             }
         };
         buffers.particle_systems.write(0, &particle_systems);
+        let (decal_list, decal_glows) = decals::gather(world, camera, particles::time_of(world, setup.time));
+        buffers.decals.write(0, &decal_list);
         let (smokes, smoke_cells, smoke_holes) = match portal {
             Some(_) => Default::default(),
             None => smoke::gather(world, (camera, &|entity| extracted.sees(entity)), setup.time),
@@ -5897,6 +5906,7 @@ impl View {
             water,
             glass,
             particles,
+            decals: (decal_list.len() as u32, decal_glows),
             particle_pool: setup.simulated.2,
             particle_order,
             particle_fog,
@@ -6500,6 +6510,12 @@ fn create_frame_buffers(gpu: &Gpu, prefix: &str, slot: usize) -> Result<FrameBuf
             particles::MOTION_TILES * 4,
             storage | vk::BufferUsageFlags::TRANSFER_DST,
             MemoryLocation::GpuOnly,
+        )?,
+        decals: gpu.create_buffer(
+            &format!("{prefix}decals {slot}"),
+            decals::MAX_DECALS as u64 * size_of::<gpu::GpuDecal>() as u64,
+            storage,
+            host,
         )?,
         smokes: gpu.create_buffer(
             &format!("{prefix}smokes {slot}"),

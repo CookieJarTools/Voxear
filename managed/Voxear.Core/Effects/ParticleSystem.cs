@@ -756,6 +756,16 @@ public readonly struct ParticleSystem : IEquatable<ParticleSystem>, IObjComponen
 	}
 
 	/// <summary>
+	/// The decal it leaves where each of its particles strikes something, with Collision on; null leaves none. Set a
+	/// whole one: a change to one read from here is not seen until it is set again.
+	/// </summary>
+	public HitDecal? HitDecal
+	{
+		get { return Voxear.HitDecal.FromJson(Whole()?["hit_decal"] as JsonObject); }
+		set { ChangeWhole("hit_decal", value?.ToJson()); }
+	}
+
+	/// <summary>
 	/// Kept out from under roofs: a particle under anything that stops rain is not drawn, so rain and snow end on a
 	/// roof and never fall indoors. Only near the viewer, where what is overhead is known.
 	/// </summary>

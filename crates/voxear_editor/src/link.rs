@@ -2595,6 +2595,7 @@ pub fn every_part() -> Vec<(Part, &'static str)> {
             | Part::Smoke
             | Part::Mist
             | Part::Distortion
+            | Part::Decal
             | Part::VoxelVolume
             | Part::UiPanel
             | Part::ScreenUi

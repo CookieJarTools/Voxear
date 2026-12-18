@@ -458,6 +458,9 @@ pub struct ObjData {
     /// Bends the picture behind the Obj and splits its colours, in a shape.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub distortion: Option<voxear_render::Distortion>,
+    /// A picture laid onto whatever stands in the Obj's box.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decal: Option<voxear_render::Decal>,
     /// Shared with a networked game's players.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub net: Option<crate::net::NetObject>,
@@ -681,6 +684,7 @@ impl ObjData {
             voxel_volume: None,
             mist: None,
             distortion: None,
+            decal: None,
             net: None,
             animator: None,
             mob_motion: None,
@@ -2624,6 +2628,9 @@ fn capture_instance(
     if root.distortion.is_some() && root.distortion != prefab_root.distortion {
         instance.distortion = root.distortion;
     }
+    if root.decal.is_some() && root.decal != prefab_root.decal {
+        instance.decal = root.decal;
+    }
     if root.net.is_some() && root.net != prefab_root.net {
         instance.net = root.net;
     }
@@ -2947,6 +2954,9 @@ pub(crate) fn differences(content: &Content, expected: &ObjData, actual: &ObjDat
     }
     if let Some(distortion) = actual.distortion.filter(|d| Some(*d) != expected.distortion) {
         put("distortion", whole(&distortion, &voxear_render::Distortion::default())?);
+    }
+    if let Some(decal) = actual.decal.filter(|d| Some(*d) != expected.decal) {
+        put("decal", whole(&decal, &voxear_render::Decal::default())?);
     }
     if let Some(net) = actual.net.filter(|n| Some(*n) != expected.net) {
         put("net", whole(&net, &crate::net::NetObject::default())?);
@@ -3348,6 +3358,7 @@ pub(crate) fn capture_obj(world: &World, content: &Content, entity: Entity, ids:
     obj.voxel_volume = world.get::<crate::voxel_volumes::VoxelVolumeSource>(entity).map(|source| source.0.clone());
     obj.mist = world.get::<voxear_render::Mist>(entity).copied();
     obj.distortion = world.get::<voxear_render::Distortion>(entity).copied();
+    obj.decal = world.get::<voxear_render::Decal>(entity).copied();
     obj.net = world.get::<crate::net::NetObject>(entity).copied();
     obj.animator = world.get::<crate::animation::Animator>(entity).cloned();
     // As saved: where a game sent it is not part of the scene.

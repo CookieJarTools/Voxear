@@ -663,6 +663,16 @@ public readonly partial struct Obj : IEquatable<Obj>
 		return new Distortion(this);
 	}
 
+	/// <summary>The Obj's Decal, a picture laid onto whatever stands in its box; null when it has none.</summary>
+	public Decal? Decal => Decal.Of(this);
+
+	/// <summary>Gives the Obj a Decal, unless it has one, and returns it.</summary>
+	public Decal AddDecal()
+	{
+		NativeWhole.AddOrRemoveWhole(NativeWhole.Decal, this, true);
+		return new Decal(this);
+	}
+
 	/// <summary>The Obj's Route Stop, a place on a route; null when it has none.</summary>
 	public RouteStop? RouteStop => RouteStop.Of(this);
 

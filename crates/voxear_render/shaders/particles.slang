@@ -763,3 +763,216 @@ float4 particleDistortionFragment(ParticleOut input) : SV_Target0
     move *= d.x * amount * radius / float2(frame->viewport);
     return float4(move, move * d.y);
 }
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Decals (src/decals.rs): each decal's box drawn as its far faces after the opaque passes, so each pixel it covers is
+// drawn once, the camera inside the box or out. A pixel finds the surface behind it from the depth, and where that
+// lies inside the box the picture tints it (decalFragment, multiplying what is there) and may glow over it
+// (decalGlowFragment, adding).
+
+struct DecalOut
+{
+    float4 position : SV_Position;
+    nointerpolation uint decal : DECAL;
+};
+
+// The corners of each face of a cube, two triangles a face, the faces across X, then Y, then Z, the low side first:
+// a corner's bits are its X, Y and Z.
+static const uint DECAL_CORNERS[36] = {
+    0, 2, 4, 4, 2, 6,
+    1, 3, 5, 5, 3, 7,
+    0, 1, 4, 4, 1, 5,
+    2, 3, 6, 6, 3, 7,
+    0, 1, 2, 2, 1, 3,
+    4, 5, 6, 6, 5, 7,
+};
+
+[shader("vertex")]
+DecalOut decalVertex(uint vertexId : SV_VertexID, uint instance : SV_InstanceID)
+{
+    Frame* frame = push.frame;
+    GpuDecal decal = buffers()->decals[instance];
+    uint face = vertexId / 6u;
+    uint bits = DECAL_CORNERS[vertexId];
+    float3 corner = float3(float(bits & 1u), float((bits >> 1u) & 1u), float((bits >> 2u) & 1u)) - 0.5;
+    // Only the faces turned away from the camera: which they are is worked out in the box, so it holds whichever way
+    // round its corners are wound.
+    float3 outward = float3(0.0);
+    outward[face / 2u] = (face & 1u) != 0u ? 1.0 : -1.0;
+    float3 camera = transform(decal.inverse, float4(frame->cameraPosition, 1.0)).xyz;
+    DecalOut output;
+    output.decal = instance;
+    if (dot(outward, camera - outward * 0.5) > 0.0)
+    {
+        output.position = float4(2.0, 2.0, 2.0, 1.0);
+        return output;
+    }
+    float4 world = transform(decal.model, float4(corner, 1.0));
+    output.position = transform(frame->viewProj, world);
+    return output;
+}
+
+// Two numbers from 0 to 1 that belong to whole-numbered `cell`, reckoned in whole numbers so they agree wherever
+// they are worked out.
+float2 decalCell(float2 cell, uint salt)
+{
+    uint2 whole = uint2(int2(floor(cell)));
+    uint mixed = whole.x * 1597334677u ^ whole.y * 3812015801u ^ salt * 2654435761u;
+    uint2 v;
+    v.x = (mixed ^ (mixed >> 15u)) * 2246822519u;
+    v.y = (v.x ^ (v.x >> 13u)) * 3266489917u;
+    v ^= v >> 16u;
+    return float2(v >> 8u) * (1.0 / 16777216.0);
+}
+
+// Smooth noise from -1 to 1 over cells a unit across.
+float decalNoise(float2 p, uint salt)
+{
+    float2 cell = floor(p);
+    float2 f = p - cell;
+    float2 s = f * f * (3.0 - 2.0 * f);
+    float a = decalCell(cell, salt).x;
+    float b = decalCell(cell + float2(1.0, 0.0), salt).x;
+    float c = decalCell(cell + float2(0.0, 1.0), salt).x;
+    float d = decalCell(cell + float2(1.0, 1.0), salt).x;
+    return lerp(lerp(a, b, s.x), lerp(c, d, s.x), s.y) * 2.0 - 1.0;
+}
+
+// How much of a built-in decal's picture covers `at`, from -0.5 to 0.5 across it; and how dark it is there, 1 its
+// full colour and less for the lighter parts round it.
+float2 decalBuiltin(uint builtin, float2 at)
+{
+    float r = length(at) * 2.0;
+    float rough = decalNoise(at * 9.0, builtin) * 0.6 + decalNoise(at * 23.0, builtin + 7u) * 0.4;
+    if (builtin == 0u)
+    {
+        // Scorch: ragged, darkest in the middle, thinning out to its edge.
+        float broad = decalNoise(at * 4.0, 11u) * 0.7 + decalNoise(at * 11.0, 13u) * 0.3;
+        float edge = r + broad * 0.25 + rough * 0.1;
+        // Soot flecks thinning out past its edge.
+        float flecks = smoothstep(0.35, 0.8, decalNoise(at * 31.0, 17u)) * (1.0 - smoothstep(0.6, 1.0, r));
+        float cover = max(1.0 - smoothstep(0.2, 0.9, edge), flecks * 0.6);
+        return float2(cover, 1.0 - smoothstep(0.0, 0.8, edge) * 0.5);
+    }
+    if (builtin == 1u)
+    {
+        // Hole: a dark core in a ring of chipped, lighter surface.
+        float core = 1.0 - smoothstep(0.13, 0.17, r + rough * 0.03);
+        float chips = 1.0 - smoothstep(0.2, 0.6, r + rough * 0.18);
+        return float2(max(core, chips * 0.7), core > 0.5 ? 1.0 : 0.35);
+    }
+    if (builtin == 2u)
+    {
+        // Splat: a lumpy blob with drops thrown out round it.
+        float blob = 1.0 - smoothstep(0.42, 0.5, r + rough * 0.2);
+        float drops = 0.0;
+        float2 cell = floor(at * 7.0);
+        for (int y = -1; y <= 1; y++)
+        {
+            for (int x = -1; x <= 1; x++)
+            {
+                float2 c = cell + float2(x, y);
+                float2 h = decalCell(c, 31u);
+                float2 middle = (c + 0.25 + h * 0.5) / 7.0;
+                float away = length(middle) * 2.0;
+                float wide = (0.02 + 0.03 * h.y) * step(0.45, away) * step(away, 0.95) * step(0.6, h.x);
+                drops = max(drops, 1.0 - smoothstep(wide * 0.7, wide, length(at - middle)));
+            }
+        }
+        return float2(max(blob, drops), 1.0);
+    }
+    // Crack: thin dark lines out from the middle, wandering, thinning as they go.
+    float angle = atan2(at.y, at.x);
+    float lines = 0.0;
+    for (uint k = 0u; k < 7u; k++)
+    {
+        float2 h = decalCell(float2(float(k), 3.0), 53u);
+        float way = h.x * 6.2831853 + decalNoise(float2(r * 6.0, float(k) * 4.0), 61u) * 0.25;
+        float apart = abs(sin(angle - way)) * r * 0.5;
+        float reach = 0.55 + 0.45 * h.y;
+        float wide = 0.012 * (1.0 - r / reach);
+        float ahead = step(0.0, cos(angle - way));
+        lines = max(lines, ahead * step(r, reach) * (1.0 - smoothstep(wide * 0.5, wide, apart)));
+    }
+    float pit = 1.0 - smoothstep(0.03, 0.06, r);
+    return float2(max(lines, pit), 1.0);
+}
+
+// How a decal looks over the pixel `input` covers: the colour it tints with and how much, none where the surface
+// behind the pixel lies outside its box.
+float4 decalLook(DecalOut input)
+{
+    Frame* frame = push.frame;
+    GpuDecal decal = buffers()->decals[input.decal];
+    Texture2D depths = textures[NonUniformResourceIndex(push.textures.x)];
+    uint width, height;
+    depths.GetDimensions(width, height);
+    int2 pixel = int2(input.position.xy);
+    float depth = depths.Load(int3(pixel, 0)).r;
+    float2 ndc = (float2(pixel) + 0.5) / float2(width, height) * 2.0 - 1.0;
+    float4 world = transform(frame->invViewProj, float4(ndc, depth, 1.0));
+    world /= world.w;
+    float3 local = transform(decal.inverse, float4(world.xyz, 1.0)).xyz;
+    // Drawn in square pixels, as block textures are, when it has a number of them across.
+    float2 across = local.xy;
+    if (decal.pixels > 0u)
+    {
+        float count = float(decal.pixels);
+        across = (floor((across + 0.5) * count) + 0.5) / count - 0.5;
+    }
+    float2 uv = float2(across.x + 0.5, 0.5 - across.y);
+    // The surface's facing from how its place changes from pixel to pixel, and the picture's slope, both before any
+    // pixel leaves.
+    float3 normal = normalize(cross(ddx(world.xyz), ddy(world.xyz)) + 1e-9);
+    float2 uvX = ddx(uv);
+    float2 uvY = ddy(uv);
+    if (depth <= 0.0 || any(abs(local) > 0.5))
+    {
+        return float4(0.0);
+    }
+    float facing = abs(dot(normal, normalize(decal.model.c2.xyz)));
+    float shown = lerp(1.0, smoothstep(0.05, 0.7, facing), decal.glow.a);
+    // Softly at the ends of its depth, so a mark ends where its box does without a hard line.
+    shown *= saturate((0.5 - abs(local.z)) * 10.0);
+    float3 color = decal.color.rgb;
+    float cover;
+    if (decal.picture != NO_TEXTURE)
+    {
+        float4 picture = textures[NonUniformResourceIndex(decal.picture)].SampleGrad(
+            samplers[SAMPLER_LINEAR_CLAMP], uv, uvX, uvY);
+        color *= picture.rgb;
+        cover = picture.a;
+    }
+    else
+    {
+        float2 builtin = decalBuiltin(decal.builtin, across);
+        cover = builtin.x;
+        color = lerp(float3(1.0), color, builtin.y);
+    }
+    return float4(color, saturate(cover * decal.color.a * shown));
+}
+
+// A decal tinting what it lies on: what is there times its colour, as much as it covers.
+[shader("fragment")]
+float4 decalFragment(DecalOut input) : SV_Target0
+{
+    float4 look = decalLook(input);
+    if (look.a <= 0.0)
+    {
+        discard;
+    }
+    return float4(lerp(float3(1.0), look.rgb, look.a), 1.0);
+}
+
+// A glowing decal's glow, added over what it lies on: its Glow Color as bright as its Glow, as much as it covers.
+[shader("fragment")]
+float4 decalGlowFragment(DecalOut input) : SV_Target0
+{
+    GpuDecal decal = buffers()->decals[input.decal];
+    float4 look = decalLook(input);
+    if (look.a <= 0.0 || all(decal.glow.rgb <= 0.0))
+    {
+        discard;
+    }
+    return float4(decal.glow.rgb * look.a, 0.0);
+}

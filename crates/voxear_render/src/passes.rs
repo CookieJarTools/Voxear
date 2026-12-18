@@ -67,8 +67,8 @@ pub struct Targets {
     /// The colour the sun takes through leaves, from its cascades, and the
     /// blocks drawn into it, for a shader pack that lets the sun through.
     pub leaf_light: Option<(ImageId, crate::blocks::ViewBlocks)>,
-    /// The far shading's map, and the depth it is drawn from when it is
-    /// drawn again this frame (see `far_shading`).
+    /// The far shading's map and the depth it is worked out from, with
+    /// which of them are drawn again this frame (see `far_shading`).
     pub far_shading: Option<FarTargets>,
 }
 
@@ -76,8 +76,13 @@ pub struct Targets {
 #[derive(Clone, Copy)]
 pub struct FarTargets {
     pub map: ImageId,
-    /// The far geometry's depth from above, when the map is drawn this frame.
-    pub depth: Option<ImageId>,
+    /// The far geometry's depth from above, kept from frame to frame.
+    pub depth: ImageId,
+    /// Whether the depth is drawn again this frame.
+    pub heights: bool,
+    /// Whether the map is worked out again this frame: always when the
+    /// depth is drawn, and when the sun alone has turned.
+    pub redraw: bool,
 }
 
 /// What a view's virtual shadow maps draw into and read (see `vsm`): the
@@ -432,8 +437,8 @@ pub fn record(
         }
     };
 
-    if let Some(FarTargets { map, depth: Some(depth) }) = targets.far_shading {
-        record_far_shading(fg, frame, (map, depth), (&culling, &meshlet_culling, &drawing), draws, indirect);
+    if let Some(far) = targets.far_shading.filter(|far| far.redraw) {
+        record_far_shading(fg, frame, far, (&culling, &meshlet_culling, &drawing), draws, indirect);
     }
     if let Some(atlas) = targets.shadows {
         fg.add_pass("Shadow cull", &[], &culling, move |ctx| {
@@ -1652,16 +1657,48 @@ fn record_lamp_pages(
     });
 }
 
-/// **Far shading** (see `far_shading`): what stands still and casts the
-/// sun's shadow over the far map, drawn from straight above into `depth` as
-/// one more page of the sun's virtual shadow maps, through the sun's first
-/// list, emptied again after for the shadows; then the terrains' patches and
-/// the worlds of blocks' faces turned up; then the map worked out from it.
-/// Drawn before the sun's own shadows, which start from empty lists.
+/// **Far shading** (see `far_shading`): the far geometry's depth drawn
+/// again where `heights` says (see [`record_far_heights`]), then the map
+/// worked out from it, as the sun now falls. Drawn before the sun's own
+/// shadows, which start from empty lists.
 fn record_far_shading(
     fg: &mut FrameGraph<'_>,
     frame: &Frame,
-    (map, depth): (ImageId, ImageId),
+    FarTargets { map, depth, heights, .. }: FarTargets,
+    (culling, meshlet_culling, drawing): (
+        &[(BufferId, BufferAccess)],
+        &[(BufferId, BufferAccess)],
+        &[(BufferId, BufferAccess)],
+    ),
+    draws: &Draws,
+    indirect: Indirect,
+) {
+    let (push, pipelines) = (frame.push, frame.pipelines);
+    if heights {
+        record_far_heights(fg, frame, depth, (culling, meshlet_culling, drawing), draws, indirect);
+    }
+    let bake = Push { textures: [fg.texture(depth).0, 0, 0, 0], ..push };
+    let images = [(depth, ImageAccess::Sampled), (map, ImageAccess::ColorAttachment)];
+    fg.add_pass("Far shading map", &images, &[], move |ctx| {
+        let color = [vk::RenderingAttachmentInfo::default()
+            .image_view(ctx.view(map))
+            .image_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
+            .load_op(vk::AttachmentLoadOp::DONT_CARE)
+            .store_op(vk::AttachmentStoreOp::STORE)];
+        begin_rendering(ctx, ctx.extent(map), &color, None);
+        fullscreen(ctx, pipelines.far_shading_map, &bake);
+    });
+}
+
+/// The far geometry that stands still drawn from straight above into the far
+/// shading's depth, as one more page of the sun's virtual shadow maps: the
+/// meshes culled into the sun's first list and drawn, then the list emptied
+/// for the sun's own shadows; the terrains' and worlds of blocks' lists of
+/// their own.
+fn record_far_heights(
+    fg: &mut FrameGraph<'_>,
+    frame: &Frame,
+    depth: ImageId,
     (culling, meshlet_culling, drawing): (
         &[(BufferId, BufferAccess)],
         &[(BufferId, BufferAccess)],
@@ -1720,17 +1757,6 @@ fn record_far_shading(
     });
     fg.add_pass("Far shading lists reset", &[], &[(draws.count, BufferAccess::TransferWrite)], move |ctx| {
         reset_lists(ctx, count_handle, LIST_SHADOW, 1);
-    });
-    let bake = Push { textures: [fg.texture(depth).0, 0, 0, 0], ..push };
-    let images = [(depth, ImageAccess::Sampled), (map, ImageAccess::ColorAttachment)];
-    fg.add_pass("Far shading map", &images, &[], move |ctx| {
-        let color = [vk::RenderingAttachmentInfo::default()
-            .image_view(ctx.view(map))
-            .image_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
-            .load_op(vk::AttachmentLoadOp::DONT_CARE)
-            .store_op(vk::AttachmentStoreOp::STORE)];
-        begin_rendering(ctx, ctx.extent(map), &color, None);
-        fullscreen(ctx, pipelines.far_shading_map, &bake);
     });
 }
 

@@ -4768,7 +4768,7 @@ placed can be moved or deleted and the ground comes back. The plan, with answers
 
 Worlds that read to the horizon with no setup: what lies kilometres off keeps its shape, its lights and its depth, and
 the far detail levels do not show where they begin. The design is in [ARCHITECTURE.md](ARCHITECTURE.md) under Far
-lights and Distance haze.
+lights, Far shading and Distance haze.
 
 - ~~**Far lights:**~~ done. Every lamp, lit window and torch past its range still shows as a small glowing point in
   its own colour and brightness, dimmed with distance, by the haze and fog between and behind anything nearer; spot
@@ -4788,8 +4788,21 @@ lights and Distance haze.
   the horizon's blue, none with Distance haze 0. Manual: The Sky ▸ Haze.
 - ~~**Merged far meshes:**~~ done, under M13 below: a level's still models merged cell by cell into one mesh a
   material, drawn in their place past a distance. Not done: textures baked into one atlas a cell.
-- **Baked far shading:** past the sun's shadows, far meshes and rings keep baked sun, shadow and ambient occlusion,
-  so far hills keep their shape.
+- ~~**Baked far shading:**~~ done. Past the reach of the sun's real-time shadows, far hills keep their shape: a map
+  8 km each way round the camera, about 8 m a texel, is drawn from above out of the terrain, worlds of blocks and
+  their rings and the meshes that stand still, through the sun's own shadow pipelines; one pass then works out from
+  its heights where the sun is hidden by far ground and how closed in each place is. Far ground takes the sun from it,
+  blended in over the last part of the real shadows' reach, and its sky light is darkened in valleys and between far
+  trees past a few hundred metres. The heights are drawn again only when the camera moves 2 km or the far ground
+  changes (at most every 300 frames); when the sun turns a degree, only the map pass runs. Project Settings ▸
+  Graphics ▸ Far Shading (`[far_shading]`: enabled, and distance and resolution as advanced settings;
+  `ProjectSettings.ChangeFarShading`), through `vox editor call` too. Costs, least of 60 frames at 1080p: the map
+  pass 1.5 ms when it runs; the heights 0.08 ms on Natural World's terrain and 6.2 ms on an endless world of blocks'
+  rings; read every frame, within the noise of a frame (under 0.1 ms). Tests: ground 300 m off past the cascades lies
+  in a 60 m wall's shadow, not with far shading off; when the map is drawn again; the settings written, read back and
+  kept in bounds. Manual: Lights ▸ Shadows far off. Not done: an endless world of blocks drawing its rings coarser
+  into the heights, so they cost less than 6 ms when they are drawn; a small voxels world's ground is not in the map
+  (its own far shadow stays); one height a column, so no overhangs.
 - **Far-view defaults:** a new world starts with its far rings, impostors, far grass, haze and far lights tuned to
   work together.
 

@@ -1375,16 +1375,19 @@ darker, from a map kept round the camera (`src/far_shading.rs`, `shaders/far_sha
   through the sun's first list, culled to the map's box and its texels (none under two across, coarse LODs), the
   terrains' patches (`terrain::draw_far`) and the worlds of blocks' faces turned up (`blocks::draw_far`), in lists of
   their own picked on the CPU. The **Far shading map** pass then works out, for each texel, the height a point of its
-  column needs to see the sun over the ground towards it (up to 112 steps, a texel each near and 6% further each one
-  on) and how open it is to the sky (the ground's highest rise eight ways out to 32 texels), into an `R16G16_SFLOAT`
+  column needs to see the sun over the ground towards it (up to 96 steps, a texel each near and 8% further each one
+  on, stopping once the ray is over the map's top) and how open it is to the sky (the ground's highest rise four ways
+  across, out to 32 texels each side, less the ground's own slope, so a valley is closed in and a hillside is not),
+  into an `R16G16_SFLOAT`
   picture the view keeps (`farShadingBakeFragment` in `ambient_occlusion.slang`).
-- **When:** drawn again only when the sun turns by more than a degree, the camera moves an eighth of the map from its
-  middle, the settings or the world's middle change, or the far geometry changes (`far_shading::stamp`), at most every
-  120 frames. Every other frame reads the map as it is.
+- **When:** the depth is kept (a history image, 16 MB at 2048) and drawn again only when the camera moves an eighth of
+  the map from its middle, the settings or the world's middle change, or the far geometry changes
+  (`far_shading::stamp`), at most every 300 frames; the map pass alone runs again when the sun turns by more than a
+  degree. Every other frame reads the map as it is.
 - **Shading:** `engineSunShadow` blends the real shadow (`nearSunShadow`) towards the map's over the last part of
   their reach (70% to 90% of the virtual shadow maps' square, measured across the ground; 80% to 100% of the cascades'
-  distance, along the view), and takes the map's alone wherever `sunShadowsReach` is false; five taps, each softened
-  over a texel of height. Every surface reading the sun's shadow takes it: meshes, terrain, blocks and their rings,
+  distance, along the view), and takes the map's alone wherever `sunShadowsReach` is false; five taps, each against
+  the height the point's ray to the sun passes there and softened over a texel of height. Every surface reading the sun's shadow takes it: meshes, terrain, blocks and their rings,
   water and voxels' surfaces. Its ambient occlusion multiplies the sky's light (`farOcclusion`) from 32 to 64 texels
   off, past where the screen's own finds anything.
 - **Not:** what moves, small things far off, and overhangs (one height a column); a Voxel Volume's horizon keeps its

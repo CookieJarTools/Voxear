@@ -691,39 +691,43 @@ float2 farShadingBakeFragment(AoOut input) : SV_Target
     float ground = farGroundAt(frame, depth, texel, texels);
 
     // Towards the sun across the map: the ground ahead, less how far a ray to the sun climbs to there, a texel a step
-    // near and a growing share of the way on further out, as far ground casts a long shadow only when it is high.
+    // near and a growing share of the way on further out, as far ground casts a long shadow only when it is high. Done
+    // once the ray is above all the map can hold.
     float3 toSun = -frame->sunDirection;
     float across = length(toSun.xz);
     float2 way = across > 1e-4 ? toSun.xz / across : float2(1.0, 0.0);
     float climb = max(toSun.y, 0.01) / max(across, 1e-4) * frame->far.texel;
     float needed = -30000.0;
     float along = 1.0;
-    for (uint i = 0; i < 112; i++)
+    for (uint i = 0; i < 96; i++)
     {
         float2 at = float2(texel) + 0.5 + way * along;
-        if (any(at < 0.0) || any(at >= float(texels)))
+        if (any(at < 0.0) || any(at >= float(texels)) || ground + along * climb > frame->far.top)
         {
             break;
         }
         needed = max(needed, farGroundAt(frame, depth, int2(at), texels) - along * climb);
-        along += max(1.0, along * 0.06);
+        along += max(1.0, along * 0.08);
     }
 
-    // The ground's highest rise round it, eight ways out to 32 texels, as the sine of its angle up from the texel.
+    // The ground's highest rise round it, four ways across and out to 32 texels each side, as the sine of its angle up
+    // from the texel. A slope rises one side as much as it falls the other, so only what rises over the ground's own
+    // slope closes it in: a valley, not a hillside.
     float risen = 0.0;
-    for (uint k = 0; k < 8; k++)
+    for (uint k = 0; k < 4; k++)
     {
         float angle = float(k) * (PI / 4.0) + 0.3;
         float2 outward = float2(cos(angle), sin(angle));
-        float highest = 0.0;
+        float2 highest = -1.0;
         for (uint r = 1; r <= 32; r *= 2)
         {
-            float rise = farGroundAt(frame, depth, texel + int2(round(outward * float(r))), texels) - ground;
             float metres = float(r) * frame->far.texel;
+            float2 rise = float2(farGroundAt(frame, depth, texel + int2(round(outward * float(r))), texels),
+                                 farGroundAt(frame, depth, texel - int2(round(outward * float(r))), texels)) - ground;
             highest = max(highest, rise / sqrt(rise * rise + metres * metres));
         }
-        risen += highest;
+        risen += max(highest.x + highest.y, 0.0) * 0.5;
     }
-    float open = 1.0 - risen / 8.0;
+    float open = 1.0 - risen / 4.0;
     return float2(max(needed - frame->far.base, -30000.0), open);
 }

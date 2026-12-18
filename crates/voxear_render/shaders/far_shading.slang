@@ -39,8 +39,9 @@ float farShadowShare(Frame* frame, float3 position)
 }
 
 // The sun on a point from the far map: 1 lit, 0 in the shadow of far ground towards the sun. Five taps a texel apart,
-// each softened over `soft` metres of height, so its edge is as soft as its texels are coarse. Lifted off the surface
-// a little along its normal, as the map's coarse heights round off what stands under them.
+// each against the height the point's ray to the sun passes there, softened over `soft` metres of height, so its edge
+// is as soft as its texels are coarse. Lifted off the surface two texels along its normal, as the map's coarse heights
+// round off what stands under them.
 float farSunLit(Frame* frame, float3 position, float3 normal)
 {
     float2 uv = farMapUv(frame, position);
@@ -50,15 +51,19 @@ float farSunLit(Frame* frame, float3 position, float3 normal)
         return 1.0;
     }
     Texture2D map = textures[NonUniformResourceIndex(frame->far.texture)];
-    float3 lifted = position + normal * frame->far.texel;
+    float3 lifted = position + normal * (2.0 * frame->far.texel);
     float height = lifted.y - frame->far.base;
     float step = 1.0 / (frame->far.size / frame->far.texel);
+    // The ray to the sun climbs this much a texel towards it, and falls as much a texel away.
+    float3 toSun = -frame->sunDirection;
+    float across = max(length(toSun.xz), 1e-4);
+    float2 climb = toSun.xz / across * (max(toSun.y, 0.0) / across * frame->far.texel);
     static const float2 TAPS[5] = { float2(0.0, 0.0), float2(0.8, 0.6), float2(-0.6, 0.8), float2(-0.8, -0.6), float2(0.6, -0.8) };
     float lit = 0.0;
     for (uint i = 0; i < 5; i++)
     {
         float needed = map.SampleLevel(samplers[SAMPLER_LINEAR_CLAMP], uv + TAPS[i] * step, 0.0).r;
-        lit += saturate((height - needed) / frame->far.soft + 0.5);
+        lit += saturate((height + dot(TAPS[i], climb) - needed) / frame->far.soft + 0.5);
     }
     return lerp(1.0, lit / 5.0, inside);
 }

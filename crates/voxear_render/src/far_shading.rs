@@ -8,7 +8,8 @@
 //!   at least two of its texels across) is drawn from straight above into a
 //!   depth image `distance` metres either way of the camera,
 //!   `resolution` texels a side, through the sun's shadow pipelines as one
-//!   more page of its virtual shadow maps (`VSM_FAR_PAGE`). One pass then
+//!   more page of its virtual shadow maps (`VSM_FAR_PAGE`), and kept. One
+//!   pass then
 //!   works out, for each texel, how high a point of its column must stand
 //!   for the sun to reach it over the ground towards the sun, and how open
 //!   the ground there is to the sky, into a two-channel picture the view
@@ -19,11 +20,11 @@
 //!   part of their reach, so no seam shows. Its ambient occlusion darkens
 //!   the sky's light past a few hundred metres, where the screen's own has
 //!   nothing left to find.
-//! - **Drawn again** when the sun turns by more than [`TURN_DEGREES`], the
-//!   camera moves more than [`MOVE_SHARE`] of the map from its middle, the
-//!   settings or the world's middle change, or, at most every
-//!   [`SETTLE_FRAMES`], what the far geometry holds changes; never every
-//!   frame.
+//! - **Drawn again** when the camera moves more than [`MOVE_SHARE`] of the
+//!   map from its middle, the settings or the world's middle change, or, at
+//!   most every [`SETTLE_FRAMES`], what the far geometry holds changes; when
+//!   the sun alone turns by more than [`TURN_DEGREES`], only the one pass is
+//!   run again, from the depth kept. Never every frame.
 //!
 //! [`FarShading`] turns it off or sets how far and how fine it is.
 
@@ -75,7 +76,7 @@ pub const TURN_DEGREES: f32 = 1.0;
 pub const MOVE_SHARE: f32 = 0.125;
 /// The fewest frames between two drawings for a change to the far geometry
 /// alone, as while a world streams in.
-pub const SETTLE_FRAMES: u32 = 120;
+pub const SETTLE_FRAMES: u32 = 300;
 /// How deep the map's depth reaches, in metres, half above its base and
 /// half below.
 pub const DEPTH_RANGE: f32 = 8000.0;
@@ -105,10 +106,13 @@ struct Drawn {
     gpu: GpuFarShading,
 }
 
-/// What a view's frame does with its map: draws it again or not, and what
-/// the shaders read of it, with its texture still to fill in.
+/// What a view's frame does with its map: draws the far geometry's depth
+/// again, works out the map from it again (always when the depth is), or
+/// neither; and what the shaders read of it, with its texture still to fill
+/// in.
 #[derive(Clone, Copy, Debug)]
 pub struct FarFrame {
+    pub heights: bool,
     pub redraw: bool,
     pub gpu: GpuFarShading,
 }
@@ -125,7 +129,7 @@ pub struct FarInput {
     pub stamp: u64,
     /// Where the real shadows give way to the map, from the camera, in metres.
     pub fade: [f32; 2],
-    /// The map's picture was just made, and holds nothing yet.
+    /// The map's picture or its depth was just made, and holds nothing yet.
     pub fresh: bool,
 }
 
@@ -140,28 +144,31 @@ impl FarMap {
         };
         self.since = self.since.saturating_add(1);
         let size = 2.0 * settings.distance;
-        let redraw = match &self.drawn {
-            None => true,
+        let (heights, redraw) = match &self.drawn {
+            None => (true, true),
             Some(drawn) => {
                 let moved =
                     ((input.camera.x - drawn.middle[0]).powi(2) + (input.camera.z - drawn.middle[1]).powi(2)).sqrt();
                 let turned = drawn.sun.dot(sun).clamp(-1.0, 1.0).acos().to_degrees();
-                input.fresh
+                let heights = input.fresh
                     || drawn.settings != settings
                     || drawn.origin != input.origin
-                    || turned > TURN_DEGREES
                     || moved > MOVE_SHARE * size
-                    || (input.stamp != self.stamp && self.since >= SETTLE_FRAMES)
+                    || (input.stamp != self.stamp && self.since >= SETTLE_FRAMES);
+                (heights, heights || turned > TURN_DEGREES)
             }
         };
-        if redraw {
+        if heights {
             let gpu = layout(&settings, input.camera);
             let middle = [input.camera.x, input.camera.z];
             self.drawn = Some(Drawn { settings, middle, sun, origin: input.origin, gpu });
             self.stamp = input.stamp;
             self.since = 0;
         }
-        let drawn = self.drawn.as_ref().expect("drawn above");
+        let drawn = self.drawn.as_mut().expect("drawn above");
+        if redraw {
+            drawn.sun = sun;
+        }
         let texel = settings.texel();
         let gpu = GpuFarShading {
             fade: input.fade,
@@ -169,7 +176,7 @@ impl FarMap {
             ao_fade: [32.0 * texel, 64.0 * texel],
             ..drawn.gpu
         };
-        Some(FarFrame { redraw, gpu })
+        Some(FarFrame { heights, redraw, gpu })
     }
 
     /// Forgets the map, for it to be drawn afresh when next asked for.
@@ -277,15 +284,20 @@ mod tests {
     fn the_map_is_drawn_first_then_kept_until_the_sun_turns_or_the_camera_moves_well_across_it() {
         let mut map = FarMap::default();
         let sun = Vec3::new(0.3, -1.0, 0.2).normalize();
-        assert!(map.plan(input(Vec3::ZERO, sun)).unwrap().redraw, "drawn the first time");
+        let first = map.plan(input(Vec3::ZERO, sun)).unwrap();
+        assert!(first.heights && first.redraw, "drawn the first time");
         assert!(!map.plan(input(Vec3::new(500.0, 40.0, 0.0), sun)).unwrap().redraw, "kept a short way on");
-        // The sun turned by half a degree, then by two.
+        // The sun turned by half a degree, then by two: the map is worked out again from the heights kept.
         let turned = |degrees: f32| voxear_core::math::Quat::from_rotation_x(degrees.to_radians()) * sun;
         assert!(!map.plan(input(Vec3::ZERO, turned(0.5))).unwrap().redraw);
-        assert!(map.plan(input(Vec3::ZERO, turned(2.0))).unwrap().redraw);
+        let after_turn = map.plan(input(Vec3::ZERO, turned(2.0))).unwrap();
+        assert!(after_turn.redraw && !after_turn.heights);
+        assert_eq!(after_turn.gpu.origin, first.gpu.origin, "laid out as its heights were drawn");
+        assert!(!map.plan(input(Vec3::ZERO, turned(2.5))).unwrap().redraw, "from where it was last worked out");
         // An eighth of 16 km is 2 km.
         assert!(!map.plan(input(Vec3::new(1900.0, 0.0, 0.0), turned(2.0))).unwrap().redraw);
-        assert!(map.plan(input(Vec3::new(2100.0, 0.0, 0.0), turned(2.0))).unwrap().redraw);
+        let moved = map.plan(input(Vec3::new(2100.0, 0.0, 0.0), turned(2.0))).unwrap();
+        assert!(moved.heights && moved.redraw);
     }
 
     #[test]
@@ -294,7 +306,7 @@ mod tests {
         let sun = Vec3::NEG_Y;
         map.plan(input(Vec3::ZERO, sun));
         let changed = FarInput { stamp: 2, ..input(Vec3::ZERO, sun) };
-        let redrawn: Vec<bool> = (0..SETTLE_FRAMES + 1).map(|_| map.plan(changed).unwrap().redraw).collect();
+        let redrawn: Vec<bool> = (0..SETTLE_FRAMES + 1).map(|_| map.plan(changed).unwrap().heights).collect();
         assert_eq!(redrawn.iter().filter(|&&r| r).count(), 1, "once, not every frame");
         assert!(redrawn[SETTLE_FRAMES as usize - 1]);
     }

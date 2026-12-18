@@ -4769,6 +4769,9 @@ impl View {
                 let usage = vk::ImageUsageFlags::COLOR_ATTACHMENT | vk::ImageUsageFlags::SAMPLED;
                 let desc = ImageDesc::new(side, side, far_shading::FORMAT, usage);
                 let map = fg.history_image(gpu, bindless, "far shading", desc)?;
+                // The far geometry's depth from above, kept for the map to be worked out again as the sun turns.
+                let depth_desc = ImageDesc::new(side, side, DEPTH_FORMAT, depth_usage);
+                let depth = fg.history_image(gpu, bindless, "far shading depth", depth_desc)?;
                 // Where the real shadows give way to it: over the last part of the virtual shadow maps' square of
                 // pages round the camera, or of the cascades' distance.
                 let reach = match virtual_shadows.is_some() {
@@ -4786,25 +4789,18 @@ impl View {
                     origin: extracted.origin,
                     stamp: far_shading::stamp(&seen_terrains, &seen_blocks, &setup.far_meshes),
                     fade,
-                    fresh: fg.is_new(map),
+                    fresh: fg.is_new(map) || fg.is_new(depth),
                 };
                 let planned = self.far_map.plan(input).expect("on, with a sun");
                 extracted.frame.far = gpu::GpuFarShading { texture: fg.texture(map).0, ..planned.gpu };
-                let depth = match planned.redraw {
-                    true => {
-                        let desc = ImageDesc::new(side, side, DEPTH_FORMAT, depth_usage);
-                        Some(fg.create_image(gpu, bindless, "far shading depth", desc)?)
-                    }
-                    false => None,
-                };
-                Some(passes::FarTargets { map, depth })
+                Some(passes::FarTargets { map, depth, heights: planned.heights, redraw: planned.redraw })
             }
             false => {
                 self.far_map.forget();
                 None
             }
         };
-        let far_planes = far_shading.and_then(|far| far.depth).map(|_| extracted.frame.far.planes);
+        let far_planes = far_shading.filter(|far| far.heights).map(|_| extracted.frame.far.planes);
         let taa = extracted.post.anti_aliasing.mode == AntiAliasingMode::Taa;
         let taa_reset = self.taa_history != Some(extent);
         self.taa_history = taa.then_some(extent);

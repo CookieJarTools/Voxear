@@ -208,6 +208,8 @@ fn far_ground_past_the_suns_shadows_lies_in_a_far_walls_shadow_unless_far_shadin
     let Some(open) = ground_behind_a_wall(on, false) else { return };
     let Some(shaded) = ground_behind_a_wall(on, true) else { return };
     let Some(unshaded) = ground_behind_a_wall(off, true) else { return };
-    assert!(shaded * 2 < open, "in the wall's shadow, past the cascades: {shaded} against {open} in the open");
+    // The sky's light still reaches the shadow, so it is darker by the sun's
+    // share, not black.
+    assert!(shaded * 4 < open * 3, "in the wall's shadow, past the cascades: {shaded} against {open} in the open");
     assert!(unshaded * 10 > open * 9, "lit as the open ground with far shading off: {unshaded} against {open}");
 }

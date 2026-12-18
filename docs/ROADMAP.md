@@ -2180,7 +2180,9 @@ Foliage shading (wrap lighting, light through the leaves, a rim of the sun's col
     model's, as they are seen lit; and patches half a block across are up to 30% lighter or darker till they shrink
     under a pixel. Just inside the edge the far colour, drawn alone, is (51, 83, 34) against the clumps' (50, 83, 28);
     it was (50, 75, 35). In enlarged crops of the meadow, still and flown over low, the clumps thin into the ground
-    with no edge. Tested on the GPU in a meadow with and without small cubes.
+    with no edge. The foot of each step's side takes the colour too, as the plants on the step in front would hide
+    it, so a stepped slope past the grass is not striped with bare sides. Tested on the GPU in a meadow with and
+    without small cubes, and on steps past the grass.
   - [x] A vegetation stress scene and `foliage.stats`/`foliage.set`. `samples/Stress`'s Vegetation level: a meadow
     (tufts 3 a square metre over 160 m, flowers, daisies, tall grass), a field of 60,000 crops in 150 rows, and a
     forest (trees, pines, bushes, ferns, undergrowth), each 500 m from the next, with a camera over each and one that

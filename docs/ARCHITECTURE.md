@@ -4953,7 +4953,9 @@ is cut into small cubes (`blockCubes`), that share of its small cubes (`BLOCK_GR
 faded) stand at the face in the plants' colour and the rest sink a small cube at least, so the clumps give way to a
 field of cubes. Where the small cubes shrink under a pixel, or the world has none, cells an eighth of a block across
 stand in the same share (`blockGrassCell`), and the field gives way to the flat colour as those shrink too, in patches
-half a block across a little lighter or darker (`blockGrassPatch`) till they shrink as well.
+half a block across a little lighter or darker (`blockGrassPatch`) till they shrink as well. The foot of a side face
+over covered ground, as far as its corners are closed in (`BLOCK_RISER_COVER`), takes the colour as the plants on the
+step in front would hide it, so a stepped slope past the grass is not striped with bare sides.
 
 Plants' shadows go by tier. Mesh plants cast through their LODs, a simpler one for a plant (`cull.slang`); voxel
 impostors walk their grid toward the sun; pictures cast none. Each Foliage's shadow distance says which may, and

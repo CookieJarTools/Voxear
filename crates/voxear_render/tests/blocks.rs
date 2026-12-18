@@ -2942,11 +2942,31 @@ fn a_worlds_faces_are_cut_into_small_cubes_near_the_camera_and_plain_far_off() {
 /// looking along it, its plants (none drawn) `amount` of the most a point keeps, yellow, gone from 3.5 m: the
 /// small cubes show only a few metres off at this size of picture.
 fn meadow_render(renderer: &mut Renderer, amount: f32, voxels: voxear_render::BlockVoxels) -> Vec<u8> {
+    meadow_render_with(renderer, amount, voxels, false)
+}
+
+/// The meadow, and with `steps` the ground beyond 30 m rising a block every two in steps of its top block, up past
+/// the camera, so that from it only the steps' sides show.
+fn meadow_render_with(
+    renderer: &mut Renderer,
+    amount: f32,
+    voxels: voxear_render::BlockVoxels,
+    steps: bool,
+) -> Vec<u8> {
     use voxear_terrain::blocks::generate::tints::{TINT_STEP, cover_of};
     let mut file = BlockFile::default();
     file.ground.size = [160, 160];
     file.ground.height = 4;
-    let blocks = file.make_ground(None);
+    let mut blocks = file.make_ground(None);
+    if steps {
+        for z in 30..160u32 {
+            for y in 4..(4 + (z - 30) / 2).min(60) {
+                for x in 0..160u32 {
+                    blocks.set([x as i32, y as i32, z as i32], file.ground.top);
+                }
+            }
+        }
+    }
     let (looks, faces) = file.faces();
     let mut covered = [0u32; 8];
     let surfaces: Vec<SurfaceLook> = looks
@@ -3053,6 +3073,30 @@ fn ground_under_plants_is_shaded_and_far_grass_stands_in_its_small_cubes() {
     // A world whose faces are not cut into small cubes has cells of grass as small, in its colour alone.
     let cells = yellow(&plain);
     assert!(cells > 0.15 && cells < 0.85, "cells of grass: {cells:.2}");
+}
+
+/// Steps of grass rising past the camera, far past where the plants on them are drawn: only their sides show, and
+/// the foot of each, where the plants on the step in front would stand in front of it, takes their colour, so the
+/// slope is not striped with bare sides.
+#[test]
+fn the_foot_of_each_step_past_the_grass_takes_its_colour() {
+    use voxear_render::BlockVoxels;
+    let Some(mut renderer) = renderer() else { return };
+    let bare = meadow_render_with(&mut renderer, 0.0, BlockVoxels::default(), true);
+    let grown = meadow_render_with(&mut renderer, 1.0, BlockVoxels::default(), true);
+    keep_image("steps bare.png", &bare);
+    keep_image("steps grown.png", &grown);
+    // Near the top of the picture, where the steps stand over the camera: yellow where the plants' colour is laid
+    // over the green sides, as much red as green.
+    let yellow = |pixels: &[u8]| {
+        let points: Vec<[i32; 3]> =
+            (20..60).flat_map(|y| (0..WIDTH).map(move |x| (x, y))).map(|(x, y)| rgb_at(pixels, x, y)).collect();
+        let yellow = points.iter().filter(|[r, g, b]| *r > b + 40 && *g > b + 40 && *r > g - 15);
+        yellow.count() as f32 / points.len() as f32
+    };
+    let (was, now) = (yellow(&bare), yellow(&grown));
+    assert!(was < 0.02, "bare steps are not yellow: {was:.2}");
+    assert!(now > 0.1 && now < 0.9, "the feet of the steps take the plants' colour, not the whole sides: {now:.2}");
 }
 
 /// A tree of blocks on a field of grass, a trunk with a crown of leaves over it, seen from in front: its leaves

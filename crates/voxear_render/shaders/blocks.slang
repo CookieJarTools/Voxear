@@ -116,6 +116,10 @@ float blockCoverGone(BlockWorld world, float3 position)
     return saturate((away - world.cover.x) / max(world.cover.y, 1e-3));
 }
 
+// How strongly the closed-in foot of a side face over a covered step takes the plants' colour far off: the plants on
+// the step in front hide the foot of the face, as high as they stand, which the corners' closing-in roughly follows.
+static const float BLOCK_RISER_COVER = 1.6;
+
 // How much the ground under the thickest cover is shaded by the plants on it.
 static const float BLOCK_COVER_SHADE = 0.35;
 
@@ -1042,6 +1046,19 @@ bool terrainShading(
             float3 blades = blade ? color * (0.85 + 0.3 * grain) : under;
             float3 ground = lerp(far, cells, grass > 0.0 ? cellShown : 0.0);
             layer.base.rgb = lerp(ground, blades, cubes && grass > 0.0 ? shown : 0.0);
+        }
+        // The foot of a side face standing over ground that plants cover, past where they are drawn: hidden by them as
+        // it was while they were drawn, rather than a bare stripe along each step.
+        else if (!part && !loose && abs(normal.y) < 0.5 && world.cover.y > 0.0 && world.tintSize >= 2)
+        {
+            float gone = blockCoverGone(world, input.worldPosition);
+            float closed = saturate((1.0 - saturate(input.uv.x)) * BLOCK_RISER_COVER);
+            if (gone * closed > 0.0)
+            {
+                float4 front = blockCoverAt(world, spot.place);
+                float share = saturate(front.a / BLOCK_MOST_COVER) * gone * closed;
+                layer.base.rgb = lerp(layer.base.rgb, front.rgb / max(front.a, 1e-4), share);
+            }
         }
         float cutoff = material.alphaCutoff;
         if (cutoff > 0.0 && layer.base.a < cutoff)

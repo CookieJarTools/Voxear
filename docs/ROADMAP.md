@@ -3871,7 +3871,7 @@ is worked out on the CPU, the same on every machine; drawing, culling and erosio
   water, the old gone 3 km on, none with River water off); the editor (the row, Streams round the Scene view,
   off and on). Blocks version: Block Worlds and Voxel Volumes fill the same rivers with block water. Not done:
   cracks where the ring meets the window's edge filled (the ring's coarser edge can leave thin gaps against
-  hills); rivers drawn past the nearest 64 bodies of water.
+  hills); rivers drawn past the nearest 16 Streams the renderer keeps.
 - **More terrain generation:** feeding the layer stack so it can be painted and stamped over afterwards:
   - ~~trees and other plants scattered by surface and biome~~ done, with the scatter layers by rule for placed
     plants: a Foliage on a heightmap Terrain's Obj or under it grows by the Block Worlds' rule

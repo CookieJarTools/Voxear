@@ -44,4 +44,4 @@ A world generator can lay its own rivers: a **Rivers** node in its graph (see [[
 
 Untick **River water** under the terrain's **Settings** to leave the valleys dry, as for water of your own. From a terminal, `field.set` with `river_water` does the same; in the terrain's file it is `river_water = false`.
 
-Layers above the Generate layer that raise or lower the ground do not move its water with it. The nearest 64 bodies of water are drawn at once, rivers far off past them are not.
+Layers above the Generate layer that raise or lower the ground do not move its water with it. The nearest 32 pools and lakes and the nearest 16 rivers are drawn at once; rivers far off past them are not.

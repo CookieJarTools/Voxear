@@ -384,6 +384,7 @@ pub struct Editor {
     /// The selected Terrain's brush and layer handles (see `terrain_tools`).
     terrain_tools: crate::terrain_tools::TerrainTools,
     voxel_tools: crate::voxel_brush::VoxelTools,
+    tile_tools: crate::tile_brush::TileTools,
     /// Voxel Prints being made on threads of their own (see `voxel_prints`).
     print_jobs: Vec<voxel_prints::MakingPrint>,
     block_tools: crate::block_tools::BlockTools,
@@ -820,6 +821,7 @@ impl Editor {
             prefab_brushes: prefab_brushes::PrefabBrushes::default(),
             terrain_tools: Default::default(),
             voxel_tools: Default::default(),
+            tile_tools: Default::default(),
             print_jobs: Vec::new(),
             block_tools: Default::default(),
             plants_tools: Default::default(),
@@ -1663,6 +1665,7 @@ impl Editor {
             AssetAction::BakePaths(level) => self.bake_level_paths(&level),
             AssetAction::BakeNav(level) => self.bake_level_nav(&level),
             AssetAction::BakeFarMeshes(level) => self.bake_level_far_meshes(&level, renderer),
+            AssetAction::SliceSprites { sheet, islands } => self.slice_sprite_sheet(&sheet, islands),
             AssetAction::BakeProbes(level) => self.bake_level_probes(&level),
             AssetAction::BakeReverb(level) => self.bake_level_reverb(&level),
         }
@@ -2023,6 +2026,11 @@ impl Editor {
                 if self.terrain_tools.begin(&mut self.game, &camera, entity, point, (self.shift, self.control)) {
                     self.field_drag_start = before;
                 }
+            } else if let Some(entity) = editing.filter(|_| self.tile_tools.is_hovered()) {
+                let before = ObjState::of(world, entity);
+                if self.tile_tools.begin(&mut self.game, &camera, entity, point, self.shift) {
+                    self.field_drag_start = before;
+                }
             } else if let Some(entity) = editing.filter(|_| self.voxel_tools.is_hovered()) {
                 // Only what the stroke changes is kept to undo: a whole snapshot would copy every edit.
                 let before = crate::history::VoxelStroke::start(world, entity);
@@ -2096,6 +2104,11 @@ impl Editor {
         {
             self.voxel_tools.drag_to(&mut self.game, &camera, point);
         }
+        if self.tile_tools.is_dragging()
+            && let Some(point) = point
+        {
+            self.tile_tools.drag_to(&mut self.game, &camera, point);
+        }
         if self.prefab_brushes.is_dragging()
             && let Some(point) = point
         {
@@ -2127,6 +2140,8 @@ impl Editor {
             let free = free && !self.terrain_tools.is_hovered();
             self.voxel_tools.hover(&self.game, &camera, editing, over_field.filter(|_| free));
             let free = free && !self.voxel_tools.is_hovered();
+            self.tile_tools.hover(&self.game, &camera, editing, over_field.filter(|_| free));
+            let free = free && !self.tile_tools.is_hovered();
             // The block the brush builds with read, so how it would stand put down shows before the first click.
             if let Some(guid) = crate::block_props::built_with(&self.game) {
                 let _ = self.game.content.block(&guid.to_string());
@@ -2158,6 +2173,7 @@ impl Editor {
         shapes.extend(self.road_handles.shapes(world, &camera, editing));
         shapes.extend(self.terrain_tools.shapes(&self.game, &camera, editing));
         shapes.extend(self.voxel_tools.shapes(&self.game, &camera, editing, self.shift));
+        shapes.extend(self.tile_tools.shapes(&self.game, &camera, editing, self.shift));
         shapes.extend(self.block_tools.shapes(&self.game, &camera, selected, self.shift));
         shapes.extend(self.plants_tools.shapes(&self.game, renderer, &camera, editing));
         shapes.extend(self.prefab_brush_shapes(renderer, &camera));
@@ -2231,6 +2247,7 @@ impl Editor {
         let held = self.field_handles.end().or_else(|| self.script_handles.end()).or_else(|| self.path_handles.end());
         let held = held.or_else(|| self.road_handles.end());
         let held = held.or_else(|| self.terrain_tools.end()).or_else(|| self.block_tools.end());
+        let held = held.or_else(|| self.tile_tools.end(&mut self.game));
         if let Some(entity) = self.voxel_tools.end(&mut self.game) {
             let start = self.voxel_stroke_start.take().filter(|(started, ..)| *started == entity);
             let stroke = start.and_then(|start| crate::history::VoxelStroke::of(&self.game.engine.world, start));
@@ -2995,6 +3012,7 @@ impl Editor {
                 || self.script_handles.is_hovered()
                 || self.terrain_tools.is_hovered()
                 || self.voxel_tools.is_hovered()
+                || self.tile_tools.is_hovered()
                 || self.block_tools.is_hovered()
                 || self.plants_tools.is_hovered()
                 || self.prefab_brushes.is_hovered();
@@ -3010,6 +3028,7 @@ impl Editor {
                 || self.script_handles.is_dragging()
                 || self.terrain_tools.is_dragging()
                 || self.voxel_tools.is_dragging()
+                || self.tile_tools.is_dragging()
                 || self.block_tools.is_dragging()
                 || self.plants_tools.is_dragging()
                 || self.prefab_brushes.is_dragging();

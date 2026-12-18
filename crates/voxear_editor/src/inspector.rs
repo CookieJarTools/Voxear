@@ -1491,6 +1491,9 @@ impl Inspector {
                 if let Prop::Decal(field) = value {
                     meta.tooltip = Some(crate::decal_props::tooltip(*field).to_string());
                 }
+                if let Prop::TwoD(field) = value {
+                    meta.tooltip = Some(crate::two_d_props::tooltip(*field).to_string());
+                }
                 if let Prop::Distortion(field) = value {
                     meta.tooltip = Some(crate::distortion_props::tooltip(*field).to_string());
                 }
@@ -2562,6 +2565,14 @@ pub(crate) fn built_in_parts() -> Vec<(Part, &'static str)> {
         (Part::Mist, "Effects"),
         (Part::Distortion, "Effects"),
         (Part::Decal, "Effects"),
+        (Part::SpriteRenderer, "2D"),
+        (Part::SpriteAnimator, "2D"),
+        (Part::Grid, "2D"),
+        (Part::Tilemap, "2D"),
+        (Part::TilemapCollider2D, "Physics 2D"),
+        (Part::Light2D, "2D"),
+        (Part::ShadowCaster2D, "2D"),
+        (Part::PixelPerfectCamera, "2D"),
         (Part::VoxelVolume, "Rendering"),
         (Part::UiPanel, "UI"),
         (Part::ScreenUi, "UI"),
@@ -3415,6 +3426,14 @@ fn part_paths(part: Option<&Part>) -> Vec<ValuePath> {
         Some(Part::CameraRig) => "camera_rig",
         Some(Part::Distortion) => "distortion",
         Some(Part::Decal) => "decal",
+        Some(Part::SpriteRenderer) => "sprite_renderer",
+        Some(Part::SpriteAnimator) => "sprite_animator",
+        Some(Part::Grid) => "grid",
+        Some(Part::Tilemap) => "tilemap",
+        Some(Part::TilemapCollider2D) => "tilemap_collider2d",
+        Some(Part::Light2D) => "light2d",
+        Some(Part::ShadowCaster2D) => "shadow_caster2d",
+        Some(Part::PixelPerfectCamera) => "pixel_perfect_camera",
         Some(Part::CrowdMember) => "crowd_member",
         Some(Part::MotionMatcher) => "motion_matcher",
         Some(Part::BoneAttachment) => "bone_attachment",
@@ -3515,6 +3534,7 @@ pub(crate) fn field_tooltip(types: &ScriptTypes, prop: &Prop) -> Option<String> 
         Prop::Rig(field) => crate::rig_props::tooltip(*field),
         Prop::Distortion(field) => crate::distortion_props::tooltip(*field),
         Prop::Decal(field) => crate::decal_props::tooltip(*field),
+        Prop::TwoD(field) => crate::two_d_props::tooltip(*field),
         Prop::CrowdMember(field) => crate::nav_props::crowd_tooltip(*field),
         Prop::NavArea(field) => crate::nav_props::area_tooltip(*field),
         Prop::Nav(field) => crate::nav_props::tooltip(*field),

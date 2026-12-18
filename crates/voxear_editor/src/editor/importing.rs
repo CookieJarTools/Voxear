@@ -446,6 +446,11 @@ impl Editor {
         let biomes = changed.iter().any(|path| path.ends_with(".biome"));
         let effects: Vec<String> =
             changed.iter().filter(|path| path.ends_with(".particles")).map(|path| path.to_string()).collect();
+        let two_d: Vec<String> = changed
+            .iter()
+            .filter(|path| path.ends_with(".sprites") || path.ends_with(".tile"))
+            .map(|path| path.to_string())
+            .collect();
         let box_models: Vec<String> =
             changed.iter().filter(|path| path.ends_with(".boxmodel")).map(|path| path.to_string()).collect();
         // A model file not loaded to draw may still lend its clips to others: they are read again (a loaded one's
@@ -509,6 +514,13 @@ impl Editor {
                     crate::block_props::regenerate(&mut self.game, guid);
                     let game = &mut self.game;
                     voxear_engine::voxel_volumes::regenerate(&mut game.content, &mut game.engine.world, guid);
+                }
+            }
+            // A sprite sheet or tile edited outside the editor is read again, and what draws or stands on it made
+            // again.
+            for path in &two_d {
+                if let Some(guid) = self.game.content.db().guid_of(path) {
+                    voxear_engine::two_d::forget(&mut self.game.engine.world, guid);
                 }
             }
             // A particle effect edited outside the editor is read again, and the systems playing it take it up.

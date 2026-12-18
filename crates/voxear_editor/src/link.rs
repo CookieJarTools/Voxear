@@ -1617,6 +1617,45 @@ pub const CALLS: &[CallInfo] = &[
         returns: "{}",
     },
     CallInfo {
+        name: "tilemap.paint",
+        about: "Paints an Obj's Tilemap, as the tile brush does in the Scene view: puts `tile` in the cell at `x`, `y` (cells counted across and up from the Obj), or with `to_x` and `to_y` fills the box of cells to there, or with `flood` fills the cells joined to it that hold what it holds. Leave `tile` out to erase. One step to undo. Answers how many cells changed and how many hold a tile.",
+        args: &[
+            arg("obj", ArgKind::Obj, "The Obj with the Tilemap."),
+            arg("x", ArgKind::Whole, "The cell across."),
+            arg("y", ArgKind::Whole, "The cell up."),
+            maybe("tile", ArgKind::Asset, "The tile to paint; left out, the cells are erased."),
+            maybe("to_x", ArgKind::Whole, "With `to_y`, the far corner of a box of cells to fill."),
+            maybe("to_y", ArgKind::Whole, "With `to_x`, the far corner of a box of cells to fill."),
+            maybe("flood", ArgKind::Toggle, "Fills the cells joined to the one at `x`, `y` that hold what it holds."),
+        ],
+        changes: true,
+        returns: "{ changed, cells }",
+    },
+    CallInfo {
+        name: "tilemap.get",
+        about: "Reads an Obj's Tilemap: the tile in the cell at `x`, `y`, how many cells hold a tile, and the lowest and highest cells painted.",
+        args: &[
+            arg("obj", ArgKind::Obj, "The Obj with the Tilemap."),
+            maybe("x", ArgKind::Whole, "The cell across."),
+            maybe("y", ArgKind::Whole, "The cell up."),
+        ],
+        changes: false,
+        returns: "{ tile, cells, low, high }",
+    },
+    CallInfo {
+        name: "sprite_sheet.slice",
+        about: "Cuts a sprite sheet's picture into sprites, as its Inspector's Slice button does: into a grid of `cell` pixels, leaving out clear cells, or with `islands` into one sprite for each patch of pixels that are not clear. Sprites cut again where they were keep their numbers, names, pivots and borders. Answers the sprites.",
+        args: &[
+            arg("asset", ArgKind::Asset, "The .sprites file."),
+            maybe("cell", ArgKind::Pair, "Each cell's width and height, in pixels."),
+            maybe("offset", ArgKind::Pair, "How far in from the top left the first cell starts, in pixels."),
+            maybe("gap", ArgKind::Pair, "The pixels between cells, across and down."),
+            maybe("islands", ArgKind::Toggle, "Cuts one sprite round each patch of pixels in place of a grid."),
+        ],
+        changes: true,
+        returns: "{ sprites: [{ id, name, rect }] }",
+    },
+    CallInfo {
         name: "camera_rig.shake",
         about: "Shakes a Camera Rig, as `CameraRig.Shake` does from a script, or every rig in the level with no `obj`: it jolts `amount` metres at first and fades out over `duration` seconds. Rigs move only while playing. Answers how many rigs shook, and how far each rig named jolts now and how much it keeps in view.",
         args: &[
@@ -2659,6 +2698,14 @@ pub fn every_part() -> Vec<(Part, &'static str)> {
             | Part::Mist
             | Part::Distortion
             | Part::Decal
+            | Part::SpriteRenderer
+            | Part::SpriteAnimator
+            | Part::Grid
+            | Part::Tilemap
+            | Part::TilemapCollider2D
+            | Part::Light2D
+            | Part::ShadowCaster2D
+            | Part::PixelPerfectCamera
             | Part::VoxelVolume
             | Part::UiPanel
             | Part::ScreenUi
@@ -3086,6 +3133,9 @@ pub fn asset_kind_id(kind: AssetKind) -> (&'static str, bool) {
         AssetKind::Plant => ("plant", true),
         AssetKind::VoxModel => ("voxmodel", false),
         AssetKind::VoxelPrint => ("voxelprint", false),
+        AssetKind::SpriteSheet => ("sprites", true),
+        AssetKind::Tile => ("tile", true),
+        AssetKind::SpriteAtlas => ("spriteatlas", true),
         AssetKind::Particles => ("particles", true),
         AssetKind::VoxShade => ("voxshade", true),
     }

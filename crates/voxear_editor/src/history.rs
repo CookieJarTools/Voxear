@@ -129,6 +129,14 @@ pub struct ObjState {
     pub camera_rig: Option<Box<voxear_engine::camera_rigs::CameraRig>>,
     pub distortion: Option<Box<voxear_render::Distortion>>,
     pub decal: Option<Box<voxear_render::Decal>>,
+    pub sprite_renderer: Option<Box<voxear_render::SpriteRenderer>>,
+    pub sprite_animator: Option<Box<voxear_render::SpriteAnimator>>,
+    pub grid: Option<Box<voxear_engine::two_d::tilemaps::Grid>>,
+    pub tilemap: Option<Box<voxear_engine::two_d::tilemaps::Tilemap>>,
+    pub tilemap_collider2d: Option<Box<voxear_engine::two_d::tilemaps::TilemapCollider2D>>,
+    pub light2d: Option<Box<voxear_render::Light2D>>,
+    pub shadow_caster2d: Option<Box<voxear_render::ShadowCaster2D>>,
+    pub pixel_perfect_camera: Option<Box<voxear_engine::two_d::pixel_camera::PixelPerfectCamera>>,
     pub collider2d: Option<Box<Collider2D>>,
     pub rigidbody2d: Option<Box<Rigidbody2D>>,
     pub vehicle: Option<Box<Vehicle>>,
@@ -281,6 +289,14 @@ impl ObjState {
             camera_rig: world.get::<voxear_engine::camera_rigs::CameraRig>(entity).cloned().map(Box::new),
             distortion: world.get::<voxear_render::Distortion>(entity).copied().map(Box::new),
             decal: world.get::<voxear_render::Decal>(entity).copied().map(Box::new),
+            sprite_renderer: world.get::<voxear_render::SpriteRenderer>(entity).copied().map(Box::new),
+            sprite_animator: world.get::<voxear_render::SpriteAnimator>(entity).copied().map(Box::new),
+            grid: world.get::<voxear_engine::two_d::tilemaps::Grid>(entity).copied().map(Box::new),
+            tilemap: world.get::<voxear_engine::two_d::tilemaps::Tilemap>(entity).cloned().map(Box::new),
+            tilemap_collider2d: world.get::<voxear_engine::two_d::tilemaps::TilemapCollider2D>(entity).copied().map(Box::new),
+            light2d: world.get::<voxear_render::Light2D>(entity).cloned().map(Box::new),
+            shadow_caster2d: world.get::<voxear_render::ShadowCaster2D>(entity).cloned().map(Box::new),
+            pixel_perfect_camera: world.get::<voxear_engine::two_d::pixel_camera::PixelPerfectCamera>(entity).copied().map(Box::new),
             collider2d: world.get::<Collider2D>(entity).copied().map(Box::new),
             rigidbody2d: world.get::<Rigidbody2D>(entity).copied().map(Box::new),
             vehicle: world.get::<Vehicle>(entity).copied().map(Box::new),
@@ -413,6 +429,14 @@ impl ObjState {
         put(world, entity, self.camera_rig.as_deref().cloned());
         put(world, entity, self.distortion.as_deref().copied());
         put(world, entity, self.decal.as_deref().copied());
+        put(world, entity, self.sprite_renderer.as_deref().copied());
+        put(world, entity, self.sprite_animator.as_deref().copied());
+        put(world, entity, self.grid.as_deref().copied());
+        put(world, entity, self.tilemap.as_deref().cloned());
+        put(world, entity, self.tilemap_collider2d.as_deref().copied());
+        put(world, entity, self.light2d.as_deref().cloned());
+        put(world, entity, self.shadow_caster2d.as_deref().cloned());
+        put(world, entity, self.pixel_perfect_camera.as_deref().copied());
         put(world, entity, self.collider2d.as_deref().copied());
         put(world, entity, self.rigidbody2d.as_deref().copied());
         put(world, entity, self.vehicle.as_deref().copied());

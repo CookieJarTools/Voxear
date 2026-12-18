@@ -174,6 +174,15 @@ pub enum Part {
     Distortion,
     /// A picture laid onto whatever stands in its Obj's box (see `decal_props`).
     Decal,
+    /// A 2D component (see `two_d_props`).
+    SpriteRenderer,
+    SpriteAnimator,
+    Grid,
+    Tilemap,
+    TilemapCollider2D,
+    Light2D,
+    ShadowCaster2D,
+    PixelPerfectCamera,
     /// An Obj's own place in a crowd: its tier, or how much it matters (see `nav_props`).
     CrowdMember,
     HeatSource,
@@ -276,6 +285,14 @@ impl Part {
             Part::CameraRig => "camera_rig".into(),
             Part::Distortion => "distortion".into(),
             Part::Decal => "decal".into(),
+            Part::SpriteRenderer => "sprite_renderer".into(),
+            Part::SpriteAnimator => "sprite_animator".into(),
+            Part::Grid => "grid".into(),
+            Part::Tilemap => "tilemap".into(),
+            Part::TilemapCollider2D => "tilemap_collider2d".into(),
+            Part::Light2D => "light2d".into(),
+            Part::ShadowCaster2D => "shadow_caster2d".into(),
+            Part::PixelPerfectCamera => "pixel_perfect_camera".into(),
             Part::CrowdMember => "crowd_member".into(),
             Part::HeatSource => "heat_source".into(),
             Part::HeatZone => "heat_zone".into(),
@@ -379,6 +396,14 @@ impl Part {
             Part::CameraRig => "Camera Rig",
             Part::Distortion => "Distortion",
             Part::Decal => "Decal",
+            Part::SpriteRenderer => "Sprite Renderer",
+            Part::SpriteAnimator => "Sprite Animator",
+            Part::Grid => "Grid",
+            Part::Tilemap => "Tilemap",
+            Part::TilemapCollider2D => "Tilemap Collider 2D",
+            Part::Light2D => "2D Light",
+            Part::ShadowCaster2D => "Shadow Caster 2D",
+            Part::PixelPerfectCamera => "Pixel Perfect Camera",
             Part::CrowdMember => "Crowd Member",
             Part::HeatSource => "Heat Source",
             Part::HeatZone => "Heat Zone",
@@ -497,6 +522,14 @@ impl Part {
             Part::CameraRig => "camera",
             Part::Distortion => "particles",
             Part::Decal => "box",
+            Part::SpriteRenderer => "texture",
+            Part::SpriteAnimator => "play",
+            Part::Grid => "grid",
+            Part::Tilemap => "grid",
+            Part::TilemapCollider2D => "box",
+            Part::Light2D => "bulb",
+            Part::ShadowCaster2D => "cover",
+            Part::PixelPerfectCamera => "camera",
             Part::CrowdMember => "map-player",
             Part::HeatSource | Part::HeatBody => "sun",
             Part::HeatZone => "box",
@@ -1135,6 +1168,8 @@ pub enum Prop {
     /// A value of an Obj's Decal, or of the decals a Particle System leaves
     /// where its particles strike (see `decal_props`).
     Decal(crate::decal_props::DecalField),
+    /// A value of one of the 2D components (see `two_d_props`).
+    TwoD(crate::two_d_props::TwoDField),
     /// A value of an Obj's Crowd Member (see `nav_props`).
     CrowdMember(crate::nav_props::CrowdMemberField),
     /// A Camera's projection: perspective or orthographic.
@@ -1326,6 +1361,7 @@ impl Prop {
             Prop::Rig(_) => Part::CameraRig,
             Prop::Distortion(_) => Part::Distortion,
             Prop::Decal(field) => crate::decal_props::part(*field),
+            Prop::TwoD(field) => crate::two_d_props::part(*field),
             Prop::CrowdMember(_) => Part::CrowdMember,
             Prop::LightKind
             | Prop::LightAppearance
@@ -1849,6 +1885,7 @@ impl Prop {
             Prop::Rig(field) => crate::rig_props::key(*field),
             Prop::Distortion(field) => crate::distortion_props::key(*field),
             Prop::Decal(field) => crate::decal_props::key(*field),
+            Prop::TwoD(field) => crate::two_d_props::key(*field),
             Prop::CrowdMember(field) => crate::nav_props::crowd_key(*field),
             Prop::Mesh => "mesh",
             Prop::Material => "material",
@@ -2476,6 +2513,7 @@ pub fn parts(world: &World, entity: Entity) -> Vec<Part> {
     crate::rig_props::parts(world, entity, &mut parts);
     crate::distortion_props::parts(world, entity, &mut parts);
     crate::decal_props::parts(world, entity, &mut parts);
+    crate::two_d_props::parts(world, entity, &mut parts);
     crate::nav_props::crowd_parts(world, entity, &mut parts);
     if world.has::<voxear_engine::net::NetObject>(entity) {
         parts.push(Part::NetObject);
@@ -2851,6 +2889,9 @@ pub fn props(world: &World, entity: Entity, part: &Part, types: &ScriptTypes) ->
         Part::CameraRig => crate::rig_props::props(world, entity),
         Part::Distortion => crate::distortion_props::props(world, entity),
         Part::Decal => crate::decal_props::props(world, entity),
+        Part::SpriteRenderer | Part::SpriteAnimator | Part::Grid | Part::Tilemap | Part::TilemapCollider2D | Part::Light2D | Part::ShadowCaster2D | Part::PixelPerfectCamera => {
+            crate::two_d_props::props(world, entity, part)
+        }
         Part::CrowdMember => crate::nav_props::crowd_props(),
         Part::NetObject => vec![Prop::NetPriority, Prop::NetRange],
         // With a graph, its parameters in place of the clip and its looping.
@@ -3395,6 +3436,7 @@ pub fn label(prop: &Prop) -> String {
         Prop::Rig(field) => return crate::rig_props::label(*field),
         Prop::Distortion(field) => return crate::distortion_props::label(*field),
         Prop::Decal(field) => return crate::decal_props::label(*field),
+        Prop::TwoD(field) => return crate::two_d_props::label(*field),
         Prop::CrowdMember(field) => return crate::nav_props::crowd_label(*field),
         Prop::Terrain(field) => crate::terrain_props::label(*field),
         Prop::BlockWorld(field) => crate::block_props::label(*field),
@@ -3966,6 +4008,7 @@ pub fn unit_on(world: &World, entity: Entity, prop: &Prop) -> Option<&'static st
         (Prop::Rig(field), _) => crate::rig_props::unit(*field),
         (Prop::Distortion(field), _) => crate::distortion_props::unit(*field),
         (Prop::Decal(field), _) => crate::decal_props::unit(*field),
+        (Prop::TwoD(field), _) => crate::two_d_props::unit(*field),
         (Prop::Camera(field), _) => crate::camera_props::unit(*field),
         (Prop::JointMin | Prop::JointMax, _) => match world.get::<Joint>(entity)?.kind {
             JointType::Hinge => Some("°"),
@@ -4154,6 +4197,9 @@ pub fn add(
         Part::CameraRig => crate::rig_props::add(world, entity),
         Part::Distortion => crate::distortion_props::add(world, entity),
         Part::Decal => crate::decal_props::add(world, entity),
+        Part::SpriteRenderer | Part::SpriteAnimator | Part::Grid | Part::Tilemap | Part::TilemapCollider2D | Part::Light2D | Part::ShadowCaster2D | Part::PixelPerfectCamera => {
+            crate::two_d_props::add(world, entity, part)
+        }
         Part::CrowdMember => crate::nav_props::crowd_add(world, entity),
         Part::NetObject => {
             world.insert(entity, voxear_engine::net::NetObject::default());
@@ -4320,6 +4366,9 @@ pub fn remove(world: &mut World, entity: Entity, part: &Part) {
         Part::CameraRig => crate::rig_props::remove(world, entity),
         Part::Distortion => crate::distortion_props::remove(world, entity),
         Part::Decal => crate::decal_props::remove(world, entity),
+        Part::SpriteRenderer | Part::SpriteAnimator | Part::Grid | Part::Tilemap | Part::TilemapCollider2D | Part::Light2D | Part::ShadowCaster2D | Part::PixelPerfectCamera => {
+            crate::two_d_props::remove(world, entity, part)
+        }
         Part::CrowdMember => crate::nav_props::crowd_remove(world, entity),
         Part::NetObject => {
             world.remove::<voxear_engine::net::NetObject>(entity);
@@ -4456,6 +4505,7 @@ pub fn get(game: &Game, types: &ScriptTypes, entity: Entity, prop: &Prop) -> Opt
         Prop::Rig(field) => return crate::rig_props::get(game, entity, *field),
         Prop::Distortion(field) => return crate::distortion_props::get(game, entity, *field),
         Prop::Decal(field) => return crate::decal_props::get(game, entity, *field),
+        Prop::TwoD(field) => return crate::two_d_props::get(game, entity, *field),
         Prop::CrowdMember(field) => return crate::nav_props::crowd_get(game, entity, *field),
         Prop::Shape2D => {
             let shape = collider2d()?.shape;
@@ -5472,6 +5522,7 @@ pub fn set(
         (Prop::Rig(field), value) => crate::rig_props::set(game, entity, *field, value),
         (Prop::Distortion(field), value) => crate::distortion_props::set(game, entity, *field, value),
         (Prop::Decal(field), value) => crate::decal_props::set(game, entity, *field, value),
+        (Prop::TwoD(field), value) => crate::two_d_props::set(game, entity, *field, value),
         (Prop::CrowdMember(field), value) => crate::nav_props::crowd_set(game, entity, *field, value),
         (prop, value) => set_component(&mut game.engine.world, entity, prop, value),
     };
@@ -5520,6 +5571,9 @@ pub fn pick(
     }
     if let Prop::Heat(field) = prop {
         return crate::heat_props::pick(game, entity, *field, choice);
+    }
+    if let Prop::TwoD(field) = prop {
+        return crate::two_d_props::pick(game, entity, *field, choice);
     }
     if let (Prop::Decal(field), Pick::Asset(choice)) = (prop, choice) {
         return crate::decal_props::pick(game, entity, *field, choice.as_ref());
@@ -6088,6 +6142,7 @@ pub fn choices(game: &Game, types: &ScriptTypes, entity: Entity, prop: &Prop) ->
         Prop::Plants(field) => return crate::plants_props::choices(game, *field),
         Prop::Heat(field) => return crate::heat_props::choices(game, *field),
         Prop::Decal(_) => return crate::decal_props::picks(game),
+        Prop::TwoD(field) if crate::two_d_props::picks(*field) => return crate::two_d_props::choices(game, *field),
         Prop::GroundFit(field) => return crate::fit_props::choices(game, *field),
         Prop::Road(field) if crate::road_props::road_picked(*field) => {
             return crate::road_props::block_choices(game);

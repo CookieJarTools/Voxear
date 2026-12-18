@@ -1821,6 +1821,9 @@ fn assets(path: &Path) -> Result<()> {
             AssetKind::Plant => "voxplant",
             AssetKind::VoxModel => "vox",
             AssetKind::VoxelPrint => "voxprint",
+            AssetKind::SpriteSheet => "sprites",
+            AssetKind::Tile => "tile",
+            AssetKind::SpriteAtlas => "atlas",
         };
         println!("  {:<9} {}  {}", kind, entry.guid, entry.path);
     }

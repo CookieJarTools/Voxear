@@ -289,6 +289,8 @@ pub enum AssetAction {
     BakeNav(String),
     /// Bake the far meshes of the level at this path.
     BakeFarMeshes(String),
+    /// Cut the sprite sheet at this path into sprites: by islands of pixels, or by a grid.
+    SliceSprites { sheet: String, islands: bool },
     /// Bake the reverb probes of the level at this path.
     BakeReverb(String),
     /// Show where the asset at this path is in the Project panel.
@@ -408,6 +410,8 @@ pub struct AssetView {
     /// Whether server builds take it whole, for what they leave out or
     /// trim, and the `.meta` that says so.
     server: Option<(NodeId, PathBuf)>,
+    /// A sprite sheet's Grid and Islands buttons.
+    slice: Option<(NodeId, NodeId)>,
 }
 
 /// A sound's play button, with its icon and its words.
@@ -604,6 +608,7 @@ impl AssetView {
             level_audio: None,
             far_meshes: None,
             server: None,
+            slice: None,
         };
         match item.kind {
             ItemKind::Asset(AssetKind::Material) => view.material = material(ui, root, &file, game),
@@ -683,6 +688,9 @@ impl AssetView {
                 objs(ui, root, "Objs", &file);
             }
             ItemKind::Asset(AssetKind::Particles) => particle_effect(ui, root, &file),
+            ItemKind::Asset(AssetKind::SpriteSheet) => view.slice = sprite_sheet_rows(ui, root, game, &file),
+            ItemKind::Asset(AssetKind::Tile) => tile_rows(ui, root, game, &file),
+            ItemKind::Asset(AssetKind::SpriteAtlas) => sprite_atlas_rows(ui, root, game, &file),
             ItemKind::Asset(AssetKind::PromptIcons) => {
                 let text = std::fs::read_to_string(&file).unwrap_or_default();
                 let icons = toml::from_str(&text).unwrap_or_default();
@@ -866,6 +874,7 @@ impl AssetView {
             level_audio: None,
             far_meshes: None,
             server: None,
+            slice: None,
         })
     }
 
@@ -915,6 +924,11 @@ impl AssetView {
         }
         if self.bake.is_some_and(|button| ui.clicked(button)) {
             return Some(AssetAction::BakePaths(self.item.path.clone()));
+        }
+        if let Some((grid, islands)) = self.slice
+            && (ui.clicked(grid) || ui.clicked(islands))
+        {
+            return Some(AssetAction::SliceSprites { sheet: self.item.path.clone(), islands: ui.clicked(islands) });
         }
         if self.bake_nav.is_some_and(|button| ui.clicked(button)) {
             return Some(AssetAction::BakeNav(self.item.path.clone()));
@@ -1484,6 +1498,86 @@ fn font_sample(ui: &mut Ui, root: NodeId, game: &Game, path: &str) {
     ui.add_label(sample, "The quick brown fox jumps over the lazy dog");
     let small = ui.add_label(sample, "ABCDEFGHIJKLM nopqrstuvwxyz 0123456789 ?!&@");
     ui.add_class(small, "small");
+}
+
+/// An asset's path, by its GUID, or None.
+fn guid_path(game: &Game, guid: Option<voxear_assets::AssetGuid>) -> String {
+    let path = guid.and_then(|guid| game.content.db().get(guid).map(|entry| entry.path.clone()));
+    path.unwrap_or_else(|| "None".to_string())
+}
+
+/// A sprite sheet's picture and sprites, and the buttons that cut it: by a
+/// grid of cells as large as a metre of it, or round each patch of pixels.
+fn sprite_sheet_rows(ui: &mut Ui, root: NodeId, game: &Game, file: &std::path::Path) -> Option<(NodeId, NodeId)> {
+    let rows = part(ui, root, "Sprite Sheet", "texture");
+    let text = std::fs::read_to_string(file).unwrap_or_default();
+    let sheet = match voxear_engine::two_d::sheets::SpriteSheet::from_toml(&text) {
+        Ok(sheet) => sheet,
+        Err(error) => {
+            text_row(ui, rows, "Not read", &format!("{error:#}"));
+            return None;
+        }
+    };
+    text_row(ui, rows, "Picture", &guid_path(game, sheet.picture));
+    text_row(ui, rows, "Normal Map", &guid_path(game, sheet.normal_map));
+    text_row(ui, rows, "Pixels Per Unit", &sheet.pixels_per_unit.to_string());
+    text_row(ui, rows, "Filter", if sheet.filter == voxear_engine::two_d::sheets::SpriteFilter::Smooth { "Smooth" } else { "Point" });
+    text_row(ui, rows, "Sprites", &sheet.sprites.len().to_string());
+    for sprite in sheet.sprites.iter().take(64) {
+        let [x, y, w, h] = sprite.rect;
+        text_row(ui, rows, &format!("{} · {}", sprite.id, sprite.name), &format!("{w} × {h} at {x}, {y}"));
+    }
+    let cell = sheet.pixels_per_unit.round().max(1.0);
+    let grid = ui.button(rows, "Slice by Grid");
+    ui.add_class(grid, "add-component");
+    ui.set_tooltip(grid, &format!("Cuts the picture into cells of {cell} by {cell} pixels, leaving out empty ones"), None);
+    let islands = ui.button(rows, "Slice by Islands");
+    ui.add_class(islands, "add-component");
+    ui.set_tooltip(islands, "Cuts round each patch of pixels that are not see-through", None);
+    Some((grid, islands))
+}
+
+/// A tile's kind and what it draws.
+fn tile_rows(ui: &mut Ui, root: NodeId, game: &Game, file: &std::path::Path) {
+    let rows = part(ui, root, "Tile", "grid");
+    let text = std::fs::read_to_string(file).unwrap_or_default();
+    let tile = match voxear_engine::two_d::tiles::TileAsset::from_toml(&text) {
+        Ok(tile) => tile,
+        Err(error) => return text_row(ui, rows, "Not read", &format!("{error:#}")),
+    };
+    use voxear_engine::two_d::tiles::TileKind;
+    text_row(ui, rows, "Kind", tile.kind.label());
+    text_row(ui, rows, "Sprite", &crate::two_d_props::sprite_label(game, tile.sprite));
+    text_row(ui, rows, "Collider", if tile.collider { "Yes" } else { "No" });
+    match tile.kind {
+        TileKind::Rule => text_row(ui, rows, "Rules", &tile.rules.len().to_string()),
+        TileKind::Terrain => {
+            text_row(ui, rows, "Priority", &tile.priority.to_string());
+            match &tile.dual {
+                Some(dual) => text_row(ui, rows, "Dual Set", &format!("{} from {}", guid_path(game, Some(dual.sheet)), dual.first)),
+                None => {
+                    text_row(ui, rows, "Roughness", &tile.roughness.to_string());
+                    text_row(ui, rows, "Noise Scale", &format!("{} px", tile.noise_scale));
+                }
+            }
+        }
+        TileKind::Plain => {}
+    }
+}
+
+/// A sprite atlas's sheets, packed together at build.
+fn sprite_atlas_rows(ui: &mut Ui, root: NodeId, game: &Game, file: &std::path::Path) {
+    let rows = part(ui, root, "Sprite Atlas", "layers");
+    let text = std::fs::read_to_string(file).unwrap_or_default();
+    let atlas = match voxear_engine::two_d::atlases::SpriteAtlas::from_toml(&text) {
+        Ok(atlas) => atlas,
+        Err(error) => return text_row(ui, rows, "Not read", &format!("{error:#}")),
+    };
+    for (at, sheet) in atlas.sheets.iter().enumerate() {
+        text_row(ui, rows, &format!("Sheet {}", at + 1), &guid_path(game, Some(*sheet)));
+    }
+    text_row(ui, rows, "Padding", &format!("{} px", atlas.padding));
+    text_row(ui, rows, "Max Size", &format!("{} px", atlas.max_size));
 }
 
 fn text_row(ui: &mut Ui, rows: NodeId, label: &str, value: &str) {
@@ -2310,6 +2404,9 @@ fn kind_name(kind: ItemKind) -> &'static str {
         ItemKind::Asset(AssetKind::Plant) => "Plant",
         ItemKind::Asset(AssetKind::VoxModel) => "Block Model",
         ItemKind::Asset(AssetKind::VoxelPrint) => "Voxel Print",
+        ItemKind::Asset(AssetKind::SpriteSheet) => "Sprite Sheet",
+        ItemKind::Asset(AssetKind::Tile) => "Tile",
+        ItemKind::Asset(AssetKind::SpriteAtlas) => "Sprite Atlas",
     }
 }
 
@@ -2354,6 +2451,9 @@ fn icon(kind: ItemKind) -> &'static str {
         ItemKind::Asset(AssetKind::Plant) => "sprout",
         ItemKind::Asset(AssetKind::VoxModel) => "blocks",
         ItemKind::Asset(AssetKind::VoxelPrint) => "box",
+        ItemKind::Asset(AssetKind::SpriteSheet) => "texture",
+        ItemKind::Asset(AssetKind::Tile) => "grid",
+        ItemKind::Asset(AssetKind::SpriteAtlas) => "layers",
     }
 }
 

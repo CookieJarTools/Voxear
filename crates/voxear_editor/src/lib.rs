@@ -136,6 +136,8 @@ mod nav_props;
 mod rig_props;
 mod distortion_props;
 mod decal_props;
+mod two_d_props;
+mod tile_brush;
 mod plants_props;
 mod plants_tools;
 mod terrain_panel;

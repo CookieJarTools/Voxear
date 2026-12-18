@@ -631,6 +631,8 @@ fn built_in_kind(asset: &str) -> Option<AssetKind> {
         Some("Structure") => Some(AssetKind::Structure),
         Some("Plant") => Some(AssetKind::Plant),
         Some("VoxelPrint") => Some(AssetKind::VoxelPrint),
+        Some("SpriteSheetAsset") => Some(AssetKind::SpriteSheet),
+        Some("TileAsset") => Some(AssetKind::Tile),
         _ => None,
     }
 }
@@ -860,6 +862,14 @@ fn component_check(name: &str) -> Option<fn(&World, Entity) -> bool> {
         "Mist" => |world, entity| world.has::<voxear_render::Mist>(entity),
         "Distortion" => |world, entity| world.has::<voxear_render::Distortion>(entity),
         "Decal" => |world, entity| world.has::<voxear_render::Decal>(entity),
+        "SpriteRenderer" => |world, entity| world.has::<voxear_render::SpriteRenderer>(entity),
+        "SpriteAnimator" => |world, entity| world.has::<voxear_render::SpriteAnimator>(entity),
+        "Grid" => |world, entity| world.has::<voxear_engine::two_d::tilemaps::Grid>(entity),
+        "Tilemap" => |world, entity| world.has::<voxear_engine::two_d::tilemaps::Tilemap>(entity),
+        "TilemapCollider2D" => |world, entity| world.has::<voxear_engine::two_d::tilemaps::TilemapCollider2D>(entity),
+        "Light2D" => |world, entity| world.has::<voxear_render::Light2D>(entity),
+        "ShadowCaster2D" => |world, entity| world.has::<voxear_render::ShadowCaster2D>(entity),
+        "PixelPerfectCamera" => |world, entity| world.has::<voxear_engine::two_d::pixel_camera::PixelPerfectCamera>(entity),
         "MobMotion" => |world, entity| world.has::<animation::MobMotion>(entity),
         "ModelRenderer" => |world, entity| world.has::<voxear_render::ModelRenderer>(entity),
         "MotionMatcher" => |world, entity| world.has::<animation::MotionMatcher>(entity),

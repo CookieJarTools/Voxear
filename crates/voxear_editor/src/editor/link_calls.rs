@@ -553,6 +553,22 @@ impl Editor {
                 voxear_engine::nav_agent::direct(&mut self.game.engine.world, entity);
                 done(json!({}))
             }
+            "tilemap.paint" => self.tilemap_paint(args),
+            "tilemap.get" => {
+                let entity = self.obj_arg(args)?;
+                let world = &self.game.engine.world;
+                let map = world
+                    .get::<voxear_engine::two_d::tilemaps::Tilemap>(entity)
+                    .ok_or_else(|| refuse(ErrorKind::NoSuchComponent, "the Obj has no Tilemap"))?;
+                let cell = |name: &str| args.get(name).and_then(Json::as_i64).map(|n| n as i32);
+                let tile = match (cell("x"), cell("y")) {
+                    (Some(x), Some(y)) => map.tile(x, y).map(|guid| link::asset_ref(&self.game, &guid.to_string())),
+                    _ => None,
+                };
+                let (low, high) = map.cells.bounds().unzip();
+                done(json!({ "tile": tile, "cells": map.cells.count(), "low": low, "high": high }))
+            }
+            "sprite_sheet.slice" => self.sprite_sheet_slice(args),
             "camera_rig.shake" => {
                 let number = |name: &str| {
                     need(args, name)?.as_f64().map(|n| n as f32).ok_or_else(|| bad(format!("`{name}` is a number")))
@@ -1843,6 +1859,98 @@ impl Editor {
     }
 
     /// A change to one component of an Obj, as a step to undo.
+    /// Paints a tilemap's cells as one step to undo.
+    fn tilemap_paint(&mut self, args: &Json) -> Called {
+        use voxear_engine::two_d::tilemaps::Tilemap;
+        let entity = self.obj_arg(args)?;
+        let whole = |name: &str| args.get(name).and_then(Json::as_i64).map(|n| n.clamp(-1 << 30, 1 << 30) as i32);
+        let at = [whole("x").ok_or_else(|| bad("`x` is a whole number"))?, whole("y").ok_or_else(|| bad("`y` is a whole number"))?];
+        let tile = match args.get("tile").filter(|tile| !tile.is_null()) {
+            Some(named) => {
+                let (guid, path, kind) = link::resolve_project_asset(&self.game, named)?;
+                if kind != AssetKind::Tile {
+                    return Err(bad(format!("{path} is not a tile")));
+                }
+                Some(guid)
+            }
+            None => None,
+        };
+        let before = ObjState::of(&self.game.engine.world, entity)
+            .ok_or_else(|| refuse(ErrorKind::NoSuchObj, "the Obj is gone"))?;
+        let map = self
+            .game
+            .engine
+            .world
+            .get_mut::<Tilemap>(entity)
+            .ok_or_else(|| refuse(ErrorKind::NoSuchComponent, "the Obj has no Tilemap"))?;
+        let changed = match (whole("to_x"), whole("to_y"), opt_bool(args, "flood").unwrap_or(false)) {
+            (_, _, true) => map.flood(at[0], at[1], tile),
+            (Some(x), Some(y), false) => map.fill_box(at, [x, y], tile),
+            _ => usize::from(map.set(at[0], at[1], tile)),
+        };
+        let cells = map.cells.count();
+        self.record_change(entity, before);
+        done(json!({ "changed": changed, "cells": cells }))
+    }
+
+    /// Cuts a sprite sheet's picture into sprites and writes the sheet.
+    /// Cuts a sprite sheet from its Inspector: round islands of pixels, or
+    /// by a grid of cells a metre of it across.
+    pub(super) fn slice_sprite_sheet(&mut self, sheet: &str, islands: bool) {
+        let text = std::fs::read_to_string(self.game.content.db().mounts().file(sheet)).unwrap_or_default();
+        let read = voxear_engine::two_d::sheets::SpriteSheet::from_toml(&text);
+        let cell = read.map_or(16.0, |read| read.pixels_per_unit.round().max(1.0));
+        let args = json!({ "asset": sheet, "islands": islands, "cell": [cell, cell] });
+        match self.sprite_sheet_slice(&args) {
+            Ok(Outcome::Done(done)) => {
+                let count = done.get("sprites").and_then(Json::as_array).map_or(0, Vec::len);
+                self.notify(&format!("Cut {sheet} into {count} sprites"));
+            }
+            Ok(Outcome::Later(_)) => {}
+            Err(error) => self.notify(&format!("Could not cut {sheet}: {}", error.message)),
+        }
+        let shown = self.inspector.shown_asset().filter(|item| item.path == sheet).cloned();
+        if let Some(item) = shown {
+            self.inspector.show_asset(&mut self.ui, &self.game, &item);
+        }
+    }
+
+    fn sprite_sheet_slice(&mut self, args: &Json) -> Called {
+        use voxear_engine::two_d::sheets::{GridCut, SpriteSheet};
+        let (guid, path, kind) = link::resolve_project_asset(&self.game, need(args, "asset")?)?;
+        if kind != AssetKind::SpriteSheet {
+            return Err(bad(format!("{path} is not a sprite sheet")));
+        }
+        let file = self.game.content.db().mounts().file(&path);
+        let text = std::fs::read_to_string(&file).map_err(|error| failed(anyhow::anyhow!("reading {path}: {error}")))?;
+        let mut sheet = SpriteSheet::from_toml(&text).map_err(failed)?;
+        let picture = sheet.picture.ok_or_else(|| bad(format!("{path} names no picture to cut")))?;
+        let picture_path = self.game.content.db().get(picture).map(|entry| entry.path.clone());
+        let picture_path = picture_path.ok_or_else(|| bad("its picture is not in the project"))?;
+        let bytes = std::fs::read(self.game.content.db().mounts().file(&picture_path))
+            .map_err(|error| failed(anyhow::anyhow!("reading {picture_path}: {error}")))?;
+        let read = image::load_from_memory(&bytes).map_err(|error| failed(anyhow::anyhow!("{picture_path}: {error}")))?;
+        let read = read.to_rgba8();
+        let size = [read.width(), read.height()];
+        let base = std::path::Path::new(&path).file_stem().and_then(|stem| stem.to_str()).unwrap_or("Sprite").to_string();
+        let pair = |name: &str| -> Result<Option<[u32; 2]>, LinkError> {
+            Ok(link::opt_pair(args, name)?.map(|[x, y]| [x.max(0.0).round() as u32, y.max(0.0).round() as u32]))
+        };
+        if opt_bool(args, "islands").unwrap_or(false) {
+            sheet.cut_islands(&base, size, read.as_raw(), 1);
+        } else {
+            let cell = pair("cell")?.ok_or_else(|| bad("`cell` is two numbers, or `islands` is true"))?;
+            let cut = GridCut { cell, offset: pair("offset")?.unwrap_or([0, 0]), gap: pair("gap")?.unwrap_or([0, 0]) };
+            sheet.cut_grid(&base, size, cut, Some(read.as_raw()));
+        }
+        let written = sheet.to_toml().map_err(failed)?;
+        std::fs::write(&file, &written).map_err(|error| failed(anyhow::anyhow!("writing {path}: {error}")))?;
+        let sprites: Vec<Json> =
+            sheet.sprites.iter().map(|sprite| json!({ "id": sprite.id, "name": sprite.name, "rect": sprite.rect })).collect();
+        voxear_engine::two_d::forget(&mut self.game.engine.world, guid);
+        done(json!({ "sprites": sprites }))
+    }
+
     fn component_change(
         &mut self,
         args: &Json,

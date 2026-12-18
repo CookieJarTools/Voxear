@@ -456,6 +456,10 @@ pub struct ParticleSystem {
     /// Drawn as a mesh, whether its particles cast the sun's shadows.
     #[serde(skip_serializing_if = "is_true")]
     pub cast_shadows: bool,
+    /// Drawn flat, how dark a shadow its particles cast in the sun, as a
+    /// share of how much they cover: 0 casts none, 1 as dark as they look.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub shadow_density: f32,
     /// Drawn as a mesh, how soon a far particle takes a coarser LOD of it:
     /// 1 when it would stray a pixel, 2 at two pixels, 0 never.
     #[serde(skip_serializing_if = "is_one")]
@@ -1128,6 +1132,7 @@ impl Default for ParticleSystem {
             ribbon_picture: RibbonPicture::Off,
             mesh: None,
             cast_shadows: true,
+            shadow_density: 0.0,
             mesh_lod_bias: 1.0,
             effect: None,
             graph: None,
@@ -1260,6 +1265,16 @@ impl ParticleSystem {
     }
 
     /// How wide its widest particle ever is, in metres.
+    /// Whether its particles cast the sun's shadows: drawn as meshes with
+    /// Cast Shadows, or drawn flat with a Shadow Density, as anything but
+    /// Distortion or its particles' tails.
+    pub fn casts_shadows(&self) -> bool {
+        match self.mesh {
+            Some(_) => self.cast_shadows,
+            None => self.shadow_density > 0.0 && self.blend != ParticleBlend::Distortion,
+        }
+    }
+
     pub fn largest(&self) -> f32 {
         let grown = match self.size_curve.keys() {
             [] => self.size_end.max(1.0),
@@ -1530,9 +1545,9 @@ pub(crate) fn gather(
             let wide = system.largest();
             let pixels = textures.pixels_per_metre;
             let mesh = mesh.flatten().map(|mesh| mesh.lod(wide, distance.sqrt(), pixels, system.mesh_lod_bias));
-            let shadows = mesh.is_some() && system.cast_shadows;
             // Soft, flat and large on screen: at half size. Distortion is drawn flat, into an image of its own.
             let distorts = system.blend == ParticleBlend::Distortion && mesh.is_none();
+            let shadows = system.casts_shadows() && (system.mesh.is_none() || mesh.is_some());
             let flat = mesh.is_none() && system.trails == ParticleTrails::Off && system.softness > 0.0;
             let half = halving && flat && !distorts && system.largest() > HALF_SIZE_FROM * distance.sqrt().max(1.0);
             let fog = system.fog_volume && system.blend == ParticleBlend::Alpha && flat;
@@ -2005,29 +2020,58 @@ pub(crate) fn record_fog(
     true
 }
 
-/// The systems among `counts` drawn as meshes that cast the sun's shadows:
-/// each its place among the frame's, its LOD's first index and how many,
-/// and how many particles it has room for.
-pub(crate) fn shadow_casters(counts: &[Drawn]) -> Vec<(u32, u32, u32, u32)> {
-    (0..)
+/// A system that casts the sun's shadows: its place among the frame's, its
+/// mesh's LOD as its first index and how many, if drawn as one, and how
+/// many particles it has room for.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Caster {
+    system: u32,
+    mesh: Option<(u32, u32)>,
+    count: u32,
+}
+
+/// The systems among `counts` that cast the sun's shadows, those drawn as
+/// meshes first.
+pub(crate) fn shadow_casters(counts: &[Drawn]) -> Vec<Caster> {
+    let mut casters: Vec<Caster> = (0..)
         .zip(counts)
         .filter(|(_, drawn)| drawn.shadows)
-        .filter_map(|(at, drawn)| drawn.mesh.map(|(first, count)| (at, first, count, drawn.count)))
-        .collect()
+        .map(|(system, drawn)| Caster { system, mesh: drawn.mesh, count: drawn.count })
+        .collect();
+    casters.sort_by_key(|caster| caster.mesh.is_none());
+    casters
 }
 
 /// Draws `casters`' particles into the cascade or virtual shadow page
-/// `push` names, with the mesh particles' shadow pipeline bound and the
-/// mesh index buffer.
-pub(crate) fn draw_shadows(ctx: &crate::graph::PassContext, casters: &[(u32, u32, u32, u32)], push: &Push) {
-    for &(system, first_index, index_count, count) in casters {
-        ctx.bindless.push(ctx.gpu, ctx.cmd, &Push { source: system, ..*push });
-        unsafe { ctx.gpu.device.cmd_draw_indexed(ctx.cmd, index_count, count, first_index, 0, 0) };
+/// `push` names: those drawn as meshes with their shadow pipeline and the
+/// meshes' indices, then those drawn flat, dithered by how much each covers.
+pub(crate) fn draw_shadows(
+    ctx: &crate::graph::PassContext,
+    (pipelines, index_buffer): (Pipelines, vk::Buffer),
+    casters: &[Caster],
+    push: &Push,
+) {
+    let (meshes, flat): (Vec<&Caster>, Vec<&Caster>) = casters.iter().partition(|caster| caster.mesh.is_some());
+    if !meshes.is_empty() {
+        bind(ctx, pipelines.particle_mesh_shadow, vk::PipelineBindPoint::GRAPHICS, push);
+        unsafe { ctx.gpu.device.cmd_bind_index_buffer(ctx.cmd, index_buffer, 0, vk::IndexType::UINT32) };
+    }
+    for caster in meshes {
+        let (first_index, index_count) = caster.mesh.unwrap_or_default();
+        ctx.bindless.push(ctx.gpu, ctx.cmd, &Push { source: caster.system, ..*push });
+        unsafe { ctx.gpu.device.cmd_draw_indexed(ctx.cmd, index_count, caster.count, first_index, 0, 0) };
+    }
+    if !flat.is_empty() {
+        bind(ctx, pipelines.particle_shadow, vk::PipelineBindPoint::GRAPHICS, push);
+    }
+    for caster in flat {
+        ctx.bindless.push(ctx.gpu, ctx.cmd, &Push { source: caster.system, ..*push });
+        unsafe { ctx.gpu.device.cmd_draw(ctx.cmd, caster.count * 6, 1, 0, 0) };
     }
 }
 
-/// **Shadows (mesh particles)**: the mesh particles that cast, into each
-/// of the sun's cascades.
+/// **Shadows (particles)**: the particles that cast, meshes and flat, into
+/// each of the sun's cascades.
 pub(crate) fn record_shadows(
     fg: &mut FrameGraph<'_>,
     (pipelines, push): (Pipelines, Push),
@@ -2040,23 +2084,22 @@ pub(crate) fn record_shadows(
         return;
     }
     let reads: Vec<_> = pool.map(|pool| (pool, BufferAccess::ShaderRead)).into_iter().collect();
-    fg.add_pass("Shadows (mesh particles)", &[(atlas, ImageAccess::DepthAttachment)], &reads, move |ctx| {
+    fg.add_pass("Shadows (particles)", &[(atlas, ImageAccess::DepthAttachment)], &reads, move |ctx| {
         let size = cascade_size * 2;
         let depth = attachment(ctx.view(atlas), vk::ImageLayout::DEPTH_ATTACHMENT_OPTIMAL, None);
         begin_rendering(ctx, vk::Extent2D { width: size, height: size }, &[], Some(&depth));
-        bind(ctx, pipelines.particle_mesh_shadow, vk::PipelineBindPoint::GRAPHICS, &push);
-        unsafe { ctx.gpu.device.cmd_bind_index_buffer(ctx.cmd, index_buffer, 0, vk::IndexType::UINT32) };
         for cascade in 0..crate::shadows::CASCADES as u32 {
             let offset =
                 vk::Offset2D { x: (cascade % 2 * cascade_size) as i32, y: (cascade / 2 * cascade_size) as i32 };
             crate::passes::set_viewport(ctx, offset, vk::Extent2D { width: cascade_size, height: cascade_size });
-            draw_shadows(ctx, &casters, &Push { list: crate::gpu::LIST_SHADOW + cascade, level: 0, ..push });
+            let cascade_push = Push { list: crate::gpu::LIST_SHADOW + cascade, level: 0, ..push };
+            draw_shadows(ctx, (pipelines, index_buffer), &casters, &cascade_push);
         }
         unsafe { ctx.gpu.device.cmd_end_rendering(ctx.cmd) };
     });
 }
 
-/// Where the mesh particles that cast the sun's shadows may be, as spheres
+/// Where the particles that cast the sun's shadows may be, as spheres
 /// `[x, y, z, radius]` round their Objs out to as far as their particles
 /// reach: the virtual shadow maps draw them over copies of the pages they
 /// stand in, as they do whatever moves.
@@ -2067,7 +2110,7 @@ pub fn shadow_spheres(world: &World) -> Vec<[f32; 4]> {
         let model = at.map_or_else(|| transform.matrix(), |w| w.0);
         let centre = model.w_axis.truncate();
         for system in played_by(world, entity, own) {
-            if system.mesh.is_some() && system.cast_shadows {
+            if system.casts_shadows() {
                 spheres.push([centre.x, centre.y, centre.z, system.reach() + system.largest()]);
             }
         }
@@ -2335,6 +2378,7 @@ pub(crate) fn gpu(
         texture: crate::gpu::NO_TEXTURE,
         light_map: crate::gpu::NO_TEXTURE,
         motion: crate::gpu::NO_TEXTURE,
+        shadow_density: system.shadow_density.clamp(0.0, 1.0),
         tiles: [1, 1],
         stretch: system.stretch.max(0.0),
         trail_tick: (time.max(0.0) / interval) as u32,

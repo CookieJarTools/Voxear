@@ -3142,8 +3142,12 @@ plain C# in a package (see Packages). They build on input and physics (M4) and, 
   `decal` and `hit_decal` from `vox editor call`. Manual: Decals. Tests: pictures read back, marks fading and the
   oldest going, the box along the surface; strikes leaving marks; the Inspector's rows; the C# fields; on a GPU,
   decals darkening and glowing on a floor, and a mark faded by its age.
+- **Flat particles' shadows ✅.** A flat Particle System's **Shadow Density** darkens what lies under its
+  particles in the sun, by how much each covers, with virtual shadow maps or cascades; puffs over each other add
+  up. `system.ShadowDensity` in C#; `shadow_density` from `vox editor call`. Tests: the Inspector's rows; the C#
+  field; on a GPU, smoke puffs shading the floor, darker the denser, in pages and in cascades.
 - Particles, still to come, in this order (the design is in [ARCHITECTURE.md](ARCHITECTURE.md#particles)):
-  - shadows cast by particles, blending in any order
+  - blending in any order
 
 ## M8 — Terrain (in progress)
 

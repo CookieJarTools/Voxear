@@ -665,6 +665,8 @@ pub enum Prop {
     /// far one takes a coarser LOD.
     ParticleCastShadows,
     ParticleMeshLodBias,
+    /// Drawn flat: how dark a shadow its particles cast in the sun.
+    ParticleShadowDensity,
     ParticleTrails,
     ParticleTrailTime,
     ParticleTrailWidth,
@@ -1432,6 +1434,7 @@ impl Prop {
             | Prop::ParticleMesh
             | Prop::ParticleCastShadows
             | Prop::ParticleMeshLodBias
+            | Prop::ParticleShadowDensity
             | Prop::ParticleTrails
             | Prop::ParticleTrailTime
             | Prop::ParticleTrailWidth
@@ -1944,6 +1947,7 @@ impl Prop {
             Prop::ParticleMesh => "mesh",
             Prop::ParticleCastShadows => "cast_shadows",
             Prop::ParticleMeshLodBias => "mesh_lod_bias",
+            Prop::ParticleShadowDensity => "shadow_density",
             Prop::ParticleTrails => "trails",
             Prop::ParticleTrailTime => "trail_time",
             Prop::ParticleTrailWidth => "trail_width",
@@ -2951,6 +2955,8 @@ pub fn props(world: &World, entity: Entity, part: &Part, types: &ScriptTypes) ->
             ];
             if system.mesh.is_some() {
                 props.extend([Prop::ParticleCastShadows, Prop::ParticleMeshLodBias]);
+            } else if system.blend != ParticleBlend::Distortion {
+                props.push(Prop::ParticleShadowDensity);
             }
             // A distorting system bends the picture behind it in place of drawing colour.
             if system.blend == ParticleBlend::Distortion {
@@ -3467,6 +3473,7 @@ pub fn label(prop: &Prop) -> String {
         Prop::ParticleMesh => "Mesh",
         Prop::ParticleCastShadows => "Cast Shadows",
         Prop::ParticleMeshLodBias => "Mesh LOD Bias",
+        Prop::ParticleShadowDensity => "Shadow Density",
         Prop::ParticleTrails => "Trails",
         Prop::ParticleTrailTime => "Trail Time",
         Prop::ParticleTrailWidth => "Trail Width",
@@ -4713,6 +4720,7 @@ pub fn get(game: &Game, types: &ScriptTypes, entity: Entity, prop: &Prop) -> Opt
         | Prop::ParticleMotionStrength
         | Prop::ParticleCastShadows
         | Prop::ParticleMeshLodBias
+        | Prop::ParticleShadowDensity
         | Prop::ParticleStretch
         | Prop::ParticleDelay
         | Prop::ParticleLight
@@ -7548,6 +7556,7 @@ fn particle_value(system: &ParticleSystem, prop: &Prop) -> Option<Value> {
         Prop::ParticleMotionStrength => Value::Number(system.motion_strength),
         Prop::ParticleCastShadows => Value::Toggle(system.cast_shadows),
         Prop::ParticleMeshLodBias => Value::Number(system.mesh_lod_bias),
+        Prop::ParticleShadowDensity => Value::Number(system.shadow_density),
         Prop::ParticleStretch => Value::Number(system.stretch),
         Prop::ParticleDelay => Value::Number(system.delay),
         Prop::ParticleLight => Value::Number(system.light),
@@ -7656,6 +7665,7 @@ fn set_particle(system: &mut ParticleSystem, prop: &Prop, value: Value) {
         (Prop::ParticleMotionStrength, Value::Number(n)) => system.motion_strength = n.clamp(0.0, 4.0),
         (Prop::ParticleCastShadows, Value::Toggle(on)) => system.cast_shadows = on,
         (Prop::ParticleMeshLodBias, Value::Number(n)) => system.mesh_lod_bias = n.clamp(0.0, 8.0),
+        (Prop::ParticleShadowDensity, Value::Number(n)) => system.shadow_density = n.clamp(0.0, 1.0),
         (Prop::ParticleStretch, Value::Number(n)) => system.stretch = n.max(0.0),
         (Prop::ParticleDelay, Value::Number(n)) => system.delay = n.max(0.0),
         (Prop::ParticleLight, Value::Number(n)) => system.light = n.max(0.0),
@@ -8315,6 +8325,10 @@ mod tests {
         assert!(set_component(&mut world, entity, &Prop::ParticleTrailTime, Value::Number(-2.0)));
         assert_eq!(world.get::<ParticleSystem>(entity).unwrap().trail_time, 0.01);
         assert!(world.get::<ParticleSystem>(entity).unwrap().simulated_for().contains(&"Trails"));
+        // Flat, its shadow's density, 0 to 1.
+        assert!(shown(&world).contains(&Prop::ParticleShadowDensity));
+        assert!(set_component(&mut world, entity, &Prop::ParticleShadowDensity, Value::Number(3.0)));
+        assert_eq!(world.get::<ParticleSystem>(entity).unwrap().shadow_density, 1.0);
         world.get_mut::<ParticleSystem>(entity).unwrap().mesh = Some(ParticleMesh::Builtin(BuiltinMesh::Chunk));
         let rows = shown(&world);
         assert!(rows.contains(&Prop::ParticleMesh) && rows.contains(&Prop::ParticleTrails));
@@ -8323,6 +8337,7 @@ mod tests {
         assert!(set_component(&mut world, entity, &Prop::ParticleMeshLodBias, Value::Number(-1.0)));
         let system = world.get::<ParticleSystem>(entity).unwrap();
         assert!(!system.cast_shadows && system.mesh_lod_bias == 0.0, "no shadows, and the whole mesh however far");
+        assert!(!rows.contains(&Prop::ParticleShadowDensity), "a mesh casts whole or not at all");
         assert!(![Prop::ParticleTexture, Prop::ParticleTiles, Prop::ParticleStretch, Prop::ParticleSoftness].iter().any(|row| rows.contains(row)));
         world.get_mut::<ParticleSystem>(entity).unwrap().effect = Some(EffectRef::Builtin(Starter::Explosion));
         assert_eq!(shown(&world), [Prop::ParticleEffect], "its own settings are not used");

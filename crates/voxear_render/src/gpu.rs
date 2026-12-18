@@ -1792,7 +1792,9 @@ pub struct GpuParticleSystem {
     /// How far its pictures move along their motion vectors: 1 as far as
     /// the map says.
     pub motion_strength: f32,
-    pub _place_pad: u32,
+    /// Drawn flat, how dark a shadow its particles cast, as a share of how
+    /// much they cover.
+    pub shadow_density: f32,
     /// The values its particle graph reads for its first properties, as
     /// the system sets them or the graph has them.
     pub graph_values: [[f32; 4]; 8],

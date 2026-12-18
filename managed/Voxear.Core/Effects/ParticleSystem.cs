@@ -454,6 +454,16 @@ public readonly struct ParticleSystem : IEquatable<ParticleSystem>, IObjComponen
 	}
 
 	/// <summary>
+	/// Drawn flat, how dark a shadow its particles cast in the sun, as a share of how much they cover: 0 casts none,
+	/// 1 as dark as they look. For smoke and dust that shade what is under them.
+	/// </summary>
+	public float ShadowDensity
+	{
+		get { return Whole()?["shadow_density"]?.GetValue<float>() ?? 0f; }
+		set { ChangeWhole("shadow_density", Math.Clamp(value, 0f, 1f)); }
+	}
+
+	/// <summary>
 	/// Drawn as a mesh, how soon a far particle takes a coarser LOD of it: 1 when it would stray a pixel from the
 	/// whole mesh, 2 at two pixels, 0 never.
 	/// </summary>

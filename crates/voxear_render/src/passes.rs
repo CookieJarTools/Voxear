@@ -1381,7 +1381,7 @@ fn record_virtual_shadows(
         });
     }
     let Some((moving_pool, moving)) = vsm.moving.clone() else { return };
-    // The mesh particles that cast, drawn over the copies as whatever else moves is (`particles::shadow_spheres`).
+    // The particles that cast, drawn over the copies as whatever else moves is (`particles::shadow_spheres`).
     let casters = crate::particles::shadow_casters(&frame.particles);
     let index_buffer = draws.index_buffer;
     let mut moving_drawing = drawing.to_vec();
@@ -1469,12 +1469,10 @@ fn record_virtual_shadows(
                     }
                 }
                 if !casters.is_empty() {
-                    bind(ctx, pipelines.particle_mesh_shadow, vk::PipelineBindPoint::GRAPHICS, &push);
-                    unsafe { ctx.gpu.device.cmd_bind_index_buffer(ctx.cmd, index_buffer, 0, vk::IndexType::UINT32) };
                     for (list, page, corner) in pages() {
                         set_viewport(ctx, corner, extent);
                         let page_push = Push { list, level: VSM_PAGE_VIEW + page, ..push };
-                        crate::particles::draw_shadows(ctx, &casters, &page_push);
+                        crate::particles::draw_shadows(ctx, (pipelines, index_buffer), &casters, &page_push);
                     }
                 }
                 unsafe { ctx.gpu.device.cmd_end_rendering(ctx.cmd) };

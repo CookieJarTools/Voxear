@@ -4175,6 +4175,15 @@ and its particles are drawn in the moving pages' pass (`particles::draw_shadows`
 the kept ones: particles move every frame, and a kept page would hold where they were. They cast in the sun's
 shadows only, not lamps'.
 
+**Flat particles' shadows** *(implemented)*. A flat system with a **Shadow Density** above 0 (Distortion aside)
+casts too, through the same casters, spheres and passes: `particleShadowVertex` turns each quad square to the sun,
+as big and as turned as it is drawn, and `particleShadowFragment` keeps or drops each texel by a 4×4 dither
+against how much the particle covers there (its picture's alpha, or the soft round shape) times its colour's alpha
+and the density. Depth holds no share of light, so the dither stands for one: the shadow filter softens it, and its
+pattern moved by each particle's number and the frame lets puffs over each other add up and TAA even it into a
+shade. Chose this over a separate map of light let through: no new image per cascade and page, and the lighting
+reads shadows as it did. Thin smoke a single puff deep casts a lighter, grainier shade than a lit volume would.
+
 **Half size** *(implemented)*. Thick smoke costs by the pixel: dozens of puffs each covering a good part of the
 screen. A system of soft flat particles whose widest is more than 0.06 of its distance from the camera is drawn
 into a target half the size each way (`Drawn::half`, decided where the frame's systems are gathered), with the

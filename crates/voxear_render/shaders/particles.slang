@@ -976,3 +976,85 @@ float4 decalGlowFragment(DecalOut input) : SV_Target0
     }
     return float4(decal.glow.rgb * look.a, 0.0);
 }
+
+// The sun's shadow of a flat particle (src/particles.rs's draw_shadows): its quad turned square to the sun, as big
+// and as turned as it is drawn, into a cascade or a virtual shadow page. Depth holds no share of light, so each
+// keeps or drops its pixels by a 4×4 dither against how much it covers there times its system's Shadow Density;
+// the shadow's own filtering then softens the dither into a shade. Each particle's dither is moved on by its own
+// number, so puffs lying over each other add up, and by the frame, so TAA evens it out.
+struct ParticleShadowOut
+{
+    float4 position : SV_Position;
+    float2 corner : CORNER;
+    nointerpolation float cover : COVER;
+    nointerpolation uint texture : TEXTURE;
+    nointerpolation float4 tile : TILE;
+    nointerpolation uint turn : TURN;
+};
+
+[shader("vertex")]
+ParticleShadowOut particleShadowVertex(uint vertexId : SV_VertexID)
+{
+    Frame* frame = push.frame;
+    ParticleSystem system = buffers()->particleSystems[push.source];
+    float2 corner = PARTICLE_CORNERS[vertexId % 6];
+    ParticleShadowOut output;
+    output.corner = corner;
+    output.cover = 0.0;
+    output.texture = NO_TEXTURE;
+    output.tile = float4(0.0, 0.0, 1.0, 1.0);
+    output.turn = 0;
+    output.position = float4(2.0, 2.0, 2.0, 1.0);
+    ParticleNow now;
+    if (!particleNow(system, vertexId / 6, now))
+    {
+        return output;
+    }
+    uint h = now.h;
+    output.turn = (particleHash(now.h ^ 0x5bd1e995u) + frame->frameIndex) & 15u;
+    float size = particleWide(system, now.aged, h);
+    float4 color = particleColorAt(system, now.aged);
+    particleRandom(h);
+    float start = particleRandom(h) * 2.0 * PI;
+    start = (system.flags & PARTICLES_UPRIGHT) != 0 ? 0.0 : start;
+    float turned = start + system.spin * now.age * (particleRandom(h) < 0.5 ? -1.0 : 1.0);
+    float2 spun = float2(corner.x * cos(turned) - corner.y * sin(turned),
+                         corner.x * sin(turned) + corner.y * cos(turned));
+    // Square to the sun's light.
+    float3 towards = normalizeOr(frame->sunDirection, float3(0.0, -1.0, 0.0));
+    float3 right = normalizeOr(cross(float3(0.0, 1.0, 0.0), towards), float3(1.0, 0.0, 0.0));
+    float3 up = cross(towards, right);
+    float3 at = now.at + (right * spun.x + up * spun.y) * size * 0.5;
+    uint2 tiles = max(system.tiles, 1);
+    uint pictures = tiles.x * tiles.y;
+    bool playing = (system.flags & PARTICLES_ANIMATE) != 0;
+    uint picture = playing ? min(uint(now.aged * float(pictures)), pictures - 1) : particleHash(h) % pictures;
+    float2 share = 1.0 / float2(tiles);
+    output.tile = float4(float2(picture % tiles.x, picture / tiles.x) * share, share);
+    output.texture = system.texture;
+    output.cover = saturate(color.a * system.shadowDensity);
+    output.position = transform(shadowViewProj(frame, push.list, push.level), float4(at, 1.0));
+    return output;
+}
+
+[shader("fragment")]
+void particleShadowFragment(ParticleShadowOut input)
+{
+    float edge = dot(input.corner, input.corner);
+    float cover = input.cover;
+    if (input.texture != NO_TEXTURE)
+    {
+        float2 within = float2(input.corner.x, -input.corner.y) * 0.5 + 0.5;
+        cover *= textures[NonUniformResourceIndex(input.texture)]
+                     .SampleLevel(samplers[SAMPLER_LINEAR_CLAMP], input.tile.xy + within * input.tile.zw, 0.0)
+                     .a;
+    }
+    else
+    {
+        cover *= edge < 1.0 ? (1.0 - edge) * (1.0 - edge) : 0.0;
+    }
+    if (bayer4(uint2(input.position.xy), input.turn) >= cover)
+    {
+        discard;
+    }
+}

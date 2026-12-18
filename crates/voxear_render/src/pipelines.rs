@@ -219,8 +219,10 @@ pub struct Pipelines {
     pub particle_ribbon: vk::Pipeline,
     /// Particles drawn as meshes, into the depth as well.
     pub particle_meshes: vk::Pipeline,
-    /// Their shadows, into a sun cascade or a virtual shadow page.
+    /// Their shadows, into a sun cascade or a virtual shadow page; and flat
+    /// particles', dithered by how much each covers.
     pub particle_mesh_shadow: vk::Pipeline,
+    pub particle_shadow: vk::Pipeline,
     /// Decals tinting what they lie on, and the glow of those that glow
     /// (see `decals`).
     pub decals: vk::Pipeline,
@@ -1177,6 +1179,18 @@ impl Pipelines {
                 blend: Blend::Additive,
                 ..GraphicsPipelineDesc::new("Decal glow", particles, c"decalVertex", c"decalGlowFragment")
             })?,
+            particle_shadow: graphics(&GraphicsPipelineDesc {
+                cull: vk::CullModeFlags::NONE,
+                depth_bias: Some(SHADOW_BIAS),
+                depth_clamp: true,
+                fragment_entry: Some(c"particleShadowFragment"),
+                ..GraphicsPipelineDesc::depth_only(
+                    "Shadows (flat particles)",
+                    particles,
+                    c"particleShadowVertex",
+                    DEPTH_FORMAT,
+                )
+            })?,
             particle_mesh_shadow: graphics(&GraphicsPipelineDesc {
                 // Tumbling, any face may be towards the sun.
                 cull: vk::CullModeFlags::NONE,
@@ -1837,6 +1851,7 @@ impl Pipelines {
             self.particle_ribbon,
             self.particle_meshes,
             self.particle_mesh_shadow,
+            self.particle_shadow,
             self.decals,
             self.decal_glow,
             self.particle_composite,

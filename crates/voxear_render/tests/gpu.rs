@@ -6962,6 +6962,68 @@ fn mesh_particles_cast_the_suns_shadows_in_pages_and_cascades() {
     }
 }
 
+/// The floor of `mesh_shadow_render`'s scene under a few flat smoke puffs
+/// over it, with `density` their Shadow Density; with TAA if `taa`.
+fn flat_shadow_render(sun: voxear_render::SunShadows, density: f32, taa: bool) -> Option<Vec<u8>> {
+    use voxear_render::{EmitShape, ParticlePlayback, ParticleSystem, Sky};
+    let mut renderer = sun_renderer(sun)?;
+    let mut world = World::new();
+    world.spawn((Camera::default(), Transform::from_position(Vec3::new(0.0, 1.5, -6.0))));
+    world.insert_resource(Sky { ambient: 0.1, ..Sky::default() });
+    let cube = renderer.primitive(Primitive::Cube).unwrap();
+    let grey = renderer.add_material(&MaterialDesc { base_color: [0.5, 0.5, 0.5, 1.0], ..MaterialDesc::default() });
+    let slab = Transform::new(Vec3::new(0.0, -0.5, 0.0), Quat::IDENTITY, Vec3::new(12.0, 1.0, 12.0));
+    world.spawn((MeshRenderer::new(cube, grey.unwrap()), slab));
+    let sun = Quat::from_rotation_arc(Vec3::Z, Vec3::new(0.2, -1.0, 0.3).normalize());
+    world.spawn((Light::directional(Vec3::ONE, 2.0), Transform::new(Vec3::ZERO, sun, Vec3::ONE)));
+    let smoke = ParticleSystem {
+        shape: EmitShape::Point,
+        rate: 0.0,
+        burst: 6,
+        looping: false,
+        duration: 100.0,
+        lifetime: [100.0, 100.0],
+        speed: [0.0, 0.0],
+        size: [2.5, 2.5],
+        gravity: 0.0,
+        spin: 0.0,
+        shadow_density: density,
+        ..ParticleSystem::default()
+    };
+    let mut time = 10.0;
+    let at = Transform::from_position(Vec3::new(0.0, 2.5, 0.0));
+    world.spawn((smoke, ParticlePlayback { started: time, stopped: None }, at));
+    world.insert_resource(if taa { voxear_render::PostProcess::neutral() } else { steady_post() });
+    run(&mut renderer, &world, &mut time, if taa { 32 } else { 12 });
+    Some(renderer.read_pixels().unwrap().2)
+}
+
+#[test]
+fn flat_particles_shade_the_floor_by_their_shadow_density() {
+    use voxear_render::SunShadows;
+    let sum = |pixels: &[u8], i: usize| pixels[i * 4..i * 4 + 3].iter().map(|&c| i32::from(c)).sum::<i32>();
+    for (sun, name) in [(SunShadows::Virtual, "virtual"), (SunShadows::Cascades, "cascades")] {
+        let Some(open) = flat_shadow_render(sun, 0.0, false) else { return };
+        let half = flat_shadow_render(sun, 0.4, false).unwrap();
+        let dense = flat_shadow_render(sun, 1.0, false).unwrap();
+        // TAA evens the dither out into a shade.
+        keep_image(&format!("flat particle half shadow {name} taa.png"), &flat_shadow_render(sun, 0.4, true).unwrap());
+        keep_image(&format!("flat particle shadow {name}.png"), &dense);
+        keep_image(&format!("flat particle half shadow {name}.png"), &half);
+        // Darker on the floor under them, and darker still the denser they are.
+        let below = |i: usize| i / 640 > 200;
+        let shade = |pixels: &[u8]| {
+            (0..640 * 360).filter(|&i| below(i)).map(|i| sum(&open, i) - sum(pixels, i)).sum::<i32>()
+        };
+        let darker = (0..640 * 360).filter(|&i| below(i) && sum(&dense, i) + 60 < sum(&open, i)).count();
+        let lighter = (0..640 * 360).filter(|&i| sum(&dense, i) > sum(&open, i) + 60).count();
+        assert!(darker > 400, "{name}: their shadow on the floor, {darker} pixels darker");
+        let (dense_shade, half_shade) = (shade(&dense), shade(&half));
+        assert!(dense_shade > half_shade * 3 / 2 && half_shade > 0, "{name}: {dense_shade} against {half_shade}");
+        assert!(lighter < 20, "{name}: and nothing lighter, {lighter} pixels");
+    }
+}
+
 /// A grey floor seen from above at a slant under a high sun, with `decals`
 /// placed on it, each at a place along X, and `marks` left as strikes.
 fn decals_render(decals: &[(f32, voxear_render::Decal)], marks: &[voxear_render::HitMark]) -> Option<Vec<u8>> {

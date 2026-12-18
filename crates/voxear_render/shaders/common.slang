@@ -1889,7 +1889,8 @@ struct ParticleSystem
     uint placeFirst;
     uint placeCount;
     float motionStrength;
-    uint placePad;
+    // Drawn flat, how dark a shadow its particles cast, as a share of how much they cover.
+    float shadowDensity;
     // The values its particle graph reads for its first properties (PARTICLE_GRAPH_VALUES), as the system sets them
     // or the graph has them.
     float4 graphValues[8];

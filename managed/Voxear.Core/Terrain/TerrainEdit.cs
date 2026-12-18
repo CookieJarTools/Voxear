@@ -17,7 +17,10 @@ namespace Voxear;
 /// </summary>
 public readonly record struct TerrainEdit(TerrainEditKind Kind, Vector3 Point, float Radius, float Amount, MaterialAsset Surface = default, bool Cut = false, Vector3 To = default)
 {
-	/// <summary>The picture or mesh a <see cref="TerrainEditKind.Stamp"/> lays, as files name it; empty for a rounded hill.</summary>
+	/// <summary>
+	/// The picture or mesh a <see cref="TerrainEditKind.Stamp"/> lays, as files name it, empty for a rounded hill; or
+	/// the mesh of the one kind of grass a <see cref="TerrainEditKind.Grass"/> changes, empty for every kind.
+	/// </summary>
 	internal string Stamped { get; init; } = string.Empty;
 
 	/// <summary>Raises the ground within <paramref name="radius"/> metres by <paramref name="height"/> at the middle; less than nothing lowers it.</summary>
@@ -54,10 +57,13 @@ public readonly record struct TerrainEdit(TerrainEditKind Kind, Vector3 Point, f
 		return new TerrainEdit(TerrainEditKind.Holes, point, radius, 0f, default, cut);
 	}
 
-	/// <summary>Brings the grass within <paramref name="radius"/> metres towards <paramref name="amount"/>: 0 clears it, 1 grows it fully.</summary>
-	public static TerrainEdit Grass(Vector3 point, float radius, float amount)
+	/// <summary>
+	/// Brings the grass within <paramref name="radius"/> metres towards <paramref name="amount"/>: 0 clears it, 1 grows
+	/// it fully. Every kind, or only the kind grown as <paramref name="kind"/>, on the terrains that grow it.
+	/// </summary>
+	public static TerrainEdit Grass(Vector3 point, float radius, float amount, MeshAsset kind = default)
 	{
-		return new TerrainEdit(TerrainEditKind.Grass, point, radius, amount);
+		return new TerrainEdit(TerrainEditKind.Grass, point, radius, amount) { Stamped = kind.Reference };
 	}
 
 	/// <summary>Digs a ball of ground <paramref name="radius"/> metres round out of it, laying the surface drawn with <paramref name="walls"/> on what it bares.</summary>

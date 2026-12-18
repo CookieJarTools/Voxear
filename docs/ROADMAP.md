@@ -3250,8 +3250,10 @@ is worked out on the CPU, the same on every machine; drawing, culling and erosio
   Terrain's Grass tool, its list (Add Grass opens the mesh picker), each kind's settings, the brush growing it or
   with Shift digging it up, each stroke one step to undo. Material files gained `cutout`. Tests: densities and
   painting; GPU (half a field of 85,000 blades drawn, half bare); the editor (grass added and dug up, undone); grass
-  grown on load. Manual: Grass. Still to come: scatter layers by rule for placed plants, digging grass from scripts,
-  a basemap and impostors for far grass, and the grass's own tint between healthy and dry.
+  grown on load. Manual: Grass. Scripts dig grass up or grow it, every kind or one by its mesh
+  (`Terrain.ClearGrass(point, radius, kind)`, `GrowGrass`, `TerrainEdit.Grass`; a terrain without that kind is
+  left alone); test: flowers dug from a field of grass and flowers, the grass left. Still to come: scatter layers by
+  rule for placed plants, a basemap and impostors for far grass, and the grass's own tint between healthy and dry.
 - ~~**Changing terrain from scripts:**~~ done: edits (raise, crater with its rim, flatten, paint a surface, cut or
   fill holes, grow or clear grass) as small commands applied straight to the tiles they reach, in nothing but sums,
   products, square roots and smoothsteps, heights to whole 1/1024 m steps, so the same edits make the same ground on
@@ -3267,8 +3269,8 @@ is worked out on the CPU, the same on every machine; drawing, culling and erosio
   craters on others in 267 bytes, against 36 KB as edits and 4.5 KB as tiles), and a player who joins sent every
   edited heightmap terrain's edits with the level's other edits, by the engine, in pieces, the stamps they lay
   resolved on their machine; tests: the mixed form read back exactly and loaded onto a terrain as built, and a
-  dedicated server's mound and crater reaching two players who join after. Still to come: digging grass by kind
-  (with vegetation).
+  dedicated server's mound and crater reaching two players who join after. Grass is dug or grown by kind too, its
+  mesh named (`Terrain.ClearGrass(point, radius, kind)`; see Grass).
 - ~~**Tracks in snow and mud:**~~ done: a Track Maker component (width, depth) presses its path since last frame
   into a map of the ground round each view's camera (1024 texels a side, 6 cm each, scrolling by holding the world's
   cells modulo its size), where it touches the ground; each texel keeps its deepest press and the time of the latest.

@@ -28,8 +28,8 @@ Every call takes a point in the world and a radius in metres, and changes every 
 | `Terrain.Paint(point, radius, surface, strength)` | Lays the surface drawn with `surface` over the ground, as much as `strength`, 0 to 1, at the middle |
 | `Terrain.CutHole(point, radius)` | Cuts the ground away: things fall through and rays pass, as through a [[Holes|hole]] cut in the editor |
 | `Terrain.FillHole(point, radius)` | Fills the holes there again |
-| `Terrain.ClearGrass(point, radius)` | Clears every kind of [[Grass]] there |
-| `Terrain.GrowGrass(point, radius, amount)` | Grows every kind of grass there towards `amount`, 1 for fully |
+| `Terrain.ClearGrass(point, radius, kind)` | Clears the [[Grass]] there: every kind, or with `kind`, a `MeshAsset`, only the kind grown as that mesh, the flowers picked from a meadow and its grass left. A terrain that grows no such kind is left as it is |
+| `Terrain.GrowGrass(point, radius, amount, kind)` | Grows the grass there towards `amount`, 1 for fully: every kind, or only `kind` |
 | `Terrain.Dig(point, radius, walls)` | Digs a ball of ground out, up and down as well as across (see [[Digging]]) |
 | `Terrain.Fill(point, radius)` | Puts a ball of ground back |
 | `Terrain.Tunnel(from, to, radius, walls)` | Digs a tunnel from one point to another: a trench along the ground, a way under it |
@@ -57,7 +57,7 @@ Terrain.Apply(blast);
 | Flatten | `TerrainEdit.Flatten(point, radius, height)` |
 | Paint | `TerrainEdit.Paint(point, radius, surface, strength)` |
 | Holes | `TerrainEdit.Holes(point, radius, cut)`, `cut` false to fill |
-| Grass | `TerrainEdit.Grass(point, radius, amount)` |
+| Grass | `TerrainEdit.Grass(point, radius, amount, kind)` |
 | Dig | `TerrainEdit.Dig(point, radius, walls)` |
 | Fill | `TerrainEdit.Fill(point, radius)` |
 | Tunnel | `TerrainEdit.Tunnel(from, to, radius, walls)` |

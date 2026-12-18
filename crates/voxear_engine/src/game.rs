@@ -2505,6 +2505,15 @@ impl ScriptServices for GameServices<'_> {
         u8::try_from(found).ok()
     }
 
+    fn terrain_grass(&self, world: &World, terrain: Entity, mesh: &str) -> Option<u8> {
+        let wanted = self.content.parse(mesh).ok()?;
+        let asset = world.get::<crate::terrain::TerrainAsset>(terrain)?;
+        let same = |kind: &voxear_terrain::grass::Grass| {
+            kind.mesh.as_deref().is_some_and(|named| self.content.parse(named).ok().as_ref() == Some(&wanted))
+        };
+        u8::try_from(asset.file.grass.iter().position(same)?).ok()
+    }
+
     fn terrain_stamp(
         &mut self,
         reference: &str,

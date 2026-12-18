@@ -120,16 +120,22 @@ public static unsafe class Terrain
 		return Apply(TerrainEdit.Holes(point, radius, false));
 	}
 
-	/// <summary>Clears every kind of grass within <paramref name="radius"/> metres of <paramref name="point"/>.</summary>
-	public static bool ClearGrass(Vector3 point, float radius)
+	/// <summary>
+	/// Clears the grass within <paramref name="radius"/> metres of <paramref name="point"/>: every kind, or only the
+	/// kind grown as <paramref name="kind"/>, flowers dug from a meadow and its grass left.
+	/// </summary>
+	public static bool ClearGrass(Vector3 point, float radius, MeshAsset kind = default)
 	{
-		return Apply(TerrainEdit.Grass(point, radius, 0f));
+		return Apply(TerrainEdit.Grass(point, radius, 0f, kind));
 	}
 
-	/// <summary>Grows every kind of grass within <paramref name="radius"/> metres of <paramref name="point"/> towards <paramref name="amount"/>, 1 for fully.</summary>
-	public static bool GrowGrass(Vector3 point, float radius, float amount = 1f)
+	/// <summary>
+	/// Grows the grass within <paramref name="radius"/> metres of <paramref name="point"/> towards
+	/// <paramref name="amount"/>, 1 for fully: every kind, or only the kind grown as <paramref name="kind"/>.
+	/// </summary>
+	public static bool GrowGrass(Vector3 point, float radius, float amount = 1f, MeshAsset kind = default)
 	{
-		return Apply(TerrainEdit.Grass(point, radius, amount));
+		return Apply(TerrainEdit.Grass(point, radius, amount, kind));
 	}
 
 	/// <summary>
@@ -201,7 +207,8 @@ public static unsafe class Terrain
 			To = edit.To,
 		};
 		// A stamp names its picture or mesh where other edits name a surface.
-		var named = edit.Kind == TerrainEditKind.Stamp ? edit.Stamped : edit.Surface.Reference;
+		// A grass edit names the mesh of the kind it changes there.
+		var named = edit.Kind is TerrainEditKind.Stamp or TerrainEditKind.Grass ? edit.Stamped : edit.Surface.Reference;
 		var surface = Encoding.UTF8.GetBytes(named);
 		fixed (byte* text = surface)
 		{

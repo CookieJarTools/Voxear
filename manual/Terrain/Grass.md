@@ -29,6 +29,8 @@ Grass on a surface follows the surface: paint mud over a field and the grass on 
 
 With **Grass** picked, the brush in the Scene view grows the picked kind where it goes; hold **Shift** to dig it up. Size and strength are the terrain brush's (**[** and **]**, and with **Shift**). Each stroke is one step to undo. Painting is added to where a kind grows by its own rules, or taken from it, so a path dug through a field of grass stays dug when the field's rules change.
 
+Scripts dig grass up and grow it too, every kind or one kind by its mesh, with `Terrain.ClearGrass` and `Terrain.GrowGrass`: see [[Changing Terrain from Scripts]].
+
 ## How grass is drawn
 
 Each view scatters each kind on a grid fixed to the world round its camera, a cell for each blade it could have, and keeps a blade where the kind grows thickly enough there, on the ground's height, out of holes, and in view. Blades nearer the camera are drawn with their mesh's finest level of detail, and further off with coarser ones, each twice as far as the last. Grass is drawn after the terrain, sways in a [[Wind]] Zone's wind, and bends away from what has a **Foliage Interaction**, as a Foliage's plants do. It lies flat where a **Track Maker** has trodden, whether or not the ground there takes tracks, and stands up again over its **Springs back** time (see [[Tracks and Snow]]). It casts no shadows.

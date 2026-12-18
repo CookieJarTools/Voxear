@@ -290,6 +290,13 @@ pub trait ScriptServices {
         None
     }
 
+    /// The number of a terrain's kind of grass grown as `mesh`, a project
+    /// path, GUID or built-in shape, in its asset's list; none where it
+    /// grows no such kind.
+    fn terrain_grass(&self, _world: &World, _terrain: Entity, _mesh: &str) -> Option<u8> {
+        None
+    }
+
     /// The key every machine knows a picture or mesh by in a terrain's stamp
     /// edits, from its project path or GUID, and its greys (a mesh's top);
     /// none for anything else.

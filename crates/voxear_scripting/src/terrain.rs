@@ -136,8 +136,10 @@ pub(crate) unsafe extern "C" fn terrain_edit(
     }
     let data = unsafe { *edit };
     let material = unsafe { utf8(surface, surface_len) }.into_owned();
-    // A stamp names its picture or mesh where others name a surface.
+    // A stamp names its picture or mesh where others name a surface, and a grass edit the mesh of the kind it grows.
+    let grass_mesh = if data.kind == 5 { material.clone() } else { String::new() };
     let (material, stamp) = match data.kind {
+        5 => (String::new(), None),
         10 if material.is_empty() => (String::new(), None),
         10 => match with_services(|services| services.terrain_stamp(&material)).flatten() {
             Some(found) => (String::new(), Some(found)),
@@ -161,7 +163,15 @@ pub(crate) unsafe extern "C" fn terrain_edit(
             let surface = (!material.is_empty())
                 .then(|| with_services(|services| services.terrain_surface(world, entity, &material)).flatten())
                 .flatten();
-            let Some(edit) = local_edit(&data, corner, surface, key) else { continue };
+            let Some(mut edit) = local_edit(&data, corner, surface, key) else { continue };
+            // Grass of one kind changes only terrains growing that kind.
+            if !grass_mesh.is_empty() {
+                let kind = with_services(|services| services.terrain_grass(world, entity, &grass_mesh)).flatten();
+                let Some(kind) = kind else { continue };
+                if let Edit::Grass { kind: of, .. } = &mut edit {
+                    *of = Some(kind);
+                }
+            }
             // A terrain keeps its edits from the first that reaches it.
             let mut terrain = terrain;
             if let Some((key, greys)) = &stamp {

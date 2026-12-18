@@ -5012,6 +5012,14 @@ placed state does not face. A door is driven by a circuit only where a part past
 levers are linked to keep their old toggling. Waits are the moment's, not saved: a world loaded mid-delay settles
 again from the next change.
 
+**Climbing.** Physics knows nothing of blocks, so before each step `voxear_engine::climbing::hold` looks at the
+blocks round each Character Controller but those Nav Agents and Block Mobs walk, which climb by their ways (its
+feet, its middle, and a little past each side) and says through
+`PhysicsScene::hold_character` whether it holds one that is climbed: `climbable`, or a vine, rope or chain, as
+navigation reads them. `move_character` then turns the move into a climb (`CharacterController::climbing`) before
+carrying and shoves are added, and scripts read a climbing character as grounded, so their own falling speed does
+not gather while it holds on.
+
 **Logs, falling trees and saplings.** A log's thickness and the way it lies are its placed state too, set over
 its facing with the state byte's top bit (which no other shape sets), so a tree of thin logs, a log chopped thinner
 and what a player joining is sent cost no more than whole blocks; a trunk thins and a branch steps aside by

@@ -9,6 +9,7 @@ pub mod block_tints;
 pub mod build_profile;
 pub mod camera_rigs;
 pub mod cameras;
+pub mod climbing;
 pub mod caves;
 pub mod dungeons;
 pub mod towns;

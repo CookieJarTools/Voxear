@@ -309,7 +309,10 @@ impl Component for Rigidbody {}
 /// `step_offset` and standing on slopes up to `slope_limit` degrees.
 /// Flowing water it stands in carries it along as much as `water_push`
 /// says, from 0 for not at all to 1 for as fast as the water flows where
-/// it is in over its middle.
+/// it is in over its middle. Where it `climbs` and the game says it holds a
+/// ladder, a vine or a rope (see [`PhysicsScene::hold_character`]), moving
+/// takes it up at `climb_speed`, standing still lets it slip down slowly,
+/// and only a jump faster than it climbs lets go.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CharacterController {
@@ -323,6 +326,11 @@ pub struct CharacterController {
     pub step_offset: f32,
     #[serde(default = "one", skip_serializing_if = "is_one")]
     pub water_push: f32,
+    #[serde(default = "yes", skip_serializing_if = "is_yes")]
+    pub climbs: bool,
+    /// How fast it climbs, in metres a second.
+    #[serde(default = "two", skip_serializing_if = "is_two")]
+    pub climb_speed: f32,
     /// The axes its position is held along, where it was put, whatever it
     /// is moved, slides along or is shoved by: Z in a 2.5D game.
     #[serde(default, skip_serializing_if = "Axes::is_none")]
@@ -343,9 +351,32 @@ impl Default for CharacterController {
             slope_limit,
             step_offset,
             water_push: 1.0,
+            climbs: true,
+            climb_speed: 2.0,
             freeze_position: Axes::NONE,
             freeze_rotation: Axes::NONE,
         }
+    }
+}
+
+/// How much of its climbing speed a character holding on and not moving
+/// slips down at.
+const SLIPS: f32 = 0.3;
+
+impl CharacterController {
+    /// `velocity` as it climbs, holding on: moving across, up at its climbing
+    /// speed; standing still, slipping down; up faster than it climbs, as a
+    /// jump, let go. `up` is which way it stands.
+    pub fn climbing(&self, velocity: Vec3, up: Vec3) -> Vec3 {
+        let along = velocity.dot(up);
+        let across = velocity - up * along;
+        let speed = self.climb_speed.max(0.0);
+        let rise = match () {
+            _ if along > speed => along,
+            _ if across.length_squared() > 0.01 => speed,
+            _ => -speed * SLIPS,
+        };
+        across + up * rise
     }
 }
 
@@ -772,6 +803,8 @@ struct Walker {
     carried: Vec3,
     /// How fast it was shoved, dying away.
     shoved: Vec3,
+    /// Whether it holds something it climbs, as the game said last.
+    holding: bool,
     /// How its Obj was turned when it was made, which its turning about
     /// the axes its controller freezes is held to.
     held_turn: Quat,
@@ -2221,6 +2254,7 @@ impl PhysicsScene {
             turn: Quat::IDENTITY,
             carried: Vec3::ZERO,
             shoved: Vec3::ZERO,
+            holding: false,
             held_turn,
         };
         self.characters.insert(entity, walker);
@@ -2257,6 +2291,21 @@ impl PhysicsScene {
         }
     }
 
+    /// Says whether an Obj's Character Controller holds something it can
+    /// climb now, a ladder, a vine or a rope: its moves climb while it does
+    /// and its controller climbs, until said again.
+    pub fn hold_character(&mut self, entity: Entity, holding: bool) {
+        if let Some(walker) = self.characters.get_mut(&entity) {
+            walker.holding = holding;
+        }
+    }
+
+    /// Whether an Obj's Character Controller is climbing: holding on, and
+    /// its controller climbs.
+    pub fn character_climbing(&self, entity: Entity) -> bool {
+        self.characters.get(&entity).is_some_and(|walker| walker.holding && walker.controller.climbs)
+    }
+
     /// Shoves an Obj's Character Controller: `velocity` added to its moves,
     /// dying away over the next second or so, as a blast, a gust or a blow
     /// knocks it. Shoves add up.
@@ -2289,6 +2338,11 @@ impl PhysicsScene {
         self.sync_character(world, entity, controller);
         let walker = self.characters.get_mut(&entity)?;
         let gravity = gravity_at(world, self.gravity, walker.placed);
+        // Holding a ladder, it climbs rather than falls.
+        let velocity = match walker.holding && controller.climbs {
+            true => controller.climbing(velocity, walker.up),
+            false => velocity,
+        };
         // Carried along by what it stands in, and shoved, beside the way it is moved.
         let velocity = velocity + walker.carried + walker.shoved;
         walker.shoved *= (1.0 - SHOVE_FADES * dt.max(0.0)).max(0.0);

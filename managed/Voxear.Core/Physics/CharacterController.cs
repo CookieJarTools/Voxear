@@ -84,6 +84,26 @@ public readonly struct CharacterController : IEquatable<CharacterController>, IO
 	}
 
 	/// <summary>
+	/// Whether it climbs ladders, vines, ropes and chains in a Block World. Holding one, moving takes it up at ClimbSpeed,
+	/// standing still lets it slip slowly down, and a jump faster than it climbs lets go.
+	/// </summary>
+	public bool Climbs
+	{
+		get { return NativePhysics.Flag(Obj, NativePhysics.CharacterClimbs); }
+		set { Set(NativePhysics.CharacterClimbs, value ? 1f : 0f); }
+	}
+
+	/// <summary>How fast it climbs, in metres per second.</summary>
+	public float ClimbSpeed
+	{
+		get { return NativePhysics.Number(Obj, NativePhysics.CharacterClimbSpeed, 2f); }
+		set { Set(NativePhysics.CharacterClimbSpeed, value); }
+	}
+
+	/// <summary>Whether it holds a ladder, a vine or a rope and climbs it now. IsGrounded is true while it does.</summary>
+	public bool IsClimbing => NativePhysics.Flag(Obj, NativePhysics.CharacterClimbing);
+
+	/// <summary>
 	/// The axes physics holds it on: its position along each, where it was put, whatever it walks into, slides along or
 	/// is shoved by, and its Obj's turning about each, taken back after each move from how it was turned when physics
 	/// made it. Freeze.PositionZ keeps it in a 2.5D game's play plane while it still turns to face either way.
@@ -110,7 +130,7 @@ public readonly struct CharacterController : IEquatable<CharacterController>, IO
 		NativePhysics.Set(Obj, NativePhysics.CharacterPush, new Vector4(velocity, 0f));
 	}
 
-	/// <summary>Whether it stood on ground it can walk on after its last move.</summary>
+	/// <summary>Whether it stood on ground it can walk on after its last move, or holds a ladder it climbs.</summary>
 	public bool IsGrounded => NativePhysics.Flag(Obj, NativePhysics.CharacterGrounded);
 
 	/// <summary>How fast it went on its last move, after walls and the ground stopped what they could.</summary>

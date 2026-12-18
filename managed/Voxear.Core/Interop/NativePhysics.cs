@@ -59,6 +59,9 @@ internal static unsafe class NativePhysics
 	public const int CharacterWaterPush = 51;
 	public const int CharacterPush = 52;
 	public const int CharacterFreeze = 53;
+	public const int CharacterClimbs = 54;
+	public const int CharacterClimbSpeed = 55;
+	public const int CharacterClimbing = 56;
 
 	public const int Gravity = 60;
 

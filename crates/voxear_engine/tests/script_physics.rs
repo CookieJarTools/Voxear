@@ -61,6 +61,8 @@ public sealed class Walk : Behaviour
 		if (++frames == 60)
 		{
 			Log.Info($"walker grounded {walker.IsGrounded}, at {Obj.Position.Z:0.0}");
+			walker.ClimbSpeed = 3f;
+			Log.Info($"walker climbs {walker.Climbs} at {walker.ClimbSpeed}, climbing {walker.IsClimbing}");
 		}
 	}
 }
@@ -246,6 +248,7 @@ fn scripts_ask_push_and_hear_physics() {
     assert!(said("entered Gate") && said("left Gate"), "{lines:?}");
     assert!(said("hit Floor, pushed up 1"), "{lines:?}");
     assert!(said("walker grounded True, at 2.0"), "{lines:?}");
+    assert!(said("walker climbs True at 3, climbing False"), "{lines:?}");
     assert!(said("2D ray met Pip at 1.3"), "{lines:?}");
     assert!(said("2D hit Ledge, pushed up 1"), "the ball came down on the ledge: {lines:?}");
     assert!(said("joint Ball, to the world True, limits True"), "{lines:?}");

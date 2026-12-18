@@ -1211,6 +1211,8 @@ pub enum Prop {
     SlopeLimit,
     StepOffset,
     WaterPush,
+    CharacterClimbs,
+    CharacterClimbSpeed,
     /// The axes physics holds a Character Controller's position along and
     /// its Obj's turning about.
     CharacterFreezePosition,
@@ -1754,6 +1756,8 @@ impl Prop {
             | Prop::SlopeLimit
             | Prop::StepOffset
             | Prop::WaterPush
+            | Prop::CharacterClimbs
+            | Prop::CharacterClimbSpeed
             | Prop::CharacterFreezePosition
             | Prop::CharacterFreezeRotation => Part::Character,
             Prop::JointKind
@@ -2289,6 +2293,8 @@ impl Prop {
             Prop::SlopeLimit => "slope_limit",
             Prop::StepOffset => "step_offset",
             Prop::WaterPush => "water_push",
+            Prop::CharacterClimbs => "climbs",
+            Prop::CharacterClimbSpeed => "climb_speed",
             Prop::JointKind => "type",
             Prop::JointConnected => "connected",
             Prop::JointAnchor => "anchor",
@@ -3237,6 +3243,8 @@ pub fn props(world: &World, entity: Entity, part: &Part, types: &ScriptTypes) ->
                 Prop::SlopeLimit,
                 Prop::StepOffset,
                 Prop::WaterPush,
+                Prop::CharacterClimbs,
+                Prop::CharacterClimbSpeed,
                 Prop::CharacterFreezePosition,
                 Prop::CharacterFreezeRotation,
             ]
@@ -3839,6 +3847,8 @@ pub fn label(prop: &Prop) -> String {
         Prop::SlopeLimit => "Slope limit",
         Prop::StepOffset => "Step offset",
         Prop::WaterPush => "Water push",
+        Prop::CharacterClimbs => "Climbs",
+        Prop::CharacterClimbSpeed => "Climb speed",
         Prop::JointKind => "Type",
         Prop::JointConnected => "Connected",
         Prop::JointAnchor => "Anchor",
@@ -4517,6 +4527,8 @@ pub fn get(game: &Game, types: &ScriptTypes, entity: Entity, prop: &Prop) -> Opt
         Prop::SlopeLimit => Value::Number(character()?.slope_limit),
         Prop::StepOffset => Value::Number(character()?.step_offset),
         Prop::WaterPush => Value::Number(character()?.water_push),
+        Prop::CharacterClimbs => Value::Toggle(character()?.climbs),
+        Prop::CharacterClimbSpeed => Value::Number(character()?.climb_speed),
         Prop::JointKind => {
             let kind = world.get::<Joint>(entity)?.kind;
             let index = JointType::ALL.iter().position(|k| *k == kind).unwrap_or_default();
@@ -6506,6 +6518,10 @@ fn set_component(world: &mut World, entity: Entity, prop: &Prop, value: Value) -
         }
         (Prop::WaterPush, Value::Number(n)) => {
             with(world, entity, |c: &mut CharacterController| c.water_push = n.max(0.0))
+        }
+        (Prop::CharacterClimbs, Value::Toggle(on)) => with(world, entity, |c: &mut CharacterController| c.climbs = on),
+        (Prop::CharacterClimbSpeed, Value::Number(n)) => {
+            with(world, entity, |c: &mut CharacterController| c.climb_speed = n.max(0.0))
         }
         (Prop::StepOffset, Value::Number(n)) => {
             with(world, entity, |c: &mut CharacterController| c.step_offset = n.max(0.0))

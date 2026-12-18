@@ -179,6 +179,8 @@ The same from outside the game: `vox editor call field.set '{ "obj": 4, "compone
 
 `Pushed` is how fast it is carried and shoved together now. `WaterPush` is how much flowing water carries it, 1 by default: 0 for a character that stands its ground in any current.
 
+`Climbs` and `ClimbSpeed` say whether and how fast it climbs ladders, vines and ropes in a Block World, and `IsClimbing` whether it holds one now (see [[Colliders and Rigidbodies#Climbing ladders and ropes|Climbing ladders and ropes]]).
+
 `Up` is which way the character stands, against gravity: straight up, unless a game turns `Physics.Gravity` another way. To jump and fall whichever way gravity pulls, keep the falling speed along `Up` and take it from `Physics.GravityAt`:
 
 ```csharp

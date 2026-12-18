@@ -64,12 +64,25 @@ Physics moves bodies in fixed steps, 50 times a second, straight after each `Fix
 | Slope limit | The steepest slope it can walk up, in degrees. Anything steeper, it slides down |
 | Step offset | The highest step it climbs without jumping, in metres |
 | Water push | How much flowing water carries it along, from 0 for not at all to 1 for as fast as the water flows once it is in up to its middle |
+| Climbs | Whether it climbs ladders, vines, ropes and chains in a [[Block Worlds|Block World]]. On by default |
+| Climb speed | How fast it climbs, in metres a second |
 | Freeze position | The axes it never moves along, whatever it walks into, slides along or is shoved by |
 | Freeze rotation | The axes its Obj is never turned about: a script's turn about them is taken back after each move, back to how it was turned when the game began moving it |
 
 The character's capsule stands on the Obj's origin, so the Obj's position is where its feet are. Physics never pushes a character around on its own. It moves only when your code moves it, and gravity is up to your code too, so a jump is just a velocity upwards. Flowing water and shoves from scripts add to each move it makes (see [[Physics from Scripts#Pushing a character|Pushing a character]]).
 
 A character standing on something that moves is carried with it: on a kinematic lift or platform, a floating rock drifting and turning, or a crate sliding along, each move it makes adds the speed of what is under its feet where it stands. The speed it gives back is its own, without its ground's, so code that keeps a character's speed from move to move, as for falling, never gathers it. A character put inside a deck's Obj rides it as part of it instead.
+
+## Climbing ladders and ropes
+
+In a [[Block Worlds|Block World]], a character whose **Climbs** is on holds any block it stands in or walks against that is a vine, a rope, a chain, or a block marked **Climbable** (see [[Climbing#Making a ladder|Making a ladder]]). While it holds on:
+
+- Walking, whichever way, takes it up at its **Climb speed**. Walking into a ladder against a wall climbs the wall, and over the top it steps off onto the ground there.
+- Standing still, it slips slowly down.
+- A jump faster than it climbs lets go.
+- `IsGrounded` is true, so code that adds gravity while in the air adds none, and the player can jump off.
+
+Nothing in your code needs to change for this: `SimpleMove`, or `Move` with your own falling, climbs as it is. `IsClimbing` says whether it holds on now.
 
 ## Holding to a plane
 

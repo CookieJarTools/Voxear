@@ -6,7 +6,8 @@
 //! way it stands, a generated slab becoming the painted block's slab; and
 //! an item dropped on a slab rests on its top, half a block down; and a
 //! pressure plate an item lies on opens a door down a wire, and a delay
-//! opens one a while after the lever behind it.
+//! opens one a while after the lever behind it; and a character walking
+//! into a ladder climbs it, slips down holding still, and steps off on top.
 
 use voxear_engine::{Engine, Game, Project};
 use voxear_terrain::blocks::{
@@ -328,4 +329,67 @@ fn an_item_on_a_pressure_plate_opens_the_door_down_its_wire_and_a_delay_waits_be
     assert!(state_at(&game, [10, 6, 12]).on && !state_at(&game, [12, 6, 12]).open, "the delay waits");
     tick(&mut game, 30);
     assert!(state_at(&game, [11, 6, 12]).is_moved() && state_at(&game, [12, 6, 12]).open, "then sends on");
+}
+
+#[test]
+fn a_character_walking_into_a_ladder_climbs_it_slips_holding_still_and_steps_off_on_top() {
+    use std::sync::{Arc, Mutex};
+    use voxear_core::math::Vec3;
+    use voxear_engine::physics::{CharacterController, PhysicsScene};
+    use voxear_scene::Transform;
+    const FRAME: f32 = 1.0 / 60.0;
+    for climbs in [true, false] {
+        let mut file = BlockFile::default();
+        file.ground.size = [16, 16];
+        file.ground.height = 4;
+        let dir = project(&file);
+        std::fs::write(dir.path().join("Blocks/Ladder.block"), "color = [0.6, 0.45, 0.3]\nclimbable = true\n").unwrap();
+        let mut game = Game::new(Project::open(dir.path()).unwrap(), Engine::new()).unwrap();
+        game.start(None).unwrap();
+        // A face of ladder blocks five high at x = 8, and a platform behind it as high.
+        for y in 4..9 {
+            for z in 5..10 {
+                put(&mut game, [8, y, z], "Blocks/Ladder.block", BlockState::default());
+                for x in 9..13 {
+                    put(&mut game, [x, y, z], "Blocks/Planks.block", BlockState::default());
+                }
+            }
+        }
+        let controller = CharacterController { climbs, ..CharacterController::default() };
+        let walker = game.engine.world.spawn((controller, Transform::from_position(Vec3::new(5.5, 4.05, 7.5))));
+        // Walked as a script walks it: across at `going`, falling as gravity pulls.
+        let going = Arc::new(Mutex::new(Vec3::ZERO));
+        let walked = going.clone();
+        game.engine.schedule.add_system("Update", "walk", move |world| {
+            let Some(mut physics) = world.remove_resource::<PhysicsScene>() else { return };
+            let across = *walked.lock().unwrap();
+            physics.move_character(world, walker, across - Vec3::Y * 4.0, FRAME);
+            world.insert_resource(physics);
+        });
+        let height = |game: &Game| game.engine.world.get::<Transform>(walker).unwrap().position;
+        let mut run = |game: &mut Game, across: Vec3, frames: usize| {
+            *going.lock().unwrap() = across;
+            for _ in 0..frames {
+                game.tick(FRAME, None);
+            }
+        };
+        // Into the ladder, a second and a half.
+        run(&mut game, Vec3::X * 3.0, 90);
+        let up = height(&game);
+        if !climbs {
+            assert!((up.y - 4.0).abs() < 0.1 && up.x < 8.0, "one that does not climb stays at the foot: {up}");
+            continue;
+        }
+        assert!(up.y > 5.0 && up.y < 8.0 && up.x < 8.0, "it climbed part way: {up}");
+        let climbing = game.engine.world.resource::<PhysicsScene>().unwrap().character_climbing(walker);
+        assert!(climbing, "holding on");
+        // Holding still, it slips down slowly rather than falls.
+        run(&mut game, Vec3::ZERO, 30);
+        let held = height(&game);
+        assert!(held.y < up.y && up.y - held.y < 0.5, "slipped from {up} to {held}");
+        // On again, over the top and onto the platform.
+        run(&mut game, Vec3::X * 3.0, 180);
+        let top = height(&game);
+        assert!((top.y - 9.0).abs() < 0.1 && top.x > 9.0, "on the platform: {top}");
+    }
 }

@@ -84,6 +84,10 @@ const CHARACTER_WATER_PUSH: i32 = 51;
 const CHARACTER_PUSH: i32 = 52;
 /// As a Rigidbody's.
 const CHARACTER_FREEZE: i32 = 53;
+const CHARACTER_CLIMBS: i32 = 54;
+const CHARACTER_CLIMB_SPEED: i32 = 55;
+/// Read only: whether it holds a ladder, a vine or a rope and climbs.
+const CHARACTER_CLIMBING: i32 = 56;
 // The world's:
 const GRAVITY: i32 = 60;
 // A Joint's; its limits are the least and the greatest, and whether it has them:
@@ -400,6 +404,12 @@ fn read(world: &mut World, entity: Entity, what: i32) -> Option<[f32; 4]> {
         CHARACTER_SLOPE_LIMIT => number(character()?.slope_limit),
         CHARACTER_STEP_OFFSET => number(character()?.step_offset),
         CHARACTER_WATER_PUSH => number(character()?.water_push),
+        CHARACTER_CLIMBS => flag(character()?.climbs),
+        CHARACTER_CLIMB_SPEED => number(character()?.climb_speed),
+        CHARACTER_CLIMBING => {
+            character()?;
+            flag(world.resource::<PhysicsScene>().is_some_and(|scene| scene.character_climbing(entity)))
+        }
         CHARACTER_FREEZE => {
             let character = character()?;
             number(freeze_bits(character.freeze_position, character.freeze_rotation) as f32)
@@ -413,7 +423,11 @@ fn read(world: &mut World, entity: Entity, what: i32) -> Option<[f32; 4]> {
             character()?;
             let state = world.resource::<PhysicsScene>().and_then(|scene| scene.character_state(entity));
             match what {
-                CHARACTER_GROUNDED => flag(state.is_some_and(|state| state.ground == Ground::Ground)),
+                // Holding on to a ladder, it stands as on the ground: it neither falls nor is kept from jumping.
+                CHARACTER_GROUNDED => {
+                    let climbing = world.resource::<PhysicsScene>().is_some_and(|scene| scene.character_climbing(entity));
+                    flag(climbing || state.is_some_and(|state| state.ground == Ground::Ground))
+                }
                 CHARACTER_VELOCITY => vector(state.map_or(Vec3::ZERO, |state| state.velocity)),
                 _ => vector(state.map_or(Vec3::Y, |state| state.ground_normal)),
             }
@@ -655,6 +669,8 @@ fn write(world: &mut World, entity: Entity, what: i32, value: [f32; 4]) -> bool 
         }
         CHARACTER_STEP_OFFSET => change(world, entity, |c: &mut CharacterController| c.step_offset = n.max(0.0)),
         CHARACTER_WATER_PUSH => change(world, entity, |c: &mut CharacterController| c.water_push = n.max(0.0)),
+        CHARACTER_CLIMBS => change(world, entity, |c: &mut CharacterController| c.climbs = n != 0.0),
+        CHARACTER_CLIMB_SPEED => change(world, entity, |c: &mut CharacterController| c.climb_speed = n.max(0.0)),
         CHARACTER_PUSH => {
             if !world.has::<CharacterController>(entity) {
                 return false;

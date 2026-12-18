@@ -878,6 +878,7 @@ impl Engine {
         if let Some(mut physics) = scene.or_else(|| PhysicsScene::wanted(&self.world).then(made)) {
             {
                 profile_scope!("Physics");
+                crate::climbing::hold(&self.world, &mut physics);
                 let wet = crate::modules::has(&self.world, crate::modules::Module::Water);
                 let floating = if wet {
                     profile_scope!("Floating");

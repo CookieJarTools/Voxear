@@ -4109,8 +4109,14 @@ is worked out on the CPU, the same on every machine; drawing, culling and erosio
       `climbs`, default off) are those of the agent it walks as, so it opens a shut door, trap door or gate on its
       way, and climbs vines, ropes and ladders. C# `BlockMob.OpensDoors`, `Climbs`; the Inspector; `vox` sets them
       as any field. Tests: a mob through a shut door and one that stops at the wall; one up a vine and one below.
-    - Later: water inside part blocks, part shapes in Voxel Terrain, small-cube faces on parts, links in structures, climbing ropes and ladders, blocks holding things, a box model's own pictures and clips
-      as a block.
+    - **Climbing ropes and ladders:** done: before each physics step `voxear_engine::climbing::hold` tells physics
+      which Character Controllers hold a climbed block (marked Climbable, or a vine, rope or chain) at their feet,
+      middle or within reach of their side (`PhysicsScene::hold_character`). A controller that **Climbs** (default
+      on, `climb_speed` 2 m/s) then climbs as it moves (`CharacterController::climbing`: moving goes up, still slips
+      down, a jump lets go), and reads as grounded to scripts. C# `Climbs`, `ClimbSpeed`, `IsClimbing`; the
+      Inspector. Tests: a character up a ladder face, slipping held still, onto the top; one that does not climb.
+    - Later: water inside part blocks, part shapes in Voxel Terrain, small-cube faces on parts, links in structures,
+      blocks holding things, a box model's own pictures and clips as a block.
 - **Smooth voxel terrain**, in parts: smooth ground you can see, stand on, generate and build on; a floating
   origin. Planets (ground all round a middle, with gravity towards it) were built here and taken out again.
   - ~~**Voxel Terrain:**~~ done: a Block World drawn smooth (`BlockFile::smooth`, `BlockWorld::smooth`). Each chunk

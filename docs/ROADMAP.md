@@ -4307,7 +4307,12 @@ is worked out on the CPU, the same on every machine; drawing, culling and erosio
   for it all says how full the space is and who holds it; the Profiler, `profiler.frames` and `mesh_pool.get`
   show the split. GPU tests: models spawned over time and in a burst into a full world, a model too large; unit
   test of the order chunks give back in. Frames after a model loads into the room kept: no slower than the rest.
-  Later: the same for a heightmap terrain's tiles' meshes for rays, which count as models.
+  The same for a heightmap terrain's tiles' meshes for rays done: they take lighting's share beside the chunks
+  (`Assets::add_terrain_lighting_mesh`), each told how far its middle is from the camera every frame, none made
+  while the share is full, and given back farthest first with the chunks, to the terrain's own list
+  (`take_terrain_given_back`), which lets the tile go and makes it again when there is room; far rings make none.
+  GPU test: a 2 km terrain stopping short of the share, the room kept free, models taking it and the farthest
+  tiles giving theirs back, none at once. Manual: Block Worlds (Lighting share).
 - ~~**Budgets for making chunks:**~~ done: what making worlds of blocks may spend is a setting
   (`voxear_terrain::WorldBudget`, `[world]` in `voxear.toml`, Project Settings ▸ World ▸ Block Worlds, `World.Quality`
   and the numbers under it for scripts): how many threads make terrain at once (a gate on the worker pool, so it

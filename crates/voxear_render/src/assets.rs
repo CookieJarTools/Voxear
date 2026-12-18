@@ -324,6 +324,7 @@ struct Lit {
     room: [u64; 2],
     away: f32,
     made: u64,
+    terrain: bool,
 }
 
 /// Where a mesh's data sits in the shared buffers, each as (offset, count).
@@ -514,6 +515,9 @@ pub struct Assets {
     /// Lighting meshes given back for models to fit, for their worlds to
     /// let go of (see [`take_given_back`](Self::take_given_back)).
     given_back: Vec<MeshHandle>,
+    /// The same for terrains' tiles' meshes for rays (see
+    /// [`take_terrain_given_back`](Self::take_terrain_given_back)).
+    terrain_given_back: Vec<MeshHandle>,
     given_back_count: [u64; 2],
     /// The frame `collect` was last called for.
     frame: u64,
@@ -649,6 +653,7 @@ impl Assets {
             freeing_room: [0; 2],
             lighting_share: DEFAULT_LIGHTING_SHARE,
             given_back: Vec::new(),
+            terrain_given_back: Vec::new(),
             given_back_count: [0; 2],
             frame: 0,
         };
@@ -711,6 +716,23 @@ impl Assets {
         lods: &[Lod],
         away: f32,
     ) -> Result<MeshHandle> {
+        self.add_lit(gpu, mesh, lods, away, false)
+    }
+
+    /// The same for a terrain's tile's mesh for rays, which takes lighting's
+    /// share of the space as a chunk's does and is given back the same way,
+    /// farthest first (see [`take_terrain_given_back`](Self::take_terrain_given_back)).
+    pub(crate) fn add_terrain_lighting_mesh(
+        &mut self,
+        gpu: &Gpu,
+        mesh: &MeshData,
+        lods: &[Lod],
+        away: f32,
+    ) -> Result<MeshHandle> {
+        self.add_lit(gpu, mesh, lods, away, true)
+    }
+
+    fn add_lit(&mut self, gpu: &Gpu, mesh: &MeshData, lods: &[Lod], away: f32, terrain: bool) -> Result<MeshHandle> {
         let meshlets = MeshMeshlets::gather(lods.iter().map(|lod| &lod.meshlets));
         let sizes = sizes(mesh, lods, &meshlets);
         let [vertices, indices] = self.lighting_room_left();
@@ -729,7 +751,7 @@ impl Assets {
         let (handle, ranges) = (MeshHandle(slot), MeshRanges::new(space));
         self.mesh_ranges.insert(handle, ranges);
         let room = [sizes[0], sizes[1]];
-        self.lighting.insert(handle, Lit { room, away, made: self.frame });
+        self.lighting.insert(handle, Lit { room, away, made: self.frame, terrain });
         self.lighting_room = [self.lighting_room[0] + room[0], self.lighting_room[1] + room[1]];
         self.write_mesh(gpu, handle, ranges, mesh, lods, &meshlets)?;
         Ok(handle)
@@ -770,6 +792,22 @@ impl Assets {
     /// freed already, their worlds must let them go without freeing them.
     pub(crate) fn take_given_back(&mut self) -> Vec<MeshHandle> {
         std::mem::take(&mut self.given_back)
+    }
+
+    /// The terrains' meshes for rays given back for models since this was
+    /// last called: freed already, their terrains must let them go without
+    /// freeing them.
+    pub(crate) fn take_terrain_given_back(&mut self) -> Vec<MeshHandle> {
+        std::mem::take(&mut self.terrain_given_back)
+    }
+
+    /// Where a lighting mesh given back goes: to its terrain's list or its
+    /// world of blocks'.
+    fn hand_back(&mut self, mesh: MeshHandle, terrain: bool) {
+        match terrain {
+            true => self.terrain_given_back.push(mesh),
+            false => self.given_back.push(mesh),
+        }
     }
 
     /// Lowers how many vertices and indices the shared space has room for,
@@ -833,8 +871,9 @@ impl Assets {
             return;
         }
         for mesh in self.farthest_lighting(needed, u64::MAX) {
+            let terrain = self.lighting.get(&mesh).is_some_and(|lit| lit.terrain);
             self.free_mesh(mesh, frame);
-            self.given_back.push(mesh);
+            self.hand_back(mesh, terrain);
             self.given_back_count[0] += 1;
         }
     }
@@ -877,9 +916,10 @@ impl Assets {
                 let space = std::mem::take(&mut ranges.space);
                 self.free_space(space);
             }
+            let terrain = self.lighting.get(&mesh).is_some_and(|lit| lit.terrain);
             self.forget_lighting(mesh);
             self.retire(self.frame, Retiring::Mesh(mesh));
-            self.given_back.push(mesh);
+            self.hand_back(mesh, terrain);
             self.given_back_count[0] += 1;
             self.given_back_count[1] += 1;
         }

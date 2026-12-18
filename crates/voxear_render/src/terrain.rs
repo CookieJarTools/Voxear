@@ -430,9 +430,21 @@ impl Terrains {
         assets: &mut Assets,
         frames: &mut Frames,
         world: &World,
-        frame_index: u64,
+        (frame_index, camera): (u64, Option<Vec3>),
     ) -> Result<()> {
         self.drawn.clear();
+        // Tiles' meshes for rays given back for models to fit are let go, freed already, to be made again as there is
+        // room.
+        let given: std::collections::HashSet<MeshHandle> = assets.take_terrain_given_back().into_iter().collect();
+        if !given.is_empty() {
+            for resident in self.resident.values_mut() {
+                for held in &mut resident.proxies {
+                    if held.as_ref().is_some_and(|(.., mesh)| given.contains(mesh)) {
+                        *held = None;
+                    }
+                }
+            }
+        }
         self.copies.clear();
         // Staged and never recorded, as when a frame stopped short: sent again, from what each slot holds.
         if let Some(staging) = self.staging.take() {
@@ -579,6 +591,9 @@ impl Terrains {
                 let slot = voxear_terrain::endless::slot_of(map, origin, index);
                 let (tx, tz) = (index as u32 % map.tiles_x(), index as u32 / map.tiles_x());
                 let at = Vec3::new(tx as f32 * width, 0.0, tz as f32 * width);
+                // How far its middle is from the camera, along the ground: the farthest give their room back first.
+                let middle = corner + at + Vec3::new(width * 0.5, 0.0, width * 0.5);
+                let away = camera.map_or(0.0, |camera| Vec2::new(middle.x - camera.x, middle.z - camera.z).length());
                 // A terrain without end's tile not made yet has nothing for rays to meet.
                 if voxear_terrain::endless::is_unmade(tile) {
                     continue;
@@ -606,17 +621,29 @@ impl Terrains {
                 // its dug ground's triangles.
                 let settling = resident.proxies[slot].is_some() && frame_index < resident.changed[slot] + PROXY_SETTLE;
                 let unmade = chunks.iter().any(|chunk| chunk.mesh().is_none());
-                if !(current || settling || unmade || proxies_left == 0) {
+                // With lighting's share of the mesh space full, none is made to find out it does not fit; the GI's rays
+                // miss the tile till there is room.
+                let full = resident.proxies[slot].is_none() && assets.lighting_full();
+                if !(current || settling || unmade || full || proxies_left == 0) {
                     proxies_left -= 1;
                     // Its pictures repeated from where the tile is from the terrain's Obj, as the ground's are.
                     let from = at + terrain.offset();
                     let painted = weights.map(|weights| (&**weights, &look.surfaces[..])).filter(|(_, looks)| !looks.is_empty());
                     let seen = (from, 1.0 / look.seen().1.max(0.01));
                     let mesh = proxy(map, dug.map(|dug| &**dug), painted, (tx, tz), seen);
-                    let handle = assets.add_mesh_with_lods(gpu, &mesh, &crate::lod::rays_only(&mesh))?;
-                    if let Some((_, _, _, old)) = resident.proxies[slot].replace((tile.clone(), chunks, shares, handle)) {
-                        assets.free_mesh(old, frame_index);
+                    // It counts as lighting, as a world of blocks' chunks do, beside what is kept free for models.
+                    match assets.add_terrain_lighting_mesh(gpu, &mesh, &crate::lod::rays_only(&mesh), away) {
+                        Ok(handle) => {
+                            let made = (tile.clone(), chunks, shares, handle);
+                            if let Some((_, _, _, old)) = resident.proxies[slot].replace(made) {
+                                assets.free_mesh(old, frame_index);
+                            }
+                        }
+                        Err(error) => tracing::debug!("a terrain tile's mesh for rays waits for room: {error}"),
                     }
+                }
+                if let Some((.., mesh)) = &resident.proxies[slot] {
+                    assets.set_lighting_away(*mesh, away);
                 }
                 // Shown only once made from this tile, so a slot that came to hold another tile shows nothing till
                 // then.

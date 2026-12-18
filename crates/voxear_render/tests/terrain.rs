@@ -419,6 +419,50 @@ fn a_far_ring_shows_round_its_terrain_and_in_its_holes_and_never_over_its_ground
 }
 
 #[test]
+fn a_terrains_meshes_for_rays_take_lightings_share_and_give_back_the_farthest_as_models_arrive() {
+    use voxear_render::MeshData;
+    let Some(mut renderer) = renderer() else { return };
+    // 40,000 vertices and 400,000 indices beside what it holds already: some 27 tiles' meshes in lighting's share.
+    let start = renderer.mesh_pool();
+    let used = [start.vertex_capacity - start.free_vertices, start.index_capacity - start.free_indices];
+    renderer.limit_mesh_pool(used[0] + 40_000, used[1] + 400_000);
+    let mut world = World::new();
+    // Rolling ground 2 km across, 64 tiles, seen from over its corner.
+    let ground = Heightmap::from_fn(8, 8, 1.0, |x, z| (x * 0.05).sin() * 4.0 + (z * 0.07).cos() * 3.0);
+    let grey = renderer.add_material(&MaterialDesc::default()).unwrap();
+    world.spawn((Terrain::new(ground), TerrainLook::new(grey, 4.0), Transform::default()));
+    let down = Quat::from_rotation_x(0.6);
+    world.spawn((Camera::default(), Transform::new(Vec3::new(8.0, 30.0, 8.0), down, Vec3::ONE)));
+    let mut last = None;
+    for _ in 0..80 {
+        render(&mut renderer, &world, 2);
+        let now = renderer.mesh_pool().lighting_meshes;
+        if last == Some(now) && now > 0 {
+            break;
+        }
+        last = Some(now);
+    }
+    let filled = renderer.mesh_pool();
+    eprintln!("filled: {}", filled.describe());
+    let kept = filled.vertex_capacity / 4;
+    assert!(filled.lighting_meshes > 2 && filled.lighting_meshes < 64, "its tiles stop short of the share: {filled:?}");
+    assert!(filled.free_vertices >= kept, "the room kept for models is free: {filled:?}");
+    // Models spawned a few frames apart: the farthest tiles give their room back, none at once.
+    let ball = MeshData::sphere(30, 30);
+    for _ in 0..12 {
+        renderer.add_mesh(&ball).expect("a model spawned later fits");
+        render(&mut renderer, &world, 2);
+    }
+    let spaced = renderer.mesh_pool();
+    eprintln!("after twelve models: {}", spaced.describe());
+    assert!(spaced.given_back > 0, "tiles gave back room as models took it: {spaced:?}");
+    assert_eq!(spaced.given_back_at_once, 0, "and never made a model wait: {spaced:?}");
+    assert!(spaced.lighting_meshes > 0, "the nearest tiles keep theirs: {spaced:?}");
+    assert!(spaced.lighting_reach < filled.lighting_reach, "the farthest went first: {spaced:?} against {filled:?}");
+    assert!(spaced.free_vertices + spaced.freeing_vertices >= kept, "the room is kept free again: {spaced:?}");
+}
+
+#[test]
 fn grass_grows_thickly_where_its_densities_say_more_blades_than_the_scene_has_room_for() {
     use std::sync::Arc;
     use voxear_render::{GrassLook, Primitive};

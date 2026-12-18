@@ -2934,9 +2934,10 @@ impl Renderer {
         }
         // Every terrain's tiles that changed, staged to copy in before any view draws them.
         let assets = self.assets.as_mut().expect("assets live until drop");
-        self.terrains.prepare(&self.gpu, assets, &mut self.frames, world, frame_index)?;
-        // Block worlds make their chunks' meshes for rays nearest the first view's camera first, as it was last frame.
+        // Terrains and block worlds make their meshes for rays nearest the first view's camera first, as it was last
+        // frame, and give the farthest back first.
         let camera = self.views.first().and_then(|view| view.prev_camera).map(|(at, _)| at);
+        self.terrains.prepare(&self.gpu, assets, &mut self.frames, world, (frame_index, camera))?;
         self.blocks.prepare(&self.gpu, assets, &mut self.frames, world, (frame_index, camera))?;
         // Voxel Volumes made again where they changed, on threads of their own, and brought up once made.
         self.voxels.held = !self.pipelines.voxel_world_made;

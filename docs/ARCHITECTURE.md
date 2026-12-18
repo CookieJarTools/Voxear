@@ -1079,7 +1079,10 @@ decompression, background loading, unloading)*.
   The quarter kept free is room for models spawned at any time. As models take it, `Assets::collect` has lighting
   give back its farthest chunks, the farthest first and never a nearer while a farther is held, freed as anything is
   once frames in flight are done, so the room is free again a frame or two later; the worlds let those chunks go
-  (`Assets::take_given_back`) and make them again as room comes back and the camera moves. A model that does not
+  (`Assets::take_given_back`) and make them again as room comes back and the camera moves. Heightmap terrains'
+  tiles' meshes for rays are lighting too (`add_terrain_lighting_mesh`, each tile's middle's distance along the
+  ground), given back among the chunks by distance alone but to a list of their own
+  (`take_terrain_given_back`), which `terrain::Terrains::prepare` reads before the worlds read theirs. A model that does not
   fit even then, a burst larger than the room kept, has lighting give back at once: the renderer waits for the GPU
   to finish the frames in flight (`give_back_now`, about a frame's GPU time), frees the farthest chunks' room and
   puts the model in it; lighting made this frame is kept, as its upload may not have been done. Only a model larger

@@ -97,33 +97,61 @@ float terrainGrass(Terrain terrain, float2 local, uint kind)
     return lerp(top, bottom, t.y);
 }
 
-// The tracks at `world` (x and z in the world) from the map round the camera, blended between its four nearest
-// texels: how deep the ground was pressed there, and when, the latest of the four. Nothing off the map.
-float2 trackAt(Frame* frame, float2 world)
+// How far `world` is inside the map of texels `texel` wide with its corner at `origin`, in metres.
+float trackEdge(int2 origin, float texel, float2 world)
 {
-    Tracks tracks = frame->tracks;
-    float2 at = world / tracks.texel - 0.5;
+    float2 low = float2(origin) * texel;
+    float2 high = low + float(TRACK_TEXELS) * texel;
+    float2 inside = min(world - low, high - world);
+    return min(inside.x, inside.y) - texel;
+}
+
+// The tracks at `world` in one map, from texel `first` of the buffer: how deep, when last pressed, and 1 where the
+// map holds all four texels round it, 0 where it holds none.
+float3 trackIn(int2 origin, float texel, uint first, float2 world)
+{
+    float2 at = world / texel - 0.5;
     int2 low = int2(floor(at));
     float2 within = at - float2(low);
     float2* texels = buffers()->tracks;
     int n = int(TRACK_TEXELS);
     float depth = 0.0;
     float pressed = -1e9;
+    float held = 0.0;
     for (uint corner = 0; corner < 4; corner++)
     {
         int2 cell = low + int2(corner & 1, corner >> 1);
-        int2 inMap = cell - tracks.origin;
+        int2 inMap = cell - origin;
         if (any(inMap < 0) || any(inMap >= n))
         {
             continue;
         }
         int2 slot = (cell % n + n) % n;
         float2 weights = lerp(1.0 - within, within, float2(corner & 1, corner >> 1));
-        float2 texel = texels[slot.x + slot.y * TRACK_TEXELS];
-        depth += texel.x * weights.x * weights.y;
-        pressed = max(pressed, texel.y);
+        float2 texelHeld = texels[first + slot.x + slot.y * TRACK_TEXELS];
+        depth += texelHeld.x * weights.x * weights.y;
+        pressed = max(pressed, texelHeld.y);
+        held += 0.25;
     }
-    return float2(depth, pressed);
+    return float3(depth, pressed, held == 1.0 ? 1.0 : 0.0);
+}
+
+// The tracks at `world` (x and z in the world) from the maps round the camera, blended between the four nearest
+// texels: how deep the ground was pressed there, and when, the latest of the four. The near map where it holds the
+// spot, the far one past it; nothing off both.
+float2 trackAt(Frame* frame, float2 world)
+{
+    Tracks tracks = frame->tracks;
+    // The near map where it has the spot, eased into the far one over its last few metres.
+    float nearShare = smoothstep(0.0, 4.0, trackEdge(tracks.origin, tracks.texel, world));
+    float3 nearMap = nearShare > 0.0 ? trackIn(tracks.origin, tracks.texel, 0, world) : float3(0.0, -1e9, 0.0);
+    nearShare *= nearMap.z;
+    if (nearShare >= 1.0)
+    {
+        return nearMap.xy;
+    }
+    float3 farMap = trackIn(tracks.farOrigin, tracks.farTexel, TRACK_TEXELS * TRACK_TEXELS, world);
+    return float2(lerp(farMap.x, nearMap.x, nearShare), nearShare > 0.0 ? nearMap.y : farMap.y);
 }
 
 // Sample `sample`'s four surfaces' numbers, a byte each, and their shares out of 255.

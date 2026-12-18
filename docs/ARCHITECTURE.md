@@ -4577,7 +4577,18 @@ shadow distance, cut by the shadow budget, out of reach, its plants taken away, 
 side), holding the world's cells modulo its size so it scrolls without copying; a compute pass clears what came
 into it and presses each Track Maker's path since last frame where it touches the ground (`tracks.rs`,
 `shaders/tracks.slang`). Each texel keeps its deepest press and when; surfaces say how far they give and how soon
-they fill in. The ground's pixels march the eye's ray to the tracks' floor and bend their normal by its slope.
+they fill in. A far map beside it in the same buffer, as many texels of 25 cm (256 m), is pressed by the same
+pass, a track narrower than its texels pressed a texel wide and as much shallower, so tracks the near map scrolls
+past stay, coarser; a texel coming into the near map starts from what the far map kept there, so a track scrolled
+past and back over is still drawn; `trackAt` reads the near map and eases into the far one over its last 4 m. The
+ground's pixels march the eye's ray to the tracks' floor and bend their normal by its slope; then march from the
+floor toward the sun through the map to the ground's height, so a track's wall shades its floor at the map's
+detail, which no shadow map has (`terrainTrackShade`, taken into the sun's shadow by `terrainTrackSun`). The
+terrain's depth pass writes the floor's depth (`terrainDepthFragment`, conservative so early depth tests stay),
+so ambient occlusion, contact shadows, fog and water find the ground where it is drawn; the shadow maps hold the
+ground as it is, the vertices are not moved, as a terrain's are a metre or more apart and tracks a few centimetres.
+Voxel worlds: the same maps would press into a block world's top faces as they do the terrain's; for now blocks
+take none.
 A surface's liquid (wet, puddles, lava) and glitter are flags it carries to the shaders, so they go where it covers:
 puddles stand where the ground lies below the lowest of a ring of heights round it, and lava's crust rides down the
 ground's fall. A model's material can blend its foot into the ground: the forward shader finds the terrain under

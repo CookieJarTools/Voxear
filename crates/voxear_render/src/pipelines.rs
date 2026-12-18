@@ -1209,7 +1209,7 @@ impl Pipelines {
                 depth_format: Some(DEPTH_FORMAT),
                 depth_write: true,
                 depth_compare: vk::CompareOp::GREATER_OR_EQUAL,
-                ..GraphicsPipelineDesc::new("Depth (terrain)", terrain, c"terrainVertex", c"depthFragment")
+                ..GraphicsPipelineDesc::new("Depth (terrain)", terrain, c"terrainVertex", c"terrainDepthFragment")
             })?,
             terrain_forward_on_depth: graphics(&GraphicsPipelineDesc {
                 color_formats: scene_formats,

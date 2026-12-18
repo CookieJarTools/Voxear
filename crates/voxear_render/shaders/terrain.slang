@@ -163,6 +163,28 @@ TerrainShadowOut terrainShadowVertex(uint vertexId : SV_VertexID, uint instanceI
     return o;
 }
 
+// The depth pass's surface with the depth of the tracks' floor where the ground is pressed, so what reads the depth
+// (ambient occlusion, contact shadows, fog, water's depth) finds the ground where it is drawn. Never nearer than the
+// ground's own, which the depth test was made against first: the depth is reversed, near high.
+struct TerrainDepthOut
+{
+    float4 surface : SV_Target0;
+    float id : SV_Target1;
+    float depth : SV_DepthLessEqual;
+};
+
+[shader("fragment")]
+TerrainDepthOut terrainDepthFragment(VertexOut input, bool frontFacing : SV_IsFrontFace)
+{
+    DepthOut drawn = depthSurface(input, frontFacing);
+    TerrainDepthOut o;
+    o.surface = drawn.surface;
+    o.id = drawn.id;
+    float4 clip = transform(push.frame->viewProj, float4(input.worldPosition + terrainFloorShift, 1.0));
+    o.depth = all(terrainFloorShift == 0.0) ? input.position.z : min(clip.z / clip.w, input.position.z);
+    return o;
+}
+
 // Holes cast no shadow.
 [shader("fragment")]
 void terrainShadowFragment(TerrainShadowOut input)
@@ -225,6 +247,29 @@ float3 terrainTrackFloor(Frame* frame, float3 world, float3 normal, float give)
     return float3(ray.xz * (deepest / down), deepest);
 }
 
+// How much of the sun reaches the floor of the tracks at `at`, `depth` below the ground round them: marched up toward
+// the sun through the tracks to the ground's height, shaded where the ray passes under a track's wall, softly. The
+// ground round them is taken as flat there; its own slope is its shadows'.
+float terrainTrackShade(Frame* frame, float2 at, float depth, float give)
+{
+    float3 toSun = -frame->sunDirection;
+    if (toSun.y <= 0.02 || depth <= 0.005)
+    {
+        return 1.0;
+    }
+    static const uint STEPS = 8;
+    float2 across = toSun.xz / toSun.y;
+    float lit = 1.0;
+    for (uint i = 1; i <= STEPS; i++)
+    {
+        float rise = depth * float(i) / float(STEPS);
+        float sunk = trackAt(frame, at + across * rise).x * give;
+        // Under the wall there where the ray is deeper than the track is.
+        lit = min(lit, smoothstep(-0.02, 0.0, sunk - (depth - rise)));
+    }
+    return lit;
+}
+
 // The tracks at the pixel: its spot moved to where the eye sees the floor of the tracks, the normal bent by their
 // slope there, and where they are deep, the terrain's first surface showing through those that gave. How deep the
 // floor is, for the compacted look.
@@ -244,6 +289,8 @@ float terrainTracks(Terrain terrain, VertexOut input, inout TerrainSpot spot, in
     }
     spot.place += float3(met.x, -met.z, met.y);
     float2 at = input.worldPosition.xz + met.xy;
+    terrainFloorShift = float3(met.x, -met.z, met.y);
+    terrainTrackSun = terrainTrackShade(frame, at, met.z, give);
     float e = frame->tracks.texel;
     float gx = (trackAt(frame, at + float2(e, 0.0)).x - trackAt(frame, at - float2(e, 0.0)).x) * give / (2.0 * e);
     float gz = (trackAt(frame, at + float2(0.0, e)).x - trackAt(frame, at - float2(0.0, e)).x) * give / (2.0 * e);

@@ -3814,8 +3814,7 @@ impl View {
         // Each cell's push along x and z, and how high what made it stood and how far up and down it reaches.
         let cells = u64::from(gpu::PUSH_CELLS * gpu::PUSH_CELLS) * 16;
         let foliage_pushes = gpu.create_buffer(&named("foliage pushes"), cells, persistent, MemoryLocation::GpuOnly)?;
-        let texels = u64::from(tracks::TRACK_TEXELS * tracks::TRACK_TEXELS) * 8;
-        let tracks = gpu.create_buffer(&named("tracks"), texels, persistent, MemoryLocation::GpuOnly)?;
+        let tracks = gpu.create_buffer(&named("tracks"), tracks::TRACK_BYTES, persistent, MemoryLocation::GpuOnly)?;
         // Host visible so the adapted exposure shows in the stats.
         let exposure = gpu.create_buffer(&named("exposure"), 16, persistent, MemoryLocation::GpuToCpu)?;
         // Nothing was visible, no LOD chosen and no exposure metered before the first frame.

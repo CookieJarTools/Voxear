@@ -2090,8 +2090,8 @@ mod tests {
         let seasons = 16 * 4 * 2 + 16 + 32;
         // Each view's matrix, each list's light, then the atlases, count and kept slots.
         let local_shadows = 64 * LOCAL_SHADOW_VIEWS + 16 * LOCAL_SHADOW_LIGHTS + 16;
-        // Each Track Maker's path and size, then the map's corners and four words.
-        let tracks = 32 * crate::tracks::MAX_TRACK_MAKERS + 32;
+        // Each Track Maker's path and size, then the map's corners and four words, then the far map's.
+        let tracks = 32 * crate::tracks::MAX_TRACK_MAKERS + 32 + 32;
         assert_eq!(size_of::<crate::tracks::GpuTracks>(), tracks);
         assert_eq!(size_of::<GpuLocalShadows>(), local_shadows);
         // The sun's space and the pool's words, then each level's origin and planes, then each page drawn.

@@ -34,6 +34,8 @@ Pressed ground is packed tighter, so it is drawn a little darker and smoother th
 
 Tracks are only drawn. Nothing collides with them, so a character walks on the ground as it was, and they are not the same on every machine: each player's game makes its own from what it sees. For ground changed for good, the same for every player, change the terrain itself (see [[Changing Terrain from Scripts]]).
 
-Each view keeps its tracks in a map of the ground round its camera, 64 m across, a texel every 6 cm. The ground's pixels look into it to draw the floor of each track where the eye meets it, with its sides lit by their slope, and each blade of grass looks into it to know whether to lie down. Tracks are kept only while they are on the map: the camera moving more than 32 m from a track forgets it, and the grass there stands up at once.
+Each view keeps its tracks in a map of the ground round its camera, 64 m across, a texel every 6 cm, and in a far map 256 m across, a texel every 25 cm. The ground's pixels look into them to draw the floor of each track where the eye meets it, with its sides lit by their slope, and each blade of grass looks into them to know whether to lie down. Past 32 m from the camera a track is kept coarser, in the far map; the camera moving more than 128 m from a track forgets it, and the grass there stands up at once.
+
+A low sun across a track leaves its floor in the shadow of its wall, as low sun on snow does, at the map's 6 cm detail. The floor is also where the depth of the ground lies for what reads it: ambient occlusion darkens the corners of a deep rut, and water and fog meet the floor rather than the snow over it.
 
 At most 64 Track Makers press into the ground at once, those nearest the camera.

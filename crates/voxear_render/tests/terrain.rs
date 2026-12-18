@@ -484,15 +484,23 @@ fn a_track_maker_presses_a_track_into_snow_that_stays_until_it_fills_in() {
     assert!(brightness(&pixels, 63.0, 64.0) < beside - 150, "the track stays");
     assert!((brightness(&pixels, 74.0, 64.0) - beside).abs() < 20, "and none where it went in the air");
 
-    // The camera goes far enough off that the map scrolls past the track, and back: it was left behind.
+    // The camera goes far enough off that the near map scrolls past the track, and back: the far map kept it.
     let camera =
         world.query_ref::<(voxear_ecs::Entity, &Camera)>().into_iter().next().map(|(entity, _)| entity).unwrap();
     world.get_mut::<Transform>(camera).unwrap().position.x += 100.0;
     frames(&mut renderer, &mut world, 2, 0.0);
     world.get_mut::<Transform>(camera).unwrap().position.x -= 100.0;
     let pixels = frames(&mut renderer, &mut world, 2, 0.0);
+    keep_image("terrain tracks kept far.png", &pixels);
+    let kept = brightness(&pixels, 63.0, 64.0);
+    assert!(kept < beside - 100, "the far map kept the track: {kept} beside {beside}");
+    // Far enough off that both scroll past it: it was left behind.
+    world.get_mut::<Transform>(camera).unwrap().position.x += 300.0;
+    frames(&mut renderer, &mut world, 2, 0.0);
+    world.get_mut::<Transform>(camera).unwrap().position.x -= 300.0;
+    let pixels = frames(&mut renderer, &mut world, 2, 0.0);
     keep_image("terrain tracks scrolled.png", &pixels);
-    assert!((brightness(&pixels, 63.0, 64.0) - beside).abs() < 20, "the map forgot what it scrolled past");
+    assert!((brightness(&pixels, 63.0, 64.0) - beside).abs() < 20, "the maps forgot what they scrolled past");
 
     // A track in snow that fills in over half a second is gone in a second.
     let mut look = world.get::<TerrainLook>(field).unwrap().clone();
@@ -507,6 +515,77 @@ fn a_track_maker_presses_a_track_into_snow_that_stays_until_it_fills_in() {
     world.get_mut::<Transform>(foot).unwrap().position.y = 0.5;
     let pixels = frames(&mut renderer, &mut world, 60, 0.0);
     assert!((brightness(&pixels, 63.0, 64.0) - beside).abs() < 20, "and fill in");
+}
+
+#[test]
+fn a_low_sun_across_a_track_shades_its_floor_and_one_along_it_does_not() {
+    use std::sync::Arc;
+    use voxear_render::{SurfaceLook, TrackMaker};
+    use voxear_terrain::surfaces::{WeightTile, Weights};
+    let Some(mut renderer) = renderer() else { return };
+    let mut world = World::new();
+    let material = renderer.add_material(&MaterialDesc { base_color: [0.9, 0.9, 0.9, 1.0], ..MaterialDesc::default() });
+    let snow = SurfaceLook {
+        material: material.unwrap(),
+        size: 4.0,
+        sharpness: 0.0,
+        triplanar: false,
+        tracks: 1.0,
+        fills_in: 0.0,
+        liquid: voxear_terrain::surfaces::Liquid::None,
+        glitter: false,
+        leafy: false,
+        mixed: false,
+        tint: 0,
+        repeats: Default::default(),
+    };
+    let weights = Weights::from_tiles(1, 1, vec![Arc::new(WeightTile::all(0))]);
+    let terrain = Terrain { weights: Some(Arc::new(weights)), ..Terrain::new(Heightmap::flat(1, 1, 0.5, 0.0)) };
+    let plain = renderer.add_material(&MaterialDesc::default()).unwrap();
+    world.spawn((
+        terrain,
+        TerrainLook { surfaces: vec![snow].into(), ..TerrainLook::new(plain, 4.0) },
+        Transform::default(),
+    ));
+    look_down(&mut world, 6.0);
+    // The sun 25 degrees up, from +z: across a track along x.
+    let sun_from = |from: Vec3| {
+        let toward = (Vec3::new(-from.x, -25f32.to_radians().tan(), -from.z)).normalize();
+        Transform::new(Vec3::ZERO, Quat::from_rotation_arc(Vec3::Z, toward), Vec3::ONE)
+    };
+    let sun = world.spawn((Light::directional(Vec3::ONE, 3.0), sun_from(Vec3::Z)));
+    let foot =
+        world.spawn((TrackMaker { width: 0.5, depth: 0.15 }, Transform::from_position(Vec3::new(62.0, 0.0, 64.0))));
+    let mut time = 0.0;
+    let mut frames = |renderer: &mut Renderer, world: &mut World, count: u32, walk: f32| {
+        for _ in 0..count {
+            time += 1.0 / 60.0;
+            if let Some(transform) = world.get_mut::<Transform>(foot) {
+                transform.position.x += walk;
+            }
+            renderer.render(world, time).expect("frame renders");
+        }
+        renderer.read_pixels().expect("pixels").2
+    };
+    frames(&mut renderer, &mut world, 20, 0.2);
+    world.get_mut::<Transform>(foot).unwrap().position.y = 0.5;
+    let across = frames(&mut renderer, &mut world, 4, 0.0);
+    keep_image("terrain tracks sun across.png", &across);
+    world.insert(sun, sun_from(Vec3::X));
+    let along = frames(&mut renderer, &mut world, 4, 0.0);
+    keep_image("terrain tracks sun along.png", &along);
+    let brightness = |pixels: &[u8], x: f32, z: f32| {
+        let (u, v) = from_above(6.0, x, z);
+        rgb_at(pixels, u, v).iter().sum::<i32>()
+    };
+    let (floor_across, floor_along) = (brightness(&across, 64.0, 64.0), brightness(&along, 64.0, 64.0));
+    let (beside_across, beside_along) = (brightness(&across, 64.0, 65.5), brightness(&along, 64.0, 65.5));
+    println!("floor {floor_across} across, {floor_along} along; beside {beside_across} and {beside_along}");
+    assert!((beside_across - beside_along).abs() < beside_along / 8, "the ground beside lit alike");
+    assert!(
+        floor_across < floor_along * 4 / 5,
+        "the floor shaded by the track's wall: {floor_across} against {floor_along}"
+    );
 }
 
 #[test]

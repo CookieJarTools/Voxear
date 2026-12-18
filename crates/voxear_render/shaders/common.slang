@@ -875,7 +875,7 @@ struct Pushes
 };
 
 // Tracks in the ground round the camera (src/tracks.rs, tracks.slang): TRACK_TEXELS a side, each how deep the ground
-// was pressed and when, holding the world's cells modulo its size.
+// was pressed and when, holding the world's cells modulo its size; then a far map as large, of coarser texels.
 static const uint TRACK_TEXELS = 1024;
 static const uint MAX_TRACK_MAKERS = 64;
 
@@ -892,6 +892,11 @@ struct Tracks
     // The map holds nothing to keep yet.
     uint fresh;
     uint pad;
+    // The far map's corner now and last frame, in its texels, and how wide they are.
+    int2 farOrigin;
+    int2 farLastOrigin;
+    float farTexel;
+    uint3 farPad;
 };
 
 // Trails on water (src/water_trails.rs): the bodies that stir the water this frame, the water's flow round the

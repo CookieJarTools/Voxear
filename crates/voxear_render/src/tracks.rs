@@ -12,6 +12,12 @@
 //! texels that came into view, then presses each Track Maker's path since
 //! last frame into it (`shaders/tracks.slang`). The terrain's shaders read
 //! it to lower the ground and bend its light (`shaders/terrain.slang`).
+//!
+//! Beside it, in the same buffer, a far map of as many texels each
+//! `FAR_TRACK_TEXEL` wide keeps tracks four times as far off, coarser: each
+//! Track Maker presses into both, so a track the near map scrolls past is
+//! still in the far one, and the ground reads the near map where it has it
+//! and the far one past it.
 
 use std::collections::HashMap;
 
@@ -31,6 +37,8 @@ use crate::{
 pub const TRACK_TEXELS: u32 = 1024;
 /// How wide each texel is, in metres: the map spans 64 m round the camera.
 pub const TRACK_TEXEL: f32 = 1.0 / 16.0;
+/// How wide each of the far map's texels is: it spans 256 m.
+pub const FAR_TRACK_TEXEL: f32 = 0.25;
 /// The most Track Makers that press into the ground in a frame, the nearest
 /// to the camera first.
 pub const MAX_TRACK_MAKERS: usize = 64;
@@ -62,8 +70,13 @@ impl Default for TrackMaker {
 /// The track map's corner, in texels from the world's origin along x and
 /// z, for a camera at `camera`: the camera in its middle.
 pub fn window(camera: Vec3) -> [i32; 2] {
+    window_of(camera, TRACK_TEXEL)
+}
+
+/// A map's corner for texels `texel` wide, the camera in its middle.
+fn window_of(camera: Vec3, texel: f32) -> [i32; 2] {
     let half = (TRACK_TEXELS / 2) as i32;
-    [(camera.x / TRACK_TEXEL).floor() as i32 - half, (camera.z / TRACK_TEXEL).floor() as i32 - half]
+    [(camera.x / texel).floor() as i32 - half, (camera.z / texel).floor() as i32 - half]
 }
 
 /// What presses into the ground this frame, as `shaders/tracks.slang` reads
@@ -85,13 +98,18 @@ pub struct GpuTracks {
     /// frame, when every texel is cleared.
     pub fresh: u32,
     pub _pad: u32,
+    /// The far map's corner now and last frame, in its texels.
+    pub far_origin: [i32; 2],
+    pub far_last_origin: [i32; 2],
+    pub far_texel: f32,
+    pub _far_pad: [u32; 3],
 }
 
 impl GpuTracks {
     /// Whether the map changes this frame: something presses into it, it
     /// scrolls, or it has nothing yet.
     pub fn changes(&self) -> bool {
-        self.count > 0 || self.origin != self.last_origin || self.fresh != 0
+        self.count > 0 || self.origin != self.last_origin || self.far_origin != self.far_last_origin || self.fresh != 0
     }
 }
 
@@ -111,6 +129,7 @@ pub type Maker = (Entity, Vec3, f32, TrackMaker);
 pub struct TrackMemory {
     last: HashMap<Entity, (Vec3, f32)>,
     origin: Option<[i32; 2]>,
+    far_origin: [i32; 2],
 }
 
 impl TrackMemory {
@@ -118,34 +137,46 @@ impl TrackMemory {
     /// everything (see `voxear_scene::WorldOrigin`), and the map with them
     /// when that is a whole number of maps' widths, as the default step is:
     /// each texel keeps its place in the map. Moved by any other amount, the
-    /// map starts again.
+    /// map starts again; the far map likewise, by its own widths.
     pub fn shift(&mut self, by: Vec3) {
         for (at, _) in self.last.values_mut() {
             *at += by;
         }
-        let texels = [by.x, by.z].map(|metres| metres / TRACK_TEXEL);
-        let whole = texels.iter().all(|t| t.fract() == 0.0 && (*t as i64).rem_euclid(TRACK_TEXELS as i64) == 0);
-        if let Some(origin) = self.origin.as_mut().filter(|_| whole) {
-            *origin = [origin[0] + texels[0] as i32, origin[1] + texels[1] as i32];
+        let whole = |texel: f32| {
+            let texels = [by.x, by.z].map(|metres| metres / texel);
+            let whole = texels.iter().all(|t| t.fract() == 0.0 && (*t as i64).rem_euclid(TRACK_TEXELS as i64) == 0);
+            whole.then_some(texels.map(|t| t as i32))
+        };
+        match (whole(TRACK_TEXEL), whole(FAR_TRACK_TEXEL), self.origin.as_mut()) {
+            (Some(near), Some(far), Some(origin)) => {
+                *origin = [origin[0] + near[0], origin[1] + near[1]];
+                self.far_origin = [self.far_origin[0] + far[0], self.far_origin[1] + far[1]];
+            }
+            _ => self.origin = None,
         }
     }
 
     /// This frame's presses for a camera at `camera`, from `makers`, the
     /// nearest first, each from where it was last frame to where it is now:
-    /// only those over the map.
+    /// only those over the far map.
     pub fn frame(&mut self, camera: Vec3, mut makers: Vec<Maker>) -> GpuTracks {
         let origin = window(camera);
+        let far_origin = window_of(camera, FAR_TRACK_TEXEL);
         let mut gpu = GpuTracks {
             origin,
             last_origin: self.origin.unwrap_or(origin),
             texel: TRACK_TEXEL,
             fresh: u32::from(self.origin.is_none()),
+            far_origin,
+            far_last_origin: self.origin.map_or(far_origin, |_| self.far_origin),
+            far_texel: FAR_TRACK_TEXEL,
             ..GpuTracks::default()
         };
         self.origin = Some(origin);
+        self.far_origin = far_origin;
         makers.sort_by(|a, b| a.1.distance_squared(camera).total_cmp(&b.1.distance_squared(camera)));
-        let span = TRACK_TEXELS as f32 * TRACK_TEXEL;
-        let corner = [origin[0] as f32 * TRACK_TEXEL, origin[1] as f32 * TRACK_TEXEL];
+        let span = TRACK_TEXELS as f32 * FAR_TRACK_TEXEL;
+        let corner = [far_origin[0] as f32 * FAR_TRACK_TEXEL, far_origin[1] as f32 * FAR_TRACK_TEXEL];
         let over = |at: Vec3, reach: f32| {
             (corner[0] - reach..corner[0] + span + reach).contains(&at.x)
                 && (corner[1] - reach..corner[1] + span + reach).contains(&at.z)
@@ -168,12 +199,15 @@ impl TrackMemory {
     }
 }
 
-/// Records the pass that clears what came into the map and presses this
-/// frame's tracks into it.
+/// How many bytes the near and far maps take: two floats a texel.
+pub const TRACK_BYTES: u64 = 2 * TRACK_TEXELS as u64 * TRACK_TEXELS as u64 * 8;
+
+/// Records the pass that clears what came into the maps and presses this
+/// frame's tracks into them.
 pub(crate) fn record(fg: &mut FrameGraph<'_>, (pipelines, push): (Pipelines, Push), texels: BufferId) {
     fg.add_pass("Tracks", &[], &[(texels, BufferAccess::ComputeWrite)], move |ctx| {
         bind(ctx, pipelines.tracks, vk::PipelineBindPoint::COMPUTE, &push);
-        unsafe { ctx.gpu.device.cmd_dispatch(ctx.cmd, (TRACK_TEXELS * TRACK_TEXELS).div_ceil(64), 1, 1) };
+        unsafe { ctx.gpu.device.cmd_dispatch(ctx.cmd, (2 * TRACK_TEXELS * TRACK_TEXELS).div_ceil(64), 1, 1) };
     });
 }
 
@@ -190,6 +224,26 @@ mod tests {
         assert_eq!((first.fresh, first.origin, first.last_origin), (1, [-512, -512], [-512, -512]));
         let next = memory.frame(Vec3::new(1.0, 0.0, 0.0), Vec::new());
         assert_eq!((next.fresh, next.origin, next.last_origin), (0, [-496, -512], [-512, -512]));
+        // The far map moves a texel of its own for four of the near map's.
+        assert_eq!((next.far_origin, next.far_last_origin, next.far_texel), ([-508, -512], [-512, -512], 0.25));
+        // Moved with the world's origin by a whole number of both maps' widths, both keep their texels.
+        memory.shift(Vec3::new(-512.0, 0.0, 0.0));
+        let shifted = memory.frame(Vec3::new(-511.0, 0.0, 0.0), Vec::new());
+        assert_eq!((shifted.fresh, shifted.origin, shifted.far_origin), (0, [-8688, -512], [-2556, -512]));
+        assert_eq!((shifted.last_origin, shifted.far_last_origin), ([-8688, -512], [-2556, -512]));
+        // By less, they start again.
+        memory.shift(Vec3::new(-64.0, 0.0, 0.0));
+        assert_eq!(memory.frame(Vec3::ZERO, Vec::new()).fresh, 1);
+    }
+
+    #[test]
+    fn makers_press_into_the_far_map_past_the_near_one() {
+        let mut memory = TrackMemory::default();
+        let maker = TrackMaker::default();
+        let far = (Entity::from_bits(8), Vec3::new(100.0, 0.0, 0.0), 0.0, maker);
+        assert_eq!(memory.frame(Vec3::ZERO, vec![far]).count, 1, "100 m off: past the near map, in the far one");
+        let past = (Entity::from_bits(8), Vec3::new(200.0, 0.0, 0.0), 0.0, maker);
+        assert_eq!(memory.frame(Vec3::ZERO, vec![past]).count, 0, "200 m off: past both");
     }
 
     #[test]
@@ -206,6 +260,7 @@ mod tests {
         assert_eq!(jumped.paths[0], [9.0, 1.0, 9.0, 1.0], "a dot where it landed");
         // One off the map presses nothing, nor does one with no depth.
         let far = (Entity::from_bits(8), Vec3::new(500.0, 0.0, 0.0), 0.0, maker);
+        // (500 m off is past the far map too.)
         let flat = (Entity::from_bits(9), Vec3::ZERO, 0.0, TrackMaker { depth: 0.0, ..maker });
         assert_eq!(memory.frame(Vec3::ZERO, vec![far, flat]).count, 0);
     }

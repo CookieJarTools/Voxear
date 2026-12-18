@@ -295,6 +295,10 @@ uint cascadeAt(Frame* frame, float3 position)
 // How much of the sun a terrain's surface takes where the sun's shadows do not reach, as terrainShading says: a face
 // of leaves there as much as a crown's leaves take where they do, most of them shaded by the others.
 static float terrainSunShare = 1.0;
+// How much of the sun reaches the floor of a terrain's tracks past their walls, as terrainTracks finds it, and how
+// far the floor lies from the ground drawn, in the world, for the depth the depth pass writes.
+static float terrainTrackSun = 1.0;
+static float3 terrainFloorShift = float3(0.0);
 // How much of the light from all round reaches a terrain's surface, as terrainShading says: a block's face less
 // towards the corners the blocks round it close in. Taken with the ambient occlusion pass's, the less of the two;
 // the sun's light is its shadow's to dim.
@@ -1557,6 +1561,7 @@ FragmentOut shadeSurface(VertexOut input, bool frontFacing)
     {
         shadow *= terrainSunShare;
     }
+    shadow *= terrainTrackSun;
 #endif
     // Lit by the light kept for blocks: a block's face by its corners', and anything else near blocks by the light
     // round the camera, a little out from its surface, so a cave is dark for what stands in it too. The sun then

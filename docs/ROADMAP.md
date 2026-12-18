@@ -3217,8 +3217,12 @@ is worked out on the CPU, the same on every machine; drawing, culling and erosio
   pressed into snow showing the ground, staying when lifted, forgotten when scrolled past, filling in). Manual:
   Tracks and Snow. Grass lies flat where a Track Maker trod, on any surface, standing up again over its kind's
   Springs back time (0 keeps it flat); blades turn down about their foot and stop swaying (GPU test: trodden blades
-  cover more ground from above, then stand again). Still to come: tracks in the shadows' and vertices' depth, and a
-  map that keeps tracks further off.
+  cover more ground from above, then stand again). Later: tracks in the depth and the sun's shade (the depth pass
+  writes the floor's depth, conservatively; a march from the floor toward the sun through the map shades it under a
+  track's wall at 6 cm, finer than shadow maps), and a far map of 25 cm texels, 256 m across, pressed alongside, so
+  tracks stay four times as far off. Tests: both maps' scrolling and the world's origin moving them; GPU (a track
+  kept after the near map scrolled past it, forgotten past the far one; a low sun across a track shading its floor,
+  along it not). A block world's faces take no tracks yet.
 - ~~**Wet ground, puddles, lava and glitter:**~~ done: a surface's Liquid (None, Wet, Puddles, Lava) and Glitter, so
   each goes where the surface covers, by rules, paint or a script's paint. Wet: darker and glossier. Puddles: water
   standing where the ground lies below the lowest of a ring round it (craters and ruts fill, slopes that dip drain),

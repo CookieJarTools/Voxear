@@ -5021,6 +5021,11 @@ placed state does not face. A door is driven by a circuit only where a part past
 levers are linked to keep their old toggling. Waits are the moment's, not saved: a world loaded mid-delay settles
 again from the next change.
 
+**Water inside parts.** A cell keeps one block, so a block of parts with water in it is the part with the fill
+`blocks::WET` (fills mean nothing else to parts in a world of cubes, and `Chunk::set` resets them). Flowing,
+meshing and the water queries read such a cell as a source of the world's first water block, so no other system
+needs to know; saves carry it as any fill.
+
 **Items blocks hold.** A held item is an ordinary `ItemDrop` Obj with a `Held` component naming its world of blocks
 and block (`voxear_engine::held_items`), so it is drawn, read and taken as any drop; the drops' update and `near`
 skip it, and `held_items::update` takes `Held` off once its block no longer holds, after which it falls. Saves keep

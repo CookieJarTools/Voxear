@@ -226,6 +226,24 @@ pub fn part_of(faces: &[BlockFaces], block: BlockId) -> u8 {
     faces.get(usize::from(block)).filter(|faces| !faces.water).map_or(0, |faces| faces.part)
 }
 
+/// The fill a block of parts has with water inside it, in a world of cubes:
+/// a slab, a stair or a fence standing in water, the water round it. To
+/// flowing it is a source; it is drawn, swum in and floated on as water (see
+/// [`BlockWorld::is_wet`]). A block put over it is dry again.
+pub const WET: Fill = 253;
+
+/// Whether block `block`, as full as `fill` says, is a block of parts with
+/// water inside it (see [`WET`]), in a world of cubes.
+pub fn is_wet_part(faces: &[BlockFaces], block: BlockId, fill: Fill) -> bool {
+    fill == WET && is_part(faces, block)
+}
+
+/// The block of water a block of parts with water inside it is drawn and
+/// flows as: the first water a world has.
+pub fn water_block(faces: &[BlockFaces]) -> Option<BlockId> {
+    faces.iter().position(|faces| faces.water).map(|at| at as BlockId)
+}
+
 /// Whether water flowing keeps out of block `block`: ground, and every
 /// block of parts, those walked through too.
 pub fn keeps_water_out(faces: &[BlockFaces], block: BlockId) -> bool {
@@ -818,7 +836,7 @@ impl BlockWorld {
     /// ground is between.
     pub fn water_depth(&self, at: [f32; 3], reach: f32) -> Option<f32> {
         let (mut block, kind) = self.block_at(at);
-        let water = |block: [i32; 3]| is_water(&self.faces, self.blocks.get(block));
+        let water = |block: [i32; 3]| self.is_wet(block);
         if !water(block) {
             if kind != AIR {
                 return None;
@@ -843,8 +861,8 @@ impl BlockWorld {
             }
             block = next;
         }
-        // Drawn smooth, its surface stands where the smooth water's does.
-        let fill = self.blocks.fill(block);
+        // Drawn smooth, its surface stands where the smooth water's does; a block of parts is full of it.
+        let fill = if is_water(&self.faces, self.blocks.get(block)) { self.blocks.fill(block) } else { FULL };
         let height = match self.smooth {
             true => 0.5 + flow::smooth_surface(fill),
             false => f32::from(flow::water_height(fill).0) / 16.0,
@@ -863,10 +881,13 @@ impl BlockWorld {
     pub fn water_flow(&self, at: [f32; 3], reach: f32) -> Option<[f32; 3]> {
         self.water_depth(at, reach)?;
         let (mut block, _) = self.block_at(at);
-        let water = |block: [i32; 3]| is_water(&self.faces, self.blocks.get(block));
         // The block of water at the point, or the top of the water under it.
-        while !water(block) {
+        while !self.is_wet(block) {
             block[1] -= 1;
+        }
+        // A block of parts with water inside it is still.
+        if !is_water(&self.faces, self.blocks.get(block)) {
+            return Some([0.0; 3]);
         }
         let fill = self.blocks.fill(block);
         Some(match flow::Water::of(fill) {
@@ -900,8 +921,45 @@ impl BlockWorld {
     /// from the world's corner, and makes the faces again of every chunk a
     /// change reaches: its own, and those beside it whose faces it meets or
     /// shades. How many blocks changed.
+    /// A block of parts put where water stands still keeps the water inside
+    /// it (see [`WET`]), in a world of cubes.
     pub fn set_blocks(&mut self, changes: impl IntoIterator<Item = ([i32; 3], BlockId)>) -> usize {
-        self.set_cells(changes.into_iter().map(|(at, block)| (at, block, if block == AIR { EMPTY } else { FULL })))
+        let wets = !self.smooth && self.faces.iter().any(|faces| faces.water);
+        let cells: Vec<([i32; 3], BlockId, Fill)> = changes
+            .into_iter()
+            .map(|(at, block)| {
+                let still = |at| self.is_water_at(at) && flow::Water::of(self.blocks.fill(at)) == flow::Water::Source;
+                let fill = match block {
+                    AIR => EMPTY,
+                    _ if wets && is_part(&self.faces, block) && (still(at) || self.is_wet(at)) => WET,
+                    _ => FULL,
+                };
+                (at, block, fill)
+            })
+            .collect();
+        self.set_cells(cells)
+    }
+
+    /// Whether the block at `at` is water: a block of water, or a block of
+    /// parts with water inside it (see [`WET`]).
+    pub fn is_wet(&self, at: [i32; 3]) -> bool {
+        let block = self.blocks.get(at);
+        is_water(&self.faces, block) || !self.smooth && is_wet_part(&self.faces, block, self.blocks.fill(at))
+    }
+
+    fn is_water_at(&self, at: [i32; 3]) -> bool {
+        is_water(&self.faces, self.blocks.get(at))
+    }
+
+    /// Puts water inside the block of parts at `at`, or takes it out, in a
+    /// world of cubes with water: whether it changed. A block that is no
+    /// block of parts is left as it is.
+    pub fn set_wet(&mut self, at: [i32; 3], wet: bool) -> bool {
+        let block = self.blocks.get(at);
+        if self.smooth || !is_part(&self.faces, block) || water_block(&self.faces).is_none() {
+            return false;
+        }
+        self.set_cells([(at, block, if wet { WET } else { FULL })]) > 0
     }
 
     /// Puts each block of `changes` in place, as [`BlockWorld::set_blocks`]

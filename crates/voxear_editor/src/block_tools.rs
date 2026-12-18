@@ -35,7 +35,7 @@ use voxear_terrain::blocks::{
     BlockFaces, BlockHit, BlockMap, BlockWorld,
     block::Liquid,
     chunk::{AIR, BlockId, Fill},
-    is_water,
+    is_part, is_water,
     shape::{Around, BlockState, PartBox, StateUse, UseKind, part_boxes, placed_state, turned_on},
     smooth::{self, Ball},
     usable::use_kind,
@@ -389,8 +389,17 @@ impl BlockTools {
                 Some((at, wanted))
             })
             .collect();
+        // Water painted over a block of parts goes inside it.
+        let wetted: Vec<[i32; 3]> = match brush == BlockBrush::Paint && water(picked) {
+            true => changes.iter().filter(|(at, _)| is_part(&faces, map.get(*at))).map(|(at, _)| *at).collect(),
+            false => Vec::new(),
+        };
+        let changes = changes.into_iter().filter(|(at, _)| !wetted.contains(at));
         let Some(blocks) = game.engine.world.get_mut::<BlockWorld>(entity) else { return middle };
         blocks.set_blocks(changes);
+        for at in wetted {
+            blocks.set_wet(at, true);
+        }
         middle
     }
 

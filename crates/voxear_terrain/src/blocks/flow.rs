@@ -17,6 +17,9 @@
 //! nothing and every machine flows the same. Water stays within the
 //! chunks its world reaches.
 //!
+//! A block of parts with water inside it (see `WET`) feeds the water beside
+//! and under it as a source does, in a world of cubes.
+//!
 //! A block of flowing water keeps how high it stands and the way up from it
 //! in its fill (see `chunk::Fill`), so saves and the network carry it as
 //! they carry any change of a block.
@@ -26,7 +29,7 @@ use std::collections::BTreeSet;
 use super::{
     BlockFaces, BlockMap,
     chunk::{AIR, BlockId, CHUNK, EMPTY, FULL, Fill, depth_of, fill_of},
-    is_ground, is_water, keeps_water_out,
+    is_ground, is_water, is_wet_part, keeps_water_out, water_block,
 };
 
 /// How many blocks water runs on sideways from what feeds it.
@@ -225,7 +228,15 @@ pub fn step(
     let inside = |at: [i32; 3]| (0..3).all(|i| (low[i]..=high[i]).contains(&at[i]));
     // Past the world's chunks is as good as ground: water goes no further.
     let block = |at: [i32; 3]| inside(at).then(|| map.get(at));
-    let water = |at: [i32; 3]| block(at).filter(|&b| is_water(faces, b)).map(|b| (b, Water::of(map.fill(at))));
+    // A block of parts with water inside it is a source of the world's water.
+    let wet = if smooth { None } else { water_block(faces) };
+    let water = |at: [i32; 3]| {
+        let b = block(at)?;
+        match is_water(faces, b) {
+            true => Some((b, Water::of(map.fill(at)))),
+            false => wet.filter(|_| is_wet_part(faces, b, map.fill(at))).map(|kind| (kind, Water::Source)),
+        }
+    };
     let on_ground = |at: [i32; 3]| block(at).is_none_or(|b| keeps_water_out(faces, b));
     // What water can stand on: ground, or more water that is not falling away under it.
     let held = |at: [i32; 3]| on_ground(at) || water(at).is_some_and(|(_, water)| water != Water::Falling);
@@ -322,6 +333,52 @@ mod tests {
     /// many it took.
     fn settle(world: &mut BlockWorld, steps: usize) -> usize {
         (1..=steps).find(|_| world.flow() == 0 && world.flowing.is_empty()).expect("settled")
+    }
+
+    #[test]
+    fn a_slab_put_into_still_water_keeps_it_feeds_a_hole_beside_it_and_dries_when_it_is_taken_out() {
+        use crate::blocks::{WET, block::BlockShape, is_wet_part, mesh};
+        // Stone 1, water 2, a stone slab 3.
+        let mut file = BlockFile { blocks: vec![BlockKind::colored("Stone", [0.5; 3])], ..BlockFile::default() };
+        file.blocks.push(BlockKind { water: true, ..BlockKind::colored("Water", [0.04, 0.46, 0.33]) });
+        file.blocks.push(BlockKind { shape: BlockShape::Slab, ..BlockKind::colored("Slab", [0.6; 3]) });
+        let faces = file.faces().1;
+        // A floor of stone, walled, with a block of still water on it at x = 2, and a slab put on dry floor.
+        let mut map = BlockMap::default();
+        for z in 0..8 {
+            for x in 0..8 {
+                map.set([x, 0, z], 1);
+            }
+        }
+        map.set([2, 1, 2], 2);
+        let mut world = BlockWorld::new(map, &faces, 1.0);
+        let slab = 3;
+        world.set_blocks([([2, 1, 2], slab), ([5, 1, 5], slab)]);
+        assert_eq!(world.blocks.fill([2, 1, 2]), WET, "put into still water");
+        assert!(world.is_wet([2, 1, 2]) && !world.is_wet([5, 1, 5]), "the dry one is dry");
+        // It feeds the floor round it as a source would.
+        settle(&mut world, 200);
+        let water =
+            |world: &BlockWorld, at: [i32; 3]| (world.blocks.get(at) == 2).then(|| Water::of(world.blocks.fill(at)));
+        assert_eq!(water(&world, [3, 1, 2]), Some(Water::Flowing { level: 7, up: 2 }));
+        assert_eq!(water(&world, [2, 1, 4]), Some(Water::Flowing { level: 6, up: 2 }));
+        // It is swum in, still, and its top stands at its block's.
+        let depth = world.water_depth([2.5, 1.2, 2.5], 0.0).unwrap();
+        assert!((depth - 0.8).abs() < 1e-4, "{depth}");
+        assert_eq!(world.water_flow([2.5, 1.2, 2.5], 0.0), Some([0.0; 3]));
+        // It is drawn as water where it meets the air over it, as the slab under that water is; the dry one is not.
+        let drawn = mesh::mesh_chunk(&world.blocks, [0, 0, 0], &faces);
+        assert!(drawn.water().1 > 0);
+        // The water taken out, the floor round it dries.
+        assert!(world.set_wet([2, 1, 2], false) && !world.set_wet([2, 1, 2], false));
+        assert!(!world.set_wet([2, 0, 2], true), "stone holds no water");
+        settle(&mut world, 200);
+        assert_eq!(water(&world, [3, 1, 2]), None);
+        // Put back, and a block put over it, dry again.
+        assert!(world.set_wet([2, 1, 2], true));
+        world.set_blocks([([2, 1, 2], 1)]);
+        assert!(!is_wet_part(&faces, world.blocks.get([2, 1, 2]), world.blocks.fill([2, 1, 2])));
+        assert!(!world.is_wet([2, 1, 2]));
     }
 
     #[test]

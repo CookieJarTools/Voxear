@@ -43,7 +43,7 @@ use crate::ui::{
     ui_style, ui_text, ui_value, ui_visible,
 };
 
-pub(crate) const API_VERSION: u32 = 111;
+pub(crate) const API_VERSION: u32 = 112;
 
 /// Engine functions scripts call.
 #[repr(C)]
@@ -744,6 +744,8 @@ pub(crate) struct NativeApi {
     pub lobby_call: unsafe extern "C" fn(what: i32, text: *const u8, len: i32, out: *mut u8, capacity: i32) -> i32,
     /// `Blocks.Hold`, `Blocks.HeldAt` and `Blocks.Holds`: an item a block holds.
     pub block_hold: unsafe extern "C" fn(what: i32, at: *const [f32; 3], item: *const u8, len: i32, count: i32) -> u64,
+    /// `Blocks.IsWet` and `Blocks.SetWet`: water inside a block of parts.
+    pub block_wet: unsafe extern "C" fn(what: i32, at: *const [f32; 3]) -> i32,
 }
 
 /// What scripts asked of shader packs, for the engine to do after the frame.
@@ -2527,6 +2529,7 @@ pub(crate) fn native_api(time: *const Time) -> NativeApi {
         voxel_print_fits: crate::voxels::voxel_print_fits,
         lobby_call: crate::lobby::lobby_call,
         block_hold: crate::blocks::block_hold,
+        block_wet: crate::blocks::block_wet,
     }
 }
 

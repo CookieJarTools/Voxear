@@ -86,7 +86,7 @@ use super::flow::Water;
 use super::light::{LightAt, Passes, passes};
 use super::{
     BlockFaces, BlockMap,
-    chunk::{AIR, BlockId, CHUNK, Fill},
+    chunk::{AIR, BlockId, CHUNK, FULL, Fill},
     PART_DRAWN, PART_HANGS, PART_SOLID, PART_TALL, any_covered, connects, covers,
     file::{JOINS_BOTTOM, JOINS_SIDES, JOINS_TOP, MIXED_LOOK},
     hides, is_bushy, is_ground, is_part, is_see_through, is_vine, is_water, part_of,
@@ -716,7 +716,10 @@ pub fn mesh_lit(
         mesh_parts(&mut mesh, &block, &hidden_from, faces, &|at: [i32; 3]| map.get(at), corner);
     }
     mesh.buckets[FACINGS + 2] = mesh.quads.len() as u32;
-    if chunk.may_hold(|block| is_water(faces, block)) {
+    // A block of parts with water inside it is drawn as a block of the world's water round its parts.
+    let wet_water = super::water_block(faces).filter(|_| any_part);
+    let wet_here = wet_water.is_some() && chunk.fills().is_some_and(|fills| fills.contains(&super::WET));
+    if chunk.may_hold(|block| is_water(faces, block)) || wet_here {
         let made = held(key, made);
         // Water shows a face against a block of parts but where its side is covered whole.
         let open = |beyond: BlockId| {
@@ -729,7 +732,10 @@ pub fn mesh_lit(
             |key: [i32; 3]| map.chunk(key).and_then(|chunk| chunk.fills()).is_some_and(|f| f.contains(&falling));
         let beside = |d: i32| (-1..=1).any(|dy| (-1..=1).any(|dz| holds([key[0] + d, key[1] + dy, key[2] + dz])));
         let falls = (-1..=1).any(beside);
-        let fill = fills(map, key);
+        let filled = fills(map, key);
+        let wet = |p: [i32; 3]| wet_water.filter(|_| super::is_wet_part(faces, block(p), filled(p)));
+        let block = |p: [i32; 3]| wet(p).unwrap_or_else(|| block(p));
+        let fill = |p: [i32; 3]| if wet(p).is_some() { FULL } else { filled(p) };
         let lit = |p: [i32; 3]| lights.as_ref().map_or(0, |lights| lights[padded_at(p)]);
         mesh.quads.extend(water_quads((&block, &fill), faces, |at, beyond| open(beyond) && made(at), falls, &lit));
         if holds(key) {

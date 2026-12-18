@@ -461,6 +461,30 @@ pub(crate) unsafe extern "C" fn block_hold(
     .unwrap_or(0)
 }
 
+/// `Blocks.IsWet` (`what` 0): 1 where the block at `at`, a point in metres,
+/// is water: a block of water, or a block of parts with water inside it.
+/// `Blocks.SetWet` (`what` 1 to put water in, 2 to take it out): 1 where the
+/// block of parts at `at` changed (see `voxear_terrain::blocks::WET`).
+pub(crate) unsafe extern "C" fn block_wet(what: i32, at: *const [f32; 3]) -> i32 {
+    if at.is_null() {
+        return 0;
+    }
+    let at = Vec3::from(unsafe { *at });
+    with_world(|world| {
+        let (entity, place) = block_place(world, at)?;
+        if what == 0 {
+            return Some(i32::from(world.get::<BlockWorld>(entity)?.is_wet(place)));
+        }
+        // Kept as built from the first change, so a save holds only what changed since.
+        if !world.has::<BuiltBlocks>(entity) {
+            let built = world.get::<BlockWorld>(entity)?.blocks.clone();
+            world.insert(entity, BuiltBlocks(built));
+        }
+        Some(i32::from(world.get_mut::<BlockWorld>(entity)?.set_wet(place, what == 1)))
+    })
+    .unwrap_or(0)
+}
+
 /// `Blocks.LinksFrom`: the middles, in metres, of the blocks the lever or
 /// button at `from` drives, written into `out` as many as fit in
 /// `capacity`: how many there are.

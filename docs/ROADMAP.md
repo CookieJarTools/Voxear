@@ -4132,8 +4132,16 @@ is worked out on the CPU, the same on every machine; drawing, culling and erosio
       it when broken; a C# script.
       - Not done: an item held is drawn as a drop is, a small turning-free block, not laid or hung as its block
         would show it (a sword on a rack, a picture on a wall).
-    - Later: water inside part blocks, part shapes in Voxel Terrain, small-cube faces on parts, a box model's own
-      pictures and clips as a block.
+    - **Water inside part blocks:** done: a block of parts whose fill is `WET` holds still water, in a world of
+      cubes. `set_blocks` keeps the water of a still source it is put on; flowing reads it as a source of the
+      world's first water (`water_block`); the chunk mesher draws water round its parts as a block of water;
+      `BlockWorld::is_wet` makes `water_depth` and `water_flow` (swimming, floating) find it; saves and the network
+      carry it with the cell's fill. `BlockWorld::set_wet`; C# `Blocks.IsWet`, `SetWet`; the Paint brush with water
+      over parts. Tests: a slab put in water feeding the floor round it, drawn, swum, then dried; a C# script with
+      the wet stair coming back from its edits.
+      - Not done: smooth worlds; a wet part's water is a whole block's, even round a slab's empty half.
+    - Later: part shapes in Voxel Terrain, small-cube faces on parts, a box model's own pictures and clips as a
+      block.
 - **Smooth voxel terrain**, in parts: smooth ground you can see, stand on, generate and build on; a floating
   origin. Planets (ground all round a middle, with gravity towards it) were built here and taken out again.
   - ~~**Voxel Terrain:**~~ done: a Block World drawn smooth (`BlockFile::smooth`, `BlockWorld::smooth`). Each chunk

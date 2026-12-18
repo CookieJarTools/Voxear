@@ -1,7 +1,8 @@
 //! Scripts and blocks of parts: a door put down takes its upper block, a
 //! lever linked to it opens it, a stair is set in a state and read back, a
 //! door kept locked by a listener stays shut, and the states and the link
-//! come back from the changes' bytes; a shelf holds a book. Builds a copy of Hello with a world of
+//! come back from the changes' bytes; a shelf holds a book; a stair put into
+//! water keeps it. Builds a copy of Hello with a world of
 //! blocks and a door, a lever and a stair; skips itself without .NET and
 //! the managed build.
 
@@ -24,6 +25,7 @@ public sealed class Keeper : Behaviour
 	private readonly Vector3 lever = new(10.5f, 8.5f, 4.5f);
 	private readonly Vector3 stair = new(12.5f, 8.5f, 4.5f);
 	private readonly Vector3 shelf = new(14.5f, 8.5f, 4.5f);
+	private readonly Vector3 pool = new(16.5f, 8.5f, 4.5f);
 
 	protected override void Start()
 	{
@@ -46,7 +48,7 @@ public sealed class Keeper : Behaviour
 				Build();
 				break;
 			case 3:
-				Log.Info($"applied {Blocks.ApplyEdits(kept)}, door open {Blocks.StateAt(door).Open}, links {Blocks.LinksFrom(lever).Count}");
+				Log.Info($"applied {Blocks.ApplyEdits(kept)}, door open {Blocks.StateAt(door).Open}, links {Blocks.LinksFrom(lever).Count}, wet {Blocks.IsWet(pool)}");
 				break;
 		}
 	}
@@ -74,10 +76,15 @@ public sealed class Keeper : Behaviour
 		var held = Blocks.Hold(shelf, book, 2);
 		Log.Info($"holds {Blocks.Holds(shelf)}, stair holds {Blocks.Holds(stair)}, again {Blocks.Hold(shelf, book).IsValid}");
 		Log.Info($"held {Blocks.HeldAt(shelf) == held} {held.Item?.Name} {held.Count}, over {held.Position.Y > 9f}");
+		Blocks.Set(pool, Block.Load("Blocks/Water.block"));
+		Blocks.Set(pool, stairs, new BlockState(BlockFacing.North));
+		Log.Info($"wet {Blocks.IsWet(pool)}, stair wet {Blocks.IsWet(stair)}, dried {Blocks.SetWet(pool, false)}, now {Blocks.IsWet(pool)}");
+		Blocks.SetWet(pool, true);
 		kept = Blocks.CaptureEdits();
 		Log.Info($"captured {kept.Length} bytes");
 		Blocks.Unlink(lever);
 		Blocks.SetState(door, Blocks.StateAt(door) with { Open = false }, animate: false);
+		Blocks.SetWet(pool, false);
 		Log.Info($"shut {!Blocks.StateAt(door).Open}, links {Blocks.LinksFrom(lever).Count}");
 	}
 }
@@ -132,6 +139,7 @@ fn scripts_put_down_use_and_link_blocks_of_parts_and_their_states_come_back() {
     std::fs::write(dir.path().join("Blocks/Door.block"), "color = [0.5, 0.35, 0.2]\nshape = \"door\"\n").unwrap();
     std::fs::write(dir.path().join("Blocks/Lever.block"), "color = [0.4, 0.4, 0.4]\nshape = \"lever\"\n").unwrap();
     std::fs::write(dir.path().join("Blocks/Stairs.block"), "color = [0.6, 0.6, 0.6]\nshape = \"stairs\"\n").unwrap();
+    std::fs::write(dir.path().join("Blocks/Water.block"), "color = [0.04, 0.46, 0.33]\nliquid = \"water\"\n").unwrap();
     std::fs::write(dir.path().join("Blocks/Shelf.block"), "color = [0.6, 0.45, 0.3]\nholds = true\n").unwrap();
     std::fs::create_dir_all(dir.path().join("Items")).unwrap();
     std::fs::write(dir.path().join("Items/Book.asset"), "type = \"Voxear.Item\"\n").unwrap();
@@ -159,9 +167,11 @@ fn scripts_put_down_use_and_link_blocks_of_parts_and_their_states_come_back() {
     assert!(said("used 1"), "only the lever was used: {lines:?}");
     assert!(said("holds True, stair holds False, again False"), "{lines:?}");
     assert!(said("held True Book 2, over True"), "a shelf holds a book on its top: {lines:?}");
+    assert!(said("wet True, stair wet False, dried True, now False"), "a stair put into water keeps it: {lines:?}");
     let bytes: usize =
         lines.iter().find_map(|line| line.strip_prefix("captured ")?.strip_suffix(" bytes")?.parse().ok()).unwrap();
     assert!(bytes < 600, "doors, a lever, a stair, a link and a shelf with its book in {bytes} bytes");
     assert!(said("shut True, links 0"), "{lines:?}");
-    assert!(said("applied True, door open True, links 1"), "the open door and its link come back: {lines:?}");
+    let back = said("applied True, door open True, links 1, wet True");
+    assert!(back, "the open door, its link and the wet stair come back: {lines:?}");
 }

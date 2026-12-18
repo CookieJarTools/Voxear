@@ -274,6 +274,45 @@ A player uses blocks with a **Block User** on its Obj: when its **Use** action i
 
 A lever or a button drives the blocks it is **linked** to, as far as 64 blocks off: on, a linked door opens; off, it shuts. Link them with the Build tool's **Link** brush, or from a script. Links are saved with the world's changes.
 
+### Signals
+
+Past levers and buttons, a block can be part of a circuit: its **Signal** under **Use** says which part. A circuit is worked out again whenever something in it changes, so a dungeon's traps and doors answer the moment they are stepped on.
+
+| Signal | What it does |
+| --- | --- |
+| Pressure Plate | On while something stands on it: a player, a mob, an item lying there or a body |
+| Wire | Carries a signal to every wire it touches, and on to what those touch |
+| Delay | Sends on what comes in to it after its **Delay**, in seconds: turned on, it turns on that long after; turned off, it turns off that long after |
+| And Gate | On while every signal into it is |
+| Or Gate | On while any signal into it is |
+| Not Gate | On while no signal into it is |
+| Xor Gate | On while an odd number of the signals into it are |
+
+A lever or a button that is on, and a plate something stands on, give a signal to the wires, delays and gates beside them. A delay and a gate take their signals in from every side but their front and send theirs out of the front, the way whoever put them down looked. A link carries a signal too, from any part of a circuit to the block it is linked to, as far as 64 blocks off.
+
+A door, a trap door, a fence gate, or a block of its own boxes with a motion, opens while a signal reaches it and shuts when none does: one a wire touches, a delay or a gate points into, or a plate, a wire, a delay or a gate is linked to. A door that only levers and buttons are linked to is driven by them as before, each lever opening it on and shutting it off.
+
+A part shows whether it is on by its state, as a lever does: a plate made of its own boxes with a **Motion** sinks, and a gate can move a box. A circuit looping into itself through gates alone, with no delay, is worked out at most 64 times a change and left as it ends.
+
+A plate, wire and delay in a block's file, each a thin box on the floor:
+
+```toml
+signal = "plate"
+shape = "boxes"
+[[boxes]]
+from = [1, 0, 1]
+to = [15, 1, 15]
+```
+
+```toml
+signal = "delay"
+press_time = 0.5
+shape = "boxes"
+[[boxes]]
+from = [0, 0, 0]
+to = [16, 2, 16]
+```
+
 ### Motion
 
 A block that opens or turns on moves there smoothly by its **Motion**: a few keys over time. While it moves, it is drawn turning about its hinge, or sinking, as its keys say, and every player sees it move alike. Its collision is where it ends at once.

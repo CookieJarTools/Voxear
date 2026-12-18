@@ -400,10 +400,20 @@ pub(crate) unsafe extern "C" fn block_placed_state(
 /// `Blocks.Unlink` (`what` 1) takes that link away, and with `what` 2 every
 /// link from `from`. 1 where something changed, 0 where nothing did.
 pub(crate) unsafe extern "C" fn block_link(what: i32, from: *const [f32; 3], to: *const [f32; 3]) -> i32 {
-    if from.is_null() || (what != 2 && to.is_null()) {
+    if from.is_null() || (what < 2 && to.is_null()) {
         return 0;
     }
     let from = Vec3::from(unsafe { *from });
+    if what == 3 {
+        use voxear_terrain::blocks::signals;
+        return with_world(|world| {
+            let (entity, at) = block_place(world, from)?;
+            let blocks = world.get::<BlockWorld>(entity)?;
+            let on = signals::powered(&blocks.blocks, &blocks.faces, &blocks.links, at, &blocks.plates);
+            Some(i32::from(on))
+        })
+        .unwrap_or(0);
+    }
     let to = if to.is_null() { None } else { Some(Vec3::from(unsafe { *to })) };
     with_world(|world| {
         let (entity, start) = block_place(world, from)?;

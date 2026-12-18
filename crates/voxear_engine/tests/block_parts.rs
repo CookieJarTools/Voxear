@@ -4,7 +4,9 @@
 //! a generated world's structures put their doors down turned as each
 //! structure stands; and a block of parts painted keeps its shape and the
 //! way it stands, a generated slab becoming the painted block's slab; and
-//! an item dropped on a slab rests on its top, half a block down.
+//! an item dropped on a slab rests on its top, half a block down; and a
+//! pressure plate an item lies on opens a door down a wire, and a delay
+//! opens one a while after the lever behind it.
 
 use voxear_engine::{Engine, Game, Project};
 use voxear_terrain::blocks::{
@@ -270,4 +272,60 @@ fn an_item_dropped_on_a_slab_rests_on_its_top_half_a_block_down() {
     assert!((on_low - 6.5).abs() < 1e-3, "on the low slab's top: {on_low}");
     assert!((on_high - 7.0).abs() < 1e-3, "on the high slab's: {on_high}");
     assert!((on_planks - 7.0).abs() < 1e-3, "on a whole block's: {on_planks}");
+}
+
+#[test]
+fn an_item_on_a_pressure_plate_opens_the_door_down_its_wire_and_a_delay_waits_before_it_sends_on() {
+    use voxear_engine::item_drops::drop_item;
+    use voxear_terrain::blocks::block::BlockShape;
+    let mut file = BlockFile::default();
+    file.ground.size = [16, 16];
+    file.ground.height = 6;
+    let dir = project(&file);
+    let flat = "shape = \"boxes\"\n[[boxes]]\nfrom = [0, 0, 0]\nto = [16, 1, 16]\n";
+    let blocks = [
+        ("Blocks/Plate.block", format!("color = [0.5, 0.5, 0.5]\nsignal = \"plate\"\n{flat}")),
+        ("Blocks/Wire.block", format!("color = [0.7, 0.1, 0.1]\nsignal = \"wire\"\n{flat}")),
+        ("Blocks/Delay.block", format!("color = [0.6, 0.6, 0.6]\nsignal = \"delay\"\npress_time = 0.5\n{flat}")),
+    ];
+    for (path, text) in blocks {
+        std::fs::write(dir.path().join(path), text).unwrap();
+    }
+    let mut game = Game::new(Project::open(dir.path()).unwrap(), Engine::new()).unwrap();
+    game.start(None).unwrap();
+    let entity = field(&game);
+    let flat = BlockState::default_for(BlockShape::Boxes);
+    put(&mut game, [4, 6, 8], "Blocks/Plate.block", flat);
+    put(&mut game, [5, 6, 8], "Blocks/Wire.block", flat);
+    put(&mut game, [6, 6, 8], "Blocks/Wire.block", flat);
+    put(&mut game, [7, 6, 8], "Blocks/Door.block", BlockState::default());
+    let tick = |game: &mut Game, frames: usize| {
+        for _ in 0..frames {
+            game.tick(1.0 / 60.0, None);
+        }
+    };
+    tick(&mut game, 10);
+    assert!(!state_at(&game, [7, 6, 8]).open, "shut with nothing on the plate");
+    // An item dropped on the plate: the plate sinks, the wire carries its signal, and the door opens whole.
+    let at = voxear_core::math::Vec3::new(4.5, 7.5, 8.5);
+    let item = drop_item(&mut game.engine.world, "Items/Stone.item", 1, at, voxear_core::math::Vec3::ZERO);
+    tick(&mut game, 90);
+    assert!(state_at(&game, [4, 6, 8]).is_moved() && state_at(&game, [5, 6, 8]).is_moved());
+    assert!(state_at(&game, [7, 6, 8]).open && state_at(&game, [7, 7, 8]).open, "the door opens, both its blocks");
+    assert!(voxear_engine::signals::powered(&game.engine.world, entity, [6, 6, 8]));
+    // Taken off, the door shuts again.
+    game.engine.world.despawn(item);
+    tick(&mut game, 5);
+    assert!(!state_at(&game, [7, 6, 8]).open && !state_at(&game, [5, 6, 8]).is_moved());
+
+    // A lever behind a delay that sends east, to a door: the door opens half a second after the lever.
+    put(&mut game, [10, 6, 12], "Blocks/Lever.block", BlockState::default_for(BlockShape::Lever));
+    put(&mut game, [11, 6, 12], "Blocks/Delay.block", BlockState { facing: BlockFacing::West, ..flat });
+    put(&mut game, [12, 6, 12], "Blocks/Door.block", BlockState::default());
+    tick(&mut game, 2);
+    voxear_engine::blocks::use_block(&mut game.engine.world, &mut game.content, entity, [10, 6, 12]).unwrap();
+    tick(&mut game, 15);
+    assert!(state_at(&game, [10, 6, 12]).on && !state_at(&game, [12, 6, 12]).open, "the delay waits");
+    tick(&mut game, 30);
+    assert!(state_at(&game, [11, 6, 12]).is_moved() && state_at(&game, [12, 6, 12]).open, "then sends on");
 }

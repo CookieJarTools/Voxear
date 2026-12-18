@@ -572,7 +572,8 @@ pub(crate) struct NativeApi {
     /// `BlockState.Placed`: the state a block of a shape is put down in against a face.
     pub block_placed_state:
         unsafe extern "C" fn(shape: i32, within: *const [f32; 3], normal: *const [f32; 3], look: *const [f32; 3]) -> i32,
-    /// `Blocks.Link` and `Blocks.Unlink`: a lever or a button linked to a block it drives, or not.
+    /// `Blocks.Link`, `Blocks.Unlink` and `Blocks.Powered`: a lever or a button linked to a block it drives, or not;
+    /// with `what` 3, whether a signal reaches the block at `from`.
     pub block_link: unsafe extern "C" fn(what: i32, from: *const [f32; 3], to: *const [f32; 3]) -> i32,
     /// `Blocks.LinksFrom`: the middles of the blocks a lever or a button drives.
     pub block_links: unsafe extern "C" fn(from: *const [f32; 3], out: *mut [f32; 3], capacity: i32) -> i32,

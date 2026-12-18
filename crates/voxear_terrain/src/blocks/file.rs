@@ -759,7 +759,7 @@ impl BlockFile {
         motions: &mut Vec<(Option<BlockMotion>, f32)>,
         faces: BlockFaces,
     ) -> BlockFaces {
-        if kind.removed || !shape.is_part() && !kind.part.usable {
+        if kind.removed || !shape.is_part() && !kind.part.usable && kind.part.signal.is_none() {
             return faces;
         }
         let state = BlockState::from_byte(kind.state).normalized(shape);
@@ -791,7 +791,8 @@ impl BlockFile {
         let motion = if motion < 64 { motion as u8 } else { 0 };
         let travel = kind.part.motion.as_ref().map_or(0, |motion| (motion.length() * 1000.0).round() as u16);
         let press = (kind.part.press_time * 100.0).round().clamp(0.0, 6000.0) as u16;
-        BlockFaces { state: state.to_byte(), part, covers, motion, custom, rest, travel, press, ..faces }
+        let signal = kind.part.signal;
+        BlockFaces { state: state.to_byte(), part, covers, motion, custom, rest, travel, press, signal, ..faces }
     }
 
     /// How many ways of drawing a face it has, of the `MAX_LOOKS` it can,

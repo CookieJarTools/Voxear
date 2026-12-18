@@ -438,7 +438,19 @@ pub const CALLS: &[CallInfo] = &[
         about: "The block at a point of the world, in metres, in a Block World: `obj`'s, or the first with one there. `shows` is the block it is drawn as where that is another, as grass under a block shows as its Covered block. `sky_light` and `block_light` are the light kept for the block, each from 0 to 15, in a world of cubes.",
         args: &[arg("at", ArgKind::Vector, "Metres, in the world."), maybe("obj", ArgKind::Obj, "The Block World.")],
         changes: false,
-        returns: "{ obj, cell, block, shows, sky_light, block_light }",
+        returns: "{ obj, cell, block, shows, sky_light, block_light, powered }",
+    },
+    CallInfo {
+        name: "blocks.link",
+        about: "Links the block at one point of the world, in metres, to the block at another in the same Block World, as a script's Blocks.Link does: a lever, a button, a pressure plate, a wire, a delay or a gate sends its signal along it, and a door, a trap door or a gate there opens while one comes. With `unlink`, takes the link away, or every link from `from` where `to` is left out.",
+        args: &[
+            arg("from", ArgKind::Vector, "Metres, in the world: the block the signal comes from."),
+            maybe("to", ArgKind::Vector, "Metres, in the world: the block it goes to."),
+            maybe("unlink", ArgKind::Value, "true to take the link away."),
+            maybe("obj", ArgKind::Obj, "The Block World."),
+        ],
+        changes: true,
+        returns: "{ obj, changed, links }",
     },
     CallInfo {
         name: "blocks.set",

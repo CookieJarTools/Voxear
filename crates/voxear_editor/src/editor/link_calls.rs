@@ -312,6 +312,7 @@ impl Editor {
             "view.get" => done(self.view_json()),
             "view.set" => self.view_set(args),
             "blocks.get" => self.blocks_get(args),
+            "blocks.link" => self.blocks_link(args),
             "blocks.set" | "blocks.fill" => self.blocks_set(call, args, renderer),
             "voxels.carve" | "voxels.fill" => self.voxels_edit(call, args),
             "voxels.raycast" => self.voxels_raycast(args),
@@ -2729,13 +2730,51 @@ impl Editor {
             // Its light, a world of cubes': its sky light and its block light, each from 0 to 15.
             let light = (!blocks.smooth).then(|| blocks.light.get(cell));
             let (sky, glow) = (light.map(light::sky_of), light.map(light::glow_of));
+            // Whether a signal reaches it: a part of a circuit on, or a door a circuit opens.
+            let powered = voxear_engine::signals::powered(&self.game.engine.world, entity, cell);
             let answer = json!({
                 "obj": obj_ref(&self.game, entity), "cell": cell, "block": named(block), "shows": shows,
-                "sky_light": sky, "block_light": glow,
+                "sky_light": sky, "block_light": glow, "powered": powered,
             });
             return done(answer);
         }
-        done(json!({ "obj": null, "cell": null, "block": null, "shows": null, "sky_light": null, "block_light": null }))
+        let none = json!({
+            "obj": null, "cell": null, "block": null, "shows": null, "sky_light": null, "block_light": null,
+            "powered": false,
+        });
+        done(none)
+    }
+
+    /// `blocks.link`: links the block at `from` to the block at `to` in the
+    /// same Block World, or takes the link away; with no `to` and `unlink`,
+    /// every link from it.
+    fn blocks_link(&mut self, args: &Json) -> Called {
+        use voxear_terrain::blocks::BlockWorld;
+        let from = Vec3::from_array(opt_vector(args, "from")?.ok_or_else(|| bad("`from` is missing"))?);
+        let to = opt_vector(args, "to")?.map(Vec3::from_array);
+        let unlink = args.get("unlink").and_then(Json::as_bool).unwrap_or(false);
+        if to.is_none() && !unlink {
+            return Err(bad("`to` is missing: the block to link to"));
+        }
+        for (entity, corner, size) in self.block_worlds(args)? {
+            let cell = |at: Vec3| ((at - corner) / size).floor().as_ivec3().to_array();
+            let Some(before) = ObjState::of(&self.game.engine.world, entity) else { continue };
+            let Some(mut blocks) = self.game.engine.world.get::<BlockWorld>(entity).cloned() else { continue };
+            if blocks.blocks.get(cell(from)) == voxear_terrain::blocks::chunk::AIR {
+                continue;
+            }
+            let changed = match (to, unlink) {
+                (Some(to), false) => blocks.link(cell(from), cell(to)),
+                (to, _) => blocks.unlink(cell(from), to.map(cell)),
+            };
+            let links = blocks.links.get(&cell(from)).map_or(0, Vec::len);
+            if changed {
+                self.game.engine.world.insert(entity, blocks);
+                self.record_change(entity, before);
+            }
+            return done(json!({ "obj": obj_ref(&self.game, entity), "changed": changed, "links": links }));
+        }
+        Err(bad("no Block World has a block at `from`"))
     }
 
     fn blocks_set(&mut self, call: &str, args: &Json, renderer: &mut Renderer) -> Called {

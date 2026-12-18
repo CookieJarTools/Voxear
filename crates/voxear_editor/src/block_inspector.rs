@@ -21,6 +21,7 @@ use voxear_terrain::blocks::{
         MAX_HEAT_REACH, MOST_BLOCK_LIGHT, MOST_COVER,
     },
     shape::{BlockFacing, BlockMotion, BoxDef, MOST_BOXES, MOST_KEYS, MOST_SWING, MotionEase, MotionKey, UseKind},
+    signals::Signal,
 };
 use voxear_ui::{DragSource, NodeId, PickedColor, Style, Ui};
 
@@ -176,6 +177,7 @@ struct BoxRow {
 #[derive(Default)]
 struct PartFields {
     usable: Option<NodeId>,
+    signal: Option<NodeId>,
     press: Option<NodeId>,
     swing: Option<NodeId>,
     hangs: Option<NodeId>,
@@ -643,6 +645,10 @@ impl BlockFields {
         if let Some(usable) = parts.usable.filter(|&usable| ui.changed(usable)) {
             (block.usable, typed) = (ui.is_checked(usable), true);
         }
+        if let Some(signal) = parts.signal.filter(|&signal| ui.changed(signal)) {
+            block.signal = Signal::ALL[ui.selected_option(signal).min(Signal::ALL.len() - 1)];
+            return Some(BlockChange::Shape);
+        }
         if let Some(seconds) = parts.press.and_then(|press| changed_number(ui, press)) {
             (block.press_time, typed) = (Some(seconds.clamp(0.05, 60.0)), true);
         }
@@ -748,9 +754,24 @@ fn part_fields(ui: &mut Ui, root: NodeId, block: &BlockDef) -> PartFields {
             let row = prop(ui, rows, "Usable");
             ui.set_tooltip(row, "A player can use it, and scripts hear it was used", None);
             fields.usable = Some(ui.toggle(row, "", block.usable));
+            // Its part in a circuit: a pressure plate, a wire, a delay or a gate.
+            let row = prop(ui, rows, "Signal");
+            ui.set_tooltip(row, "Its part in a circuit of levers, plates, wires, delays and gates", None);
+            let picked = Signal::ALL.iter().position(|signal| *signal == block.signal).unwrap_or(0);
+            let signal = ui.dropdown(row, &Signal::ALL.map(Signal::name), picked);
+            ui.add_class(signal, "value-choice");
+            ui.add_class(signal, "block-signal");
+            fields.signal = Some(signal);
         }
         if shape == BlockShape::Button {
             fields.press = Some(number_field(ui, rows, "Press Time", looks.press_time));
+        }
+        if block.signal == Signal::Delay {
+            let field = number_field(ui, rows, "Delay", looks.press_time);
+            if let Some(row) = ui.parent(field) {
+                ui.set_tooltip(row, "How long it waits before it sends on what came in to it, in seconds", None);
+            }
+            fields.press = Some(field);
         }
         if shape == BlockShape::Boxes {
             let row = prop(ui, rows, "Hangs");

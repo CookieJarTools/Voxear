@@ -186,6 +186,7 @@ An error has a `kind` a script can test for: `no_such_obj`, `no_such_component`,
 | `select`, `frame` | Select Objs, and show them in the Scene view |
 | `view.get`, `view.set` | Read and set where the Scene view's camera is and which way it looks |
 | `blocks.get`, `blocks.set`, `blocks.fill`, `blocks.restore`, `paint.map` | Read and change a Block World's blocks, at points in the world, and put a box of them back as the ground was generated; paint land, height, biomes and World Areas into a world's generator (see [[Painting Land]]) |
+| `blocks.link` | Link a lever, a button, a pressure plate, a wire, a delay or a gate to the block it drives, or take the link away (see [[Blocks#Signals]]) |
 | `block_world.write_land` | Write the land a Block World lays into its generator into the generator's graph |
 | `terrain.get`, `terrain.pick`, `terrain.layer.add`, `terrain.surface.add`, `terrain.brush` | Read a Terrain's layers, surfaces and grass and how high its ground stands; pick the one whose rows `field.set` reaches; add layers, stamps of pictures and meshes, and surfaces; paint with the tool's brush (see [[Layers]], [[Sculpting]]) |
 | `block_world.write_biomes` | Write a Block World's biomes into its generator as Biome nodes |
@@ -312,7 +313,9 @@ A connection can stay open for as many calls as you like. Calls are answered in 
 vox editor call blocks.fill obj=713a4d989c654c6ca23b1d63201e0090:12 from=[0,40,0] to=[4,40,4] block=Blocks/Stone.block
 ```
 
-Without `obj`, every Block World there is changed, as a script's `Blocks.Set` does. A block the world does not hold yet is added to its blocks. Each call is one step to undo, and the blocks are kept when the scene is saved. `blocks.get` says which block is at a point, and in `shows` the block it is drawn as where that is another, as grass under a block shows as its Covered block; in a world of cubes, `sky_light` and `block_light` are the light kept for that block, each from 0 to 15 (see [[Block Light]]).
+Without `obj`, every Block World there is changed, as a script's `Blocks.Set` does. A block the world does not hold yet is added to its blocks. Each call is one step to undo, and the blocks are kept when the scene is saved. `blocks.get` says which block is at a point, and in `shows` the block it is drawn as where that is another, as grass under a block shows as its Covered block; in a world of cubes, `sky_light` and `block_light` are the light kept for that block, each from 0 to 15 (see [[Block Light]]); `powered` says whether a signal reaches it (see [[Blocks#Signals]]).
+
+`blocks.link from=[x,y,z] to=[x,y,z]` links the block at one point to the block at another in the same Block World, as a script's `Blocks.Link` does; with `unlink=true` it takes the link away, or every link from `from` where `to` is left out. It answers whether it changed and how many links `from` has now.
 
 A `[Command]` your scripts add, run with `command.run`, can change blocks too: on the level being edited it has the same `Blocks` and `Block.Load` as a game playing.
 

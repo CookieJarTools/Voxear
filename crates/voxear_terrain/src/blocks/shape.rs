@@ -708,6 +708,8 @@ impl CustomShape {
 pub struct PartLook {
     pub usable: bool,
     pub press_time: f32,
+    /// What part of a circuit it is (see `signals`).
+    pub signal: super::signals::Signal,
     pub swing: f32,
     pub hangs: bool,
     pub motion: Option<BlockMotion>,

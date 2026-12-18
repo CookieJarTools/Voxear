@@ -146,6 +146,15 @@ public static unsafe partial class Blocks
 		return Native.Api->BlockLink(2, &from, null) > 0;
 	}
 
+	/// <summary>
+	/// Whether a signal reaches the block at <paramref name="position"/>: a lever, a button, a pressure plate, a wire, a
+	/// delay or a gate that is on, or a door a circuit opens with a signal into it (see <see cref="BlockSignal"/>).
+	/// </summary>
+	public static bool Powered(Vector3 position)
+	{
+		return Native.IsConnected && Native.Api->BlockLink(3, &position, null) > 0;
+	}
+
 	/// <summary>The middles of the blocks the lever or button at <paramref name="from"/> drives.</summary>
 	public static IReadOnlyList<Vector3> LinksFrom(Vector3 from)
 	{

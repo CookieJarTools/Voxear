@@ -63,6 +63,9 @@ public readonly struct Block : IEquatable<Block>, IAsset<Block>
 	/// <summary>For leaves: whether they wither once no log holds them, after a log near them is taken out.</summary>
 	public bool Withers => Info?.Withers ?? false;
 
+	/// <summary>What part of a circuit it is: a pressure plate, a wire, a delay or a gate; none for most blocks.</summary>
+	public BlockSignal Signal => Info?.Signal ?? BlockSignal.None;
+
 	/// <summary>
 	/// How much light it gives, from 0 for none to 15: a torch 14, lava 15. Its light floods out through the blocks
 	/// round it that let light pass, a step less each block, and lights the worlds of blocks lit by Block Light.

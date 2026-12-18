@@ -639,8 +639,9 @@ Blocks.Link(lever, gate);
 | `Blocks.Set(position, block, state)` | Sets a block standing a way |
 | `Blocks.Place(hit, block, looking)` | Puts a block against the face a ray met, standing as someone looking that way puts it down, a door with its upper block |
 | `BlockState.Placed(shape, hit, looking)` | How a block of a shape would stand put down so |
-| `Blocks.Link(from, to)`, `Blocks.Unlink(from, to)`, `Blocks.LinksFrom(from)` | A lever or button's links to the blocks it drives |
-| `block.Shape`, `block.IsUsable` | A block's shape, and whether a player can use it |
+| `Blocks.Link(from, to)`, `Blocks.Unlink(from, to)`, `Blocks.LinksFrom(from)` | A lever, button or other part of a circuit's links to the blocks it drives |
+| `Blocks.Powered(position)` | Whether a signal reaches the block there: a part of a circuit that is on, or a door a circuit opens (see [[Blocks#Signals\|Signals]]) |
+| `block.Shape`, `block.IsUsable`, `block.Signal` | A block's shape, whether a player can use it, and its part in a circuit |
 
 A block's [[Blocks and Items from Scripts#Rules of your own|rules of its own]] answer `CanUse`, to keep a door locked until its key is carried, and hear `OnUsed`.
 

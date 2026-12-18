@@ -4860,6 +4860,18 @@ keeps when each moving block started, by its own clock, and the shader poses its
 so collision and saves hold only the state it ends in. Hanging blocks swing in the vertex shader from the wind
 and the foliage push, never in physics.
 
+**Signals.** A block's `signals::Signal` (plate, wire, delay, and, or, not, xor) rides in its faces as levers' use
+does, and whether a part is on is its state's open or on bit, so a circuit saves and travels as ordinary block
+changes. `BlockWorld::set_cells` keeps the places that changed in `signalling` where the world holds any part;
+`voxear_engine::signals::update` runs after the blocks' clock each frame: it finds the plates under characters,
+bodies and items (kept in `BlockWorld::plates`), takes the delays whose time is up (`BlockWorld::waiting`), and
+hands all of it to `signals::settle`, which floods out from those places over parts touching or linked either way
+(at most 4096), works the wires' networks and the gates out until they rest (at most 64 rounds), and gives back
+state changes and new waits. Gates and delays point: in at the back and sides, out of the front, the side their
+placed state does not face. A door is driven by a circuit only where a part past a lever reaches it, so doors only
+levers are linked to keep their old toggling. Waits are the moment's, not saved: a world loaded mid-delay settles
+again from the next change.
+
 **Logs, falling trees and saplings.** A log's thickness and the way it lies are its placed state too, set over
 its facing with the state byte's top bit (which no other shape sets), so a tree of thin logs, a log chopped thinner
 and what a player joining is sent cost no more than whole blocks; a trunk thins and a branch steps aside by

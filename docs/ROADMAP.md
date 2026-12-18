@@ -4026,9 +4026,20 @@ is worked out on the CPU, the same on every machine; drawing, culling and erosio
     - Tests: shapes' boxes, states, turning and placing; meshing, collision and hanging of each; doors and levers;
       links saved; turned structure doors; a C# script; GPU pictures of the shapes and a door half way open; the
       Build tool and the Inspector in the editor.
-    - Later: water inside part blocks, part shapes in Voxel Terrain, small-cube faces on parts, signals past
-      links (wires, pressure plates, delays, gates), mobs opening doors, links in structures, climbing ropes and
-      ladders, blocks holding things, a box model's own pictures and clips as a block.
+    - **Signals:** done: a block's **Signal** (`signals::Signal`: Pressure Plate, Wire, Delay, And, Or, Not and
+      Xor Gates) under Use. Plates are on while a character, a body or an item stands on them; wires carry a
+      signal to what they touch; gates and delays take signals in at the back and sides and send out of the front;
+      links carry a signal from any part. A door, trap door, fence gate or moving block of boxes a part reaches
+      opens while a signal comes; doors only levers are linked to toggle as before. Worked out round what changed
+      each frame (`signals::settle`, `voxear_engine::signals::update`), the state bits saved as block changes. C#
+      `Blocks.Powered`, `Block.Signal`, `BlockSignal`; `vox`: `blocks.link`, `blocks.get`'s `powered`. Tests: plate,
+      wire and trap door; gates' kinds and fronts; a delay's wait and a linked plate; in a game, an item on a
+      plate opening a door down a wire and a lever behind a delay; a C# script.
+      - Not done: a delay's wait is not saved (a world loaded mid-wait settles again at its next change); parts
+        draw on or off only by their state's motion, with no light or colour of their own when on.
+    - Later: water inside part blocks, part shapes in Voxel Terrain, small-cube faces on parts, mobs opening doors,
+      links in structures, climbing ropes and ladders, blocks holding things, a box model's own pictures and clips
+      as a block.
 - **Smooth voxel terrain**, in parts: smooth ground you can see, stand on, generate and build on; a floating
   origin. Planets (ground all round a middle, with gravity towards it) were built here and taken out again.
   - ~~**Voxel Terrain:**~~ done: a Block World drawn smooth (`BlockFile::smooth`, `BlockWorld::smooth`). Each chunk

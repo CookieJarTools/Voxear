@@ -1092,6 +1092,7 @@ pub fn every_block(content: &Content) -> Vec<String> {
 /// What the block `reference` names says, for scripts, as JSON: its GUID,
 /// its name, its look and its rules, what it names as its file does.
 pub fn block_json(content: &mut Content, reference: &str) -> Result<String> {
+    use voxear_terrain::blocks::signals::Signal;
     let (guid, block) = content.block(reference).with_context(|| format!("the project has no block {reference}"))?;
     let drops: Vec<_> = block
         .drops
@@ -1114,6 +1115,7 @@ pub fn block_json(content: &mut Content, reference: &str) -> Result<String> {
         "chops": block.slice().map_or(0, |_| block.chops),
         "fells": block.fells,
         "withers": block.withers,
+        "signal": Signal::ALL.iter().position(|signal| *signal == block.signal).unwrap_or(0),
         "light": block.light.min(voxear_terrain::blocks::block::MOST_BLOCK_LIGHT),
         "grows": block.grows,
         "covered": block.covered,
@@ -2126,7 +2128,9 @@ pub fn tick(world: &mut World, content: &mut Content, delta: f32) {
         world.query_ref::<(voxear_ecs::Entity, &BlockWorld)>().without::<Destroying>().into_iter().map(|(e, _)| e).collect();
     for entity in worlds {
         // A world with nothing moving keeps its clock as it is: only how long since something started matters.
-        let idle = world.get::<BlockWorld>(entity).is_none_or(|blocks| blocks.moving.is_empty() && blocks.pressed.is_empty());
+        let idle = world
+            .get::<BlockWorld>(entity)
+            .is_none_or(|blocks| blocks.moving.is_empty() && blocks.pressed.is_empty() && blocks.waiting.is_empty());
         if idle {
             continue;
         }

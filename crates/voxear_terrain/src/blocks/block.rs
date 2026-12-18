@@ -76,6 +76,7 @@ use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
 use super::{
+    signals::Signal,
     file::BlockKind,
     shape::{BlockFacing, BlockMotion, BoxDef, CustomShape, MOST_BOXES, MOST_SWING, PRESS_TIME, PartLook, SWING},
 };
@@ -181,6 +182,10 @@ pub struct BlockDef {
     /// unless it says.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub press_time: Option<f32>,
+    /// What part of a circuit it is: a pressure plate, a wire, a delay (its
+    /// press time its wait) or a gate (see `signals`).
+    #[serde(skip_serializing_if = "Signal::is_none")]
+    pub signal: Signal,
     /// How far a hanging block swings at most, in degrees, in the wind and
     /// as things brush past it; [`SWING`] unless it says.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -627,6 +632,7 @@ impl Default for BlockDef {
             tint: BlockTint::None,
             usable: false,
             press_time: None,
+            signal: Signal::None,
             swing: None,
             hangs: false,
             motion: None,
@@ -739,6 +745,7 @@ impl BlockDef {
         PartLook {
             usable: self.usable,
             press_time: self.press_time.unwrap_or(PRESS_TIME),
+            signal: self.signal,
             swing: if hangs { self.swing.unwrap_or(SWING) } else { 0.0 },
             hangs,
             motion,

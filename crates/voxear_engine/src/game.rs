@@ -1544,6 +1544,8 @@ impl Game {
         {
             profile_scope!("Block Tick");
             crate::blocks::tick(&mut self.engine.world, &mut self.content, delta);
+            // Circuits round what changed: plates stood on, wires, delays and gates.
+            crate::signals::update(&mut self.engine.world, &mut self.content);
             // Doors agents are about to go through, opened as a player would.
             crate::nav_agent::open_doors(&mut self.engine.world, &mut self.content);
         }

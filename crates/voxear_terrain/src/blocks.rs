@@ -48,6 +48,7 @@ pub mod road_layer;
 pub mod sapling;
 pub mod shape;
 pub mod sight;
+pub mod signals;
 pub mod smooth;
 pub mod dungeon;
 pub mod structure;
@@ -135,6 +136,8 @@ pub struct BlockFaces {
     /// `block::BlockDef::climbable`); vines, ropes and chains are climbed
     /// by their shape.
     pub climbable: bool,
+    /// What part of a circuit it is (see [`signals`]).
+    pub signal: signals::Signal,
 }
 
 /// A block drawn as parts, a few boxes, in place of a cube.
@@ -182,6 +185,7 @@ impl BlockFaces {
             light: 0,
             nav_area: 0,
             climbable: false,
+            signal: signals::Signal::None,
         }
     }
 
@@ -499,6 +503,12 @@ pub struct BlockWorld {
     /// Its blocks moving by their motions now, and its buttons pressed.
     pub moving: Arc<Vec<usable::MovingBlock>>,
     pub pressed: Arc<Vec<usable::Pressed>>,
+    /// Where its blocks changed since its circuits were last worked out,
+    /// where it has any (see [`signals`]), and its delays waiting to change.
+    pub signalling: Arc<BTreeSet<[i32; 3]>>,
+    pub waiting: Arc<Vec<signals::Waiting>>,
+    /// Its pressure plates something stands on, as of the last frame.
+    pub plates: Arc<BTreeSet<[i32; 3]>>,
     /// Its own clock, in seconds, by which its blocks move: on as its game
     /// or editor goes on (see [`BlockWorld::tick`]).
     pub clock: f64,
@@ -631,6 +641,9 @@ impl BlockWorld {
             links: Arc::default(),
             moving: Arc::default(),
             pressed: Arc::default(),
+            signalling: Arc::default(),
+            waiting: Arc::default(),
+            plates: Arc::default(),
             clock: 0.0,
             floor: None,
             light: Arc::new(light),
@@ -683,6 +696,36 @@ impl BlockWorld {
         let pressed = Arc::make_mut(&mut self.pressed);
         pressed.retain(|pressed| pressed.at != at);
         pressed.push(usable::Pressed { at, until });
+    }
+
+    /// Has the delay at `at` change to on or off, as `on` says, `seconds`
+    /// from now by its clock, in place of any change it waited for.
+    pub fn wait(&mut self, at: [i32; 3], seconds: f32, on: bool) {
+        let until = self.clock + f64::from(seconds.max(0.0));
+        let waiting = Arc::make_mut(&mut self.waiting);
+        waiting.retain(|waiting| waiting.at != at);
+        waiting.push(signals::Waiting { at, until, on });
+    }
+
+    /// The delays whose time is up, taken from those waiting.
+    pub fn waited(&mut self) -> Vec<signals::Waiting> {
+        let clock = self.clock;
+        if !self.waiting.iter().any(|waiting| waiting.until <= clock) {
+            return Vec::new();
+        }
+        let waiting = Arc::make_mut(&mut self.waiting);
+        let due = waiting.iter().filter(|waiting| waiting.until <= clock).copied().collect();
+        waiting.retain(|waiting| waiting.until > clock);
+        due
+    }
+
+    /// Takes the places its blocks changed since its circuits were last
+    /// worked out.
+    pub fn take_signalling(&mut self) -> Vec<[i32; 3]> {
+        if self.signalling.is_empty() {
+            return Vec::new();
+        }
+        std::mem::take(Arc::make_mut(&mut self.signalling)).into_iter().collect()
     }
 
     /// Links the lever or button at `from` to the block at `to`, within
@@ -866,6 +909,8 @@ impl BlockWorld {
         let mut reached: Vec<[i32; 3]> = Vec::new();
         let wet = self.faces.iter().any(|faces| faces.water);
         let mut flowing: Vec<[i32; 3]> = Vec::new();
+        let wired = signals::any(&self.faces);
+        let mut signalling: Vec<[i32; 3]> = Vec::new();
         let blocks = Arc::make_mut(&mut self.blocks);
         // How far into a chunk from either side a block is in the next chunk's padded blocks.
         let (first, last) = if self.smooth { (smooth::REACH_AFTER, smooth::REACH_BELOW) } else { (0, CHUNK - 1) };
@@ -902,6 +947,9 @@ impl BlockWorld {
             if wet {
                 flowing.extend(flow::reached(at));
             }
+            if wired {
+                signalling.push(at);
+            }
             let under = [at[0], at[1] - 1, at[2]];
             for at in std::iter::once(at).chain(covering.then_some(under)) {
                 // A block on a chunk's side is in the next chunk's padded blocks too.
@@ -932,6 +980,9 @@ impl BlockWorld {
         self.remesh(&reached);
         if !flowing.is_empty() {
             Arc::make_mut(&mut self.flowing).extend(flowing);
+        }
+        if !signalling.is_empty() {
+            Arc::make_mut(&mut self.signalling).extend(signalling);
         }
         if !unmade.is_empty() {
             Arc::make_mut(&mut self.unmade).put_cells(unmade);

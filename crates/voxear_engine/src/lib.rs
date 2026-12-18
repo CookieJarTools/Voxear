@@ -126,6 +126,7 @@ pub mod shaders;
 mod stats_overlay;
 pub mod steam_language;
 pub mod terrain;
+pub mod signals;
 pub mod tree_seeding;
 pub mod trees;
 pub mod blocks;

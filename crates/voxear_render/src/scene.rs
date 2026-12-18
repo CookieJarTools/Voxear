@@ -1244,8 +1244,21 @@ pub fn extract(
         Some(_) => crate::water::WaterBodies::default(),
         None => water_bodies(world, position, water_look, &switched),
     };
-    // Lava lights what is round it.
-    lights.extend(crate::water_bodies::lava_lights(&water_bodies, position));
+    // Lava lights what is round it, a terrain's as a lake's.
+    let terrain_lava = match through {
+        Some(_) => Vec::new(),
+        None => {
+            let terrains: Vec<_> = voxear_terrain::terrains(world)
+                .into_iter()
+                .filter(|(entity, ..)| switched.is_active(*entity))
+                .filter_map(|(entity, terrain, corner)| {
+                    Some((terrain, world.get::<crate::TerrainLook>(entity)?, corner))
+                })
+                .collect();
+            crate::water_bodies::terrain_lava_lights(&terrains, position)
+        }
+    };
+    lights.extend(crate::water_bodies::lava_lights(&water_bodies, position, terrain_lava));
     // And Particle Systems that cast a light: a fire's flicker, an explosion's flash.
     let sees = |entity: Entity| switched.is_active(entity);
     lights.extend(crate::particles::lights(world, seen_from, crate::particles::time_of(world, time), &sees));

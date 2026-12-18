@@ -613,35 +613,114 @@ fn lava_light(kelvin: f32) -> Vec3 {
     Vec3::new(planck(610e-9, kelvin), planck(550e-9, kelvin), planck(465e-9, kelvin)) * red * 4.0
 }
 
+/// A rectangle of lava's light lying at `middle`, facing `up`, `half` its
+/// sides along `right` and across, giving `radiance` from each square metre.
+fn lava_rectangle(middle: Vec3, right: Vec3, up: Vec3, half: [f32; 2], radiance: Vec3) -> crate::gpu::GpuLight {
+    use crate::gpu::{GpuLight, LIGHT_RECTANGLE, NO_SHADOW, NO_TEXTURE};
+    let area = 4.0 * half[0] * half[1];
+    GpuLight {
+        position: middle.to_array(),
+        range: (area.sqrt() * 0.8).clamp(4.0, 16.0),
+        color: (radiance * area).to_array(),
+        kind: LIGHT_RECTANGLE,
+        direction: up.to_array(),
+        cos_outer: 0.0,
+        right: right.to_array(),
+        cos_inner: 0.0,
+        size: half,
+        cookie: NO_TEXTURE,
+        profile: NO_TEXTURE,
+        shadow: NO_SHADOW,
+        shadow_near: 0.0,
+        shadow_far: 0.0,
+        shadow_radius: 0.0,
+    }
+}
+
+/// How wide a square of a terrain's lava each of its lights stands for, in
+/// metres, and how far from the camera they are looked for.
+const TERRAIN_LAVA_CELL: f32 = 12.0;
+const TERRAIN_LAVA_REACH: f32 = 60.0;
+/// How many samples a side a square of it is looked at by.
+const TERRAIN_LAVA_LOOKS: usize = 6;
+/// About how much of a terrain's lava glows between its plates.
+const TERRAIN_LAVA_MOLTEN: f32 = 0.35;
+
+/// What the lava surfaces of `terrains` light round them, each with its
+/// distance from `camera` squared: the ground round the camera in squares
+/// `TERRAIN_LAVA_CELL` wide, and over each square that lava covers some of,
+/// a rectangle of light as large as what it covers, in its middle, at the
+/// ground's height there.
+pub(crate) fn terrain_lava_lights(
+    terrains: &[(&voxear_terrain::Terrain, &crate::TerrainLook, Vec3)],
+    camera: Vec3,
+) -> Vec<(f32, crate::gpu::GpuLight)> {
+    let glowing = lava_light(LAVA_LIT_KELVIN) * LAVA_LIT * TERRAIN_LAVA_MOLTEN;
+    let mut lights = Vec::new();
+    for &(terrain, look, corner) in terrains {
+        let lava: Vec<u8> = (0..look.surfaces.len())
+            .filter(|&i| look.surfaces[i].liquid == voxear_terrain::surfaces::Liquid::Lava)
+            .map(|i| i as u8)
+            .collect();
+        let Some(weights) = terrain.weights.as_ref().filter(|w| !lava.is_empty() && w.fits(&terrain.heights)) else {
+            continue;
+        };
+        let heights = &terrain.heights;
+        let spacing = heights.spacing();
+        let local = camera - corner;
+        let cells = (TERRAIN_LAVA_REACH / TERRAIN_LAVA_CELL).ceil() as i32;
+        let (cx, cz) = ((local.x / TERRAIN_LAVA_CELL).floor() as i32, (local.z / TERRAIN_LAVA_CELL).floor() as i32);
+        for (gx, gz) in (-cells..=cells).flat_map(|x| (-cells..=cells).map(move |z| (cx + x, cz + z))) {
+            let low = [gx as f32 * TERRAIN_LAVA_CELL, gz as f32 * TERRAIN_LAVA_CELL];
+            if !heights.contains(low[0] + TERRAIN_LAVA_CELL * 0.5, low[1] + TERRAIN_LAVA_CELL * 0.5) {
+                continue;
+            }
+            // How much of the square the lava covers, where its middle is and how high the ground is under it.
+            let (mut cover, mut middle, mut height) = (0.0, [0.0f32; 2], 0.0);
+            for (i, j) in (0..TERRAIN_LAVA_LOOKS).flat_map(|i| (0..TERRAIN_LAVA_LOOKS).map(move |j| (i, j))) {
+                let step = TERRAIN_LAVA_CELL / TERRAIN_LAVA_LOOKS as f32;
+                let at = [low[0] + (i as f32 + 0.5) * step, low[1] + (j as f32 + 0.5) * step];
+                let sample = [(at[0] / spacing).round() as i64, (at[1] / spacing).round() as i64];
+                let shares = weights.shares_at(sample[0], sample[1]);
+                let share: f32 =
+                    shares.iter().filter(|(id, _)| lava.contains(id)).map(|(_, s)| f32::from(*s) / 255.0).sum();
+                if share > 0.0 {
+                    cover += share;
+                    middle = [middle[0] + at[0] * share, middle[1] + at[1] * share];
+                    height += heights.height_at(at[0], at[1]) * share;
+                }
+            }
+            if cover <= 0.0 {
+                continue;
+            }
+            let (middle, height) = ([middle[0] / cover, middle[1] / cover], height / cover);
+            let covered = cover / (TERRAIN_LAVA_LOOKS * TERRAIN_LAVA_LOOKS) as f32;
+            if covered < 0.03 {
+                continue;
+            }
+            let half = TERRAIN_LAVA_CELL * 0.5 * covered.sqrt();
+            let at = corner + Vec3::new(middle[0], height + 0.05, middle[1]);
+            let light = lava_rectangle(at, Vec3::X, Vec3::Y, [half, half], glowing);
+            lights.push((at.distance_squared(camera), light));
+        }
+    }
+    lights
+}
+
 /// What lava lights round it: a rectangle of light lying on each lake of it,
 /// as bright as what of it is molten, and one along each stretch of a flow
-/// while it still glows; the nearest `camera` first, no more than a frame
-/// has room for. They cast no shadows.
-pub(crate) fn lava_lights(bodies: &crate::water::WaterBodies, camera: Vec3) -> Vec<crate::gpu::GpuLight> {
-    use crate::gpu::{GpuLight, LIGHT_RECTANGLE, NO_SHADOW, NO_TEXTURE};
+/// while it still glows, with `more` (a terrain's lava's); the nearest
+/// `camera` first, no more than a frame has room for. They cast no shadows.
+pub(crate) fn lava_lights(
+    bodies: &crate::water::WaterBodies,
+    camera: Vec3,
+    more: Vec<(f32, crate::gpu::GpuLight)>,
+) -> Vec<crate::gpu::GpuLight> {
+    use crate::gpu::GpuLight;
     let glowing = lava_light(LAVA_LIT_KELVIN) * LAVA_LIT;
-    let rectangle = |middle: Vec3, right: Vec3, up: Vec3, half: [f32; 2], radiance: Vec3| {
-        let area = 4.0 * half[0] * half[1];
-        GpuLight {
-            position: middle.to_array(),
-            range: (area.sqrt() * 0.8).clamp(4.0, 16.0),
-            color: (radiance * area).to_array(),
-            kind: LIGHT_RECTANGLE,
-            direction: up.to_array(),
-            cos_outer: 0.0,
-            right: right.to_array(),
-            cos_inner: 0.0,
-            size: half,
-            cookie: NO_TEXTURE,
-            profile: NO_TEXTURE,
-            shadow: NO_SHADOW,
-            shadow_near: 0.0,
-            shadow_far: 0.0,
-            shadow_radius: 0.0,
-        }
-    };
+    let rectangle = lava_rectangle;
     let layered = bodies.pools as usize + bodies.streams.len();
-    let mut lights: Vec<(f32, GpuLight)> = Vec::new();
+    let mut lights: Vec<(f32, GpuLight)> = more;
     for body in bodies.bodies[..layered].iter().filter(|body| body.liquid == Liquid::Lava as u32) {
         let [cooling, glow, ..] = body.lava;
         if body.kind == WATER_POOL {

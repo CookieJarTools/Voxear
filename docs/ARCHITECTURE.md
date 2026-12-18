@@ -4284,8 +4284,12 @@ keeps to the middle of its square, so only the four squares nearest a place are 
 of how long the lava at its middle had cooled when it began (`lavaCooledAt`), so it lasts its whole life.
 
 Lava lights what is round it with rectangle lights the renderer adds of itself (`water_bodies::lava_lights`): one on a
-lake, one along each stretch of a flow, as bright as about how much of it is molten. They cast no shadows, as a
-shadowed one takes six views of the local shadow atlas.
+lake, one along each stretch of a flow, as bright as about how much of it is molten. A terrain's lava surfaces light
+alike (`water_bodies::terrain_lava_lights`): the ground round the camera in squares of 12 m out to 60 m, each looked
+at in 36 samples of its shares, and over each square lava covers some of a light lying at the ground's height there,
+in the middle of what it covers and as large, a third as bright as molten lava; these and the bodies' lights go in
+one list, the nearest 16 kept. They cast no shadows, as a shadowed one takes six views of the local shadow atlas.
+Blocks of lava light their worlds by block light instead, which floods out from them through the blocks.
 
 What goes into lava splashes as into water (`voxear_engine::water::splash`), with blobs of molten rock: those are
 Particle Systems, since the engine knows where the body went in.

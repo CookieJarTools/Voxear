@@ -665,6 +665,88 @@ fn grass_lies_flat_where_a_track_maker_trod_and_stands_up_again_over_its_kinds_t
 }
 
 #[test]
+fn a_terrains_lava_lights_the_wall_beside_it() {
+    use std::sync::Arc;
+    use voxear_render::{MeshRenderer, Primitive, SurfaceLook};
+    use voxear_terrain::surfaces::{Liquid, WeightTile, Weights};
+    let Some(mut renderer) = renderer() else { return };
+    let mut world = World::new();
+    let dark = renderer.add_material(&MaterialDesc { base_color: [0.12, 0.11, 0.1, 1.0], ..MaterialDesc::default() });
+    let dark = dark.unwrap();
+    let surface = |liquid: Liquid| SurfaceLook {
+        material: dark,
+        size: 4.0,
+        sharpness: 0.0,
+        triplanar: false,
+        tracks: 0.0,
+        fills_in: 0.0,
+        liquid,
+        glitter: false,
+        leafy: false,
+        mixed: false,
+        tint: 0,
+        repeats: Default::default(),
+    };
+    // A square of lava 8 m a side, from x and z 56 to 64, in dark rock.
+    let side = voxear_terrain::TILE_SAMPLES;
+    let lava = |i: u32| {
+        let (x, z) = ((i % side) as f32 * 0.5, (i / side) as f32 * 0.5);
+        u32::from((56.0..=64.0).contains(&x) && (56.0..=64.0).contains(&z))
+    };
+    let tile = WeightTile::from_samples((0..side * side).map(|i| [lava(i), 255]).collect());
+    let weights = Weights::from_tiles(1, 1, vec![Arc::new(tile)]);
+    let terrain = Terrain { weights: Some(Arc::new(weights)), ..Terrain::new(Heightmap::flat(1, 1, 0.5, 0.0)) };
+    let plain = renderer.add_material(&MaterialDesc::default()).unwrap();
+    let looks = |liquid: Liquid| TerrainLook {
+        surfaces: vec![surface(Liquid::None), surface(liquid)].into(),
+        ..TerrainLook::new(plain, 4.0)
+    };
+    let field = world.spawn((terrain, looks(Liquid::Lava), Transform::default()));
+    // A pale wall along the lava's far side, seen from over its near side, at night.
+    let cube = renderer.primitive(Primitive::Cube).unwrap();
+    let pale = MaterialDesc { base_color: [0.8, 0.8, 0.8, 1.0], roughness: 0.9, ..MaterialDesc::default() };
+    let pale = renderer.add_material(&pale).unwrap();
+    let wall = Transform::new(Vec3::new(60.0, 1.5, 65.0), Quat::IDENTITY, Vec3::new(8.0, 3.0, 1.0));
+    world.spawn((MeshRenderer::new(cube, pale), wall));
+    let eye = Vec3::new(60.0, 5.0, 46.0);
+    let look = Quat::from_rotation_arc(Vec3::Z, (Vec3::new(60.0, 1.0, 64.0) - eye).normalize());
+    world.spawn((Camera::default(), Transform::new(eye, look, Vec3::ONE)));
+    let night =
+        Sky { zenith: Vec3::ZERO, horizon: Vec3::ZERO, ground: Vec3::ZERO, ambient: 0.0, stars: 0.0, ..Sky::default() };
+    world.insert_resource(night);
+    let anti_aliasing = AntiAliasing { mode: AntiAliasingMode::Off, sharpness: 0.0, ..AntiAliasing::default() };
+    world.insert_resource(PostProcess { anti_aliasing, ..PostProcess::neutral() });
+    let lit = render(&mut renderer, &world, 4);
+    keep_image("terrain lava light.png", &lit);
+    world.insert(field, looks(Liquid::None));
+    let unlit = render(&mut renderer, &world, 4);
+    keep_image("terrain lava light none.png", &unlit);
+    let wall_at = |pixels: &[u8]| {
+        let (u, v) = seen_at(eye, look, Vec3::new(60.0, 1.5, 64.5));
+        let points: Vec<[i32; 3]> = (v - 3..=v + 3)
+            .flat_map(|y| (u - 3..=u + 3).map(move |x| (x, y)))
+            .map(|(x, y)| rgb_at(pixels, x, y))
+            .collect();
+        [0, 1, 2].map(|c| points.iter().map(|p| p[c]).sum::<i32>() / points.len() as i32)
+    };
+    let (beside, without) = (wall_at(&lit), wall_at(&unlit));
+    println!("the wall {beside:?} beside lava, {without:?} beside rock");
+    assert!(beside[0] > 40 && beside[0] > beside[2] * 2, "lit orange by the lava at its foot: {beside:?}");
+    assert!(without[0] * 6 < beside[0], "and dark beside rock: {without:?}");
+}
+
+/// Where `point` is in the picture from a camera at `eye` turned `look`.
+fn seen_at(eye: Vec3, look: Quat, point: Vec3) -> (u32, u32) {
+    use voxear_core::math::{Mat4, camera::lh::proj::vulkan};
+    let view = Mat4::from_rotation_translation(look, eye).inverse();
+    let aspect = WIDTH as f32 / HEIGHT as f32;
+    let clip = vulkan::perspective_infinite_reverse(60f32.to_radians(), aspect, 0.1) * view * point.extend(1.0);
+    let x = (clip.x / clip.w * 0.5 + 0.5) * WIDTH as f32;
+    let y = (clip.y / clip.w * 0.5 + 0.5) * HEIGHT as f32;
+    (x as u32, y as u32)
+}
+
+#[test]
 fn wet_ground_puddles_lava_and_glitter_each_change_how_their_surface_looks() {
     use std::sync::Arc;
     use voxear_render::SurfaceLook;

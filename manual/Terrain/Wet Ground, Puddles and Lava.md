@@ -27,7 +27,7 @@ Puddles are drawn on the ground: there is no water to wade into and nothing floa
 
 ## Lava
 
-Lava's crust is the surface's own material, so give it a dark, rough material such as basalt. The crust is cracked into plates about a metre and a half across, and the molten rock in the cracks glows by its heat, orange and brightest in the middle of a crack. On sloping ground the plates ride downhill, faster where it is steeper; on level ground they stay put, the crust slowly turning over, one set of cracks fading into another every few seconds. Lava lights only itself: for the glow it casts round it, add a Light. For a lake or a river of lava that runs where you lay it, use a lava Pool or Stream (see [[Lava]]).
+Lava's crust is the surface's own material, so give it a dark, rough material such as basalt. The crust is cracked into plates about a metre and a half across, and the molten rock in the cracks glows by its heat, orange and brightest in the middle of a crack. On sloping ground the plates ride downhill, faster where it is steeper; on level ground they stay put, the crust slowly turning over, one set of cracks fading into another every few seconds. Lava lights what is round it, as a lake of it does: walls, rocks and anything standing beside it glow orange from below, with nothing to add. The ground round the camera is looked at in squares 12 m wide out to 60 m, and over each square lava covers some of lies a light as large as what it covers; the nearest 16 of these and of lava lakes' and rivers' lights shine, without shadows, so a wall does not hide what is behind it from them. For a lake or a river of lava that runs where you lay it, use a lava Pool or Stream (see [[Lava]]).
 
 ## Glitter
 

@@ -3230,8 +3230,10 @@ is worked out on the CPU, the same on every machine; drawing, culling and erosio
   surface's pictures as a crust cracked into plates carried down the ground's fall in two cross-faded sets, glowing
   by its heat (lava's functions now shared with lava Pools and Streams, `shaders/lava.slang`). Glitter: grains
   catching the sun, in shadow dark, fading out by 40 m. Tests: GPU (wet darker, water only in the puddled crater,
-  lava glowing, sparkles only with Glitter). Manual: Wet Ground, Puddles and Lava. Still to come: lava lighting
-  what is round it.
+  lava glowing, sparkles only with Glitter). Manual: Wet Ground, Puddles and Lava. Later: a terrain's lava lights
+  what is round it, as lava lakes do, with rectangle lights over the squares of ground it covers round the camera
+  (12 m, out to 60 m, the nearest 16 with the lakes' and rivers'); blocks of lava light by block light. Test: GPU (a
+  wall lit orange beside a terrain's lava, dark beside rock).
 - ~~**Models blending into the ground:**~~ done: a material's Ground blend (`ground_blend` in its file, metres; the
   Inspector's row): the forward shader finds the terrain under the pixel (the view's terrain records, ended by an
   empty one), and up that far from the ground blends to the ground's own surfaces there, all ground and facing as it

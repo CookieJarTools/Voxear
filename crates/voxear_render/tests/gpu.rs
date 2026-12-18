@@ -6951,6 +6951,7 @@ fn smoke_with_render(
             filled_for: (smoke, middle),
             started: time - seconds,
             ends: None,
+            drift: Vec3::ZERO,
         };
         let mut holes = voxear_render::SmokeHoles::default();
         if shot {

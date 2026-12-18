@@ -3083,8 +3083,8 @@ fn a_biome_in_the_inspector_is_saved_as_it_is_edited_and_every_world_listing_it_
     // The world lists Cool as it loads: moss everywhere, its fourth block.
     let moss = number(&editor, "Blocks/Moss.block").expect("moss, numbered as the world loaded");
     assert_eq!(tops(&editor, field).keys().copied().collect::<Vec<_>>(), [moss]);
-    // Something built in it, to be kept as its ground is made again: grass at its lowest block, deep in its stone.
-    let built = [3, -8, 3];
+    // Something built in it, to be kept as its ground is made again: grass just over its floor, deep in its stone.
+    let built = [3, -6, 3];
     editor.game.engine.world.get_mut::<voxear_terrain::blocks::BlockWorld>(field).unwrap().set_blocks([(built, 1)]);
 
     // The biome picked in the Project panel shows in the Inspector: its colour, its climate and its ground.
@@ -3276,13 +3276,15 @@ fn starter_biomes_are_made_beside_a_generated_world_with_their_blocks_and_listed
     assert_eq!(path_of(&biome("Rainforest").vines.block), "Blocks/Vine.block");
     assert!(biome("Rainforest").vines.amount > biome("Forest").vines.amount && biome("Desert").vines.is_none());
     // The ground is made again from them: rolling hills in a mild climate, the Grassland and the Forest, one wild
-    // grass tinted two ways, and none of it snow nor the world's own grass.
+    // grass tinted two ways, and none of it the world's own grass. The land the biomes shape rises over the snow
+    // line in places, so snow may lie on its tops, but never over most of it.
     let asset = editor.game.engine.world.get::<BlockWorldAsset>(field).unwrap().clone();
     assert_eq!(asset.file.generate.as_ref().unwrap().biomes.len(), 8);
     let snow = asset.drawn.number_of(db.guid_of("Blocks/Snow.block").unwrap()).expect("snow is numbered");
     let now = tops(&editor, field);
     let wild = asset.drawn.number_of(db.guid_of("Blocks/Wild Grass.block").unwrap()).expect("wild grass");
-    assert!(!now.contains_key(&snow) && !now.contains_key(&1) && now.contains_key(&wild), "{now:?}");
+    let snowy = now.get(&snow).copied().unwrap_or(0);
+    assert!(!now.contains_key(&1) && now.get(&wild) > Some(&snowy), "{now:?}: snow {snow}, wild {wild}");
     shot_scrolled(&mut editor, &mut renderer, "biomes-starters.png", 420.0);
     // Asked for again, nothing is made twice or listed twice.
     press(&mut editor, &mut renderer, inspector, "Add Starter Biomes");

@@ -3194,15 +3194,19 @@ is worked out on the CPU, the same on every machine; drawing, culling and erosio
   fill holes, grow or clear grass) as small commands applied straight to the tiles they reach, in nothing but sums,
   products, square roots and smoothsteps, heights to whole 1/1024 m steps, so the same edits make the same ground on
   every machine; physics and drawing follow by pointer, a crater takes away the plants in it. Each edited terrain
-  keeps the ground as built and its edits (`TerrainEdits`), saved or sent as whichever is smaller: the edits (about
-  20 bytes each) or each changed tile as how it differs from the one built (heights as steps from their
-  neighbours' foretelling, shares and grass XORed, byte planes, zstd). C#: `Terrain.Raise`, `Lower`, `Flatten`,
+  keeps the ground as built and its edits (`TerrainEdits`), saved or sent as the smallest of three forms: the edits
+  (about 20 bytes each), each changed tile as how it differs from the one built (heights as steps from their
+  neighbours' foretelling, shares and grass XORed, byte planes, zstd), or the two chosen a tile at a time. C#: `Terrain.Raise`, `Lower`, `Flatten`,
   `Crater`, `Paint`, `CutHole`, `FillHole`, `ClearGrass`, `GrowGrass`, `TerrainEdit` and `Terrain.Apply`,
   `CaptureEdits` and `ApplyEdits`; `MaterialAsset` names a surface by its material, with a picker; a save of the
   scene keeps the edits; RPCs carry `byte[]` (native API 64). Tests: edits on a tile's edge, both forms read back
   exactly, sizes; a script's crater, physics following it, and edits put back from bytes and from a save. Manual:
-  Changing Terrain from Scripts. Still to come: choosing the form a tile at a time, sending a player who joins the
-  edits on their own, and digging grass by kind.
+  Changing Terrain from Scripts. Later: the form chosen a tile at a time (two thousand raises on one tile and three
+  craters on others in 267 bytes, against 36 KB as edits and 4.5 KB as tiles), and a player who joins sent every
+  edited heightmap terrain's edits with the level's other edits, by the engine, in pieces, the stamps they lay
+  resolved on their machine; tests: the mixed form read back exactly and loaded onto a terrain as built, and a
+  dedicated server's mound and crater reaching two players who join after. Still to come: digging grass by kind
+  (with vegetation).
 - ~~**Tracks in snow and mud:**~~ done: a Track Maker component (width, depth) presses its path since last frame
   into a map of the ground round each view's camera (1024 texels a side, 6 cm each, scrolling by holding the world's
   cells modulo its size), where it touches the ground; each texel keeps its deepest press and the time of the latest.

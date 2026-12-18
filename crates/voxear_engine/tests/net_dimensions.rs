@@ -321,3 +321,64 @@ fn top(game: &Game, place: Vec3) -> f32 {
     let highest = (-8..200).rev().find(|&y| held.blocks.get([column[0], y, column[1]]) != 0).expect("ground there");
     corner.y + (highest + 1) as f32 * 2.0
 }
+
+/// A level of a heightmap field 128 m across, flat 2 m up, and the two
+/// walkers over it.
+fn heightmap_field() -> tempfile::TempDir {
+    use voxear_terrain::{Heightmap, file::TerrainFile};
+    let dir = tempfile::tempdir().unwrap();
+    let level = "format = 1\n\n[[obj]]\nid = 1\nname = \"Field\"\n[obj.terrain]\ndata = \"Terrains/Field.terrain\"\n\n";
+    let level = level.to_string() + &walkers(Vec3::new(20.0, 3.0, 20.0), Vec3::new(100.0, 3.0, 20.0));
+    let file = TerrainFile { size: 128.0, resolution: 257, ..TerrainFile::default() };
+    let heights = Heightmap::flat(1, 1, file.spacing(), 2.0);
+    write(
+        dir.path(),
+        &[
+            ("voxear.toml", "[project]\nname = \"Gates\"\nstart_level = \"Levels/Main.level\"\n".into()),
+            ("Levels/Main.level", "format = 1\n[[scene]]\nscene = \"Scenes/Field.scene\"\n".into()),
+            ("Scenes/Field.scene", level),
+            ("Terrains/Field.terrain", file.to_text()),
+        ],
+    );
+    std::fs::write(dir.path().join("Terrains/Field.heights"), voxear_terrain::file::write_heights(&heights, 0))
+        .unwrap();
+    dir
+}
+
+#[test]
+fn a_player_joining_is_sent_the_heightmap_terrains_edits_on_their_own_and_has_the_same_ground() {
+    use voxear_terrain::{
+        Terrain,
+        runtime::{Edit, TerrainEdits},
+    };
+    let dir = heightmap_field();
+    let network = MemoryNetwork::new();
+    let mut game = Match::new(&network, dir.path(), 2);
+    // Before anyone joins, the server's scripts raise a mound a little at a time and dig a crater.
+    let field = named(&game.server, "Field");
+    let world = &mut game.server.engine.world;
+    let mut terrain = world.get::<Terrain>(field).cloned().expect("the field's terrain");
+    let mut edits = TerrainEdits::new(&terrain);
+    for _ in 0..600 {
+        edits.apply(&mut terrain, &Edit::Raise { at: [64.0, 64.0], radius: 6.0, height: 0.01 });
+    }
+    edits.apply(&mut terrain, &Edit::Crater { at: [100.0, 100.0], radius: 5.0, depth: 1.5, surface: None });
+    let (mound, crater) = (terrain.heights.height_at(64.0, 64.0), terrain.heights.height_at(100.0, 100.0));
+    assert!(mound > 7.0 && crater < 1.0, "a mound {mound} m and a crater {crater} m high on the server");
+    let saved = edits.save(&terrain).len();
+    world.insert(field, terrain);
+    world.insert(field, edits);
+
+    game.join();
+    game.frames(120);
+    for (n, client) in game.clients.iter().enumerate() {
+        let theirs = client.engine.world.get::<Terrain>(named(client, "Field")).expect("their field's terrain");
+        let (their_mound, their_crater) =
+            (theirs.heights.height_at(64.0, 64.0), theirs.heights.height_at(100.0, 100.0));
+        assert_eq!((their_mound, their_crater), (mound, crater), "player {n} has the server's ground");
+        assert_eq!(theirs.heights.height_at(20.0, 100.0), 2.0, "and the ground no edit reached as it was");
+    }
+    let stats = game.server.engine.world.resource::<net::NetSession>().unwrap().stats();
+    println!("601 edits saved in {saved} bytes: {} bytes of edits sent to two players", stats.edit_bytes);
+    assert!(stats.edit_bytes > 0 && stats.edit_bytes < 2 * (saved as u64 + 64), "{} bytes", stats.edit_bytes);
+}

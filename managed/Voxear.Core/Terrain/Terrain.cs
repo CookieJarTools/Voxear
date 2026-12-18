@@ -210,9 +210,9 @@ public static unsafe class Terrain
 	}
 
 	/// <summary>
-	/// Every change scripts made to the level's terrains, as few bytes as say it: each terrain's edits one by one
-	/// while they are few, or the tiles they changed once those are smaller. A save of the scene keeps them; a game
-	/// sends them to a player who joins, who gives them to <see cref="ApplyEdits"/>.
+	/// Every change scripts made to the level's terrains, as few bytes as say it: each tile as its edits while they
+	/// are few, or as how it changed once that is smaller. A save of the scene keeps them, and a game sends them to a
+	/// player who joins by itself; a game sending the ground its own way gives them to <see cref="ApplyEdits"/>.
 	/// </summary>
 	public static byte[] CaptureEdits()
 	{

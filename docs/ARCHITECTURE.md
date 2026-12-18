@@ -4948,10 +4948,16 @@ small command applied straight to the tiles it reaches, the layer stack left alo
 square roots and smoothsteps, and heights set to whole steps of 1/1024 m: the same edits make the same ground on
 every machine, so a networked game sends the edit rather than the ground. Physics and drawing follow the new tiles
 by pointer, as they follow the editor's. Each edited terrain keeps the ground as built and its edits since
-(`TerrainEdits`); a save of the scene, or a player joining, is given whichever is smaller, the edits one by one
-(about 20 bytes each) or each changed tile as how it differs from the one built (heights as steps from what their
-neighbours foretell, shares and grass XORed, split into byte planes, then zstd). Still to come: choosing the form a
-tile at a time, voxels dug in the same record, LZ4 for streaming from disk, and joiners sent the nearest first.
+(`TerrainEdits`); a save of the scene, or a player joining, is given the smallest of three forms: the edits one by
+one (about 20 bytes each), each changed tile as how it differs from the one built (heights as steps from what their
+neighbours foretell, shares and grass XORed, split into byte planes, then zstd), or the two mixed a tile at a time
+(`write_mixed`): a tile goes as its changes where they take fewer bytes than its share of the edits reaching it, and
+the edits that reach any other tile are kept. Reading it replays the kept edits, then puts each listed tile back as
+built and changes it as it says, so a kept edit spilling onto a listed tile leaves nothing behind. The game sends
+each edited heightmap terrain's bytes to a joining player in the level's (or dimension's) edits, before its blocks'
+`EditsDone`, as pieces of 16 KB whose world number has its top bit set (`game/net_dimensions.rs`); the player's
+machine gathers them, gives the terrain the stamps they name, and loads them. Still to come: voxels dug in the same
+record, LZ4 for streaming from disk, and joiners sent the nearest first.
 A stamp edit names its picture or mesh by a `StampKey` (the asset's GUID, and a mesh's name within its model
 hashed), which every machine's content resolves alike; the engine gives the terrain the key's greys before it applies
 the edit, and before loading saved edits it lists the keys they name (`runtime::stamps_in`). Its turn travels as a

@@ -93,11 +93,11 @@ ExplodedOnClients(at, size);
 
 ## Players who join later
 
-A player who joins after the shelling started has the level as it was built. `Terrain.CaptureEdits()` gives every change scripts made to the level's terrains, and `Terrain.ApplyEdits(bytes)` makes them on another machine: it puts each terrain back as it was built first, so it can be called again to catch up.
+A player who joins after the shelling started is sent the ground as it is, with nothing to write: the server sends each edited terrain's changes with the level's other edits, before the player is ready, and the player's machine makes them on its terrains as built. A dedicated server and a host both do it, and so does a server making a dimension for a player who walks into it.
 
-The bytes are as few as say it. They are the edits themselves, about 20 bytes each, so ten craters are 200 bytes and a thousand under 20 KB. Past a few thousand, they are instead the tiles the edits changed, each kept as only how it differs from the ground as built, compressed: at most about 100 KB for a tile torn up all over, however many more shells land on it. Edits set heights to the nearest millimetre or so, which no one sees, so that a tile's changes stay small.
+The bytes are as few as say it, chosen a tile at a time. A tile scripts changed a few times goes as those edits, about 20 bytes each, so ten craters are 200 bytes. A tile changed a few thousand times goes as how it differs from the ground as built, compressed: at most about 100 KB for a tile torn up all over, however many more shells land on it. Edits set heights to the nearest millimetre or so, which no one sees, so that a tile's changes stay small. Two thousand small raises on one tile and three craters on others take 267 bytes this way, where the edits alone take 36 KB and the tiles alone 4.5 KB.
 
-An RPC carries at most 8 KB, so send larger edits in pieces:
+`Terrain.CaptureEdits()` gives the same bytes, for a game that sends the ground in its own way, and `Terrain.ApplyEdits(bytes)` makes them on another machine: it puts each terrain back as it was built first, so it can be called again to catch up. An RPC carries at most 8 KB, so send larger edits in pieces:
 
 ```csharp
 private readonly List<byte> arriving = [];
@@ -125,7 +125,7 @@ private void Ground(byte[] piece, bool last)
 }
 ```
 
-Send the edits before the live RPCs that follow, on the same Obj, so they arrive first.
+Edits made while the game plays still go as the game's own RPCs; they reach a joining player after the ground they were sent.
 
 ## Saves
 

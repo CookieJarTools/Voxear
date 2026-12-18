@@ -556,19 +556,23 @@ fn laid(packed: [u32; 2], surface: u8, amount: f32) -> [u32; 2] {
 }
 
 const MAGIC: &[u8; 8] = b"VXTEDITS";
-/// 2 added the dug ground's chunks after the tiles.
-const VERSION: u32 = 2;
-/// Which form edits are kept in: the tiles they changed, or the edits.
+/// 2 added the dug ground's chunks after the tiles; 3 the mixed form.
+const VERSION: u32 = 3;
+/// Which form edits are kept in: the tiles they changed, the edits, or the
+/// edits that reach tiles kept as edits and then the other tiles changed.
 const TILES: u8 = 0;
 const COMMANDS: u8 = 1;
+const MIXED: u8 = 2;
 /// The most edits a terrain remembers one by one; past them, only the
 /// tiles they changed.
 const MOST_COMMANDS: usize = 4096;
 
 /// A terrain's ground as built and what scripts did to it since: on a
 /// terrain's Obj from its first edit, for a save of the scene or a player
-/// joining a game, which get the smaller of the two forms: the edits one by
-/// one, to apply again in order, or the tiles they changed.
+/// joining a game, which get the smallest of three forms: the edits one by
+/// one, to apply again in order; the tiles they changed; or, a tile at a
+/// time, each tile as whichever says it in fewer bytes (see
+/// [`write_mixed`]).
 #[derive(Clone, Debug)]
 pub struct TerrainEdits {
     built: Terrain,
@@ -609,13 +613,12 @@ impl TerrainEdits {
     }
 
     /// What changed from the terrain as built to `now`, in whichever form
-    /// is smaller.
+    /// is smallest.
     pub fn save(&self, now: &Terrain) -> Vec<u8> {
         let tiles = write_edits(&self.built, now);
-        match &self.commands {
-            Some(commands) => Some(write_commands(commands)).filter(|c| c.len() <= tiles.len()).unwrap_or(tiles),
-            None => tiles,
-        }
+        let Some(commands) = &self.commands else { return tiles };
+        let forms = [Some(tiles), Some(write_commands(commands)), write_mixed(&self.built, now, commands)];
+        forms.into_iter().flatten().min_by_key(Vec::len).expect("the tiles' form at least")
     }
 
     /// Puts `now` back as it was built, then makes the changes `bytes`
@@ -632,6 +635,13 @@ impl TerrainEdits {
             Saved::Tiles(loaded) => {
                 self.commands = None;
                 loaded
+            }
+            Saved::Mixed(commands, at) => {
+                let mut replayed = self.built.clone();
+                replayed.stamps = now.stamps.clone();
+                commands.iter().for_each(|edit| _ = apply(&mut replayed, edit));
+                self.commands = None;
+                read_tiles(&self.built, &replayed, bytes, at, VERSION)?
             }
         };
         now.heights = loaded.heights;
@@ -657,11 +667,12 @@ pub fn write_commands(edits: &[Edit]) -> Vec<u8> {
     out
 }
 
-/// What saved edits hold: the edits, or the terrain with the tiles they
-/// changed.
+/// What saved edits hold: the edits, the terrain with the tiles they
+/// changed, or edits followed by tiles, which start where it says.
 enum Saved {
     Commands(Vec<Edit>),
     Tiles(Terrain),
+    Mixed(Vec<Edit>, usize),
 }
 
 /// What changed from `built` to `now`, as few bytes as say it: each tile
@@ -673,6 +684,92 @@ pub fn write_edits(built: &Terrain, now: &Terrain) -> Vec<u8> {
     out.extend_from_slice(MAGIC);
     out.extend_from_slice(&VERSION.to_le_bytes());
     out.push(TILES);
+    let parts: Vec<(u32, u8, Vec<u8>)> = tile_parts(built, now).into_iter().map(packed).collect();
+    write_parts(&mut out, &parts);
+    write_dug(&mut out, built, now);
+    out
+}
+
+/// Edits a tile at a time: the edits that reach any tile they say in fewer
+/// bytes than its changes do, then the changes of every other tile, which
+/// the edits that reach them leave in any state. A tile's edits' bytes are
+/// shared among the tiles each reaches. None where one form alone says it
+/// as well, or an edit digs, whose dug ground is not a tile's.
+pub fn write_mixed(built: &Terrain, now: &Terrain, edits: &[Edit]) -> Option<Vec<u8>> {
+    if edits.is_empty() || edits.iter().any(|edit| !edit.carving().is_empty()) {
+        return None;
+    }
+    let reached: Vec<Vec<usize>> = edits.iter().map(|edit| reached_by(&built.heights, edit)).collect();
+    let mut cost = vec![0.0f32; built.heights.tiles().len()];
+    for (edit, tiles) in edits.iter().zip(&reached) {
+        for &tile in tiles {
+            cost[tile] += (1 + edit.to_bytes().len()) as f32 / tiles.len() as f32;
+        }
+    }
+    let parts: Vec<(u32, u8, Vec<u8>)> = tile_parts(built, now).into_iter().map(packed).collect();
+    // A changed tile goes as its changes where they are fewer bytes than its share of the edits.
+    let as_changes: std::collections::HashSet<usize> = parts
+        .iter()
+        .filter(|(index, _, data)| ((13 + data.len()) as f32) < cost[*index as usize])
+        .map(|(index, ..)| *index as usize)
+        .collect();
+    if as_changes.is_empty() || as_changes.len() == parts.len() {
+        return None;
+    }
+    let kept: Vec<usize> =
+        (0..edits.len()).filter(|&at| reached[at].iter().any(|tile| !as_changes.contains(tile))).collect();
+    // Every tile an edit kept reaches but these comes out as those edits leave it: each tile they reach is either
+    // one of these, put back as built and changed as it says, or one whose every edit is kept.
+    let listed: Vec<(u32, u8, Vec<u8>)> =
+        parts.into_iter().filter(|(index, ..)| as_changes.contains(&(*index as usize))).collect();
+    let mut out = Vec::new();
+    out.extend_from_slice(MAGIC);
+    out.extend_from_slice(&VERSION.to_le_bytes());
+    out.push(MIXED);
+    out.extend_from_slice(&(kept.len() as u32).to_le_bytes());
+    for &at in &kept {
+        let bytes = edits[at].to_bytes();
+        out.push(bytes.len() as u8);
+        out.extend_from_slice(&bytes);
+    }
+    write_parts(&mut out, &listed);
+    write_dug(&mut out, built, now);
+    Some(out)
+}
+
+/// The tiles an edit reaches, by their index.
+fn reached_by(heights: &Heightmap, edit: &Edit) -> Vec<usize> {
+    let (at, reach) = edit.reach();
+    let Some(rect) = samples(heights, at, reach) else { return Vec::new() };
+    let tiles_x = heights.tiles_x();
+    tiles_of(heights, rect).into_iter().map(|(tx, tz)| (tz * tiles_x + tx) as usize).collect()
+}
+
+/// A tile's changes, their words as planes, compressed.
+fn packed((index, flags, planes): (u32, u8, Vec<u8>)) -> (u32, u8, Vec<u8>) {
+    let packed = zstd::bulk::compress(&planes, 9).expect("compressing in memory");
+    let mut data = (planes.len() as u32).to_le_bytes().to_vec();
+    data.extend_from_slice(&packed);
+    (index, flags, data)
+}
+
+/// Tiles' changes, as [`packed`] made them: their count, then each one's
+/// index, which parts changed, its size unpacked, and it packed.
+fn write_parts(out: &mut Vec<u8>, parts: &[(u32, u8, Vec<u8>)]) {
+    out.extend_from_slice(&(parts.len() as u32).to_le_bytes());
+    for (index, flags, data) in parts {
+        out.extend_from_slice(&index.to_le_bytes());
+        out.push(*flags);
+        out.extend_from_slice(&data[..4]);
+        out.extend_from_slice(&((data.len() - 4) as u32).to_le_bytes());
+        out.extend_from_slice(&data[4..]);
+    }
+}
+
+/// Every tile that changed from `built` to `now`: its index, which of its
+/// parts changed (1 heights as steps, 16 as bits, 2 holes, 4 shares, 8
+/// grass), and those parts' words XORed with the built ones, as planes.
+fn tile_parts(built: &Terrain, now: &Terrain) -> Vec<(u32, u8, Vec<u8>)> {
     let tiles = built.heights.tiles().len();
     let mut parts: Vec<(u32, u8, Vec<u8>)> = Vec::new();
     for index in 0..tiles.min(now.heights.tiles().len()) {
@@ -712,16 +809,12 @@ pub fn write_edits(built: &Terrain, now: &Terrain) -> Vec<u8> {
             parts.push((index as u32, flags, planes(&words)));
         }
     }
-    out.extend_from_slice(&(parts.len() as u32).to_le_bytes());
-    for (index, flags, bytes) in parts {
-        let packed = zstd::bulk::compress(&bytes, 9).expect("compressing in memory");
-        out.extend_from_slice(&index.to_le_bytes());
-        out.push(flags);
-        out.extend_from_slice(&(bytes.len() as u32).to_le_bytes());
-        out.extend_from_slice(&(packed.len() as u32).to_le_bytes());
-        out.extend_from_slice(&packed);
-    }
-    // Then each dug chunk changed, as it differs from the one built, or from the heights where none was.
+    parts
+}
+
+/// Each dug chunk changed, as it differs from the one built, or from the
+/// heights where none was.
+fn write_dug(out: &mut Vec<u8>, built: &Terrain, now: &Terrain) {
     let empty = crate::dig::Excavation::default();
     let (was, is) = (built.dug.as_deref().unwrap_or(&empty), now.dug.as_deref().unwrap_or(&empty));
     let grid = crate::dig::Grid::of(&built.heights);
@@ -752,7 +845,6 @@ pub fn write_edits(built: &Terrain, now: &Terrain) -> Vec<u8> {
         out.extend_from_slice(&(packed.len() as u32).to_le_bytes());
         out.extend_from_slice(&packed);
     }
-    out
 }
 
 /// The heights changed from `built` to `now` as steps: which samples
@@ -825,6 +917,11 @@ pub fn read_edits(built: &Terrain, bytes: &[u8]) -> Result<Terrain> {
             loaded
         }
         Saved::Tiles(loaded) => loaded,
+        Saved::Mixed(commands, at) => {
+            let mut replayed = built.clone();
+            commands.iter().for_each(|edit| _ = apply(&mut replayed, edit));
+            read_tiles(built, &replayed, bytes, at, VERSION)?
+        }
     })
 }
 
@@ -832,8 +929,9 @@ pub fn read_edits(built: &Terrain, bytes: &[u8]) -> Result<Terrain> {
 /// engine to give the terrain before loading them; none where they were
 /// saved as tiles, which need none.
 pub fn stamps_in(bytes: &[u8]) -> Vec<StampKey> {
-    let Ok(Saved::Commands(commands)) = read_saved(&Terrain::new(Heightmap::flat(1, 1, 1.0, 0.0)), bytes) else {
-        return Vec::new();
+    let commands = match read_saved(&Terrain::new(Heightmap::flat(1, 1, 1.0, 0.0)), bytes) {
+        Ok(Saved::Commands(commands) | Saved::Mixed(commands, _)) => commands,
+        _ => return Vec::new(),
     };
     let mut keys = Vec::new();
     for edit in commands {
@@ -855,22 +953,37 @@ fn read_saved(built: &Terrain, bytes: &[u8]) -> Result<Saved> {
     let version = number(8)?;
     ensure!((1..=VERSION).contains(&version), "edits of version {version}");
     let form = *bytes.get(12).context("the edits end early")?;
-    let count = number(13)? as usize;
-    let mut at = 17;
-    if form == COMMANDS {
+    if form == COMMANDS || form == MIXED {
+        let count = number(13)? as usize;
+        let mut at = 17;
         let mut commands = Vec::with_capacity(count.min(MOST_COMMANDS));
         for _ in 0..count {
             let len = usize::from(*bytes.get(at).context("the edits end early")?);
             commands.push(Edit::from_bytes(bytes.get(at + 1..at + 1 + len).context("the edits end early")?)?);
             at += 1 + len;
         }
-        return Ok(Saved::Commands(commands));
+        return Ok(match form {
+            COMMANDS => Saved::Commands(commands),
+            _ => Saved::Mixed(commands, at),
+        });
     }
     ensure!(form == TILES, "edits in a form of {form}");
-    let mut ground = built.clone();
+    Ok(Saved::Tiles(read_tiles(built, built, bytes, 13, version)?))
+}
+
+/// `base` with the tiles' changes from `at` on in `bytes` made: each tile
+/// listed put back as it was in `built`, then changed as they say; and the
+/// dug chunks' after them.
+fn read_tiles(built: &Terrain, base: &Terrain, bytes: &[u8], mut at: usize, version: u32) -> Result<Terrain> {
+    let number = |at: usize| -> Result<u32> {
+        Ok(u32::from_le_bytes(bytes.get(at..at + 4).context("the edits end early")?.try_into().expect("four")))
+    };
+    let count = number(at)? as usize;
+    at += 4;
+    let mut ground = base.clone();
     let mut heights: Vec<(u32, u32, HeightTile)> = Vec::new();
-    let mut weights = built.weights.as_ref().map(|w| w.tiles().to_vec());
-    let mut grass = built.grass.as_ref().map(|g| g.tiles().to_vec());
+    let mut weights = base.weights.as_ref().map(|w| w.tiles().to_vec());
+    let mut grass = base.grass.as_ref().map(|g| g.tiles().to_vec());
     let tiles_x = built.heights.tiles_x();
     for _ in 0..count {
         let index = number(at)? as usize;
@@ -913,37 +1026,56 @@ fn read_saved(built: &Terrain, bytes: &[u8]) -> Result<Saved> {
                 *word ^= change;
             }
         }
-        if flags & (1 | 2 | 16) != 0 {
-            let (tx, tz) = (index as u32 % tiles_x, index as u32 / tiles_x);
-            heights.push((tx, tz, HeightTile::from_samples(samples).with_holes(holes.map(Vec::into_boxed_slice))));
+        // Put back as built where nothing of it changed, over what edits before it left.
+        let (tx, tz) = (index as u32 % tiles_x, index as u32 / tiles_x);
+        match flags & (1 | 2 | 16) != 0 {
+            true => {
+                heights.push((tx, tz, HeightTile::from_samples(samples).with_holes(holes.map(Vec::into_boxed_slice))))
+            }
+            false => heights.push((tx, tz, was.as_ref().clone())),
         }
-        if flags & 4 != 0 {
-            let tiles = weights.as_mut().context("edits to surfaces of a terrain without any")?;
-            let changes = take(TILE_LEN * 2)?;
-            let samples = tiles[index].samples().iter().zip(changes.chunks(2)).map(|(s, c)| [s[0] ^ c[0], s[1] ^ c[1]]);
-            tiles[index] = Arc::new(WeightTile::from_samples(samples.collect()));
+        if let (Some(tiles), Some(was)) = (weights.as_mut(), &built.weights) {
+            let was = &was.tiles()[index];
+            tiles[index] = match flags & 4 != 0 {
+                true => {
+                    let changes = take(TILE_LEN * 2)?;
+                    let samples = was.samples().iter().zip(changes.chunks(2)).map(|(s, c)| [s[0] ^ c[0], s[1] ^ c[1]]);
+                    Arc::new(WeightTile::from_samples(samples.collect()))
+                }
+                false => was.clone(),
+            };
+        } else {
+            ensure!(flags & 4 == 0, "edits to surfaces of a terrain without any");
         }
-        if flags & 8 != 0 {
-            let tiles = grass.as_mut().context("edits to grass of a terrain without any")?;
-            let count = tiles[index].samples().len();
-            let samples = tiles[index].samples().iter().zip(take(count)?).map(|(s, c)| s ^ c).collect();
-            tiles[index] = Arc::new(GrassTile::from_samples(samples));
+        if let (Some(tiles), Some(was)) = (grass.as_mut(), &built.grass) {
+            let was = &was.tiles()[index];
+            tiles[index] = match flags & 8 != 0 {
+                true => {
+                    let count = was.samples().len();
+                    let samples = was.samples().iter().zip(take(count)?).map(|(s, c)| s ^ c).collect();
+                    Arc::new(GrassTile::from_samples(samples))
+                }
+                false => was.clone(),
+            };
+        } else {
+            ensure!(flags & 8 == 0, "edits to grass of a terrain without any");
         }
     }
     if !heights.is_empty() {
-        ground.heights = Arc::new(built.heights.with_tiles(heights));
+        ground.heights = Arc::new(base.heights.with_tiles(heights));
     }
-    if let (Some(tiles), Some(was)) = (weights, &built.weights) {
+    if let (Some(tiles), Some(was)) = (weights, &base.weights) {
         ground.weights = Some(Arc::new(Weights::from_tiles(was.tiles_x(), was.tiles_z(), tiles)));
     }
-    if let (Some(tiles), Some(was)) = (grass, &built.grass) {
+    if let (Some(tiles), Some(was)) = (grass, &base.grass) {
         ground.grass = Some(Arc::new(GrassMap::from_tiles(tiles_x, built.heights.tiles_z(), was.words(), tiles)));
     }
     if version >= 2 {
         let count = number(at)? as usize;
         at += 4;
         let grid = crate::dig::Grid::of(&built.heights);
-        let mut dug = built.dug.as_deref().cloned().unwrap_or_default();
+        let mut dug = base.dug.as_deref().cloned().unwrap_or_default();
+        let was = built.dug.as_deref().cloned().unwrap_or_default();
         let corners = crate::dig::CORNERS.pow(3);
         for _ in 0..count {
             let key =
@@ -953,7 +1085,7 @@ fn read_saved(built: &Terrain, bytes: &[u8]) -> Result<Saved> {
             at += 20 + packed;
             let words = words_of(&zstd::bulk::decompress(data, size).context("a dug chunk's edits")?);
             ensure!(words.len() == corners + corners.div_ceil(4), "a dug chunk's edits of the wrong size");
-            let mut chunk = match dug.chunk(key) {
+            let mut chunk = match was.chunk(key) {
                 Some(before) => before.as_ref().clone(),
                 None => crate::dig::Excavation::fresh(&built.heights, grid, key),
             };
@@ -970,7 +1102,7 @@ fn read_saved(built: &Terrain, bytes: &[u8]) -> Result<Saved> {
             ground.dug = Some(Arc::new(dug));
         }
     }
-    Ok(Saved::Tiles(ground))
+    Ok(ground)
 }
 
 #[cfg(test)]
@@ -1198,5 +1330,43 @@ mod tests {
         let set =
             now.heights.tile(0, 0).samples().iter().zip(built.heights.tile(0, 0).samples()).filter(|(a, b)| a != b);
         assert!(set.into_iter().all(|(height, _)| (height * STEPS).fract() == 0.0));
+    }
+
+    #[test]
+    fn edits_choose_their_form_a_tile_at_a_time_and_read_back_exactly() {
+        let mut built = Terrain::new(Heightmap::from_fn(2, 2, 0.5, |x, z| (x * 0.05).sin() + z * 0.01));
+        let shares = (0..4).map(|_| Arc::new(WeightTile::all(0))).collect();
+        built.weights = Some(Arc::new(Weights::from_tiles(2, 2, shares)));
+        let mut kept = TerrainEdits::new(&built);
+        let mut now = built.clone();
+        // A mound in the first tile raised a little at a time, 2000 times: a lot of edits for a small change.
+        for _ in 0..2000 {
+            kept.apply(&mut now, &Edit::Raise { at: [64.0, 64.0], radius: 3.0, height: 0.01 });
+        }
+        // A crater in each of the other three tiles: an edit each, far fewer bytes than its tile's changes.
+        for at in [[192.0, 64.0], [64.0, 192.0], [192.0, 192.0]] {
+            kept.apply(&mut now, &Edit::Crater { at, radius: 5.0, depth: 1.0, surface: Some(1) });
+        }
+        let saved = kept.save(&now);
+        let (commands, tiles) = (write_commands(&kept.commands.clone().unwrap()), write_edits(&built, &now));
+        eprintln!("mixed {} bytes, as edits {}, as tiles {}", saved.len(), commands.len(), tiles.len());
+        assert_eq!(saved[12], MIXED, "the mound's tile as its changes, the craters as edits");
+        assert!(
+            saved.len() < commands.len() / 4 && saved.len() < tiles.len(),
+            "{} bytes, against {} as edits and {} as tiles",
+            saved.len(),
+            commands.len(),
+            tiles.len()
+        );
+        let loaded = read_edits(&built, &saved).expect("edits");
+        for (a, b) in loaded.heights.tiles().iter().zip(now.heights.tiles()) {
+            assert_eq!(a.samples(), b.samples());
+        }
+        assert_eq!(loaded.weights, now.weights);
+        // Loaded onto a terrain as built, as a player joining does.
+        let mut there = built.clone();
+        TerrainEdits::new(&built).load(&mut there, &saved).expect("edits");
+        assert_eq!(there.heights.tile(0, 0).samples(), now.heights.tile(0, 0).samples());
+        assert_eq!(there.heights.tile(1, 1).samples(), now.heights.tile(1, 1).samples());
     }
 }

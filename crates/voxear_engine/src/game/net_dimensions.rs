@@ -2,11 +2,15 @@
 //! `net::dimensions`): on a server, saying what each dimension it made is
 //! and gathering a dimension's edits for a player coming into it; on a
 //! player's machine, making the dimensions the server names and taking in
-//! their edits.
+//! their edits. A dimension's edits are its worlds of blocks' and its
+//! heightmap terrains', each terrain's as `TerrainEdits::save` keeps them,
+//! in its smallest form, cut into pieces and put back together as they
+//! come.
 
 use voxear_ecs::Entity;
 use voxear_render::Renderer;
 use voxear_scene::{Destroying, DimensionId};
+use voxear_terrain::{Terrain, runtime::TerrainEdits};
 use voxear_terrain::blocks::{
     BlockWorld, BuiltBlocks,
     chunk::{AIR, BlockId, CHUNK},
@@ -21,6 +25,15 @@ use crate::net::{self, DimensionWhat, EditPiece, NetRole, NetSession};
 /// About how many bytes of changes, before they are packed, one piece of a
 /// dimension's edits holds: a few kilobytes once packed.
 const PIECE_BYTES: usize = 16 * 1024;
+/// A piece's world with this bit is one of the dimension's heightmap
+/// terrains, by its place among them: its piece's number and how many its
+/// edits came in, two bytes each, then those bytes of its edits.
+const TERRAIN_PIECE: u16 = 0x8000;
+
+/// Pieces of heightmap terrains' edits come to a player's machine, by the
+/// dimension and the terrain's place, until the last of each.
+#[derive(Default)]
+struct TerrainPieces(std::collections::HashMap<(DimensionId, u16), Vec<u8>>);
 
 impl Game {
     /// On a server or a host, each frame before what it sends goes: tells
@@ -155,7 +168,88 @@ impl Game {
                 pieces.push(EditPiece { world: index as u16, numbered: numbered.clone(), bytes: piece.to_bytes() });
             }
         }
+        // Then each edited heightmap terrain's edits, in as many pieces as they take.
+        for (index, entity) in self.dimension_terrains(dimension).into_iter().enumerate() {
+            let (Some(terrain), Some(edits)) = (world.get::<Terrain>(entity), world.get::<TerrainEdits>(entity)) else {
+                continue;
+            };
+            if !edits.has_edits() {
+                continue;
+            }
+            let bytes = edits.save(terrain);
+            let count = bytes.len().div_ceil(PIECE_BYTES);
+            for (number, part) in bytes.chunks(PIECE_BYTES).enumerate() {
+                let mut piece = Vec::with_capacity(4 + part.len());
+                piece.extend_from_slice(&(number as u16).to_le_bytes());
+                piece.extend_from_slice(&(count as u16).to_le_bytes());
+                piece.extend_from_slice(part);
+                pieces.push(EditPiece { world: TERRAIN_PIECE | index as u16, numbered: Vec::new(), bytes: piece });
+            }
+        }
         pieces
+    }
+
+    /// The heightmap terrains of a dimension, in an order every machine
+    /// agrees on, as its worlds of blocks are.
+    fn dimension_terrains(&self, dimension: DimensionId) -> Vec<Entity> {
+        let world = &self.engine.world;
+        let made = world.resource::<Dimensions>().and_then(|dimensions| dimensions.get(dimension));
+        let mut keyed: Vec<(String, Entity)> = world
+            .query_ref::<(Entity, &Terrain)>()
+            .without::<Destroying>()
+            .into_iter()
+            .map(|(entity, _)| entity)
+            .filter(|entity| voxear_scene::dimension_of(world, *entity) == dimension)
+            .filter_map(|entity| {
+                let key = match (dimension.is_level(), made) {
+                    (true, _) => self.levels.place_of(entity).map(|(scene, path)| format!("{scene}:{path}")),
+                    (false, Some(made)) => {
+                        made.objs.iter().find(|(_, placed)| *placed == entity).map(|(path, _)| path.to_string())
+                    }
+                    (false, None) => None,
+                };
+                Some((key?, entity))
+            })
+            .collect();
+        keyed.sort();
+        keyed.into_iter().map(|(_, entity)| entity).collect()
+    }
+
+    /// Takes in a piece of the server's edits to one of a dimension's
+    /// heightmap terrains; with its last, puts the terrain back as it was
+    /// built and makes them, as a save of the scene does.
+    fn take_in_terrain_piece(&mut self, dimension: DimensionId, index: u16, piece: &[u8]) -> anyhow::Result<()> {
+        use anyhow::Context;
+        anyhow::ensure!(piece.len() >= 4, "a terrain's edits' piece too short");
+        let (number, count) = (u16::from_le_bytes([piece[0], piece[1]]), u16::from_le_bytes([piece[2], piece[3]]));
+        let world = &mut self.engine.world;
+        let mut arrived = world.remove_resource::<TerrainPieces>().unwrap_or_default();
+        let gathered = arrived.0.entry((dimension, index)).or_default();
+        if number == 0 {
+            gathered.clear();
+        }
+        gathered.extend_from_slice(&piece[4..]);
+        let whole = (number + 1 >= count).then(|| arrived.0.remove(&(dimension, index))).flatten();
+        world.insert_resource(arrived);
+        let Some(bytes) = whole else { return Ok(()) };
+        let terrains = self.dimension_terrains(dimension);
+        let entity = *terrains.get(usize::from(index)).context("no such terrain here")?;
+        let world = &mut self.engine.world;
+        let mut terrain = world.get::<Terrain>(entity).cloned().context("no terrain on its Obj")?;
+        // The pictures and meshes its stamps lay, before they are laid again.
+        let mut stamps = terrain.stamps.as_deref().cloned().unwrap_or_default();
+        for key in voxear_terrain::runtime::stamps_in(&bytes) {
+            if let Some(greys) = self.content.stamp_greys(key) {
+                stamps.0.entry(key).or_insert(greys);
+            }
+        }
+        terrain.stamps = (!stamps.0.is_empty()).then(|| std::sync::Arc::new(stamps));
+        let mut kept = world.remove::<TerrainEdits>(entity).unwrap_or_else(|| TerrainEdits::new(&terrain));
+        let loaded = kept.load(&mut terrain, &bytes);
+        world.insert(entity, kept);
+        loaded?;
+        world.insert(entity, terrain);
+        Ok(())
     }
 
     /// On a player's machine, each frame after what came in: finds or makes
@@ -215,6 +309,9 @@ impl Game {
     /// this machine has no such number for given one now.
     fn take_in_edits(&mut self, dimension: DimensionId, piece: &EditPiece) -> anyhow::Result<()> {
         use anyhow::Context;
+        if piece.world & TERRAIN_PIECE != 0 {
+            return self.take_in_terrain_piece(dimension, piece.world & !TERRAIN_PIECE, &piece.bytes);
+        }
         let worlds = self.dimension_worlds(dimension);
         let entity = *worlds.get(usize::from(piece.world)).context("no such world of blocks here")?;
         let edits = BlockEdits::from_bytes(&piece.bytes)?;

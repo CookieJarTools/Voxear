@@ -609,7 +609,7 @@ fn a_foliage_on_a_terrain_grows_its_plants_on_the_surface_its_grow_tool_names() 
     let grow = editor.ui.children(strip).into_iter().find(|&s| editor.ui.text(s) == "Grow").expect("Grow");
     click(&mut editor.ui, grow);
     frame(&mut editor, &mut renderer);
-    let mut set = |editor: &mut voxear_editor::Editor, renderer: &mut Renderer, name: &str, value| {
+    let set = |editor: &mut voxear_editor::Editor, renderer: &mut Renderer, name: &str, value| {
         let args = json!({ "obj": obj, "component": "foliage", "field": name, "value": value });
         ask(editor, renderer, "field.set", args).unwrap_or_else(|error| panic!("{name}: {error}"));
         for _ in 0..8 {

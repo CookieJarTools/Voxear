@@ -169,6 +169,43 @@ fn a_walkable_platform_is_stood_on_in_the_worlds_navigation_and_a_door_is_left_o
 }
 
 #[test]
+fn an_obj_kept_for_later_far_from_where_play_starts_goes_without_standing_on_made_ground_and_comes_with_it() {
+    let (mut game, _folder) = game_of("FarTown");
+    let world = named(&game, "World").expect("the template's world");
+    let camera = named(&game, "Main Camera").expect("the template's camera");
+    let eye = game.engine.world.get::<Transform>(camera).unwrap().position;
+    // A town's house 3 km off, a wolf beside it, and a barrel just past the camera's ground, none on made ground.
+    let town = Vec3::new(eye.x + 3000.0, 40.0, eye.z);
+    let keep = StreamsWithGround { when_unloaded: WhenUnloaded::KeepForLater };
+    let house = game.engine.world.spawn((Name("House".into()), Transform::from_position(town), keep));
+    let wolf = StreamsWithGround { when_unloaded: WhenUnloaded::Destroy };
+    let near = Vec3::new(eye.x + 20.0, 40.0, eye.z);
+    game.engine.world.spawn((Name("Wolf".into()), Transform::from_position(town + Vec3::X * 4.0), wolf));
+    game.engine.world.spawn((Name("Barrel".into()), Transform::from_position(near), keep));
+    assert!(until(&mut game, &mut |game| named(game, "House").is_none()), "the far house is put away");
+    assert!(!game.engine.world.is_alive(house));
+    assert_eq!(voxear_engine::ground_streaming::kept_count(&game.engine.world), 1, "only the house kept");
+    assert!(named(&game, "Wolf").is_some(), "one to destroy waits for its ground");
+    assert!(named(&game, "Barrel").is_some(), "one near waits for its ground");
+    // The camera taken to the town: the house comes back with its ground, where it was.
+    let movers: Vec<(Entity, Vec3)> = {
+        let world = &game.engine.world;
+        let cameras = world.query_ref::<(Entity, &voxear_render::Camera, &Transform)>();
+        let mut movers: Vec<(Entity, Vec3)> = cameras.into_iter().map(|(e, _, t)| (e, t.position)).collect();
+        movers.extend(named(&game, "Player").and_then(|p| Some((p, world.get::<Transform>(p)?.position))));
+        movers.retain(|(e, _)| !world.has::<voxear_scene::Parent>(*e));
+        movers
+    };
+    for (mover, was) in &movers {
+        game.engine.world.get_mut::<Transform>(*mover).unwrap().position = *was + Vec3::X * 3000.0;
+    }
+    assert!(until(&mut game, &mut |game| named(game, "House").is_some()), "the house comes back");
+    let house = named(&game, "House").unwrap();
+    assert_eq!(game.engine.world.get::<Transform>(house).unwrap().position, town);
+    assert!(top_at(&game, world, town).is_some(), "with its ground made");
+}
+
+#[test]
 fn a_ground_fit_levels_the_streamed_ground_and_objs_kept_for_later_go_and_come_back_with_it() {
     let parent = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
     let folder = parent.path().join("Fitted");

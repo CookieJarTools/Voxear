@@ -4590,8 +4590,10 @@ is worked out on the CPU, the same on every machine; drawing, culling and erosio
     12.5 → 8.2 ms and 19.8 → 10.7 ms. Physics 2.6 → 0.8 ms, transforms 2.4 → 0.6, the render's extract 2.5 → 1.8,
     collider meshes 0.9 → 0.3. The GPU is unchanged (least of 60 frames 5–6.5 ms either way). Tests: still Objs not
     written again, a parent moved carrying its children, an entity's index used again; a still collider following
-    its parent when it moves and is scaled. Not done: Objs that Stream With Ground stay live until they have stood
-    on made ground, so a scene's town far from the camera is never put away.
+    its parent when it moves and is scaled. Objs to keep for later that never stood on made ground go once they
+    stand more than four columns past the near ground round the camera and every player, so a scene's town far off
+    is put away when play starts and comes back with its ground; one to destroy still waits for its ground. Test: a
+    house 3 km off put away and back when the camera goes there, a wolf beside it and a barrel near kept waiting.
 - Throughout: chunks culled against the frustum and last frame's depth, and the smallest save and network data
   (only changes from what a build or a seed makes, as commands while few and compacted deltas once many).
 

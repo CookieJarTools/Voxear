@@ -5371,7 +5371,8 @@ they see the paint, the rivers and the biomes' land. A stroke is one `Edit::Pain
 **Streams With Ground** (`voxear_engine::ground_streaming`). The streamer keeps the near columns made and let go
 since it was last asked (`take_moves`); `blocks::stream` puts each world's into `GroundMoves` every frame. While
 playing, `Game::stream_with_ground` takes away the Objs standing on a column no longer made that had stood on made
-ground: Keep For Later captures the Obj and its children as a scene (`scene_file::capture`) with their Ground Fits
+ground, and those to keep for later that never did but stand more than four columns past the near window round every
+place the world is made from (`WorldMoves::far_off`, from `near_from`), as a town of the scene far off: Keep For Later captures the Obj and its children as a scene (`scene_file::capture`) with their Ground Fits
 and places, which go on shaping the ground (`kept_fits`), and spawns it again when the column is made; Destroy
 destroys it. Behaviours are told through the `GroundEvents` entry (`OnGroundUnloading`, `OnGroundLoaded`; native
 API 96). Records are not yet kept in a game's save. Each world's columns made and let go are also noted in

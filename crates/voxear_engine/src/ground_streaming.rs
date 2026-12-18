@@ -14,9 +14,11 @@
 //! with `OnGroundUnloading`, and those of an Obj come back with
 //! `OnGroundLoaded`. Only while the game plays: in the editor nothing goes.
 //!
-//! An Obj goes only once it has stood on made ground: one placed or spawned
-//! where the ground is not made yet waits for it. Which column it stands on
-//! is where its Obj is.
+//! An Obj goes once it has stood on made ground: one placed or spawned
+//! where the ground is not made yet waits for it. One kept for later that
+//! stands well past the near ground round every place the world is made
+//! from goes without, as a town of the scene far from where play starts:
+//! its ground is not coming. Which column it stands on is where its Obj is.
 //!
 //! Each frame's columns made and let go are kept as [`GroundMoves`], for
 //! scripts and other systems: `vox editor call blocks.columns` reads them.
@@ -80,13 +82,34 @@ pub struct WorldMoves {
     pub near: Arc<HashSet<[i32; 2]>>,
     pub came: Vec<[i32; 2]>,
     pub went: Vec<[i32; 2]>,
+    /// The places its near ground is made round, in metres from its
+    /// corner along x and z, each with how far round.
+    pub near_from: Vec<([f32; 2], f32)>,
 }
+
+/// How many columns past the near ground made round a place an Obj that
+/// never stood on made ground must stand to go: past the window's rounding
+/// out to even columns, and a little more, so one by the edge waits.
+const FAR_OFF_COLUMNS: i32 = 4;
 
 impl WorldMoves {
     /// The chunk column a place in the world lies in.
     pub fn column_of(&self, at: Vec3) -> [i32; 2] {
         let column = CHUNK as f32 * self.block_size.max(0.01);
         [((at.x - self.corner.x) / column).floor() as i32, ((at.z - self.corner.z) / column).floor() as i32]
+    }
+
+    /// Whether `column` lies well past the near ground made round every
+    /// place it is made from, so is not made while they stay where they are:
+    /// false where it is made from nowhere.
+    pub fn far_off(&self, column: [i32; 2]) -> bool {
+        let size = CHUNK as f32 * self.block_size.max(0.01);
+        let past = |(at, distance): &([f32; 2], f32)| {
+            let reach = (distance / size).ceil().max(1.0) as i32 + FAR_OFF_COLUMNS;
+            let from = at.map(|v| (v / size).floor() as i32);
+            (column[0] - from[0]).abs() > reach || (column[1] - from[1]).abs() > reach
+        };
+        !self.near_from.is_empty() && self.near_from.iter().all(past)
     }
 }
 
@@ -225,6 +248,11 @@ pub fn going(world: &mut World, moves: &GroundMoves) -> Going {
             continue;
         }
         if !on_ground.0.remove(&entity) {
+            // Never on made ground: kept for later now where its ground is not coming, else it waits for it. One to
+            // destroy waits all the same, as a mob spawned ahead of a player.
+            if when == WhenUnloaded::KeepForLater && moved.far_off(moved.column_of(at)) {
+                going.keep.push((entity, which));
+            }
             continue;
         }
         match when {

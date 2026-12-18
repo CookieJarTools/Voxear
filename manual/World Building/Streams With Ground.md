@@ -20,7 +20,7 @@ An Obj with a [[Ground Fit]] and no Streams With Ground of its own is kept for l
 
 It all happens only while the game plays. In the editor nothing goes, so you can build a city far from the camera.
 
-An Obj goes only once the ground under it has been made. One placed or spawned where the ground is not made yet waits for it. The ground it goes with is the 32-block column its Obj stands in.
+An Obj goes once the ground under it has been made and let go. One placed or spawned where the ground is not made yet waits for it, near the camera or a player. One to **Keep For Later** that stands far past the ground made round the camera and every player goes at once, without waiting: a town of the scene 5 km from where play starts is put away when the level starts, and comes when its ground is made. One to **Destroy** always waits for its ground, so a mob spawned ahead of a player is not lost. The ground it goes with is the 32-block column its Obj stands in.
 
 ## From scripts
 

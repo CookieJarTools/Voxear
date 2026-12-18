@@ -1826,6 +1826,7 @@ pub fn stream(world: &mut World, content: &mut Content) {
             near: blocks.columns.clone().unwrap_or_default(),
             came,
             went,
+            near_from: from.iter().map(|from| (from.at, from.distance)).collect(),
         };
         crate::ground_streaming::note_columns(world, &moved);
         moves.worlds.push(moved);

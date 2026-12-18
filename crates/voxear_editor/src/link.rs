@@ -1124,6 +1124,20 @@ pub const CALLS: &[CallInfo] = &[
         returns: "{ changed, height }",
     },
     CallInfo {
+        name: "block_world.write_biomes",
+        about: "Writes the biomes a Block World lists into its generator as Biome nodes, as the Inspector's Write Biomes into Generator does: each where its climate, height and sunk ground lie, by masks wired into its Where, laid one over another as the world chose among them, the widest everywhere; and each block that covers its ground by climate and height as a biome of its own over them, made in the Biomes folder beside its blocks. The world then lists none: its generator's Biome nodes lay them.",
+        args: &[arg("obj", ArgKind::Obj, "The Block World.")],
+        changes: true,
+        returns: "{ generator, biomes, covers }",
+    },
+    CallInfo {
+        name: "biomes.at",
+        about: "The biome of each point, in the first world of blocks with biomes that reaches it, as a script's Biomes.At gives it: the one its generator's Biome nodes lay there, or the one its climate, region or painted map makes it. Null where none reaches.",
+        args: &[arg("points", ArgKind::Value, "The points, in metres, in the world: [[x, y, z], ...].")],
+        changes: false,
+        returns: "{ biomes: [{ guid, path } | null] }",
+    },
+    CallInfo {
         name: "dungeon.starter",
         about: "Makes the starter temple dungeon for a Block World, as the Inspector's Add Temple Dungeon does: its blocks with their pictures in a Dungeon folder beside the world's Blocks, and Structures/Temple Dungeon.structure listed under the world's generator. Nothing a project made already is written over.",
         args: &[arg("obj", ArgKind::Obj, "The Block World.")],

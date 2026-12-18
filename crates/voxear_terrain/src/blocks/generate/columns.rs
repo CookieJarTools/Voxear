@@ -134,6 +134,8 @@ pub(super) fn columns_at(
     let bare = |at: usize| rock.as_ref().is_some_and(|rock| rock[at]);
     // How far the ground is sunk under the land round about, where the generator says and a biome asks.
     let sunk = placed.filter(|placed| placed.any_sunk()).and_then(|_| world.sunk(xs, zs, heights));
+    // Where Biome nodes lay the biomes, which each column is, all at once.
+    let laid = placed.and_then(|placed| placed.laid_at(xs, zs));
     // Where the land lies in levels, a cover's height counts from the floor of the place's area.
     let levelled = file.generate.as_ref().and_then(|generate| generate.placed.as_deref());
     let column = |at: usize| -> Column {
@@ -146,7 +148,10 @@ pub(super) fn columns_at(
         let above_sea = height - sea_level;
         let sunk = sunk.as_ref().map_or(0.0, |sunk| sunk[at]);
         let place = crate::generate::biomes::Place { temperature: climate.0, humidity: climate.1, above_sea, sunk };
-        let biome = placed.and_then(|placed| placed.at(xs[at], zs[at], place));
+        let biome = match &laid {
+            Some(laid) => laid[at].and_then(|biome| placed.and_then(|placed| placed.blocks.get(biome))),
+            None => placed.and_then(|placed| placed.at(xs[at], zs[at], place)),
+        };
         let (biome_top, biome_under) =
             biome.map_or((AIR, AIR), |blocks| blocks.at(above_sea, slopes.get(at).copied().unwrap_or(0.0)));
         let or = |block: BlockId, own: BlockId| if known(block) == AIR { known(own) } else { block };

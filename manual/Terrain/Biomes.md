@@ -152,6 +152,16 @@ Borders wander a little, so none runs straight or follows a line of equal warmth
 
 How wide a world's warm and cold, wet and dry places are is its generator's **Climate size**. Make it smaller for more kinds of country close together.
 
+## Biomes in the generator
+
+A world's list picks a place's biome by its climate. For more say over where each one lies, lay the biomes in the generator's graph instead, with [[Generator Nodes#Biome|Biome]] nodes: each one where a mask wired into it is over a half, over those under it. Any mask places a biome: a Climate Mask, a Height Mask over the peaks, a painted map, a Slope Mask for cliffs, or noise for patches.
+
+Once Biome nodes are wired into the generator's Output, every world it makes ground for lays those biomes. The world's Biomes list shows them, as **Laid by the generator's Biome nodes**, and they are changed in the graph.
+
+**Write Biomes into Generator**, under a world's Settings tool, moves a world's list into its generator: each biome a Biome node with masks of its Temperature, Humidity, Heights and Sunk ground, laid as the list picks among them (the widest at the bottom, everywhere, and those that keep to a height or to sunk ground over the rest). Each block with a **Cover** becomes a biome of its own, made in the Biomes folder beside the world's blocks and laid on top. The nodes sit in a comment under the graph's own. Its borders move by a block or two where the masks ease in; the rest is as it was.
+
+From `vox`: `block_world.write_biomes` does the same, and `biomes.at` gives the biome of each point asked about.
+
 ## Starter biomes
 
 **Add Starter Biomes** makes eight biomes in a **Biomes** folder beside the world, and the blocks they need, each a plain colour, in its **Blocks** folder.
@@ -203,7 +213,7 @@ Their trees are made as the [[Block Worlds#Trees of blocks|starter trees]] are: 
 
 ## Biomes and covers
 
-Before biomes, a block could cover generated ground by its climate, with **Cover** under a world's Build tool. Biomes replace covers. A world that lists biomes shows no Cover to set, and a world that has covers and lists no biomes keeps them, working as they did.
+Before biomes, a block could cover generated ground by its climate, with **Cover** under a world's Build tool. Biomes replace covers. A world that lists biomes shows no Cover to set, and a world that has covers and lists no biomes keeps them, working as they did. [Write Biomes into Generator](#biomes-in-the-generator) turns each cover into a biome laid over the rest.
 
 ## Biomes from scripts
 

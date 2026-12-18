@@ -533,26 +533,32 @@ impl VoxelBiomes {
     /// metres, with its climate there, as the GPU picks it (`biomeOf` in
     /// `shaders/voxel_world.slang`): by its place in their list.
     pub fn biome_of(&self, x: f32, z: f32, warmth: f32, wetness: f32, above_sea: f32) -> Option<usize> {
-        use voxear_terrain::noise::{NoiseStyle, fractal, gradient};
+        self.laid_or_biome_of(x, z, None, warmth, wetness, above_sea)
+    }
+
+    /// Which biome the place at `(x, z)` is where the generator's Biome
+    /// nodes lay them, `laid` the one they lay there (none for none): the
+    /// one painted there, where its biome map is painted, else the one
+    /// laid; with no `laid`, as [`Self::biome_of`] picks it.
+    pub fn laid_or_biome_of(
+        &self,
+        x: f32,
+        z: f32,
+        laid: Option<Option<usize>>,
+        warmth: f32,
+        wetness: f32,
+        above_sea: f32,
+    ) -> Option<usize> {
+        use voxear_terrain::noise::gradient;
         let count = *self.words.first()? as usize;
         if count == 0 {
             return None;
         }
-        if self.words[9] != u32::MAX {
-            let map = self.words[9] as usize;
-            let spacing = f32::from_bits(self.words[map]);
-            let size = spacing * 3.0;
-            let wx = (fractal(NoiseStyle::Fractal, x / size, z / size, 2, 0x51) * 2.0 - 1.0) * spacing * 1.5;
-            let wz = (fractal(NoiseStyle::Fractal, x / size, z / size, 2, 0x7a) * 2.0 - 1.0) * spacing * 1.5;
-            let pixel = [((x + wx) / spacing).floor() as i32, ((z + wz) / spacing).floor() as i32];
-            if self.words[map + 3] != 0
-                && let Some(value) = self.painted(map, pixel)
-            {
-                let index = value.round();
-                if index >= 0.0 && index < count as f32 {
-                    return Some(index as usize);
-                }
-            }
+        if let Some(painted) = self.painted_biome(x, z, count) {
+            return Some(painted);
+        }
+        if let Some(laid) = laid {
+            return laid.filter(|&biome| biome < count);
         }
         let wander = self.number(1);
         let (mut temperature, mut humidity) = (warmth, wetness);
@@ -579,6 +585,26 @@ impl VoxelBiomes {
             }
         }
         best.map(|(i, ..)| i)
+    }
+
+    /// The biome painted at `(x, z)` among `count`, where the biome map is
+    /// painted there: the nearest pixel of a place moved a little by noise.
+    fn painted_biome(&self, x: f32, z: f32, count: usize) -> Option<usize> {
+        use voxear_terrain::noise::{NoiseStyle, fractal};
+        if self.words[9] == u32::MAX {
+            return None;
+        }
+        let map = self.words[9] as usize;
+        let spacing = f32::from_bits(self.words[map]);
+        let size = spacing * 3.0;
+        let wx = (fractal(NoiseStyle::Fractal, x / size, z / size, 2, 0x51) * 2.0 - 1.0) * spacing * 1.5;
+        let wz = (fractal(NoiseStyle::Fractal, x / size, z / size, 2, 0x7a) * 2.0 - 1.0) * spacing * 1.5;
+        let pixel = [((x + wx) / spacing).floor() as i32, ((z + wz) / spacing).floor() as i32];
+        if self.words[map + 3] == 0 {
+            return None;
+        }
+        let index = self.painted(map, pixel)?.round();
+        (index >= 0.0 && index < count as f32).then_some(index as usize)
     }
 
     /// Whether grass and trees grow on biome `biome`'s ground where it is

@@ -247,7 +247,12 @@ pub fn landed(generate: &BlockGenerate, world: &Arc<WorldGen>) -> Arc<WorldGen> 
     if let Some(regions) = attaching {
         attach(&mut graph, regions);
     }
+    let layered = world.has_biomes();
     let shaped = match lays {
+        // Laid by the generator's Biome nodes: each one's land where its Where lies.
+        true if layered => {
+            crate::generate::land::add_layered_land(&mut graph, biomes, world.sea_level(), clear_of(generate))
+        }
         true => crate::generate::land::add_land(
             &mut graph,
             biomes,
@@ -419,14 +424,17 @@ pub fn write_land(
         graph.add(NodeKind::Output(Output::default()), [0.0, 0.0]);
     }
     let first = mark(&graph);
-    let shaped = land::add_land(
-        &mut graph,
-        biomes,
-        world.sea_level(),
-        clear_of(generate),
-        regions_of(generate),
-        generate.levels.as_ref(),
-    );
+    let shaped = match world.has_biomes() {
+        true => land::add_layered_land(&mut graph, biomes, world.sea_level(), clear_of(generate)),
+        false => land::add_land(
+            &mut graph,
+            biomes,
+            world.sea_level(),
+            clear_of(generate),
+            regions_of(generate),
+            generate.levels.as_ref(),
+        ),
+    };
     steps.land = (first, mark(&graph));
     if rivered {
         add_rivers(&mut graph, generate);

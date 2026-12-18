@@ -136,6 +136,37 @@ impl Editor {
         done(json!({ "generator": written.path, "nodes": written.nodes, "comments": written.comments }))
     }
 
+    pub(super) fn block_world_write_biomes(&mut self, args: &Json, renderer: &mut Renderer) -> Called {
+        let entity = link::resolve_obj(&self.game, need(args, "obj")?)?;
+        if self.game.engine.world.get::<BlockWorldAsset>(entity).is_none() {
+            return Err(refuse(ErrorKind::NoSuchComponent, "the Obj has no Block World"));
+        }
+        let before = ObjState::of(&self.game.engine.world, entity)
+            .ok_or_else(|| refuse(ErrorKind::NoSuchObj, "the Obj is gone"))?;
+        let written = crate::block_props::write_biomes(&mut self.game, Some(renderer), entity)
+            .map_err(|error| refuse(ErrorKind::Failed, format!("the world's biomes were not written: {error}")))?;
+        self.record_change(entity, before);
+        done(json!({ "generator": written.path, "biomes": written.biomes, "covers": written.covers }))
+    }
+
+    pub(super) fn biomes_at(&mut self, args: &Json) -> Called {
+        let given = need(args, "points")?.as_array().ok_or_else(|| bad("`points` is not a list"))?;
+        let mut biomes = Vec::new();
+        for point in given {
+            let numbers = link::numbers(point).filter(|numbers| numbers.len() >= 3);
+            let numbers = numbers.ok_or_else(|| bad("each point is `[x, y, z]`"))?;
+            let at = voxear_core::math::Vec3::new(numbers[0], numbers[1], numbers[2]);
+            let game = &mut self.game;
+            let guid = voxear_engine::blocks::biome_at(&game.engine.world, &mut game.content, at);
+            let path = guid.and_then(|guid| game.content.db().get(guid).map(|entry| entry.path.clone()));
+            biomes.push(match (guid, path) {
+                (Some(guid), path) => json!({ "guid": guid.to_string(), "path": path }),
+                _ => Json::Null,
+            });
+        }
+        done(json!({ "biomes": biomes }))
+    }
+
     /// The graph a call's `asset` names.
     fn graph_file(&self, args: &Json) -> Result<GraphFile, LinkError> {
         let (_, path, kind) = link::resolve_project_asset(&self.game, need(args, "asset")?)?;

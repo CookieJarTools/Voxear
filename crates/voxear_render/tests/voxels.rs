@@ -801,6 +801,70 @@ fn the_biome_an_endless_volume_picks_on_the_gpu_is_the_world_of_blocks_on_the_cp
     assert!(same * 1000 >= places.len() * 995, "{same} of {} the same", places.len());
 }
 
+#[test]
+fn the_biome_biome_nodes_lay_is_the_one_an_endless_volume_picks_on_the_gpu() {
+    use voxear_terrain::generate::{
+        BiomeBlocks, BiomeDef, Biomes, WorldBiomes, WorldGen,
+        biomes::Place,
+        written_biomes::{Laid, write_biomes},
+    };
+    let Some(renderer) = renderer() else { return };
+    let raw = without_rivers(&starter("Rolling Hills"));
+    // Three biomes by warmth, one over the hilltops, written into the generator as Biome nodes.
+    let biome = |temperature: [f32; 2], height: Option<[f32; 2]>| BiomeDef {
+        temperature,
+        humidity: [0.0, 1.0],
+        height,
+        ..BiomeDef::default()
+    };
+    let list = vec![
+        biome([-30.0, 9.0], None),
+        biome([9.0, 40.0], None),
+        biome([-30.0, 40.0], Some([45.0, 400.0])),
+    ];
+    let laid: Vec<Laid> = list.iter().enumerate().map(|(at, def)| Laid::of(&format!("b{at}"), def)).collect();
+    let graph = write_biomes(raw.graph(), raw.sea_level(), &laid, &[]).expect("written");
+    let world = Arc::new(WorldGen::new(raw.seed(), raw.scale(), raw.sea_level(), graph));
+    let program = world.gpu_program().expect("it runs on the GPU");
+    assert_ne!(program.rock & voxear_terrain::generate::BIOMES_IN_ROCK, 0, "the biome rides in the rock's row");
+    // The nodes' order: each biome by the number of the node laying it.
+    let order: Vec<usize> =
+        world.biome_layers().iter().map(|layer| layer.unwrap()[1..].parse::<usize>().unwrap()).collect();
+    let numbered: Vec<BiomeDef> = order.iter().map(|&at| list[at].clone()).collect();
+    let biomes = WorldBiomes {
+        biomes: Biomes::new(numbered, 12.0, 0.4, 7).laid_by(world.clone()),
+        blocks: vec![BiomeBlocks::default(); 3],
+        regions: None,
+        painted: None,
+    };
+    let gpu = biomes.gpu([1, 2, 3], 3, 1.0);
+    let voxel_biomes = VoxelBiomes { colours: vec![[100; 3]; gpu.blocks.len()], words: gpu.words };
+    let places: Vec<[f32; 2]> =
+        (0..8192).map(|i| [(i % 128) as f32 * 9.7 - 300.0, (i / 128) as f32 * 11.3 - 500.0]).collect();
+    let picked = renderer.biomes_on_gpu(&world, &voxel_biomes, &places).expect("biomes on the GPU");
+    let (xs, zs): (Vec<f32>, Vec<f32>) = places.iter().map(|&[x, z]| (x, z)).unzip();
+    let laid = biomes.laid_at(&xs, &zs).expect("laid by its nodes");
+    let (mut same, mut twins, mut seen) = (0, 0, [0usize; 3]);
+    for (at, &[x, z]) in places.iter().enumerate() {
+        let height = world.height_at(x, z);
+        let (temperature, humidity) = world.climate(x, z, height);
+        let place = Place { temperature, humidity, above_sea: height - world.sea_level(), sunk: 0.0 };
+        let cpu = biomes.index_at(x, z, place);
+        assert_eq!(cpu, laid[at], "one place and a batch alike");
+        let cpu = cpu.map_or(-1, |index| index as i32);
+        same += usize::from(cpu == picked[at]);
+        let twin = voxel_biomes.laid_or_biome_of(x, z, Some(laid[at]), temperature, humidity, 0.0);
+        twins += usize::from(twin.map_or(-1, |index| index as i32) == cpu);
+        if let Ok(index) = usize::try_from(cpu) {
+            seen[index] += 1;
+        }
+    }
+    eprintln!("{same} of {} the same; the CPU's biomes {seen:?}", places.len());
+    assert_eq!(twins, places.len());
+    assert!(seen.iter().all(|&count| count > 0), "every biome somewhere: {seen:?}");
+    assert!(same * 1000 >= places.len() * 995, "{same} of {} the same", places.len());
+}
+
 /// An endless volume made by a starter generator, seen from `height` metres
 /// over its ground at `(x, z)` and looking down at `pitch` degrees.
 fn generated_view(world: Arc<WorldGen>, x: f32, z: f32, height: f32, pitch: f32) -> World {

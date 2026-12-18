@@ -276,6 +276,11 @@ impl<'a> Compiler<'a> {
         row
     }
 
+    /// The graph it compiles.
+    pub fn graph(&self) -> &'a Graph {
+        self.graph
+    }
+
     /// The row of one of what the program is given.
     pub fn given(&mut self, given: Given) -> V {
         let mut key = vec![0xFE];
@@ -621,6 +626,8 @@ pub(crate) struct Compiled {
     pub sunk: Option<Program>,
     /// How high water stands over the ground, and how much of it pours down as a waterfall, where water is wired in.
     pub water: Option<Program>,
+    /// Which biome covers each place, by its Biome node's number, where Biome nodes are wired in.
+    pub biomes: Option<Program>,
 }
 
 /// A graph's Volume, compiled.
@@ -795,6 +802,7 @@ pub(crate) fn compile(graph: &Graph, world: World, faults: &mut Vec<Fault>) -> C
     };
     let rock = wired(Output::ROCK);
     let sunk = wired(Output::SUNK);
+    let biomes = wired(Output::BIOMES);
     // Water and its falls, together, where water is wired in.
     let water = output.filter(|output| graph.link_into(*output, Output::WATER).is_some()).and_then(|output| {
         let mut cx = Compiler::new(graph, world, false);
@@ -809,7 +817,7 @@ pub(crate) fn compile(graph: &Graph, world: World, faults: &mut Vec<Fault>) -> C
         }
         Some(program)
     });
-    Compiled { height, climate, volume, rock, sunk, water }
+    Compiled { height, climate, volume, rock, sunk, water, biomes }
 }
 
 /// A program making every output of every node of `graph` at its places,

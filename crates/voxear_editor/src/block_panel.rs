@@ -32,12 +32,13 @@ use crate::{
 };
 
 /// The list of the world's biomes: its collection, each row's cross, Add
-/// Starter Biomes and Add Showcase Biomes.
+/// Starter Biomes, Add Showcase Biomes and Write Biomes into Generator.
 struct Biomes {
     list: Collection,
     removes: Vec<Option<NodeId>>,
     starters: Option<NodeId>,
     showcase: Option<NodeId>,
+    write: Option<NodeId>,
 }
 
 /// The tools of the Block World the Inspector shows, and its biomes.
@@ -63,6 +64,8 @@ fn signature(game: &Game, entity: Entity) -> u64 {
     state.tool.hash(&mut hasher);
     block_props::generator_has_volume(world, entity).hash(&mut hasher);
     block_props::can_write_land(game, entity).hash(&mut hasher);
+    block_props::can_write_biomes(game, entity).hash(&mut hasher);
+    block_props::laid_biomes(game, entity).is_some().hash(&mut hasher);
     if let Some(asset) = world.get::<BlockWorldAsset>(entity) {
         asset.file.generate.as_ref().and_then(|generate| generate.world.as_ref()).hash(&mut hasher);
     }
@@ -121,6 +124,27 @@ impl BlockPanel {
         let heading = prop(ui, rows, "Biomes");
         let count = ui.add_label(heading, &listed.len().to_string());
         ui.add_class(count, "value");
+        // Laid by the generator's Biome nodes: listed as they are numbered, and changed in the generator's graph.
+        if block_props::laid_biomes(game, entity).is_some() {
+            let hint = ui.add_label(rows, "Laid by the generator's Biome nodes");
+            ui.add_class(hint, "entities-hint");
+            ui.add_class(hint, "biomes-laid");
+            let list = ui.panel(rows, Style::column());
+            ui.add_class(list, "block-biomes");
+            for biome in &listed {
+                let line = ui.panel(list, Style::row());
+                ui.add_class(line, "terrain-layer");
+                let swatch = ui.panel(line, Style::default());
+                ui.add_class(swatch, "biome-swatch");
+                let bytes = biome.color.map(|color| color.map(|c| (c.clamp(0.0, 1.0) * 255.0).round() as u8));
+                if let Some([r, g, b]) = bytes {
+                    ui.set_inline_style(swatch, &format!("background-color: #{r:02x}{g:02x}{b:02x}"));
+                }
+                let name = ui.add_label(line, &biome.name);
+                ui.add_class(name, "terrain-layer-name");
+            }
+            return;
+        }
         let list = collection::collection(ui, rows, listed.len(), true, Some("Add Biome"));
         ui.accept_drops(list.frame, true);
         ui.add_class(list.frame, "terrain-layers");
@@ -154,7 +178,15 @@ impl BlockPanel {
             ui.set_tooltip(button, tip, None);
             button
         });
-        self.biomes = Some(Biomes { list, removes, starters, showcase });
+        // Its biomes and covers written into its generator as Biome nodes, where they can be.
+        let write = list.footer.filter(|_| block_props::can_write_biomes(game, entity)).map(|footer| {
+            let button = collection::footer_button(ui, footer, "Write Biomes into Generator");
+            ui.add_class(button, "block-write-biomes");
+            let tip = "Writes the biomes and covers as Biome nodes, each where its climate and height lie";
+            ui.set_tooltip(button, tip, None);
+            button
+        });
+        self.biomes = Some(Biomes { list, removes, starters, showcase, write });
     }
 
     /// Whether what it shows changed since it was built.
@@ -206,6 +238,15 @@ impl BlockPanel {
             };
         }
         let Some(biomes) = &self.biomes else { return false };
+        if biomes.write.is_some_and(|button| ui.clicked(button)) {
+            return match block_props::write_biomes(game, renderer, entity) {
+                Ok(_) => true,
+                Err(error) => {
+                    tracing::error!("Could not write the biomes into the generator: {error}");
+                    false
+                }
+            };
+        }
         if biomes.starters.is_some_and(|button| ui.clicked(button)) {
             return match crate::starter_biomes::add(game, renderer.as_deref_mut(), entity) {
                 Ok(listed) => listed,

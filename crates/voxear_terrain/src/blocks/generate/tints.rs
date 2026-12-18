@@ -70,6 +70,8 @@ pub fn tint_tile(
     world.climates(&xs, &zs, &heights, &mut warmth, &mut wetness);
     let sunk = placed.filter(|placed| placed.any_sunk()).and_then(|_| world.sunk(&xs, &zs, &heights));
     let sea = world.sea_level();
+    // Where Biome nodes lay the biomes, which each point is, all at once.
+    let laid = placed.and_then(|placed| placed.laid_at(&xs, &zs));
     // Each point's own tints, the grass's three parts then the foliage's.
     let own: Vec<[f32; 6]> = (0..xs.len())
         .map(|k| {
@@ -77,8 +79,11 @@ pub fn tint_tile(
             let biomes = &placed.biomes;
             let sunk = sunk.as_ref().map_or(0.0, |sunk| sunk[k]);
             let place = Place { temperature: warmth[k], humidity: wetness[k], above_sea: heights[k] - sea, sunk };
-            let [grass, foliage] =
-                biomes.at(xs[k], zs[k], place).map_or([[1.0; 3]; 2], |b| biomes.list()[b].tints.colors());
+            let biome = match &laid {
+                Some(laid) => laid[k],
+                None => biomes.at(xs[k], zs[k], place),
+            };
+            let [grass, foliage] = biome.map_or([[1.0; 3]; 2], |b| biomes.list()[b].tints.colors());
             [grass[0], grass[1], grass[2], foliage[0], foliage[1], foliage[2]]
         })
         .collect();

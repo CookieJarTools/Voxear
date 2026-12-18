@@ -1945,7 +1945,11 @@ pub struct ListedBiome {
 /// the file it shows, as held while it is being made again.
 pub fn biomes(game: &Game, entity: Entity) -> Vec<ListedBiome> {
     let Some(file) = shown_file(&game.engine.world, entity) else { return Vec::new() };
-    let listed = file.generate.as_ref().map(|generate| generate.biomes.as_slice()).unwrap_or_default();
+    let laid = laid_biomes(game, entity);
+    let listed = match &laid {
+        Some(laid) => laid.as_slice(),
+        None => file.generate.as_ref().map(|generate| generate.biomes.as_slice()).unwrap_or_default(),
+    };
     let db = game.content.db();
     let shown = |reference: &String| {
         let guid = game.content.parse(reference).ok().and_then(|parsed| parsed.guid());
@@ -1957,6 +1961,157 @@ pub fn biomes(game: &Game, entity: Entity) -> Vec<ListedBiome> {
         }
     };
     listed.iter().map(shown).collect()
+}
+
+/// The biomes the world's generator lays by its Biome nodes, by reference
+/// in the order of their numbers, an empty one for a node with none
+/// picked: none where the world's own list says, or its biomes are not
+/// read yet.
+pub fn laid_biomes(game: &Game, entity: Entity) -> Option<Vec<String>> {
+    let asset = game.engine.world.get::<BlockWorldAsset>(entity)?;
+    let placed = asset.file.generate.as_ref()?.placed.as_deref()?;
+    let layers = placed.biomes.layers()?;
+    Some(layers.biome_layers().into_iter().map(|layer| layer.unwrap_or_default().to_string()).collect())
+}
+
+/// Whether the world's biomes, and its blocks' covers, can be written into
+/// its generator as Biome nodes: it lists any, its generator is in the
+/// project and lays none yet.
+pub fn can_write_biomes(game: &Game, entity: Entity) -> bool {
+    let Some(file) = game.engine.world.get::<BlockWorldAsset>(entity).map(|asset| &asset.file) else { return false };
+    let Some(generate) = file.generate.as_ref() else { return false };
+    let covers = file.blocks.iter().any(|kind| kind.cover.is_some() && kind.block.is_some());
+    let any = !generate.biomes.is_empty() || covers;
+    let guid = generate.world.as_ref().and_then(|r| game.content.parse(r).ok()).and_then(|parsed| parsed.guid());
+    any && laid_biomes(game, entity).is_none() && guid.is_some_and(|guid| game.content.db().get(guid).is_some())
+}
+
+/// What [`write_biomes`] wrote: the generator, by path, how many Biome
+/// nodes it gained, and the biomes made for its blocks' covers.
+#[derive(Clone, Debug, PartialEq)]
+pub struct WrittenBiomes {
+    pub path: String,
+    pub biomes: usize,
+    pub covers: Vec<String>,
+}
+
+/// Writes the biomes the world lists into its generator as Biome nodes,
+/// each where its climate, height and sunk ground lie, laid as the world
+/// chose among them (see `voxear_terrain::generate::written_biomes`); and
+/// each block that covers its ground by climate and height as a biome of
+/// its own over them, made in the Biomes folder beside its blocks, its
+/// top and under the block as deep as it covered. The world then lists
+/// none and its blocks cover nothing: its generator lays its biomes. The
+/// generator is saved, and every world it makes ground for is made again.
+pub fn write_biomes(
+    game: &mut Game,
+    renderer: Option<&mut Renderer>,
+    entity: Entity,
+) -> Result<WrittenBiomes, String> {
+    use voxear_terrain::generate::{BiomeDef, BiomeGround, written_biomes::Laid};
+    if !can_write_biomes(game, entity) {
+        return Err("it lists no biomes or covers, or its generator lays biomes already".into());
+    }
+    let Some(mut file) = file_of(&game.engine.world, entity) else { return Err("it is not a Block World".into()) };
+    let Some(generate) = file.generate.clone() else { return Err("its ground is not generated".into()) };
+    let Some(reference) = generate.world.clone() else { return Err("it has no generator".into()) };
+    let guid = game.content.parse(&reference).ok().and_then(|parsed| parsed.guid());
+    let path = guid.and_then(|guid| game.content.db().get(guid).map(|entry| entry.path.clone()));
+    let (Some(guid), Some(path)) = (guid, path) else {
+        return Err(format!("its generator {reference} is not in the project"));
+    };
+    let at = game.project.root.join(&path);
+    let text = std::fs::read_to_string(&at).map_err(|error| format!("could not read {path}: {error}"))?;
+    let raw = voxear_terrain::generate::WorldGen::parse(&text)
+        .map_err(|error| format!("could not read {path}: {error:#}"))?;
+    let sea = raw.sea_level();
+    // The listed biomes, each where it lies.
+    let mut biomes = Vec::new();
+    for listed in &generate.biomes {
+        let Some((guid, biome)) = game.content.biome(listed) else { continue };
+        biomes.push(Laid::of(&guid.to_string(), &biome));
+    }
+    // Each covering block a biome of its own, made beside the world's blocks.
+    let world_path = world_path(game, entity).ok_or("the world has no asset")?;
+    let blocks_folder = blocks_beside(&world_path);
+    let folder = match blocks_folder.rsplit_once('/') {
+        Some((beside, _)) => format!("{beside}/Biomes"),
+        None => "Biomes".to_string(),
+    };
+    let root = game.project.root.clone();
+    let mut made = Vec::new();
+    let mut covering = Vec::new();
+    for kind in &file.blocks {
+        let (Some(cover), Some(block)) = (kind.cover, kind.block.as_ref()) else { continue };
+        let name = block
+            .parse::<AssetGuid>()
+            .ok()
+            .and_then(|guid| game.content.db().get(guid).map(|entry| file_stem(&entry.path).to_string()))
+            .unwrap_or_else(|| file_stem(block).to_string());
+        let biome = BiomeDef {
+            ground: BiomeGround {
+                top: Some(block.clone()),
+                under: Some(block.clone()),
+                under_depth: cover.depth.max(1) - 1,
+                ..BiomeGround::default()
+            },
+            temperature: cover.temperature.unwrap_or([-100.0, 100.0]),
+            humidity: cover.humidity.unwrap_or([0.0, 1.0]),
+            ..BiomeDef::default()
+        };
+        let biome_path = format!("{folder}/{name} Cover.biome");
+        if !root.join(&biome_path).is_file() {
+            std::fs::create_dir_all(root.join(&folder)).map_err(|error| format!("could not make {folder}: {error}"))?;
+            std::fs::write(root.join(&biome_path), crate::project_files::biome_text(&biome))
+                .map_err(|error| format!("could not make {biome_path}: {error}"))?;
+        }
+        made.push(biome_path.clone());
+        let height = cover.height.map(|[low, high]| [low - sea, high - sea]);
+        let laid = Laid {
+            reference: String::new(),
+            temperature: cover.temperature,
+            humidity: cover.humidity,
+            height,
+            sunk: None,
+        };
+        covering.push((biome_path, laid));
+    }
+    if !covering.is_empty() {
+        game.content.rescan().map_err(|error| format!("could not find the biomes made: {error:#}"))?;
+    }
+    let covers: Vec<Laid> = covering
+        .into_iter()
+        .filter_map(|(biome_path, laid)| {
+            let guid = game.content.db().guid_of(&biome_path)?;
+            Some(Laid { reference: guid.to_string(), ..laid })
+        })
+        .collect();
+    let Some(graph) = voxear_terrain::generate::written_biomes::write_biomes(raw.graph(), sea, &biomes, &covers) else {
+        return Err(format!("{path} lays biomes already"));
+    };
+    let written = WrittenBiomes { path: path.clone(), biomes: biomes.len() + covers.len(), covers: made };
+    let text = format!("{}{}", crate::project_files::NEW_WORLD_GEN, raw.with_graph(graph).to_text());
+    std::fs::write(&at, text).map_err(|error| format!("could not save {path}: {error}"))?;
+    if game.engine.world.resource::<WrittenGenerators>().is_none() {
+        game.engine.world.insert_resource(WrittenGenerators::default());
+    }
+    game.engine.world.resource_mut::<WrittenGenerators>().expect("inserted above").0.push(path);
+    // The generator lays them from now on.
+    if let Some(generate) = file.generate.as_mut() {
+        generate.biomes.clear();
+    }
+    for kind in &mut file.blocks {
+        if kind.block.is_some() {
+            kind.cover = None;
+        }
+    }
+    if game.content.forget_world_gen(guid) {
+        crate::terrain_props::regenerate(game, guid);
+        regenerate(game, guid);
+    }
+    see_generators(game);
+    change_file(game, renderer, entity, file);
+    Ok(written)
 }
 
 fn file_stem(path: &str) -> &str {

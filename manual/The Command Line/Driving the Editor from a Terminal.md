@@ -188,6 +188,8 @@ An error has a `kind` a script can test for: `no_such_obj`, `no_such_component`,
 | `blocks.get`, `blocks.set`, `blocks.fill`, `blocks.restore`, `paint.map` | Read and change a Block World's blocks, at points in the world, and put a box of them back as the ground was generated; paint land, height, biomes and World Areas into a world's generator (see [[Painting Land]]) |
 | `block_world.write_land` | Write the land a Block World lays into its generator into the generator's graph |
 | `terrain.get`, `terrain.pick`, `terrain.layer.add`, `terrain.surface.add`, `terrain.brush` | Read a Terrain's layers, surfaces and grass and how high its ground stands; pick the one whose rows `field.set` reaches; add layers, stamps of pictures and meshes, and surfaces; paint with the tool's brush (see [[Layers]], [[Sculpting]]) |
+| `block_world.write_biomes` | Write a Block World's biomes into its generator as Biome nodes |
+| `biomes.at` | The biome laid at each of a list of points in the edited level |
 | `dungeon.starter`, `dungeon.layouts`, `dungeon.open` | Make the starter temple dungeon for a Block World, read the dungeons its generator lays out near a point, and open a dungeon's own dimension to look round |
 | `towns.near` | Read the towns a Block World's generator lays out near a point, with each building's structure, floor, facing and door, none of their ground made (see [[Structures]]) |
 | `dimension.list`, `dimension.show`, `dimension.create`, `dimension.make`, `dimension.let_go`, `obj.move_to_dimension` | List the dimensions made, show one in the Scene view, make a `.dimension` file of a kind, open or let go of one, and move an Obj into another |
@@ -338,6 +340,8 @@ vox editor call terrain.brush obj=… at=[120,80]
 ```
 
 `terrain.brush` paints with the brush the Sculpt, Paint or Grass tool has, held for `seconds` (a quarter of a second unless given) at `at`, metres from the terrain's corner, and `shift=true` as Shift. Each call is one step to undo.
+
+`block_world.write_biomes obj=…` writes a Block World's listed biomes into its generator as Biome nodes, each where the climate put it, as **Write Biomes into Generator** does (see [[Biomes#Biomes in the generator]]); `biomes.at points=[[x,y,z],…]` answers the biome at each point, its GUID and path, or null where none is.
 
 ## Dimensions
 

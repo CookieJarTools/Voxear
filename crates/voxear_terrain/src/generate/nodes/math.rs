@@ -102,7 +102,7 @@ impl Kind for Math {
 
 /// One operation on two rows.
 #[derive(Debug)]
-struct Two(Operation);
+pub(crate) struct Two(pub Operation);
 
 impl Kernel for Two {
     fn gpu(&self) -> Option<GpuStep> {

@@ -482,6 +482,15 @@ impl WorldGen {
             bytes.extend(0x6u8.to_le_bytes());
             bytes.extend(water.hash.to_le_bytes());
         }
+        // The biomes, and which file each Biome node lays: a biome changed for another is other ground.
+        if let Some(biomes) = &compiled.biomes {
+            bytes.extend(0x7u8.to_le_bytes());
+            bytes.extend(biomes.hash.to_le_bytes());
+            for layer in graph_biome_layers(&graph) {
+                bytes.extend(layer.unwrap_or_default().as_bytes());
+                bytes.push(0);
+            }
+        }
         let hash = crate::layers::stable_hash(&bytes);
         Self {
             seed,
@@ -773,6 +782,32 @@ impl WorldGen {
         let mut sunk_by = vec![0.0; count];
         sunk.run(count, Givens { x: xs, z: zs, ground: &own, ..Givens::default() }, &mut [&mut sunk_by]);
         Some((0..count).map(|at| (sunk_by[at] - (heights[at] - own[at]).max(0.0)).max(0.0)).collect())
+    }
+
+    /// Which biome covers each `(xs[i], zs[i])`, from the Biomes wired into
+    /// the Output: the number of its Biome node (see
+    /// [`Self::biome_layers`]), from 1, or 0 for none. None where nothing
+    /// is wired in. Nodes reading the ground read the generator's own.
+    pub fn biomes(&self, xs: &[f32], zs: &[f32]) -> Option<Vec<u32>> {
+        let biomes = self.made.compiled.biomes.as_ref()?;
+        let count = xs.len().min(zs.len());
+        let mut own = vec![0.0; count];
+        self.heights(&xs[..count], &zs[..count], &mut own);
+        let mut numbers = vec![0.0; count];
+        biomes.run(count, Givens { x: xs, z: zs, ground: &own, ..Givens::default() }, &mut [&mut numbers]);
+        Some(numbers.iter().map(|&number| number.round().max(0.0) as u32).collect())
+    }
+
+    /// Whether Biome nodes are wired into its Output, so its biomes are its
+    /// own and not a world's list.
+    pub fn has_biomes(&self) -> bool {
+        self.made.compiled.biomes.is_some()
+    }
+
+    /// The biome each of its Biome nodes lays, by reference, in the order
+    /// of their numbers: none for one with none picked.
+    pub fn biome_layers(&self) -> Vec<Option<&str>> {
+        graph_biome_layers(&self.graph)
     }
 
     /// What every output of every node makes at each `(xs[i], zs[i])`, in
@@ -1371,3 +1406,11 @@ cooling = 6.5
     }
 }
 
+/// The biome each of `graph`'s Biome nodes lays, in the order of their
+/// numbers.
+fn graph_biome_layers(graph: &Graph) -> Vec<Option<&str>> {
+    let mut layers: Vec<&super::graph::Node> =
+        graph.nodes.iter().filter(|node| matches!(node.kind, super::NodeKind::Biome(_))).collect();
+    layers.sort_by_key(|node| node.id);
+    layers.iter().map(|node| node.kind.biome()).collect()
+}

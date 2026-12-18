@@ -91,13 +91,13 @@ impl Kind for Noise {
 
 /// Fractal noise from rows of x and z.
 #[derive(Debug)]
-struct Fractal {
-    style: NoiseStyle,
-    size: f32,
-    octaves: u32,
-    seed: u32,
-    low: f32,
-    span: f32,
+pub(crate) struct Fractal {
+    pub style: NoiseStyle,
+    pub size: f32,
+    pub octaves: u32,
+    pub seed: u32,
+    pub low: f32,
+    pub span: f32,
 }
 
 impl Kernel for Fractal {

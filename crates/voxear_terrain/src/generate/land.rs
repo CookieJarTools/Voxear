@@ -49,8 +49,8 @@ use voxear_core::curve::Curve;
 use super::{
     BiomeDef, Graph, NodeId, NodeKind,
     nodes::{
-        Arches, Blend, ClimateMask, Constant, Falloff, FalloffShape, Levels, Math, Noise, Operation, Output, Overhangs, Peaks,
-        Plateaus, RegionOf, Remap, Rivers, SlopeMask, Spires, Terrace,
+        Arches, BiomeLayer, Blend, ClimateMask, Constant, Falloff, FalloffShape, Levels, Math, Noise, Operation, Output,
+        Overhangs, Peaks, Plateaus, RegionOf, Remap, Rivers, SlopeMask, Spires, Terrace,
     },
 };
 use crate::noise::NoiseStyle;
@@ -244,28 +244,7 @@ pub fn add_land(
         Some(_) => (None, None),
         None => g.climate(output.0, base.from, base.output),
     };
-    let rising = g.add(NodeKind::Curve(Remap {
-        curve: Curve::new(&[[0.0, 0.0], [0.5, 0.3], [1.0, 1.0]]),
-        low: sea_level + COAST,
-        high: sea_level + COAST + RISE,
-    }));
-    g.wire(base.from, base.output, rising, 0);
-    let rising = match clear.filter(|clear| clear.radius > 0.0) {
-        Some(clear) => {
-            let round = g.add(NodeKind::Falloff(Falloff {
-                shape: FalloffShape::Round,
-                x: clear.middle[0],
-                z: clear.middle[1],
-                radius: clear.radius,
-                feather: clear.radius,
-            }));
-            let open = g.add(NodeKind::Math(Math { operation: Operation::Subtract, a: 1.0, b: 0.0 }));
-            g.wire(round, 0, open, 1);
-            shaped.open = Some(open);
-            g.math2(Operation::Multiply, (rising, 0), (open, 0))
-        }
-        None => rising,
-    };
+    let rising = g.rising((base.from, base.output), sea_level, clear, &mut shaped);
 
     // The levels: their floors, walls between, and how much each place's land rolls.
     let level = levels.map(|levels| {
@@ -365,6 +344,67 @@ pub fn add_land(
             None => (levels, Levels::WALLS),
         };
         g.wire(rock.0, rock.1, output.0, Output::ROCK);
+    }
+    if height.0 != base.from {
+        g.graph.disconnect(into.0, into.1);
+        g.wire(height.0, height.1, into.0, into.1);
+        shaped.height = Some(height.0);
+    }
+    shaped
+}
+
+/// Shapes `graph`'s ground by the land of each biome its Biome nodes lay
+/// (see `nodes::biome`), `biomes` theirs in the order of their numbers:
+/// each one's land blended in by its node's Where, from the bottom of the
+/// stack wired into the Output's Biomes to its top, so a biome laid over
+/// another lays its land over the other's too. Nothing, and an empty
+/// [`Shaped`], where no laid biome has land or the graph has no ground
+/// wired in. Within `clear`, where there is one, the ground is the
+/// generator's own.
+pub fn add_layered_land(graph: &mut Graph, biomes: &[BiomeDef], sea_level: f32, clear: Option<Clear>) -> Shaped {
+    let mut shaped = Shaped::default();
+    let Some(output) = graph.output().map(|node| (node.id, node.at)) else { return shaped };
+    // The stack, from its top down its Unders, then turned over.
+    let mut stack = Vec::new();
+    let mut at = graph.link_into(output.0, Output::BIOMES).map(|link| link.from);
+    while let Some(node) = at.filter(|node| !stack.contains(node)) {
+        if !matches!(graph.node(node).map(|found| &found.kind), Some(NodeKind::Biome(_))) {
+            break;
+        }
+        stack.push(node);
+        at = graph.link_into(node, BiomeLayer::UNDER).map(|link| link.from);
+    }
+    stack.reverse();
+    let biome_of = |graph: &Graph, node: NodeId| {
+        let number = BiomeLayer::number_of(graph, node) as usize;
+        number.checked_sub(1).and_then(|at| biomes.get(at).map(|biome| (at, biome)))
+    };
+    if stack.iter().all(|&node| biome_of(graph, node).is_none_or(|(_, biome)| biome.land.is_keep())) {
+        return shaped;
+    }
+    let Some(into) = ground_into(graph, output.0) else { return shaped };
+    let Some(base) = graph.link_into(into.0, into.1).copied() else { return shaped };
+    let laid: Vec<(NodeId, usize, BiomeLand)> =
+        stack.iter().filter_map(|&node| biome_of(graph, node).map(|(at, biome)| (node, at, biome.land))).collect();
+    let mut g = Adder { graph, at: [output.1[0] - 1400.0, output.1[1] + 900.0], row: 0.0 };
+    let rising = g.rising((base.from, base.output), sea_level, clear, &mut shaped);
+    let mut height = (base.from, base.output);
+    for (node, at, land) in laid {
+        g.next();
+        let mask = match shaped.open {
+            Some(open) => g.math2(Operation::Multiply, (node, BiomeLayer::WHERE_OUT), (open, 0)),
+            None => node,
+        };
+        shaped.masks.push((at, mask));
+        if land.is_keep() {
+            continue;
+        }
+        let made = g.land(&land, (base.from, base.output), rising, sea_level, false);
+        let blend = g.add(NodeKind::Blend(Blend::default()));
+        g.wire(height.0, height.1, blend, Blend::A);
+        g.wire(made, 0, blend, Blend::B);
+        g.wire(mask, 0, blend, Blend::MASK);
+        height = (blend, 0);
     }
     if height.0 != base.from {
         g.graph.disconnect(into.0, into.1);
@@ -543,6 +583,30 @@ struct Adder<'a> {
 }
 
 impl Adder<'_> {
+    /// How far the land rises out of the ground `base` makes, 0 at the
+    /// coast to 1 inland, and nothing within `clear`, whose open ground
+    /// `shaped` keeps.
+    fn rising(&mut self, base: (NodeId, usize), sea_level: f32, clear: Option<Clear>, shaped: &mut Shaped) -> NodeId {
+        let rising = self.add(NodeKind::Curve(Remap {
+            curve: Curve::new(&[[0.0, 0.0], [0.5, 0.3], [1.0, 1.0]]),
+            low: sea_level + COAST,
+            high: sea_level + COAST + RISE,
+        }));
+        self.wire(base.0, base.1, rising, 0);
+        let Some(clear) = clear.filter(|clear| clear.radius > 0.0) else { return rising };
+        let round = self.add(NodeKind::Falloff(Falloff {
+            shape: FalloffShape::Round,
+            x: clear.middle[0],
+            z: clear.middle[1],
+            radius: clear.radius,
+            feather: clear.radius,
+        }));
+        let open = self.add(NodeKind::Math(Math { operation: Operation::Subtract, a: 1.0, b: 0.0 }));
+        self.wire(round, 0, open, 1);
+        shaped.open = Some(open);
+        self.math2(Operation::Multiply, (rising, 0), (open, 0))
+    }
+
     fn add(&mut self, kind: NodeKind) -> NodeId {
         let at = [self.at[0], self.at[1] + self.row * 190.0];
         self.row += 1.0;

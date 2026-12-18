@@ -4791,7 +4791,16 @@ or nearest (`Biomes::at`) and takes that biome's top, under, deep, steep and sho
 biome names none. A biome saved counts as a block saved does: `blocks::refresh` places every stale world's biomes
 again and, where they are others, makes its ground again with its changes kept, the same in the editor and in play;
 the editor's `change_file` places them again before anything else, so a list of biomes changed is ground made again
-as one edit. Items, tool kinds, stations and recipes
+as one edit. A generator can lay the biomes itself: Biome nodes (`generate::nodes::BiomeLayer`), each a biome by
+reference and a mask of where it lies, stacked through their Under and wired into the Output's Biomes, compile into
+a program of their own (`Compiled::biomes`) whose row at each place is the number of the topmost node whose mask is
+over a half there (built of Math and Blend steps, so it runs on the GPU too). A world whose generator has one reads
+its biomes from those nodes in the order of their numbers (`blocks::biome_list`), and `Biomes::laid_by` makes
+`WorldBiomes::index_at` and `laid_at` (a batch, for columns and tints) read that row before regions or climate; their
+land is blended in by each node's Where (`land::add_layered_land`). On the GPU the number rides in the rock's row
+(`BIOMES_IN_ROCK`: the mask plus twice the number, a ring's columns taking the nearest, never read between) and is
+kept a column at a time beside the climates (`WorldMake::laid`). `generate::written_biomes` writes a world's list and
+its blocks' covers into a generator as such nodes, with masks of their ranges. Items, tool kinds, stations and recipes
 are C# Definitions of Voxear.Core's own, so games derive from them; `Blocks.Mine`, `Place`, `Scoop` and
 `Recipes.Match` apply the rules, and what holds items is a package's. A world drawn smooth (a Voxel
 Terrain) keeps how full each block is near its surface and is meshed by surface nets (`blocks::smooth`), drawn from

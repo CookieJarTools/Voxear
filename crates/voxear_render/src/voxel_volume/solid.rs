@@ -315,6 +315,8 @@ impl<'a> Ground<'a> {
         let (mut warmth, mut wetness) = (vec![0.0; feet.len()], vec![0.0; feet.len()]);
         world.climates(&fx, &fz, &raw, &mut warmth, &mut wetness);
         let rock = world.rock(&fx, &fz, &raw);
+        // Where the generator's Biome nodes lay the biomes, the one at each foot.
+        let laid = world.biomes(&fx, &fz);
         let sea = world.sea_level();
         let mut found = Vec::with_capacity(feet.len());
         for (i, &[x, z]) in feet.iter().enumerate() {
@@ -338,7 +340,8 @@ impl<'a> Ground<'a> {
             // On a world of blocks' biome's ground, as the GPU's tops pass has it: grass where its own ground's top
             // block grows grass, else rock; a river's or a lake's bed is its sand or gravel all the same.
             let biome = generator.biomes.as_deref().filter(|_| water <= top - 0.1).and_then(|biomes| {
-                let grows = biomes.biome_of(fx[i], fz[i], warm, wet, above)?;
+                let laid = laid.as_ref().map(|laid| (laid[i] as usize).checked_sub(1));
+                let grows = biomes.laid_or_biome_of(fx[i], fz[i], laid, warm, wet, above)?;
                 Some(biomes.grows(grows, rocky, across, above))
             });
             let kind = if let Some(grows) = biome {

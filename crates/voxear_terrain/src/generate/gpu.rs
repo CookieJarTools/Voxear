@@ -25,6 +25,12 @@ use super::{
 /// The most slots a program's rows are kept in on the GPU.
 pub const GPU_SLOTS: usize = 48;
 
+/// Set on a program's rock slot where Biome nodes lay the biomes: the row
+/// there holds the rock mask, 0 to 1, plus twice the number of the biome
+/// laid (see `nodes::biome`), so the biome is carried wherever the rock is,
+/// a ring's columns too (`BIOMES_IN_ROCK` in `voxel_world.slang`).
+pub const BIOMES_IN_ROCK: u32 = 1 << 30;
+
 /// What each step does on the GPU: the shader's operations, numbered as it
 /// numbers them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -213,7 +219,8 @@ pub struct GpuProgram {
     /// How many slots its rows take.
     pub slots: u32,
     /// The slots that hold the ground's height in metres, how warm it is in
-    /// °C, how wet from 0 to 1, and the rock mask (`u32::MAX` for none).
+    /// °C, how wet from 0 to 1, and the rock mask (`u32::MAX` for none),
+    /// with the biome laid in it where [`BIOMES_IN_ROCK`] is set.
     pub height: u32,
     pub warmth: u32,
     pub wetness: u32,
@@ -515,6 +522,9 @@ impl WorldGen {
         if let Some(rock) = &compiled.rock {
             parts.push(rock);
         }
+        if let Some(biomes) = &compiled.biomes {
+            parts.push(biomes);
+        }
         // Every step of every part in one list, the climate's and the rock's reading the height made first.
         let mut unsupported = Vec::new();
         let mut steps: Vec<(GpuStep, Vec<u32>)> = Vec::new();
@@ -541,6 +551,25 @@ impl WorldGen {
             return Err(unsupported);
         }
         let rock = compiled.rock.as_ref().map(|_| outputs[3]);
+        // Where Biome nodes lay the biomes, the biome rides in the rock's row: the mask plus twice its number.
+        let laid = compiled.biomes.as_ref().map(|_| outputs[outputs.len() - 1]);
+        let rock = match laid {
+            Some(biome) => {
+                let mut add = |step: GpuStep, inputs: Vec<u32>| {
+                    steps.push((step, inputs));
+                    steps.len() as u32 - 1
+                };
+                let mask = match rock {
+                    Some(rock) => rock,
+                    None => add(GpuStep::new(GpuOp::Constant).number(0.0), Vec::new()),
+                };
+                let two = add(GpuStep::new(GpuOp::Constant).number(2.0), Vec::new());
+                let twice = add(GpuStep::new(GpuOp::Math).whole(2), vec![biome, two]);
+                Some(add(GpuStep::new(GpuOp::Math).whole(0), vec![mask, twice]))
+            }
+            None => rock,
+        };
+        let packed = if laid.is_some() { BIOMES_IN_ROCK } else { 0 };
         let mut kept: Vec<u32> =
             [Some(outputs[0]), Some(outputs[1]), Some(outputs[2]), rock].into_iter().flatten().collect();
         // The height, climate and rock alone, for a ring that works them out at every second column (`GpuRing`).
@@ -708,7 +737,7 @@ impl WorldGen {
                         slot(ground_kept[0]),
                         slot(ground_kept[1]),
                         slot(ground_kept[2]),
-                        rock.map_or(u32::MAX, |_| slot(ground_kept[3])),
+                        rock.map_or(u32::MAX, |_| slot(ground_kept[3]) | packed),
                     ],
                     carried,
                 }
@@ -737,7 +766,7 @@ impl WorldGen {
             height: slot(outputs[0]),
             warmth: slot(outputs[1]),
             wetness: slot(outputs[2]),
-            rock: rock.map_or(u32::MAX, slot),
+            rock: rock.map_or(u32::MAX, |rock| slot(rock) | packed),
             volume,
             ring,
             finds: data.finds,

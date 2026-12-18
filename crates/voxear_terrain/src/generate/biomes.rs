@@ -269,6 +269,10 @@ pub struct Biomes {
     wander: f32,
     wander_size: f32,
     seed: u32,
+    /// Where they are laid by Biome nodes, the generator whose Biomes say
+    /// which covers each place (see `nodes::biome`), its list theirs in
+    /// the order of their numbers: none where the climate says.
+    layers: Option<std::sync::Arc<super::WorldGen>>,
 }
 
 impl Biomes {
@@ -278,7 +282,28 @@ impl Biomes {
     pub fn new(list: Vec<BiomeDef>, temperature_range: f32, humidity_range: f32, seed: u32) -> Self {
         let (temperature, humidity) = (temperature_range.max(1.0), humidity_range.max(0.05));
         let spreads = Spreads { temperature, humidity, height: 200.0, sunk: 40.0 };
-        Self { list, spreads, wander: 0.12, wander_size: 48.0, seed: seed ^ 0xB10E_5EED }
+        Self { list, spreads, wander: 0.12, wander_size: 48.0, seed: seed ^ 0xB10E_5EED, layers: None }
+    }
+
+    /// Laid by the Biome nodes of `world`, whose Biomes say which of the
+    /// list covers each place in place of the climate: the list is then
+    /// theirs, in the order of their numbers.
+    pub fn laid_by(mut self, world: std::sync::Arc<super::WorldGen>) -> Self {
+        self.layers = Some(world);
+        self
+    }
+
+    /// The generator whose Biome nodes lay them, where one does.
+    pub fn layers(&self) -> Option<&std::sync::Arc<super::WorldGen>> {
+        self.layers.as_ref()
+    }
+
+    /// Which of the list each `(xs[i], zs[i])` is, where Biome nodes lay
+    /// them: none at a place no node covers. None where none lay them.
+    pub fn laid_at(&self, xs: &[f32], zs: &[f32]) -> Option<Vec<Option<usize>>> {
+        let numbers = self.layers.as_ref()?.biomes(xs, zs)?;
+        let count = self.list.len();
+        Some(numbers.into_iter().map(|number| (number as usize).checked_sub(1).filter(|&at| at < count)).collect())
     }
 
     /// Borders that wander `wander` of a measure's spread (0 for none) over
@@ -523,7 +548,9 @@ impl WorldBiomes {
     pub fn same_ground(&self, other: &Self) -> bool {
         let lies = |biome: &BiomeDef| (biome.temperature, biome.humidity, biome.height, biome.sunk, biome.land);
         let (ours, theirs) = (&self.biomes, &other.biomes);
+        let laid = |biomes: &Biomes| biomes.layers.as_ref().map(|world| world.hash());
         self.blocks == other.blocks
+            && laid(ours) == laid(theirs)
             && (ours.spreads, ours.wander, ours.wander_size, ours.seed)
                 == (theirs.spreads, theirs.wander, theirs.wander_size, theirs.seed)
             && ours.list.iter().map(lies).eq(theirs.list.iter().map(lies))
@@ -548,11 +575,29 @@ impl WorldBiomes {
         floor.min(height - areas.plan.low).max(0.0)
     }
 
-    /// Which of them the place at `(x, z)` is, by its place in the list: by
-    /// its region where they keep to regions, else by its climate.
+    /// Which of them each `(xs[i], zs[i])` is, where Biome nodes lay them,
+    /// all at once: as [`Self::index_at`] says of each. None where none lay
+    /// them, and each place's is its climate's.
+    pub fn laid_at(&self, xs: &[f32], zs: &[f32]) -> Option<Vec<Option<usize>>> {
+        let mut laid = self.biomes.laid_at(xs, zs)?;
+        for (at, biome) in laid.iter_mut().enumerate() {
+            if let Some(painted) = self.painted_at(xs[at], zs[at]) {
+                *biome = Some(painted);
+            }
+        }
+        Some(laid)
+    }
+
+    /// Which of them the place at `(x, z)` is, by its place in the list:
+    /// the one painted there, where its biome map is painted; else where
+    /// Biome nodes lay them, the one they lay there; else by its region
+    /// where they keep to regions, else by its climate.
     pub fn index_at(&self, x: f32, z: f32, climate: Place) -> Option<usize> {
         if let Some(index) = self.painted_at(x, z) {
             return Some(index);
+        }
+        if let Some(laid) = self.biomes.laid_at(&[x], &[z]) {
+            return laid[0];
         }
         match &self.regions {
             Some(regions) => regions.at(x, z, climate),

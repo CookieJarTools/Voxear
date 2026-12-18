@@ -18,6 +18,7 @@ use super::{
 };
 
 mod around;
+mod biome;
 mod blend;
 mod cells;
 mod chasms;
@@ -60,6 +61,7 @@ mod solid;
 mod spires;
 mod tunnels;
 
+pub use biome::BiomeLayer;
 pub use blend::Blend;
 // The Cells node's values: `Cells` by itself is a row of places in space.
 pub use cells::Cellular;
@@ -375,6 +377,7 @@ pub enum NodeKind {
     PaintedMap(PaintedMapNode),
     #[serde(rename = "world_edge")]
     WorldEdge(WorldEdge),
+    Biome(BiomeLayer),
 }
 
 /// What a mask wired in as a program of its own (see
@@ -429,6 +432,7 @@ macro_rules! each_kind {
             NodeKind::Peaks($kind) => $do,
             NodeKind::PaintedMap($kind) => $do,
             NodeKind::WorldEdge($kind) => $do,
+            NodeKind::Biome($kind) => $do,
         }
     };
 }
@@ -479,6 +483,7 @@ impl NodeKind {
             NodeKind::Fins(Fins::default()),
             NodeKind::Roof(Roof::default()),
             NodeKind::CaveNetwork(CaveNetwork::default()),
+            NodeKind::Biome(BiomeLayer::default()),
             NodeKind::Output(Output::default()),
         ]
     }
@@ -524,6 +529,27 @@ impl NodeKind {
         match self {
             NodeKind::CaveNetwork(network) => Some(&network.rooms),
             _ => None,
+        }
+    }
+
+    /// The biome a Biome node lays, by its reference: none for any other
+    /// kind, or one with none picked. A reference is no row of numbers, so
+    /// it is read and set here rather than as a value.
+    pub fn biome(&self) -> Option<&str> {
+        match self {
+            NodeKind::Biome(layer) => layer.biome.as_deref(),
+            _ => None,
+        }
+    }
+
+    /// Sets the biome a Biome node lays: whether it changed.
+    pub fn set_biome(&mut self, biome: Option<String>) -> bool {
+        match self {
+            NodeKind::Biome(layer) if layer.biome != biome => {
+                layer.biome = biome;
+                true
+            }
+            _ => false,
         }
     }
 

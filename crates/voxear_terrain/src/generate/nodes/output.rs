@@ -23,6 +23,10 @@
 //! air under it with its sea's block. Its Falls is how many metres of that
 //! water pour down as a waterfall's curtain, falling, over the pool at its
 //! foot: a Rivers node's Falls.
+//!
+//! Its Biomes is which biome covers each place, from a stack of Biome
+//! nodes: a world of blocks or a Voxel Terrain made by the generator then
+//! takes its biomes from those nodes (see `nodes::biome`).
 
 use serde::{Deserialize, Serialize};
 
@@ -46,6 +50,7 @@ impl Output {
     pub const SUNK: usize = 5;
     pub const WATER: usize = 6;
     pub const FALLS: usize = 7;
+    pub const BIOMES: usize = 8;
 }
 
 const INPUTS: &[Port] = &[
@@ -57,6 +62,7 @@ const INPUTS: &[Port] = &[
     Port::field("sunk", "Sunk"),
     Port::field("water", "Water"),
     Port::field("falls", "Falls"),
+    Port { name: "biomes", label: "Biomes", kind: super::PortKind::Biomes },
 ];
 
 impl Kind for Output {

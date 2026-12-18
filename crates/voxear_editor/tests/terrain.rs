@@ -3557,3 +3557,39 @@ fn pictures_and_meshes_stamp_as_layers_and_the_stamp_brush_and_the_ceiling_warni
     frame(&mut editor, &mut renderer);
     assert_eq!(height(&editor, field, 100.0, 100.0), 0.0, "the stamp undone");
 }
+
+#[test]
+fn a_worlds_biomes_written_into_its_generator_are_laid_by_its_biome_nodes_where_they_lay_before() {
+    use voxear_engine::blocks::BlockWorldAsset;
+    let Some((dir, mut renderer, mut editor, field)) = editor_with_a_generated_world(&["Cool", "Warm"]) else { return };
+    let inspector = editor.ui.find(editor.ui.root(), "inspector").unwrap();
+    let before = tops(&editor, field);
+    assert_eq!(before.len(), 2, "moss and sand: {before:?}");
+    assert_eq!(listed_biomes(&editor.ui), ["Cool", "Warm"]);
+
+    press(&mut editor, &mut renderer, inspector, "Write Biomes into Generator");
+    for _ in 0..4 {
+        frame(&mut editor, &mut renderer);
+    }
+    // The generator lays them now, by Biome nodes wired into its Output; the world lists none of its own.
+    let text = std::fs::read_to_string(dir.path().join("Worlds/Hills.worldgen")).unwrap();
+    let written = voxear_terrain::generate::WorldGen::parse(&text).unwrap();
+    assert!(written.has_biomes(), "{text}");
+    assert_eq!(written.biome_layers().len(), 2);
+    let file = editor.game.engine.world.get::<BlockWorldAsset>(field).unwrap().file.clone();
+    assert!(file.generate.as_ref().unwrap().biomes.is_empty());
+    let laid = file.generate.as_ref().unwrap().placed.as_ref().expect("its biomes read");
+    assert!(laid.biomes.layers().is_some(), "laid by the generator");
+    // Its Biomes list shows them as laid, with no button to write them again.
+    let mut hints = Vec::new();
+    with_class(&editor.ui, inspector, "biomes-laid", &mut hints);
+    assert_eq!(hints.len(), 1);
+    assert!(button_saying(&editor.ui, inspector, "Write Biomes into Generator").is_none());
+    // The same two tops, each in nearly every place it was: only the borders move a little.
+    let after = tops(&editor, field);
+    assert_eq!(after.keys().collect::<Vec<_>>(), before.keys().collect::<Vec<_>>(), "{after:?}");
+    for (block, count) in &before {
+        let now = after[block] as f32;
+        assert!((now - *count as f32).abs() <= 0.15 * *count as f32 + 40.0, "{before:?} then {after:?}");
+    }
+}

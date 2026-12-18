@@ -344,6 +344,23 @@ Under Advanced, **World's Biome**: 0 for a mask by its ranges, or a biome's plac
 
 **In:** Temperature, Humidity. **Out:** Mask.
 
+## Biomes
+
+### Biome
+
+One biome laid over those under it, where its mask says. Pick its **Biome**, a `.biome` file, and wire a mask into **Where**: a Climate Mask for where it is as warm and wet as it likes, a Height Mask for peaks, a Painted Map, noise, or any of them multiplied. With nothing wired into Where it lies everywhere, so the first of a stack needs none.
+
+Wire one Biome node's **Biomes** into the next one's **Under**, and the last one's into the Output's **Biomes**. Each place is the biome of the topmost node whose Where is over a half there, so the stack reads like layers: the widest country at the bottom, oases, peaks and chasm floors over it.
+
+| Row | What it does |
+| --- | --- |
+| Biome | The biome it lays: its blocks, tints, vines and rock layers, and its [[Biomes#Land|land]] |
+| Ragged | How far its border wanders either side of its mask's half, from 0 for a border along the half to 1 |
+
+A biome with land of its own shapes the ground where its Where lies, eased in as the mask eases, the land of each node over the one under it. A world of blocks or a Voxel Terrain made by a generator with Biomes wired in takes its biomes from these nodes, in the order of their numbers, in place of the list in its Inspector.
+
+**In:** Where, Under. **Out:** Where (as wired in), Biomes.
+
 ## Erosion
 
 ### Gullies
@@ -483,7 +500,9 @@ What the generator makes. With nothing wired into Height the ground lies at the 
 
 **Water** takes how high water stands where a river or a lake is, and **Falls** how many metres of it pour down as a waterfall's curtain: a Rivers node's. A world of blocks fills the air under the water with its Sea block, and a waterfall's curtain with falling water.
 
-**In:** Height, Temperature, Humidity, Volume, Rock, Sunk, Water, Falls.
+**Biomes** takes the top of a stack of [Biome](#biome) nodes: which biome covers each place. A world of blocks or a Voxel Terrain made by the generator then lays those biomes, not the ones it lists.
+
+**In:** Height, Temperature, Humidity, Volume, Rock, Sunk, Water, Falls, Biomes.
 
 ## What a node costs
 

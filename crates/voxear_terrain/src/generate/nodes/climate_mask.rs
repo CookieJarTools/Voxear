@@ -14,6 +14,7 @@ use super::{Kind, Port, Value, ValueSpec, around};
 use crate::{
     generate::{
         compile::{Compiler, Kernel, Key, Places, V},
+        gpu::{GpuOp, GpuStep},
         graph::NodeId,
     },
     surfaces::Biome,
@@ -232,6 +233,11 @@ struct Range {
 }
 
 impl Kernel for Range {
+    /// The same easing as a Height Mask's, so the same step.
+    fn gpu(&self) -> Option<GpuStep> {
+        Some(GpuStep::new(GpuOp::HeightMask).number(self.low).number(self.high).number(self.feather))
+    }
+
     fn key(&self, key: &mut Key) {
         key.name("climate mask").number(self.low).number(self.high).number(self.feather);
     }
@@ -248,6 +254,11 @@ impl Kernel for Range {
 struct Both;
 
 impl Kernel for Both {
+    fn gpu(&self) -> Option<GpuStep> {
+        // A multiply (see `Two`).
+        Some(GpuStep::new(GpuOp::Math).whole(2))
+    }
+
     fn key(&self, key: &mut Key) {
         key.name("climate mask both");
     }

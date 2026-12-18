@@ -48,6 +48,7 @@ mod starters;
 pub mod structures;
 mod voxels;
 mod world;
+pub mod written_biomes;
 pub(crate) mod written_land;
 
 pub use biomes::{
@@ -62,7 +63,9 @@ pub use caves::{
     RoomSample, RoomShape,
 };
 pub use compile::Fault;
-pub use gpu::{BETWEEN_ROW, GPU_SLOTS, GpuFinder, GpuFinds, GpuOp, GpuProgram, GpuRing, GpuSpread, GpuVolume};
+pub use gpu::{
+    BETWEEN_ROW, BIOMES_IN_ROCK, GPU_SLOTS, GpuFinder, GpuFinds, GpuOp, GpuProgram, GpuRing, GpuSpread, GpuVolume,
+};
 pub use graph::{Comment, Exposed, Graph, Link, Node, NodeId};
 pub use landmass::{Climate, Erosion, Field, Landmass, Preset, Sample, Warp, smooth};
 pub use nodes::{NodeKind, Port, PortKind, Value, ValueKind, ValueSpec};

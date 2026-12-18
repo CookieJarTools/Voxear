@@ -481,7 +481,9 @@ pub fn with_halves(content: &mut Content, file: &mut BlockFile) {
 fn biomes_read(content: &mut Content, file: &BlockFile) -> BlockFile {
     use voxear_terrain::generate::{BiomeBlocks, Biomes, WorldBiomes};
     let mut file = file.clone();
-    let Some(generate) = file.generate.clone().filter(|generate| !generate.biomes.is_empty()) else {
+    let listed = biome_list(content, &file);
+    let laid = laid_by_generator(content, &file);
+    let Some(generate) = file.generate.clone().filter(|_| !listed.is_empty()) else {
         // None listed, or none any more: its ground is the world's own layers.
         if let Some(generate) = file.generate.as_mut() {
             generate.placed = None;
@@ -490,8 +492,14 @@ fn biomes_read(content: &mut Content, file: &BlockFile) -> BlockFile {
     };
     let seed = generator(content, &file).map_or(0, |world| world.seed());
     let (mut list, mut blocks) = (Vec::new(), Vec::new());
-    for reference in &generate.biomes {
+    for reference in &listed {
         let Some((_, biome)) = content.biome(reference) else {
+            // A Biome node keeps its number with no biome: the world's own ground where it lies.
+            if laid.is_some() {
+                list.push(voxear_terrain::generate::BiomeDef::default());
+                blocks.push(BiomeBlocks::default());
+                continue;
+            }
             tracing::warn!("a world of blocks lists the biome {reference}, which is not in the project");
             continue;
         };
@@ -502,6 +510,14 @@ fn biomes_read(content: &mut Content, file: &BlockFile) -> BlockFile {
     }
     // How far a world's climate strays, for weighing temperature against humidity: a generator's usual spread.
     let biomes = Biomes::new(list, 15.0, 0.3, seed);
+    // Laid by the generator's Biome nodes, where they are: then no regions, which the climate would choose.
+    if let Some(laid) = laid {
+        let biomes = biomes.laid_by(laid);
+        if let Some(generate) = file.generate.as_mut() {
+            generate.placed = Some(Arc::new(WorldBiomes { painted: None, regions: None, biomes, blocks }));
+        }
+        return file;
+    }
     // Biomes a region at a time, where the world keeps them to regions: each region's from its generator's own
     // climate, not as its biomes' land shapes it.
     let raw = generate.world.as_ref().and_then(|reference| content.world_gen(reference));
@@ -630,7 +646,8 @@ pub fn with_structures(content: &mut Content, file: &BlockFile) -> BlockFile {
     let Some(generate) = file.generate.as_ref().filter(|generate| !generate.structures.is_empty()) else {
         return file.clone();
     };
-    let (references, biomes) = (generate.structures.clone(), generate.biomes.clone());
+    let references = generate.structures.clone();
+    let biomes = biome_list(content, file);
     let mut file = file.clone();
     let biome_guids: Vec<Option<AssetGuid>> =
         biomes.iter().map(|reference| content.biome(reference).map(|(guid, _)| guid)).collect();
@@ -1177,9 +1194,33 @@ pub(crate) fn regrown(was: &BlockFile, placed: &BlockFile) -> bool {
 /// The biomes `file`'s generated ground has, by GUID, in the order its
 /// biomes as read are in (see [`with_biomes`]): those it lists that are in
 /// the project.
-pub fn listed_biomes(content: &mut Content, file: &BlockFile) -> Vec<AssetGuid> {
-    let listed = file.generate.as_ref().map(|generate| generate.biomes.clone()).unwrap_or_default();
-    listed.iter().filter_map(|reference| Some(content.biome(reference)?.0)).collect()
+pub fn listed_biomes(content: &mut Content, file: &BlockFile) -> Vec<Option<AssetGuid>> {
+    let listed = biome_list(content, file);
+    let layered = laid_by_generator(content, file).is_some();
+    let found = |content: &mut Content, reference: &String| content.biome(reference).map(|(guid, _)| guid);
+    match layered {
+        // Each Biome node's, by its number, a node with none picked or a biome not found among them.
+        true => listed.iter().map(|reference| found(content, reference)).collect(),
+        false => listed.iter().filter_map(|reference| found(content, reference)).map(Some).collect(),
+    }
+}
+
+/// The biomes `file`'s ground is made of, by reference: those its
+/// generator's Biome nodes lay, in the order of their numbers, where Biome
+/// nodes are wired into its Output (an empty reference for a node with
+/// none picked); else those its `[generate]` lists.
+pub fn biome_list(content: &mut Content, file: &BlockFile) -> Vec<String> {
+    if let Some(world) = laid_by_generator(content, file) {
+        return world.biome_layers().into_iter().map(|layer| layer.unwrap_or_default().to_string()).collect();
+    }
+    file.generate.as_ref().map(|generate| generate.biomes.clone()).unwrap_or_default()
+}
+
+/// The generator of `file`'s ground, where Biome nodes wired into its
+/// Output lay its biomes (see `voxear_terrain::generate::nodes::BiomeLayer`).
+pub fn laid_by_generator(content: &mut Content, file: &BlockFile) -> Option<Arc<WorldGen>> {
+    let reference = file.generate.as_ref()?.world.clone()?;
+    content.world_gen(&reference).filter(|world| world.has_biomes())
 }
 
 /// The biome the place at `position` is, in the first world of blocks whose
@@ -1217,8 +1258,8 @@ pub fn biome_at(world: &World, content: &mut Content, position: voxear_core::mat
         let sunk = if placed.any_sunk() { generator.sunk(&[x], &[z], &[height]) } else { None };
         let sunk = sunk.map_or(0.0, |sunk| sunk[0]);
         let place = voxear_terrain::generate::biomes::Place { temperature, humidity, above_sea, sunk };
-        let Some(biome) = placed.biomes.at(x, z, place) else { continue };
-        return listed_biomes(content, &asset.file).get(biome).copied();
+        let Some(biome) = placed.index_at(x, z, place) else { continue };
+        return listed_biomes(content, &asset.file).get(biome).copied().flatten();
     }
     None
 }

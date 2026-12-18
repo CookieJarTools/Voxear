@@ -2134,7 +2134,42 @@ struct Generated
     float warmth;
     float wetness;
     float rock;
+    // The biome the generator's Biome nodes lay there, by its place among them: -1 for none, LAID_BY_CLIMATE where
+    // they lay none and the climate chooses.
+    int laid;
 };
+
+// Set on the rock's slot where Biome nodes lay the biomes (BIOMES_IN_ROCK in generate/gpu.rs): the row holds the rock
+// mask plus twice the number of the biome laid.
+static const uint BIOMES_IN_ROCK = 0x40000000u;
+static const int LAID_BY_CLIMATE = -2;
+
+// Whether the rock's slot `rockOut` carries the biome laid.
+bool laysBiomes(uint rockOut)
+{
+    return rockOut != 0xFFFFFFFFu && (rockOut & BIOMES_IN_ROCK) != 0u;
+}
+
+// The rock's row as the program left it in `slots`: none past them.
+float rockRow(uint rockOut, float slots[GENERATOR_SLOTS])
+{
+    uint slot = rockOut & ~BIOMES_IN_ROCK;
+    return slot < GENERATOR_SLOTS ? slots[slot] : 0.0;
+}
+
+// The rock mask and the biome laid from the rock's row `value`, as `packed` says it carries the biome or not.
+void rockAndLaid(bool packed, float value, inout Generated made)
+{
+    if (!packed)
+    {
+        made.rock = value;
+        made.laid = LAID_BY_CLIMATE;
+        return;
+    }
+    float number = floor(value * 0.5);
+    made.rock = value - number * 2.0;
+    made.laid = int(number) - 1;
+}
 
 // An input that names a leaf where it is read, in place of a slot (LEAF_INPUT in generate/gpu.rs): its operation in
 // bits 24 to 30, and in the bits under them the place of a carried number, or of a number among `data`, what the
@@ -2518,6 +2553,6 @@ Generated runGenerator(uint* program, uint words, uint4 outs, uint* finds, float
     made.height = slots[min(outs.x, GENERATOR_SLOTS - 1)];
     made.warmth = slots[min(outs.y, GENERATOR_SLOTS - 1)];
     made.wetness = slots[min(outs.z, GENERATOR_SLOTS - 1)];
-    made.rock = outs.w < GENERATOR_SLOTS ? slots[outs.w] : 0.0;
+    rockAndLaid(laysBiomes(outs.w), rockRow(outs.w, slots), made);
     return made;
 }

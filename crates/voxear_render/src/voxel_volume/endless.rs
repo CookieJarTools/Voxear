@@ -306,6 +306,7 @@ struct GpuWorldMake {
     candidates: u64,
     program: u64,
     grounds: u64,
+    laid: u64,
     volume: u64,
     carried: u64,
     forest: u64,
@@ -431,6 +432,10 @@ pub(crate) struct Endless {
     candidates: Buffer,
     /// What each column's climate is, as the columns pass found it.
     grounds: Buffer,
+    /// The biome laid at each column, where the generator's Biome nodes
+    /// lay its biomes: its place among them, -1 for none, -2 where its
+    /// climate chooses it.
+    laid: Buffer,
     /// Its generator's program, where it has one the GPU can run, and its
     /// Volume's cells' program and what each column carries up, where it
     /// has one.
@@ -1439,6 +1444,7 @@ impl Endless {
         let columns = make("columns", jobs * TOPS * TOPS * 4, none)?;
         let column_grounds = make("column grounds", jobs * TOPS * TOPS * 4, none)?;
         let grounds = make("grounds", jobs * SIDE * SIDE * 4, none)?;
+        let laid = make("laid biomes", jobs * SIDE * SIDE * 4, none)?;
         let program = gpu_program_of(volume);
         let coarser = coarser_than(volume, fine);
         let (program, caves, spread, ring_grid) = program_buffers(gpu, program, coarser > 1)?;
@@ -1580,6 +1586,7 @@ impl Endless {
             counters,
             candidates,
             grounds,
+            laid,
             program,
             volume: caves,
             spread,
@@ -2421,6 +2428,7 @@ impl Endless {
             &self.slots,
             &self.loose,
             &self.grounds,
+            &self.laid,
             &self.pages,
             &self.material_pages,
             &self.staging,
@@ -3301,6 +3309,7 @@ impl Endless {
             candidates: self.candidates.address,
             program,
             grounds: self.grounds.address,
+            laid: self.laid.address,
             height: ground.height,
             hills: ground.hills,
             hill_spacing: ground.hill_spacing,
@@ -3645,6 +3654,7 @@ impl Endless {
             self.counters,
             self.candidates,
             self.grounds,
+            self.laid,
             self.growth,
             self.trees,
             self.tree_carried,

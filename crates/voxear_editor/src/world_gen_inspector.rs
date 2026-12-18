@@ -395,6 +395,64 @@ pub enum NodeEdit {
     /// The rooms a Cave Network lists. One whose prefab was just picked has no shapes yet: whoever
     /// takes the edit reads them from the prefab.
     Rooms(Vec<Room>),
+    /// The biome a Biome node lays, by its reference: none for none.
+    Biome(Option<String>),
+}
+
+/// What a node's rows can pick among: the project's prefabs, for a Cave Network's rooms, and its
+/// biomes, for a Biome node.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct NodeChoices {
+    pub prefabs: Vec<RoomChoice>,
+    pub biomes: Vec<RoomChoice>,
+}
+
+/// A Biome node's row picking its biome: the dropdown, and the biomes it lists after None.
+struct BiomeRow {
+    dropdown: NodeId,
+    choices: Vec<RoomChoice>,
+}
+
+impl BiomeRow {
+    fn build(ui: &mut Ui, rows: NodeId, picked: Option<&str>, choices: &[RoomChoice]) -> Self {
+        let row = prop(ui, rows, "Biome");
+        let label = ui.children(row)[0];
+        ui.set_tooltip(label, "Biome", Some("The biome laid where its Where is over a half."));
+        let mut names: Vec<&str> = vec!["None"];
+        names.extend(choices.iter().map(|choice| choice.path.as_str()));
+        // A biome the project no longer has shows as missing, and is kept until another is picked.
+        let dropdown = match Self::picked(choices, picked) {
+            Some(at) => ui.dropdown(row, &names, at),
+            None => {
+                names.push("Missing");
+                ui.dropdown(row, &names, names.len() - 1)
+            }
+        };
+        ui.add_class(dropdown, "value-choice");
+        ui.add_class(dropdown, "biome-pick");
+        Self { dropdown, choices: choices.to_vec() }
+    }
+
+    /// Which of the dropdown's options `picked` is: 0 for none, then its biome among `choices`.
+    fn picked(choices: &[RoomChoice], picked: Option<&str>) -> Option<usize> {
+        let Some(picked) = picked else { return Some(0) };
+        choices.iter().position(|choice| choice.reference == picked || choice.path == picked).map(|at| at + 1)
+    }
+
+    fn changed(&self, ui: &mut Ui, now: Option<&str>) -> Option<Option<String>> {
+        if !ui.changed(self.dropdown) {
+            if let Some(at) = Self::picked(&self.choices, now) {
+                ui.set_selected_option(self.dropdown, at);
+            }
+            return None;
+        }
+        let picked = ui.selected_option(self.dropdown);
+        if picked == 0 {
+            return Some(None);
+        }
+        let choice = self.choices.get(picked - 1)?;
+        Some(Some(choice.reference.clone()))
+    }
 }
 
 /// A prefab a Cave Network's room can be: the path its row shows, and the reference its file keeps.
@@ -589,6 +647,8 @@ pub struct NodeView {
     menu: Option<(NodeId, usize)>,
     /// A Cave Network's rooms.
     rooms: Option<RoomRows>,
+    /// A Biome node's biome.
+    biome: Option<BiomeRow>,
 }
 
 impl NodeView {
@@ -600,7 +660,7 @@ impl NodeView {
         path: &str,
         world: &WorldGen,
         node: GraphNode,
-        prefabs: &[RoomChoice],
+        choices: &NodeChoices,
     ) -> Option<Self> {
         let built = NodeBuilt::of(world, node)?;
         let kind = &world.graph().node(node)?.kind;
@@ -622,6 +682,8 @@ impl NodeView {
         ui.set_tooltip(from, path, None);
 
         let rows = part(ui, root, kind.title(), "settings");
+        let biome =
+            matches!(kind, NodeKind::Biome(_)).then(|| BiomeRow::build(ui, rows, kind.biome(), &choices.biomes));
         let shows = |spec: &ValueSpec| spec.input.is_none_or(|input| !built.wired.get(input).copied().unwrap_or(false));
         let specs: Vec<(usize, ValueSpec)> =
             kind.values().iter().copied().enumerate().filter(|(_, spec)| shows(spec)).collect();
@@ -635,7 +697,7 @@ impl NodeView {
         for &(at, spec) in specs.iter().filter(|(_, spec)| !spec.advanced) {
             add(ui, rows, at, spec);
         }
-        if specs.is_empty() {
+        if specs.is_empty() && biome.is_none() {
             let hint = ui.add_label(rows, "This node has no values of its own.");
             ui.add_class(hint, "entities-hint");
         }
@@ -650,8 +712,8 @@ impl NodeView {
                 add(ui, advanced, at, spec);
             }
         }
-        let rooms = kind.rooms().map(|rooms| RoomRows::build(ui, root, rooms, prefabs));
-        Some(Self { path: path.to_string(), node, rows: made, built, menu: None, rooms })
+        let rooms = kind.rooms().map(|rooms| RoomRows::build(ui, root, rooms, &choices.prefabs));
+        Some(Self { path: path.to_string(), node, rows: made, built, menu: None, rooms, biome })
     }
 
     /// The generator's file and the node shown.
@@ -694,6 +756,9 @@ impl NodeView {
             && let Some(rooms) = rows.changed(ui, rooms)
         {
             edit = edit.or(Some(NodeEdit::Rooms(rooms)));
+        }
+        if let Some(picked) = self.biome.as_ref().and_then(|row| row.changed(ui, kind.biome())) {
+            edit = edit.or(Some(NodeEdit::Biome(picked)));
         }
         edit
     }
@@ -812,6 +877,35 @@ mod tests {
         type_in(&mut ui, &shown.rows[0].rules[0], "50");
         let wider = shown.changed(&mut ui, &listed).expect("its size typed");
         assert_eq!(wider[0].rules.map(|rules| rules.size), Some([50.0, 50.0]));
+    }
+
+    #[test]
+    fn a_biome_nodes_row_picks_among_the_projects_biomes_and_keeps_one_it_no_longer_has() {
+        let (mut ui, root) = rows();
+        let biomes = [
+            RoomChoice { path: "Biomes/Desert.biome".into(), reference: "d1".into() },
+            RoomChoice { path: "Biomes/Snow.biome".into(), reference: "s2".into() },
+        ];
+        // None comes first, then the project's biomes, found by reference or by path.
+        assert_eq!(BiomeRow::picked(&biomes, None), Some(0));
+        assert_eq!(BiomeRow::picked(&biomes, Some("s2")), Some(2));
+        assert_eq!(BiomeRow::picked(&biomes, Some("Biomes/Desert.biome")), Some(1));
+        assert_eq!(BiomeRow::picked(&biomes, Some("gone")), None);
+        let shown = BiomeRow::build(&mut ui, root, Some("s2"), &biomes);
+        assert_eq!(ui.selected_option(shown.dropdown), 2);
+        assert!(shown.changed(&mut ui, Some("s2")).is_none(), "nothing picked yet");
+        // One the project no longer has shows as Missing, and is kept.
+        let missing = BiomeRow::build(&mut ui, root, Some("gone"), &biomes);
+        assert_eq!(ui.selected_option(missing.dropdown), 3);
+        assert!(missing.changed(&mut ui, Some("gone")).is_none());
+        // A Biome node's own rows: its biome first, then Ragged.
+        let mut graph = voxear_terrain::generate::Graph::default();
+        let node = graph.add(NodeKind::Biome(Default::default()), [0.0, 0.0]);
+        let world = WorldGen::new(1, 1.0, 0.0, graph);
+        let choices = NodeChoices { prefabs: Vec::new(), biomes: biomes.to_vec() };
+        let view = NodeView::build(&mut ui, root, "Worlds/Hills.worldgen", &world, node, &choices).expect("the node");
+        assert!(view.biome.is_some());
+        assert_eq!(view.rows.iter().map(|(_, row)| ui.text(row.label)).collect::<Vec<_>>(), ["Ragged"]);
     }
 
     #[test]

@@ -13,7 +13,7 @@ use voxear_ui::NodeId;
 use super::{Command, Editor};
 use crate::{
     generator_panel::{EditKey, GeneratorEvent, GeneratorPanel},
-    world_gen_inspector::{NodeEdit, RoomChoice},
+    world_gen_inspector::{NodeChoices, NodeEdit, RoomChoice},
     graph_canvas::CanvasKey,
     object_picker::{Choice, Chosen, PickFor},
 };
@@ -226,13 +226,20 @@ impl Editor {
         }
     }
 
-    /// The project's prefabs, for a Cave Network's rooms to pick among: each by its path, kept by its GUID.
-    fn room_choices(&self) -> Vec<RoomChoice> {
-        let entries = self.game.content.db().entries().filter(|entry| entry.kind == voxear_assets::AssetKind::Prefab);
-        let mut choices: Vec<RoomChoice> =
-            entries.map(|entry| RoomChoice { path: entry.path.clone(), reference: entry.guid.to_string() }).collect();
-        choices.sort_by(|a, b| a.path.cmp(&b.path));
-        choices
+    /// What a node's rows pick among: the project's prefabs, for a Cave Network's rooms, and its biomes, for a
+    /// Biome node; each by its path, kept by its GUID.
+    fn node_choices(&self) -> NodeChoices {
+        let of = |kind: voxear_assets::AssetKind| {
+            let entries = self.game.content.db().entries().filter(|entry| entry.kind == kind);
+            let choice = |entry: &voxear_assets::AssetEntry| RoomChoice {
+                path: entry.path.clone(),
+                reference: entry.guid.to_string(),
+            };
+            let mut choices: Vec<RoomChoice> = entries.map(choice).collect();
+            choices.sort_by(|a, b| a.path.cmp(&b.path));
+            choices
+        };
+        NodeChoices { prefabs: of(voxear_assets::AssetKind::Prefab), biomes: of(voxear_assets::AssetKind::Biome) }
     }
 
     /// A prefab changed, at `path`, or with none every prefab may have: each world generator that lists a
@@ -290,8 +297,8 @@ impl Editor {
                     return;
                 }
                 self.select(None);
-                let prefabs = self.room_choices();
-                self.inspector.show_graph_node(&mut self.ui, &path, &world, node, &prefabs);
+                let choices = self.node_choices();
+                self.inspector.show_graph_node(&mut self.ui, &path, &world, node, &choices);
             }
             None => {
                 if self.inspector.shown_asset().is_some_and(|item| item.path == path) {
@@ -318,8 +325,8 @@ impl Editor {
         };
         if let Some((same, node)) = self.inspector.shown_graph_node().map(|(path, node)| (path == open, node)) {
             let stale = !same || self.inspector.graph_node_view().is_some_and(|view| view.stale(world));
-            let prefabs = if stale { self.room_choices() } else { Vec::new() };
-            if stale && !(same && self.inspector.show_graph_node(&mut self.ui, open, world, node, &prefabs)) {
+            let choices = if stale { self.node_choices() } else { NodeChoices::default() };
+            if stale && !(same && self.inspector.show_graph_node(&mut self.ui, open, world, node, &choices)) {
                 // The node went: the generator shows in its place.
                 let open = open.to_string();
                 self.inspect_path(&open);

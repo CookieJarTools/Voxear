@@ -406,6 +406,11 @@ impl Editor {
                 self.refuse_while_playing("write a world's land into its generator")?;
                 self.block_world_write_land(args, renderer)
             }
+            "block_world.write_biomes" => {
+                self.refuse_while_playing("write a world's biomes into its generator")?;
+                self.block_world_write_biomes(args, renderer)
+            }
+            "biomes.at" => self.biomes_at(args),
             "dungeon.starter" => {
                 self.refuse_while_playing("make the starter dungeon")?;
                 self.dungeon_starter(args, renderer)

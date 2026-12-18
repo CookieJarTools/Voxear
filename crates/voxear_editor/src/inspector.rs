@@ -1082,9 +1082,9 @@ impl Inspector {
         path: &str,
         world: &voxear_terrain::generate::WorldGen,
         node: voxear_terrain::generate::NodeId,
-        prefabs: &[crate::world_gen_inspector::RoomChoice],
+        choices: &crate::world_gen_inspector::NodeChoices,
     ) -> bool {
-        let Some(view) = crate::world_gen_inspector::NodeView::build(ui, self.root, path, world, node, prefabs) else {
+        let Some(view) = crate::world_gen_inspector::NodeView::build(ui, self.root, path, world, node, choices) else {
             return false;
         };
         self.shown = None;

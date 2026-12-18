@@ -3361,8 +3361,20 @@ is worked out on the CPU, the same on every machine; drawing, culling and erosio
     graph of its own has no Preset row, since a preset would take its place. A preset picked with the graph open
     is a step of the graph's to undo. Tests: the row's kinds and a starter picked without a GPU; in the editor a
     new generator's graph, another starter picked and undone, an angle typed in degrees.
-  - biomes as nodes: where each is and what it brings (its shape, a Terrain's surfaces, a Block World's blocks),
-    laid over one another as layers; surfaces' climate ranges and kinds' covers moved over
+  - ~~**Biomes as nodes:**~~ done: a **Biome** node (`nodes::BiomeLayer`) lays one `.biome`, picked from the
+    project's in its Inspector, where the mask wired into its Where is over a half, its border wandering by its
+    Ragged; Biome nodes stack through their Under into the Output's new **Biomes**, the topmost covering a place
+    winning, so any mask places a biome (climate, height, slope, a painted map, noise). Compiled into a program of its
+    own (`WorldGen::biomes`, out of nothing else's hash), built of steps the GPU runs, so Voxel Terrains lay them too:
+    the number rides in the rock's row and is kept beside each column's climate. A world of blocks or a Voxel Terrain
+    whose generator has them takes its biomes from the nodes (`blocks::biome_list`), and its blocks, tints, vines,
+    structures' biomes, scripts' `Biomes.At` and the GPU's ground all read the laid one; each biome's land is blended
+    in by its node's mask (`land::add_layered_land`). **Write Biomes into Generator** (and `block_world.write_biomes`)
+    moves a world's list into its generator as Biome nodes with masks of their ranges, widest at the bottom, and each
+    block's Cover into a biome of its own laid on top; the Biomes list then shows the laid ones. `biomes.at` gives the
+    biome of points from `vox`. Tests: layers over a mask, batches against single places, read back, ragged borders,
+    a list written and laid where the climate put it, covers on top. Manual: Generator Nodes (Biome), Biomes (Biomes in
+    the generator). Not done: a heightmap Terrain's surfaces by the biome laid, in place of their climate ranges.
   - ~~**Voxels:**~~ done: the Output has a **Volume** beside its height, how far into the ground each place in
     space is. It compiles into two programs (`compile::Voxels`): one run once a column, making what its nodes read
     of the ground (a height, a mask), and one run once a cell, given its middle, its size and those rows carried

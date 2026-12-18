@@ -183,6 +183,8 @@ struct WorldMake
     // The generator's program and what the columns pass found of each column's climate, where there is one.
     uint* program;
     uint* grounds;
+    // The biome laid at each column where the generator's Biome nodes lay them (Generated::laid).
+    int* laid;
     // The Volume's cells' program, and what each column of a job carries up to its cells, `carriedCount` numbers
     // a column in the order of the heights.
     uint* volume;
@@ -758,7 +760,7 @@ Generated columnMade(WorldMake* make, inout float slots[GENERATOR_SLOTS], uint* 
     made.height = slots[min(outs.x, GENERATOR_SLOTS - 1)];
     made.warmth = slots[min(outs.y, GENERATOR_SLOTS - 1)];
     made.wetness = slots[min(outs.z, GENERATOR_SLOTS - 1)];
-    made.rock = outs.w < GENERATOR_SLOTS ? slots[outs.w] : 0.0;
+    rockAndLaid(laysBiomes(outs.w), rockRow(outs.w, slots), made);
     for (uint c = 0; c < make->carriedCount; c++)
     {
         uint slot = make->carriedSlots[c >> 2][c & 3u];
@@ -872,18 +874,31 @@ float4 ringGroundMade(WorldMake* make, inout float slots[GENERATOR_SLOTS])
 {
     uint4 outs = make->ringOuts;
     return float4(slots[min(outs.x, GENERATOR_SLOTS - 1)], slots[min(outs.y, GENERATOR_SLOTS - 1)], slots[min(outs.z, GENERATOR_SLOTS - 1)],
-        outs.w < GENERATOR_SLOTS ? slots[outs.w] : 0.0);
+        rockRow(outs.w, slots));
+}
+
+// Whether a ring's ground carries the biome laid in its rock (BIOMES_IN_ROCK).
+bool ringLaysBiomes(WorldMake* make)
+{
+    return laysBiomes(make->ringOuts.w);
 }
 
 // A ring's ground at voxel column (x, z) of the world, read between what its ground program made at the four columns
 // round it: at the column at or before it each way, the next along x, the next along z and the one past both.
-float4 ringBetween(int x, int z, float4 low, float4 high, float4 lowFar, float4 highFar)
+float4 ringBetween(int x, int z, float4 low, float4 high, float4 lowFar, float4 highFar, bool laid)
 {
     float alongX = float(x & 1) / float(RING_APART);
     float alongZ = float(z & 1) / float(RING_APART);
     float4 near = low + (high - low) * alongX;
     float4 far = lowFar + (highFar - lowFar) * alongX;
-    return near + (far - near) * alongZ;
+    float4 between = near + (far - near) * alongZ;
+    // A biome laid is a number, never read between: the nearest column's.
+    if (laid)
+    {
+        float4 nearest = alongZ < 0.5 ? (alongX < 0.5 ? low : high) : (alongX < 0.5 ? lowFar : highFar);
+        between.w = nearest.w;
+    }
+    return between;
 }
 
 // A ring's voxel column, its ground read between (ringBetween), and what its Volume's columns carry up made at the
@@ -895,7 +910,7 @@ Generated ringColumnMade(WorldMake* make, float4 ground, inout float slots[GENER
     made.height = ground.x;
     made.warmth = ground.y;
     made.wetness = ground.z;
-    made.rock = ground.w;
+    rockAndLaid(ringLaysBiomes(make), ground.w, made);
     if (make->ringCarriedWords != 0)
     {
         for (uint c = 0; c < make->carriedCount; c++)
@@ -1100,7 +1115,7 @@ float outsideOf(float low, float high, float value, float spread)
 // Which biome the place at (x, z) of the generator's world is, in metres, with its climate there: the one painted
 // nearest a place moved a little by noise, so painted biomes meet with ragged edges; else the one its climate is
 // nearest, read a little off by noise, so borders wander (WorldBiomes::index_at, Biomes::at). -1 for none.
-int biomeOf(WorldMake* make, float x, float z, float warmth, float wetness, float aboveSea)
+int biomeOf(WorldMake* make, float x, float z, float warmth, float wetness, float aboveSea, int laid)
 {
     uint* b = make->biomes;
     uint count = b[0];
@@ -1124,6 +1139,11 @@ int biomeOf(WorldMake* make, float x, float z, float warmth, float wetness, floa
                 return int(index);
             }
         }
+    }
+    // Where the generator's Biome nodes lay the biomes, the one they lay there (WorldBiomes::index_at).
+    if (laid != LAID_BY_CLIMATE)
+    {
+        return laid < int(count) ? laid : -1;
     }
     float wander = asfloat(b[1]);
     float temperature = warmth;
@@ -1162,7 +1182,7 @@ int biomeOf(WorldMake* make, float x, float z, float warmth, float wetness, floa
 // What the ground is at voxel column `voxel` of the world, `h` voxels high where its height changes by `across`
 // voxels over four, as warm, wet and rocky as the generator says, a river's or lake's water `water` metres high: of its biome's blocks where the generator is a world
 // of blocks' (BiomeBlocks::at), else grass, rock, sand, snow or gravel.
-uint groundAt(WorldMake* make, int2 voxel, int h, int across, float warmth, float wetness, bool rock, float water)
+uint groundAt(WorldMake* make, int2 voxel, int h, int across, float warmth, float wetness, bool rock, float water, int laid)
 {
     // A river's or a lake's bed is its sand or gravel, whatever biome it runs through.
     if (make->biomes == nullptr || water > float(h) * make->voxel + make->floor - 0.1)
@@ -1173,7 +1193,7 @@ uint groundAt(WorldMake* make, int2 voxel, int h, int across, float warmth, floa
     float x = (float(voxel.x) + 0.5) * v + make->atX;
     float z = (float(voxel.y) + 0.5) * v + make->atZ;
     float above = float(h) * v + make->floor - make->seaLevel;
-    int biome = biomeOf(make, x, z, warmth, wetness, above);
+    int biome = biomeOf(make, x, z, warmth, wetness, above, laid);
     if (biome < 0)
     {
         return groundKind(make, h, across, warmth, wetness, rock, water);
@@ -1231,7 +1251,8 @@ uint groundOf(WorldMake* make, uint job, int x, int z)
     float warmth = float(climate & 255u) - 128.0;
     float wetness = float((climate >> 8) & 255u) / 255.0;
     int2 voxel = make->jobs[job].column * 64 + int2(x, z);
-    return groundAt(make, voxel, h, across, warmth, wetness, ((climate >> 16) & 1u) != 0, riverAt(make, voxel.x, voxel.y).y);
+    int laid = make->laid[job * SIDE * SIDE + uint((z + BORDER) * SIDE + x + BORDER)];
+    return groundAt(make, voxel, h, across, warmth, wetness, ((climate >> 16) & 1u) != 0, riverAt(make, voxel.x, voxel.y).y, laid);
 }
 
 // A biome's rock layers at voxel `p` of the world (generate/strata.rs, Strata::block): the place among its blocks of
@@ -1686,6 +1707,7 @@ void voxelWorldColumns(uint3 id: SV_DispatchThreadID)
     {
         make->heights[job * SIDE * SIDE + id.x] = heightAt(make, x, z);
         make->grounds[job * SIDE * SIDE + id.x] = 128u + (128u << 8);
+        make->laid[job * SIDE * SIDE + id.x] = LAID_BY_CLIMATE;
         return;
     }
     uint* carried = make->carried + (job * SIDE * SIDE + id.x) * make->carriedCount;
@@ -1697,7 +1719,7 @@ void voxelWorldColumns(uint3 id: SV_DispatchThreadID)
         int i = int(id.x % SIDE) / RING_APART;
         int j = int(id.x / SIDE) / RING_APART;
         ground = ringBetween(x, z, ringGroundOf(make, job, i, j), ringGroundOf(make, job, i + 1, j), ringGroundOf(make, job, i, j + 1),
-            ringGroundOf(make, job, i + 1, j + 1));
+            ringGroundOf(make, job, i + 1, j + 1), ringLaysBiomes(make));
     }
     // The ground's program, or what a ring's columns carry up.
     Generated made;
@@ -1718,6 +1740,7 @@ void voxelWorldColumns(uint3 id: SV_DispatchThreadID)
     uint wetness = uint(clamp(made.wetness * 255.0, 0.0, 255.0));
     uint rock = made.rock > 0.5 ? 1u : 0u;
     make->grounds[job * SIDE * SIDE + id.x] = warmth | (wetness << 8) | (rock << 16);
+    make->laid[job * SIDE * SIDE + id.x] = made.laid;
 }
 
 // What the columns carry up that is read between what the spread pass made, at each column of each job's columns and
@@ -2057,6 +2080,7 @@ bool grassAt(WorldMake* make, int2 foot, uint* carried, out int h)
     made.warmth = 0.0;
     made.wetness = 0.0;
     made.rock = 0.0;
+    made.laid = LAID_BY_CLIMATE;
     h = 0;
     [loop]
     for (uint r = 0; r < runs; r++)
@@ -2066,7 +2090,7 @@ bool grassAt(WorldMake* make, int2 foot, uint* carried, out int h)
         int2 column = side >= 4u ? foot : foot + int2(side == 0u ? 2 : side == 1u ? -2 : 0, side == 2u ? 2 : side == 3u ? -2 : 0);
         int2 line = column - int2(column.x & 1, column.y & 1);
         uint corner = r - columnRuns;
-        float4 between = ringBetween(column.x, column.y, ground[0], ground[1], ground[2], ground[3]);
+        float4 between = ringBetween(column.x, column.y, ground[0], ground[1], ground[2], ground[3], ringLaysBiomes(make));
         uint which = RUN_VOLUME;
         float3 at = voxelMiddle(make, int3(foot.x, h + int(r - columnRuns - spreadRuns), foot.y));
         if (r < columnRuns && !ring)
@@ -2105,7 +2129,7 @@ bool grassAt(WorldMake* make, int2 foot, uint* carried, out int h)
         // A column's ground, once its last run is made.
         if (r < columnRuns && k == perColumn - 1u)
         {
-            made = ring ? ringColumnMade(make, ringBetween(column.x, column.y, ground[0], ground[1], ground[2], ground[3]), slots, carried) : columnMade(make, slots, carried);
+            made = ring ? ringColumnMade(make, ringBetween(column.x, column.y, ground[0], ground[1], ground[2], ground[3], ringLaysBiomes(make)), slots, carried) : columnMade(make, slots, carried);
             if (side < 4u)
             {
                 around[side] = voxelsUp(make, made.height + riverAt(make, column.x, column.y).x);
@@ -2125,7 +2149,7 @@ bool grassAt(WorldMake* make, int2 foot, uint* carried, out int h)
                 return false;
             }
             int across = max(abs(around[0] - around[1]), abs(around[2] - around[3]));
-            if (!growsOn(make, groundAt(make, foot, h, across, made.warmth, made.wetness, made.rock > 0.5, river.y)))
+            if (!growsOn(make, groundAt(make, foot, h, across, made.warmth, made.wetness, made.rock > 0.5, river.y, made.laid)))
             {
                 return false;
             }
@@ -4846,11 +4870,14 @@ void voxelWorldPlaces(uint3 id: SV_DispatchThreadID)
             out[0] = asuint(slots[min(outs.x, GENERATOR_SLOTS - 1)]);
             out[1] = asuint(slots[min(outs.y, GENERATOR_SLOTS - 1)]);
             out[2] = asuint(slots[min(outs.z, GENERATOR_SLOTS - 1)]);
-            out[3] = asuint(outs.w < GENERATOR_SLOTS ? slots[outs.w] : 0.0);
+            Generated laid;
+            rockAndLaid(laysBiomes(outs.w), rockRow(outs.w, slots), laid);
+            out[3] = asuint(laid.rock);
             out[4] = 0;
-            // The biome the place is, where there are biomes (biomeOf).
+            // The biome the place is, where there are biomes: the one laid there, or by its climate (biomeOf).
             float height = slots[min(outs.x, GENERATOR_SLOTS - 1)];
-            out[19] = asuint(make->biomes == nullptr ? -1.0 : float(biomeOf(make, x, z, asfloat(out[1]), asfloat(out[2]), height - make->seaLevel)));
+            int biome = biomeOf(make, x, z, asfloat(out[1]), asfloat(out[2]), height - make->seaLevel, laid.laid);
+            out[19] = asuint(make->biomes == nullptr ? -1.0 : float(biome));
         }
         // What is read between columns apart is made at the place itself: exactly, as the CPU's Volume::carried makes
         // it. With no spread program, the run makes nothing and leaves its numbers 0.
@@ -4918,7 +4945,9 @@ void voxelHorizonHeights(uint3 id: SV_DispatchThreadID)
     h->depths[point] = depth;
     uint warmth = uint(clamp(made.warmth + 128.0, 0.0, 255.0));
     uint wetness = uint(clamp(made.wetness * 255.0, 0.0, 255.0));
-    h->climates[point] = warmth | (wetness << 8) | (made.rock > 0.5 ? 1u << 16 : 0u);
+    // The biome laid there over the rock's bit, counted from LAID_BY_CLIMATE.
+    uint laid = uint(clamp(made.laid - LAID_BY_CLIMATE, 0, 0x7FFF));
+    h->climates[point] = warmth | (wetness << 8) | (made.rock > 0.5 ? 1u << 16 : 0u) | (laid << 17);
 }
 
 // How many of a point's ground voxels its colour is the average of, as a brick's average colour mixes the shades a
@@ -4956,6 +4985,7 @@ void voxelHorizonColours(uint3 id: SV_DispatchThreadID)
     float warmth = float(climate & 255u) - 128.0;
     float wetness = float((climate >> 8) & 255u) / 255.0;
     bool rock = ((climate >> 16) & 1u) != 0;
+    int laid = int(climate >> 17) + LAID_BY_CLIMATE;
     // Under water, the water's own colour by how deep it is, as its voxels' shades go.
     if (depth > HORIZON_WET)
     {
@@ -4966,7 +4996,7 @@ void voxelHorizonColours(uint3 id: SV_DispatchThreadID)
     uint top = GROUND_GRASS;
     if (make->programWords != 0)
     {
-        top = groundAt(make, voxel, up, across, warmth, wetness, rock, NO_RIVER_WATER);
+        top = groundAt(make, voxel, up, across, warmth, wetness, rock, NO_RIVER_WATER, laid);
     }
     float3 sum = 0.0;
     float count = 0.0;

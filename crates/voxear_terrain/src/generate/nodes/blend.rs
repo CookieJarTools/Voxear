@@ -87,7 +87,7 @@ impl Kind for Blend {
 
 /// Two rows mixed by a third, held from 0 to 1.
 #[derive(Debug)]
-struct Mixed;
+pub(crate) struct Mixed;
 
 impl Kernel for Mixed {
     fn gpu(&self) -> Option<GpuStep> {

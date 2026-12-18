@@ -173,6 +173,9 @@ pub struct Pipelines {
     /// Adds the fog particles into the fog volume (see
     /// `particles::record_fog`).
     pub particle_fog: vk::Pipeline,
+    /// Marks where flat particles move fast, for TAA (see
+    /// `particles::record_motion`).
+    pub particle_motion: vk::Pipeline,
     /// Erosion's passes, run when the editor erodes a terrain (see `erosion`).
     pub erosion_flux: vk::Pipeline,
     pub erosion_water: vk::Pipeline,
@@ -935,6 +938,7 @@ impl Pipelines {
             particle_spawn: maker.compute("Particle sub-emitters", particle_sim, c"spawnMain")?,
             particle_sort: maker.compute("Particle sorting", particles, c"sortMain")?,
             particle_fog: maker.compute("Particles into the fog", particles, c"fogMain")?,
+            particle_motion: maker.compute("Particle motion", particles, c"motionMain")?,
             erosion_flux: maker.compute("Erosion flow", erosion, c"erosionFlux")?,
             erosion_water: maker.compute("Erosion water", erosion, c"erosionWater")?,
             erosion_carve: maker.compute("Erosion carving", erosion, c"erosionCarve")?,
@@ -1767,6 +1771,7 @@ impl Pipelines {
             self.particle_spawn,
             self.particle_sort,
             self.particle_fog,
+            self.particle_motion,
             self.erosion_flux,
             self.erosion_water,
             self.erosion_carve,

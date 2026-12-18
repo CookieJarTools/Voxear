@@ -69,6 +69,9 @@ pub struct PostInput {
     /// The particles, drawn after the fog, each fogged as far off as it is,
     /// and before the view under the water.
     pub particles: Option<crate::particles::Draw>,
+    /// Where flat particles moving fast are marked for TAA, when any are
+    /// drawn (see `particles::record_motion`).
+    pub particle_motion: Option<(BufferId, vk::Buffer)>,
     /// The smokes, laid over the scene after the fog and before the
     /// particles.
     pub smoke: Option<crate::smoke::Draw>,
@@ -210,7 +213,12 @@ pub fn record(
         let current = taa_history(fg, gpu, bindless, extent, input.history)?;
         let previous = taa_history(fg, gpu, bindless, extent, 1 - input.history)?;
         let textures = [fg.texture(scene).0, fg.texture(previous).0, fg.texture(velocity).0, depth_texture];
-        let push = Push { textures, ..push };
+        // Where flat particles moved fast, which keep less history (`level` 1 when they are marked).
+        let motion = input.particle_motion.zip(input.particles.as_ref()).filter(|&(motion, particles)| {
+            crate::particles::record_motion(fg, (pipelines, push), particles, motion)
+        });
+        let push = Push { textures, level: u32::from(motion.is_some()), ..push };
+        let read: Vec<_> = motion.map(|((motion, _), _)| (motion, BufferAccess::ShaderRead)).into_iter().collect();
         let mut images = vec![
             (scene, ImageAccess::Sampled),
             (previous, ImageAccess::Sampled),
@@ -222,7 +230,7 @@ pub fn record(
         // Upscaling, each output pixel is built from the drawn pixels round it, by where their jittered samples fell.
         let taa = if upscaling { pipelines.taa_upscale } else { pipelines.taa };
         let name = if upscaling { "TAA upscale" } else { "TAA" };
-        fg.add_pass(name, &images, &[], move |ctx| draw(ctx, taa, &push, current, false));
+        fg.add_pass(name, &images, &read, move |ctx| draw(ctx, taa, &push, current, false));
         scene = current;
     }
 

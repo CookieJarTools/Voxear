@@ -2695,7 +2695,21 @@ struct Buffers
     // What fog particles added into each froxel of this view's fog volume, four words a froxel: how thick, then its
     // red, green and blue each times that (particles.slang's fogMain).
     uint* particleFog;
+    // How fast flat particles crossed each tile of PARTICLE_MOTION_TILE pixels of this view since last frame, from 0
+    // to 255, rows of the view's width in tiles (particles.slang's motionMain); TAA keeps less history there.
+    uint* particleMotion;
 };
+
+static const uint PARTICLE_MOTION_TILE = 16;
+static const uint PARTICLE_MOTION_TILES = 240 * 135;
+
+// The tile of the particles' motion a pixel of the view is in, or PARTICLE_MOTION_TILES past the list.
+uint particleMotionTile(Frame* frame, int2 pixel)
+{
+    uint wide = (frame->viewport.x + PARTICLE_MOTION_TILE - 1) / PARTICLE_MOTION_TILE;
+    uint at = uint(pixel.y) / PARTICLE_MOTION_TILE * wide + uint(pixel.x) / PARTICLE_MOTION_TILE;
+    return any(pixel < 0) || at >= PARTICLE_MOTION_TILES ? PARTICLE_MOTION_TILES : at;
+}
 
 static const uint INSTANCE_BONES_WEIGHED = 1;
 static const uint INSTANCE_BONES_BAKED = 2;

@@ -4144,6 +4144,20 @@ are already drawn the farthest first, a sort the size of one system fits in a wo
 between, and what costs is only what needs it. Particles of two systems that overlap still draw a system at a
 time. `ParticleSorting(false)` turns it off, for comparing.
 
+**Fast particles and TAA** *(implemented)*. Flat particles write no motion and no depth, so TAA reprojects the
+history behind a spark from where the scene was, without it: a fast spark fades to a faint dot, or with the camera
+moving leaves a smear along its way. After the step, when TAA is on, a compute pass (`particles.slang`'s `motionMain`,
+`particles::record_motion`) gives each particle of the flat systems drawn over the scene a thread, which works out
+how many pixels it moved on screen since last frame (where it is now, through this frame's camera, against where
+its speed puts it a frame back, through last frame's) and marks the 16×16 tiles along its way and round its edge,
+at least one, in `particleMotion` with how fast, the most of any (`InterlockedMax`, read first, as most tiles are
+marked already): nothing under 1.5 pixels, in full from 8. TAA reads its pixel's tile and keeps as little as 15% of
+the history it would there, clipped nearer its neighbours' colour. Chose tiles in a buffer over a second colour attachment in the particle passes: the particles' blending, the
+half-size pass and every pipeline stay as they are, a pass over the particles costs what one thread each does,
+and a tile a little wider than the spark is what the fault covers anyway. Mesh particles write their own motion,
+distortion is drawn apart and fog particles are not drawn, so none of those are marked. FSR builds its own
+reactive mask and is left alone. `ParticleMotionHints(false)` turns it off, for comparing.
+
 **Particles in the fog volume** *(implemented)*. A flat Alpha system with `fog_volume` set is not drawn: its
 particles thicken the fog volume where it is drawn as one, so the sun's shadows cut shafts through them and lamps
 glow in them, as through the fog itself. A compute pass, "Particles into the fog" (`particles.slang`'s `fogMain`),
@@ -4257,8 +4271,7 @@ state (`SystemState`) and distance, which the Profiler's side list shows with a 
 - **Physics.** Particles stay visual only: gameplay gets hit events a frame or two late for sounds and
   marks, effects start on every machine by RPC with a seed, and a server simulates none.
 - **Drawing.** Flipbooks blended by motion vectors; lighting worked out once a particle rather than once a
-  corner; anti-aliasing told about fast flat particles; a
-  coarser LOD for far mesh particles, and their shadows.
+  corner; a coarser LOD for far mesh particles, and their shadows.
 - **Scripts.** An event when an effect has finished.
 - **Scaling.** Far systems stepping every other frame, the least significant thinned first when over budget,
   and GPU time for each effect in the debugger.

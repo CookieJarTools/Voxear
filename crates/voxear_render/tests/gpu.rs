@@ -6694,6 +6694,69 @@ fn bright_columns(pixels: &[u8], before: &[u8]) -> (usize, usize) {
     (columns.len(), across as usize)
 }
 
+/// Fast sparks shooting up past a grey wall, drawn with TAA told where they move or not, or without TAA.
+fn fast_sparks_render(taa: bool, hints: bool) -> Option<Vec<u8>> {
+    use voxear_render::{AntiAliasingMode, ParticleMotionHints, ParticleSystem, PostProcess};
+    let fast = ParticleSystem { rate: 40.0, speed: [12.0, 14.0], angle: 10.0, gravity: 0.0, ..sparks() };
+    let stir = |world: &mut World| {
+        let mut post = steady_post();
+        if taa {
+            post.anti_aliasing.mode = AntiAliasingMode::Taa;
+        }
+        world.insert_resource::<PostProcess>(post);
+        world.insert_resource(ParticleMotionHints(hints));
+    };
+    simulated_render(fast, 40, stir, |_, _| {}).map(|(pixels, _)| pixels)
+}
+
+#[test]
+#[ignore = "a timing: run alone with --ignored --nocapture"]
+fn particle_motion_timings() {
+    use voxear_render::{AntiAliasingMode, ParticlePlayback, ParticleSystem};
+    let Some(mut renderer) = renderer() else { return };
+    let mut world = World::new();
+    world.spawn((Camera::default(), Transform::from_position(Vec3::new(0.0, 1.5, -6.0))));
+    for i in 0..8 {
+        let fast = ParticleSystem { rate: 2000.0, lifetime: [2.0, 2.0], speed: [12.0, 14.0], angle: 40.0, ..sparks() };
+        let at = Vec3::new((i % 4) as f32 * 3.0 - 4.5, 0.0, (i / 4) as f32 * 6.0 + 2.0);
+        world.spawn((fast, ParticlePlayback { started: 0.0, stopped: None }, Transform::from_position(at)));
+    }
+    let mut post = steady_post();
+    post.anti_aliasing.mode = AntiAliasingMode::Taa;
+    world.insert_resource(post);
+    let mut time = 10.0;
+    let mut least = [f32::MAX; 2];
+    for frame in 0..100 {
+        time += FRAME;
+        renderer.render(&world, time).expect("frame renders");
+        if frame < 40 {
+            continue;
+        }
+        for (at, pass) in ["Particle motion", "TAA"].into_iter().enumerate() {
+            let ms = renderer.timings().iter().filter(|(name, _)| name == pass).map(|(_, ms)| *ms);
+            least[at] = ms.fold(least[at], f32::min);
+        }
+    }
+    println!("8 systems of 4,000 fast sparks marked for TAA: {:.3} ms; TAA: {:.3} ms", least[0], least[1]);
+}
+
+#[test]
+fn taa_told_where_sparks_move_fast_keeps_them_bright() {
+    let Some(sharp) = fast_sparks_render(false, true) else { return };
+    let told = fast_sparks_render(true, true).unwrap();
+    let blind = fast_sparks_render(true, false).unwrap();
+    keep_image("sparks sharp.png", &sharp);
+    keep_image("sparks taa told.png", &told);
+    keep_image("sparks taa blind.png", &blind);
+    // How much orange the sparks put over the grey and blue: red over blue, summed.
+    let orange = |pixels: &[u8]| -> i64 {
+        pixels.chunks_exact(4).map(|pixel| (i64::from(pixel[0]) - i64::from(pixel[2])).max(0)).sum()
+    };
+    let (drawn, faded, kept) = (orange(&sharp), orange(&blind), orange(&told));
+    assert!(faded * 2 < drawn, "TAA alone fades them, from where the scene was without them: {faded} of {drawn}");
+    assert!(kept * 2 > faded * 3, "told where they move, they keep more: {kept} against {faded} of {drawn}");
+}
+
 #[test]
 fn sparks_draw_tails_behind_them_and_a_ribbon_joins_a_moving_systems_particles() {
     use voxear_render::{ParticleSpace, ParticleSystem, ParticleTrails};

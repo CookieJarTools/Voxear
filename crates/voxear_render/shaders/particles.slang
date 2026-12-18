@@ -271,6 +271,69 @@ void fogMain(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID)
     }
 }
 
+// Flat particles for TAA (src/particles.rs's record_motion): a thread for each of the `push.maxDraws` places of
+// system `push.source`. One with a particle marks the tiles of the view it crossed since last frame, out to its edge
+// and at least a tile round, as much as it moved: nothing under PARTICLE_MOTION_FROM pixels, all of 255 from
+// PARTICLE_MOTION_FULL. The step has moved it already, so last frame it was where its speed puts it a frame back.
+// Each mark keeps the most of any particle's.
+static const float PARTICLE_MOTION_FROM = 1.5;
+static const float PARTICLE_MOTION_FULL = 8.0;
+// The most points along its way a particle marks, and tiles round each, each way.
+static const uint PARTICLE_MOTION_STEPS = 24;
+static const int PARTICLE_MOTION_REACH = 3;
+
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void motionMain(uint3 id : SV_DispatchThreadID)
+{
+    Frame* frame = push.frame;
+    ParticleSystem system = buffers()->particleSystems[push.source];
+    ParticleNow now;
+    if (id.x >= push.maxDraws || !particleNow(system, id.x, now))
+    {
+        return;
+    }
+    float2 size = float2(frame->viewport);
+    float4 here = transform(frame->viewProj, float4(now.at, 1.0));
+    float4 before = transform(frame->prevViewProj, float4(now.at - now.going * frame->deltaTime, 1.0));
+    if (here.w <= frame->near || before.w <= frame->near)
+    {
+        return;
+    }
+    float2 to = (here.xy / here.w * 0.5 + 0.5) * size;
+    float2 from = (before.xy / before.w * 0.5 + 0.5) * size;
+    float moved = length(to - from);
+    if (moved < PARTICLE_MOTION_FROM)
+    {
+        return;
+    }
+    uint mark = uint(saturate((moved - PARTICLE_MOTION_FROM) / (PARTICLE_MOTION_FULL - PARTICLE_MOTION_FROM)) * 255.0);
+    // How far its edge reaches on screen, in tiles, past its middle.
+    float3 right = normalizeOr(cross(float3(0.0, 1.0, 0.0), frame->cameraForward), float3(1.0, 0.0, 0.0));
+    float radius = particleWide(system, now.aged, now.h) * 0.5 * max(system.trailWidth, 1.0);
+    float4 edge = transform(frame->viewProj, float4(now.at + right * radius, 1.0));
+    float pixels = length((edge.xy / max(edge.w, 1e-4) * 0.5 + 0.5) * size - to);
+    // Points along its way a reach apart, so the tiles round each meet.
+    int reach = clamp(int(ceil(pixels / float(PARTICLE_MOTION_TILE))), 1, PARTICLE_MOTION_REACH);
+    uint steps = min(uint(ceil(moved / float(PARTICLE_MOTION_TILE * reach))), PARTICLE_MOTION_STEPS);
+    for (uint n = 0; n <= steps; n++)
+    {
+        int2 tile = int2(lerp(from, to, float(n) / float(steps)) / float(PARTICLE_MOTION_TILE));
+        for (int y = -reach; y <= reach; y++)
+        {
+            for (int x = -reach; x <= reach; x++)
+            {
+                uint at = particleMotionTile(frame, (tile + int2(x, y)) * int(PARTICLE_MOTION_TILE));
+                // Read first: most tiles a spark crosses another has marked as much, and needs no atomic.
+                if (at < PARTICLE_MOTION_TILES && buffers()->particleMotion[at] < mark)
+                {
+                    InterlockedMax(buffers()->particleMotion[at], mark);
+                }
+            }
+        }
+    }
+}
+
 // How narrow a trail is drawn at the least, in pixels from its middle to its edge: one thinner than this fades
 // instead, as a line thinner than a pixel or two breaks up into dots as it moves.
 static const float TRAIL_LEAST = 1.25;

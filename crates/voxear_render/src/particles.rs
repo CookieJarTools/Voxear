@@ -1292,6 +1292,9 @@ pub struct Drawn {
     /// Put into the fog volume rather than drawn, where there is one (see
     /// [`ParticleSystem::fog_volume`]).
     pub fog: bool,
+    /// Marked where it moves fast across the screen, for TAA (see
+    /// [`record_motion`]).
+    pub hinted: bool,
 }
 
 /// The most particles a system has for them to be sorted, and the most
@@ -1319,6 +1322,13 @@ pub struct ParticleHalfSize(pub bool);
 /// they do.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ParticleSorting(pub bool);
+
+/// Whether TAA is told where flat particles move fast across the screen,
+/// so it keeps less of its history there and they leave no smear behind
+/// (see [`record_motion`]): a resource of the world, for comparing;
+/// without one, it is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ParticleMotionHints(pub bool);
 
 /// How large a soft particle looks before its system is drawn at half size:
 /// its width against how far its system is from the camera.
@@ -1494,6 +1504,7 @@ pub(crate) fn gather(
                         distorts,
                         sorted: false,
                         fog,
+                        hinted: false,
                     };
                     systems.push((distance, drawn, how));
                 }
@@ -1501,7 +1512,8 @@ pub(crate) fn gather(
             }
             let Some(at) = placed.get(&(entity, emitter)) else { continue };
             let drawn = GpuParticleSystem { pool_first: at.first, capacity: at.capacity, head: at.oldest, ..drawn };
-            let how = Drawn { count: at.capacity, trails: system.trails, mesh, half, distorts, sorted: false, fog };
+            let how =
+                Drawn { count: at.capacity, trails: system.trails, mesh, half, distorts, sorted: false, fog, hinted: false };
             systems.push((distance, drawn, how));
         }
     }
@@ -1520,6 +1532,7 @@ pub(crate) fn gather(
                 distorts: false,
                 sorted: false,
                 fog: false,
+                hinted: false,
             };
             let drawn = gpu(&system, Mat4::from_translation(foot.at), time, None);
             systems.push((distance, GpuParticleSystem { flags: drawn.flags & !SIMULATED, ..drawn }, how));
@@ -1540,6 +1553,11 @@ pub(crate) fn gather(
         }
         let Some(at) = room.next() else { break };
         (drawn.sorted, gpu.sort_first, gpu.flags) = (true, at * MOST_SORTED, gpu.flags | SORTED);
+    }
+    // Those flat ones TAA is told the motion of, where they are drawn over the scene rather than into the fog.
+    let hints = world.resource::<ParticleMotionHints>().is_none_or(|hints| hints.0);
+    for drawn in counts.iter_mut() {
+        drawn.hinted = hints && drawn.mesh.is_none() && !drawn.distorts && !drawn.fog;
     }
     let sea = crate::ocean::seas(world).into_iter().next().map(|sea| (sea.ocean.spray, sea.position.y));
     let spray = sea.filter(|(amount, _)| *amount > 0.0).map(|(amount, level)| {
@@ -1929,6 +1947,49 @@ pub(crate) fn record_fog(
         for &(system, count) in &fogged {
             ctx.bindless.push(ctx.gpu, ctx.cmd, &Push { source: system, ..push });
             unsafe { ctx.gpu.device.cmd_dispatch(ctx.cmd, count, 1, 1) };
+        }
+    });
+    true
+}
+
+/// How many pixels each way a tile of the particles' motion covers for
+/// TAA, and how many tiles its list holds: a 4K picture's.
+pub const MOTION_TILE: u32 = 16;
+pub const MOTION_TILES: u64 = 240 * 135;
+
+/// Records where flat particles move fast across the screen this frame,
+/// for TAA, once the step has moved them: `motion` emptied, then a thread
+/// a particle marks the tiles of [`MOTION_TILE`] pixels it crossed since
+/// last frame, as much as it moved, the most of any (`particles.slang`'s
+/// `motionMain`). TAA keeps that much less of its history in them, so a
+/// spark leaves no smear of where it was. Whether there were any.
+pub(crate) fn record_motion(
+    fg: &mut FrameGraph<'_>,
+    (pipelines, push): (Pipelines, Push),
+    draw: &Draw,
+    (motion, handle): (BufferId, vk::Buffer),
+) -> bool {
+    let hinted: Vec<(u32, u32)> =
+        (0..).zip(&draw.counts).filter(|(_, drawn)| drawn.hinted).map(|(at, drawn)| (at, drawn.count)).collect();
+    if hinted.is_empty() {
+        return false;
+    }
+    let mut buffers = vec![(motion, BufferAccess::ComputeWrite)];
+    buffers.extend(draw.targets.pool.map(|pool| (pool, BufferAccess::ShaderRead)));
+    fg.add_pass("Particle motion", &[], &buffers, move |ctx| {
+        use vk::{AccessFlags2 as A, PipelineStageFlags2 as S};
+        unsafe { ctx.gpu.device.cmd_fill_buffer(ctx.cmd, handle, 0, MOTION_TILES * 4, 0) };
+        let barrier = [vk::MemoryBarrier2::default()
+            .src_stage_mask(S::ALL_TRANSFER)
+            .src_access_mask(A::TRANSFER_WRITE)
+            .dst_stage_mask(S::COMPUTE_SHADER)
+            .dst_access_mask(A::SHADER_STORAGE_READ | A::SHADER_STORAGE_WRITE)];
+        let info = vk::DependencyInfo::default().memory_barriers(&barrier);
+        unsafe { ctx.gpu.device.cmd_pipeline_barrier2(ctx.cmd, &info) };
+        bind(ctx, pipelines.particle_motion, vk::PipelineBindPoint::COMPUTE, &push);
+        for &(system, count) in &hinted {
+            ctx.bindless.push(ctx.gpu, ctx.cmd, &Push { source: system, max_draws: count, ..push });
+            unsafe { ctx.gpu.device.cmd_dispatch(ctx.cmd, count.div_ceil(64), 1, 1) };
         }
     });
     true
@@ -2341,8 +2402,16 @@ mod tests {
 
     #[test]
     fn only_flat_alpha_particles_few_enough_are_sorted() {
-        let smoke =
-            Drawn { count: 40, trails: ParticleTrails::Off, mesh: None, half: true, distorts: false, sorted: false, fog: false };
+        let smoke = Drawn {
+            count: 40,
+            trails: ParticleTrails::Off,
+            mesh: None,
+            half: true,
+            distorts: false,
+            sorted: false,
+            fog: false,
+            hinted: false,
+        };
         assert!(sorts(&smoke, false), "smoke, at half size or not");
         assert!(!sorts(&smoke, true), "added light comes out the same in any order");
         assert!(sorts(&Drawn { trails: ParticleTrails::Particles, ..smoke }, false), "with tails");

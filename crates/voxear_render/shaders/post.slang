@@ -267,6 +267,20 @@ static const float HISTORY_CLIP_STILL = 2.5;
 // How fast, in pixels a frame, a surface moves across the screen by when it is clipped as moving.
 static const float HISTORY_CLIP_SPEED = 4.0;
 
+// How much of its history TAA keeps, and how near its neighbours' colour, where flat particles moved fast across a
+// pixel's tile, from its mark in particleMotion (particles.slang's motionMain): they draw no motion of their own, so
+// the history behind a spark would otherwise be read from where the scene was, without it, and fade it to a faint
+// dot, or keep it smeared along its way.
+// `push.level` is 1 when they were marked.
+static const float PARTICLE_MOTION_KEEP = 0.15;
+static const float PARTICLE_MOTION_CLIP = 0.75;
+
+float particleMotionAt(Frame* frame, int2 pixel)
+{
+    uint at = push.level != 0 ? particleMotionTile(frame, pixel) : PARTICLE_MOTION_TILES;
+    return at < PARTICLE_MOTION_TILES ? float(buffers()->particleMotion[at]) / 255.0 : 0.0;
+}
+
 float historyClip(float depth, float own, float speed)
 {
     float still = (1.0 - saturate(own / OWN_MOTION_PIXELS)) * (1.0 - saturate(speed / HISTORY_CLIP_SPEED));
@@ -321,12 +335,13 @@ float4 taaFragment(PostOut input) : SV_Target
     float2 size = float2(frame->viewport);
     float speed = length(velocity * size);
     float own = ownMotion(frame, pixel + nearestOffset, size, velocity, nearest);
-    float clip = historyClip(nearest, own, speed);
+    float sparks = particleMotionAt(frame, pixel);
+    float clip = lerp(historyClip(nearest, own, speed), PARTICLE_MOTION_CLIP, sparks);
     history = clipToBox(history, mean - clip * deviation, mean + clip * deviation);
 
     // Keep less history when things move fast, so motion stays crisp, and where they move on their own.
     float keep = frame->post.taaHistory * lerp(1.0, 0.8, saturate(speed / 32.0)) * mirrorKeep(frame, pixel);
-    keep *= ownMotionKeep(own);
+    keep *= ownMotionKeep(own) * lerp(1.0, PARTICLE_MOTION_KEEP, sparks);
     return float4(expand(fromYCoCg(lerp(centre, history, keep))), 1.0);
 }
 
@@ -388,11 +403,12 @@ float4 taaUpscaleFragment(PostOut input) : SV_Target
     float3 history = toYCoCg(compress(sampleHistory(push.textures.y, historyUv, outputSize)));
     float speed = length(velocity * outputSize);
     float own = ownMotion(frame, nearestPixel, drawnSize, velocity, nearest);
-    float clip = historyClip(nearest, own, speed);
+    float sparks = particleMotionAt(frame, nearestPixel);
+    float clip = lerp(historyClip(nearest, own, speed), PARTICLE_MOTION_CLIP, sparks);
     history = clipToBox(history, mean - clip * deviation, mean + clip * deviation);
 
     float keep = frame->post.taaHistory * lerp(1.0, 0.8, saturate(speed / 32.0)) * mirrorKeep(frame, mirrorPixel(frame, input.uv));
-    keep *= ownMotionKeep(own);
+    keep *= ownMotionKeep(own) * lerp(1.0, PARTICLE_MOTION_KEEP, sparks);
     // A sample right on the pixel counts in full; one a pixel away, hardly.
     float fresh = (1.0 - keep) * nearestWeight;
     return float4(expand(fromYCoCg(lerp(history, current, fresh))), 1.0);

@@ -228,7 +228,7 @@ pub use particle_ground::{MAX_COLLIDERS as MAX_PARTICLE_COLLIDERS, ParticleColli
 pub use particle_sim::{DEFAULT_PARTICLE_BUDGET, MAX_HITS as MAX_PARTICLE_HITS, MAX_PARTICLE_BUDGET, MAX_RAYS as MAX_PARTICLE_RAYS, ParticleBudget, ParticleCounts, ParticleHit, ParticleSystemReport, SystemState as ParticleSystemState};
 pub use particles::{
     MAX_PARTICLE_LIGHTS, EmitShape, ParticleBlend, ParticleCollision, ParticleGraphInfo, ParticleGraphs, ParticleGraphValue, OffScreen, GraphValueKind, GraphValue, GraphValues, PARTICLE_GRAPH_VALUES, ParticlePlayback, ParticleSpace, ParticleSystem, ParticleTime, ParticleEffectOpen, ParticleEmit, ParticleEmits, MAX_PLACED as MAX_PARTICLES_PLACED, played_by as particles_played_by, ParticleEvent, SubEmitter, MAX_SUB_COUNT, EffectValue, EffectValueKind, ShownValues, EffectValues, EffectSetting, MAX_EFFECT_VALUES,
-    ParticleDistortion, ParticleHalfSize, ParticleSorting, ParticleTrails, RibbonPicture, MOST_SORTED, SORTED_SYSTEMS,
+    ParticleDistortion, ParticleHalfSize, ParticleMotionHints, ParticleSorting, ParticleTrails, RibbonPicture, MOST_SORTED, SORTED_SYSTEMS,
 };
 pub use mist::{MAX_MIST_POINTS, MIST_RISE, Mist, MistTrail};
 pub use print_ghost::{GHOST_GREEN, GHOST_RED, MAX_PRINT_GHOSTS, PrintGhost, PrintGhostLook, PrintGhosts};
@@ -620,6 +620,9 @@ struct FrameBuffers {
     /// The fog particles added into this view's fog volume, which the GPU
     /// works out (see `particles::record_fog`).
     particle_fog: Buffer,
+    /// How fast flat particles crossed each tile of this view, for TAA (see
+    /// `particles::record_motion`).
+    particle_motion: Buffer,
     smokes: Buffer,
     smoke_cells: Buffer,
     smoke_holes: Buffer,
@@ -3929,6 +3932,7 @@ impl View {
                 particle_systems,
                 particle_order,
                 particle_fog,
+                particle_motion,
                 smokes,
                 smoke_cells,
                 smoke_holes,
@@ -3980,6 +3984,7 @@ impl View {
                 particle_systems,
                 particle_order,
                 particle_fog,
+                particle_motion,
                 smokes,
                 smoke_cells,
                 smoke_holes,
@@ -5430,6 +5435,7 @@ impl View {
                 particle_systems: buffers.particle_systems.address,
                 particle_order: buffers.particle_order.address,
                 particle_fog: buffers.particle_fog.address,
+                particle_motion: buffers.particle_motion.address,
                 smokes: buffers.smokes.address,
                 smoke_cells: buffers.smoke_cells.address,
                 smoke_holes: buffers.smoke_holes.address,
@@ -5754,6 +5760,11 @@ impl View {
             .iter()
             .any(|drawn| drawn.fog)
             .then(|| (fg.import_buffer(&buffers.particle_fog), buffers.particle_fog.handle));
+        // Where flat particles move fast, for TAA, when any are drawn.
+        let particle_motion = particles
+            .iter()
+            .any(|drawn| drawn.hinted)
+            .then(|| (fg.import_buffer(&buffers.particle_motion), buffers.particle_motion.handle));
         let targets = passes::Targets {
             hdr,
             velocity,
@@ -5975,6 +5986,7 @@ impl View {
             fog_volume: volume.map(|volume| volume.integrated),
             under_water,
             particles,
+            particle_motion,
             smoke,
             distortions: frame_setup.distortions,
             surface,
@@ -6453,6 +6465,12 @@ fn create_frame_buffers(gpu: &Gpu, prefix: &str, slot: usize) -> Result<FrameBuf
         particle_fog: gpu.create_buffer(
             &format!("{prefix}particle fog {slot}"),
             particles::FOG_WORDS * 4,
+            storage | vk::BufferUsageFlags::TRANSFER_DST,
+            MemoryLocation::GpuOnly,
+        )?,
+        particle_motion: gpu.create_buffer(
+            &format!("{prefix}particle motion {slot}"),
+            particles::MOTION_TILES * 4,
             storage | vk::BufferUsageFlags::TRANSFER_DST,
             MemoryLocation::GpuOnly,
         )?,

@@ -3047,6 +3047,10 @@ plain C# in a package (see Packages). They build on input and physics (M4) and, 
   the nearest first; the vertex shader reads its particles through the order. No setting: `ParticleSorting(false)`
   as a resource turns it off, for comparing. Tests: the rule; on a GPU, a stream rising at the camera shows its
   nearest particle in front, and its last sent out with sorting off.
+- **Fast particles and anti-aliasing ✅.** TAA is told where flat particles move fast across the screen: each
+  marks the tiles it crossed since last frame, and TAA keeps less of its history there, so a spark stays bright
+  and leaves no smear. Nothing to set; on whenever TAA is. Tests: on a GPU, fast sparks under TAA fade when it
+  isn't told and keep far more of their light when it is.
 - **A picture along a ribbon ✅.** A Particle System whose **Trails** are a **Ribbon** and that has a Texture
   lays it along the ribbon by its **Ribbon Picture**: **Stretch** once from the Obj to the oldest end, riding with
   the particles, or **Tile** once between each particle and the next. The picture's left to right runs along the
@@ -3119,8 +3123,7 @@ plain C# in a package (see Packages). They build on input and physics (M4) and, 
   Lighting page. Manual: Distortion. Tests: the shapes, presets and pulses, the settings, and on a GPU each kind
   bending a picture.
 - Particles, still to come, in this order (the design is in [ARCHITECTURE.md](ARCHITECTURE.md#particles)):
-  - flipbooks blended by motion vectors, and anti-aliasing told about
-    fast flat particles; a mesh's LODs and shadows for
+  - flipbooks blended by motion vectors; a mesh's LODs and shadows for
     mesh particles
   - decals on hit, shadows cast by particles, blending in any order
 

@@ -210,6 +210,10 @@ Every simulated system has room for as many particles as it can have out at once
 
 The stats overlay (**F1** in a game) and the Profiler show **Particles**: how many are alive, of the budget. The Profiler's GPU list has **Particle simulation** and **Particles**, the time spent stepping and drawing them, with **Particle meshes** and **Particles (half size)** beside them when a level has those.
 
+## Fast particles and TAA
+
+TAA smooths edges by mixing each frame with the ones before it, following how things moved. Flat particles don't tell it how they moved, so on their own a fast spark would fade to a faint dot, or leave a smear of where it was. Voxear marks where flat particles cross the screen fast each frame, and TAA keeps less of the earlier frames there, so sparks and tracers stay sharp. There's nothing to set: it's on whenever TAA is.
+
 ## Off screen and far off
 
 A system no camera can see isn't drawn, and a system past its **Max Distance** from the camera isn't drawn either. Each system works out how far its particles can get from its Obj, from its shape, speed, lifetime, gravity, wind and size, and counts as seen while any of that is in view. A World system's particles may be left anywhere its Obj has been, so only its Max Distance hides it.

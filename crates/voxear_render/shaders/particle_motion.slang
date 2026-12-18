@@ -35,6 +35,8 @@ static const uint PARTICLES_MESH = 4096;
 static const uint PARTICLES_HITS = 8192;
 // Its particles are not drawn under anything that stops rain (underCover): rain and snow end on a roof.
 static const uint PARTICLES_SHELTERED = 16384;
+// Its particles' pictures start upright, turned only by their Spin.
+static const uint PARTICLES_UPRIGHT = 32768;
 static const uint PARTICLES_DISTORTS = 65536;
 // Six-way lighting's heat: its light map's alpha is a temperature, glowing through its system's Emission ramp.
 static const uint PARTICLES_HEAT = 131072;

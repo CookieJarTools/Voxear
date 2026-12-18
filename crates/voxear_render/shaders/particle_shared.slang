@@ -273,7 +273,9 @@ ParticleOut particlePlaceGoing(Frame* frame, ParticleSystem system, float3 world
         size = max(made.size, 0.0);
     }
     particleRandom(h);
-    float turned = particleRandom(h) * 2.0 * PI + system.spin * age * (particleRandom(h) < 0.5 ? -1.0 : 1.0);
+    float start = particleRandom(h) * 2.0 * PI;
+    start = (system.flags & PARTICLES_UPRIGHT) != 0 ? 0.0 : start;
+    float turned = start + system.spin * age * (particleRandom(h) < 0.5 ? -1.0 : 1.0);
     float2 spun = float2(corner.x * cos(turned) - corner.y * sin(turned), corner.x * sin(turned) + corner.y * cos(turned));
     float3 forward = frame->cameraForward;
     float3 right = normalizeOr(cross(float3(0.0, 1.0, 0.0), forward), float3(1.0, 0.0, 0.0));

@@ -298,6 +298,11 @@ pub struct ParticleSystem {
     /// never fall indoors. Only near the viewer, where the cover is known.
     #[serde(skip_serializing_if = "is_false")]
     pub sheltered: bool,
+    /// Each particle's picture starts upright, turned only by its Spin,
+    /// rather than at a turn of its own: for flames and anything else
+    /// whose picture has an up.
+    #[serde(skip_serializing_if = "is_false")]
+    pub upright: bool,
     /// How much of its speed along what it meets it loses each time: 0
     /// slides on, 1 stops.
     #[serde(skip_serializing_if = "is_friction")]
@@ -537,6 +542,7 @@ impl Default for ParticleSystem {
             bounce: BOUNCE,
             hit_events: false,
             sheltered: false,
+            upright: false,
             friction: FRICTION,
             life_lost: 0.0,
             forces: 0.0,
@@ -1239,6 +1245,8 @@ const MESH: u32 = 4096;
 pub(crate) const HITS: u32 = 8192;
 /// Its particles are not drawn under anything that stops rain.
 const SHELTERED: u32 = 16384;
+/// Its particles' pictures start upright.
+const UPRIGHT: u32 = 32768;
 /// Its particles bend the picture, drawn into the frame's distortion image.
 const DISTORTS: u32 = 65536;
 /// Its light map's alpha is a temperature, glowing through its Emission
@@ -1269,6 +1277,7 @@ pub(crate) fn gpu(
         (system.mesh.is_some(), MESH),
         (system.hit_events && system.collision != ParticleCollision::Off, HITS),
         (system.sheltered, SHELTERED),
+        (system.upright, UPRIGHT),
         (system.blend == ParticleBlend::Distortion, DISTORTS),
         (system.trails == ParticleTrails::Particles, TRAILS),
         (system.trails == ParticleTrails::Ribbon, RIBBON),

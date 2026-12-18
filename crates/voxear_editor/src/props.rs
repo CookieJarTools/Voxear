@@ -653,6 +653,7 @@ pub enum Prop {
     /// Whether scripts hear of its particles' strikes.
     ParticleHitEvents,
     ParticleSheltered,
+    ParticleUpright,
     /// A distorting system's shape, how far it bends the picture, how far its colours part and how wide a ring is.
     ParticleDistortionShape,
     ParticleDistortionStrength,
@@ -1392,6 +1393,7 @@ impl Prop {
             | Prop::ParticleTrailWidth
             | Prop::ParticleHitEvents
             | Prop::ParticleSheltered
+            | Prop::ParticleUpright
             | Prop::ParticleDistortionShape
             | Prop::ParticleDistortionStrength
             | Prop::ParticleDistortionSplit
@@ -1888,6 +1890,7 @@ impl Prop {
             Prop::ParticleTrailWidth => "trail_width",
             Prop::ParticleHitEvents => "hit_events",
             Prop::ParticleSheltered => "sheltered",
+            Prop::ParticleUpright => "upright",
             Prop::ParticleDistortionShape => "distortion_shape",
             Prop::ParticleDistortionStrength => "distortion_strength",
             Prop::ParticleDistortionSplit => "distortion_split",
@@ -2911,8 +2914,9 @@ pub fn props(world: &World, entity: Entity, part: &Part, types: &ScriptTypes) ->
                         props.push(Prop::ParticleEmissionRamp);
                     }
                 }
+                // A round dot looks the same however it is turned.
                 if !system.texture.is_builtin(BuiltinTexture::Dot) {
-                    props.push(Prop::ParticleAnimate);
+                    props.extend([Prop::ParticleAnimate, Prop::ParticleUpright]);
                 }
                 props.push(Prop::ParticleStretch);
             }
@@ -3357,6 +3361,7 @@ pub fn label(prop: &Prop) -> String {
         Prop::ParticleTrailWidth => "Trail Width",
         Prop::ParticleHitEvents => "Hit Events",
         Prop::ParticleSheltered => "Sheltered",
+        Prop::ParticleUpright => "Upright",
         Prop::ParticleDistortionShape => "Distortion",
         Prop::ParticleDistortionStrength => "Strength",
         Prop::ParticleDistortionSplit => "Colour Split",
@@ -4590,6 +4595,7 @@ pub fn get(game: &Game, types: &ScriptTypes, entity: Entity, prop: &Prop) -> Opt
         | Prop::ParticleTrailWidth
         | Prop::ParticleHitEvents
         | Prop::ParticleSheltered
+        | Prop::ParticleUpright
         | Prop::ParticleDistortionShape
         | Prop::ParticleDistortionStrength
         | Prop::ParticleDistortionSplit
@@ -7379,6 +7385,7 @@ fn particle_value(system: &ParticleSystem, prop: &Prop) -> Option<Value> {
         Prop::ParticleTrailWidth => Value::Number(system.trail_width),
         Prop::ParticleHitEvents => Value::Toggle(system.hit_events),
         Prop::ParticleSheltered => Value::Toggle(system.sheltered),
+        Prop::ParticleUpright => Value::Toggle(system.upright),
         Prop::ParticleDistortionShape => {
             let index = DistortionShape::ALL.iter().position(|s| *s == system.distortion.shape).unwrap_or(0);
             choice(index, DistortionShape::ALL.iter().map(|s| s.name()).collect())
@@ -7470,6 +7477,7 @@ fn set_particle(system: &mut ParticleSystem, prop: &Prop, value: Value) {
         (Prop::ParticleTrailWidth, Value::Number(n)) => system.trail_width = n.max(0.0),
         (Prop::ParticleHitEvents, Value::Toggle(on)) => system.hit_events = on,
         (Prop::ParticleSheltered, Value::Toggle(on)) => system.sheltered = on,
+        (Prop::ParticleUpright, Value::Toggle(on)) => system.upright = on,
         (Prop::ParticleDistortionShape, Value::Choice(index, _)) => {
             system.distortion.shape = DistortionShape::ALL.get(index).copied().unwrap_or_default();
         }
@@ -8041,6 +8049,8 @@ mod tests {
         let puff = ParticleTexture::Builtin(BuiltinTexture::Puff);
         world.get_mut::<ParticleSystem>(entity).unwrap().texture = puff;
         assert!(shown(&world).contains(&Prop::ParticleAnimate) && !shown(&world).contains(&Prop::ParticleTiles));
+        assert!(set_component(&mut world, entity, &Prop::ParticleUpright, Value::Toggle(true)));
+        assert!(world.get::<ParticleSystem>(entity).unwrap().upright, "flames stand up");
         world.get_mut::<ParticleSystem>(entity).unwrap().texture = ParticleTexture::Asset(voxear_assets::AssetGuid::new_random());
         assert!(shown(&world).contains(&Prop::ParticleTiles), "a picture is told how many it holds");
         assert!(set_component(&mut world, entity, &Prop::ParticleTiles, Value::Vector(vec![4.4, 0.0])));

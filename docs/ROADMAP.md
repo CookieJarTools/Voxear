@@ -2960,6 +2960,15 @@ plain C# in a package (see Packages). They build on input and physics (M4) and, 
   cools, loops, threads alike), the Inspector's rows, the ramp from scripts, and on a GPU the maps on and off, a
   fireball glowing and cooling and a ramp's colour. Measured on an RTX 3070 at 720p: 1,200 two-metre smoke
   particles over the middle of the screen draw in 0.55 ms lit from six sides against 0.30 ms as a ball.
+- **Flames that lick ✅.** The Blaze flipbook is no longer balls of gas: each frame is a column of flame from a
+  bed, narrowing to its tip, its sides pushed about by noise flowing up and torn by noise drawn out upward, more the
+  higher, so the base burns whole and the top licks apart in tongues, hottest in its heart, with no smoke of its
+  own. A Particle System's **Upright** (`upright`, C# `Upright`) starts each picture the right way up rather than at
+  a turn of its own. The Bonfire's flames are upright, black but for their glow, added to what is behind, with
+  their smoke showing only once risen past them: they had been turned every way, and drawn grey and lit as smoke as
+  their colour ran to white over their lives. Tests: a bake whole at its base and in tongues at its top with
+  nothing cold showing; the Inspector's row; the C# field; on a GPU, one of the Bonfire's flames orange and taller
+  than wide.
 - **Trails and mesh particles ✅.** A Particle System's **Trails**: **Particles** draws each a tail along the way
   it has come, a strip through the last 15 points of it, which the step keeps after the system's particles in
   the pool, one a tick of the trail's clock, so a tail is as long in seconds as **Trail Time** says whatever the

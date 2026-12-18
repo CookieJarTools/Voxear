@@ -25,7 +25,7 @@ Every project has these starters:
 | Clippings | Bits of grass blades tossed up and fluttering down, once |
 | Fireball | An explosion [lit from six sides](#six-way-lighting): a fireball that rolls up glowing and cools into smoke the sun and lamps light, with its flash, sparks and debris, once |
 | Smoke Cloud | A column of billowing smoke lit from six sides |
-| Bonfire | Flames lit from six sides that glow by their temperature, with smoke and embers |
+| Bonfire | Upright tongues of flame that glow by their temperature, with smoke rising over them and embers |
 
 In a game an effect that plays once plays once each time it starts: `Play()` starts it over. To play one where something happens, with no Obj set up for it, see [Playing an effect at a place](#playing-an-effect-at-a-place).
 
@@ -152,7 +152,7 @@ An output's input left empty keeps what the settings give. The graph's nodes rea
 
 A graph with an Update has its system simulated; one with only a Look leaves it worked out from its age. A graph's properties are its own settings, set in the graph and worked into it as numbers. It can read up to three pictures, each named on its picture property's **Picture** row, for colours or patterns along a particle's life. The Look draws flat particles; meshes and trails are drawn as the settings say.
 
-From a script, `system.Graph` takes a `ParticleGraph` field picked in the Inspector, and `ParticleGraph.None` takes it off. `system.Texture` takes a built-in texture such as `ParticleTexture.Puff`, or one of the project's pictures with `ParticleTexture.Of`, with its `Tiles` and `Animate`; `system.Mesh` a built-in mesh such as `ParticleMesh.Chunk`, or a model's with `ParticleMesh.Of`.
+From a script, `system.Graph` takes a `ParticleGraph` field picked in the Inspector, and `ParticleGraph.None` takes it off. `system.Texture` takes a built-in texture such as `ParticleTexture.Puff`, or one of the project's pictures with `ParticleTexture.Of`, with its `Tiles`, `Animate` and `Upright`; `system.Mesh` a built-in mesh such as `ParticleMesh.Chunk`, or a model's with `ParticleMesh.Of`.
 
 A graph's cost is small: 300,000 particles stepped with the starter's swirl and drawn take 0.85 ms a frame on a mid-range graphics card, against 0.77 ms moved by their settings alone.
 
@@ -179,6 +179,7 @@ The stats overlay (**F1** in a game) and the Profiler show **Particles**: how ma
 - **Texture**: what each particle is drawn with. **Dot** is a soft round dot. **Puff**, **Flame**, **Ring**, **Flare** and **Shard** are built in, most of them four different shapes so no two particles need look alike, and white, so they take the particle's colour. **Fireball**, **Billow** and **Blaze** are flipbooks lit from six sides (see [Six-way lighting](#six-way-lighting)). Or pick one of the project's pictures.
 - **Tiles**: for a picture of your own that holds several, as a flipbook does: how many across and down. Each particle is drawn with one of them.
 - **Animate**: each particle plays through its texture's pictures over its life, rather than keeping one. Each picture fades into the next, so a few play smoothly.
+- **Upright**: each particle's picture starts the right way up and turns only by its **Spin**, rather than at a turn of its own. Turn it on for flames and anything else whose picture has an up.
 - **Light Map**: for a picture of your own, a second picture that lights it from six sides and holds its temperature. See [Six-way lighting](#six-way-lighting).
 - **Light**: how bright a light the system casts on what's round it, as a Point Light's Intensity, in the colour its particles start with. A stream's flickers, as a fire does. A burst's flashes and fades as its particles die, as an explosion's does. **Light Range** is how far it reaches, in metres. The 16 nearest the camera shine.
 - **Stretch**: draws each particle longer along the way it's going, in metres for each metre a second: sparks and rain become streaks. A stretched particle doesn't spin.
@@ -199,7 +200,7 @@ Pick **Fireball**, **Smoke Cloud** or **Bonfire** as a Particle System's **Effec
 | --- | --- |
 | Fireball | A fireball that bursts, rolls up, cools and leaves smoke, glowing by its temperature: 64 frames, played once over each particle's life |
 | Billow | A puff of smoke that swells, billows and thins away: 64 frames |
-| Blaze | Flames licking up from a bed, glowing by their temperature: 64 frames that loop |
+| Blaze | Tongues of flame licking up from a bed, glowing by their temperature, with no smoke of their own: 64 frames that loop. Draw it **Upright**, and for flames that are all glow, black, **Additive** and not **Lit**, as the Bonfire does |
 
 The built-in flipbooks are baked by the engine as it starts, in the background, from the same simulation as [your own](#baking-your-own-flipbooks). They're 64 pixels a frame, which is plenty for effects seen from a few metres off. Bake your own at 128 or more for effects seen close up.
 

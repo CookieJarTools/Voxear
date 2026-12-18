@@ -1317,24 +1317,29 @@ impl Starter {
             Self::Bonfire => {
                 let fire = Self::Fire.make();
                 let of = |name: &str| fire.emitters.iter().find(|emitter| emitter.name == name).cloned();
+                // Upright, as a flame's picture has an up, and added to what is behind: a flame is its glow and
+                // darkens nothing.
                 let flames = ParticleSystem {
                     texture: ParticleTexture::Builtin(BuiltinTexture::Blaze),
                     animate: true,
-                    rate: 5.0,
-                    lifetime: [1.4, 1.8],
-                    speed: [0.15, 0.3],
-                    size: [1.6, 2.0],
-                    size_end: 1.1,
-                    // Dark of their own, so what shows is their glow.
-                    color: [0.12, 0.11, 0.1, 1.0],
-                    opacity_curve: swell(0.2),
+                    upright: true,
+                    blend: ParticleBlend::Additive,
+                    lit: false,
+                    rate: 3.0,
+                    lifetime: [1.0, 1.4],
+                    speed: [0.2, 0.4],
+                    size: [1.5, 1.9],
+                    size_end: 1.0,
+                    // Black from start to end, so all that shows is the glow.
+                    color: [0.0, 0.0, 0.0, 1.0],
+                    color_end: [0.0, 0.0, 0.0, 1.0],
+                    opacity_curve: swell(0.15),
                     emission: 3.0,
                     light: 6.0,
                     light_range: 8.0,
-                    radius: 0.2,
-                    angle: 5.0,
-                    gravity: -0.03,
-                    spin: 6.0,
+                    radius: 0.22,
+                    angle: 4.0,
+                    gravity: -0.05,
                     softness: 0.4,
                     ..ParticleSystem::default()
                 };
@@ -1348,7 +1353,8 @@ impl Starter {
                     size: [1.0, 1.4],
                     size_end: 3.0,
                     color: [0.3, 0.3, 0.31, 0.7],
-                    opacity_curve: swell(0.2),
+                    // Showing only once it has risen past the flames' tips, so it never greys them over.
+                    opacity_curve: Curve::new(&[[0.0, 0.0], [0.2, 0.0], [0.45, 1.0], [1.0, 0.0]]),
                     radius: 0.25,
                     angle: 8.0,
                     gravity: -0.06,

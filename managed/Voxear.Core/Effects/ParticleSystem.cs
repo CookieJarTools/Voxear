@@ -327,6 +327,16 @@ public readonly struct ParticleSystem : IEquatable<ParticleSystem>, IObjComponen
 	}
 
 	/// <summary>
+	/// Whether each particle's picture starts upright, turned only by Spin, rather than at a turn of its own: for
+	/// flames and anything else whose picture has an up.
+	/// </summary>
+	public bool Upright
+	{
+		get { return Whole()?["upright"]?.GetValue<bool>() ?? false; }
+		set { ChangeWhole("upright", value); }
+	}
+
+	/// <summary>
 	/// A picture of how its texture is lit from six sides, for lit particles drawn with one of the project's
 	/// pictures; Dot for none.
 	/// </summary>

@@ -4019,8 +4019,12 @@ through a swirl of noise and eats into the edges with smaller noise, so one ball
 folded billows; the hotter the middle of a ball, the hotter the cell. Each of the six lights is then swept along
 its axis through the grid, the light left at each cell with a softer share kept for light scattered round, and
 each pixel marched front to back through it, adding each light as the smoke takes it, weighted forward from
-behind, and the temperature seen. Fire loops: every ball is always out, its age coming round, fading in and out at
-the ends. Chose this over baking the volumetric smoke: the smoke's grid is a cloud that spreads to fill a room,
+behind, and the temperature seen. Fire is not made of balls: rolling billows read as glowing smoke, so a frame of
+fire is a column of flame from a bed, narrowing to its tip, its sides pushed about by noise flowing up, more the
+higher, and torn by noise drawn out upward, deeper the higher, so the base burns whole and the top licks apart
+in tongues; it is hottest low in its heart, and only gas hot enough to glow shows. It loops by reading its noise
+a loop apart and blending the two. Flames are drawn **Upright** (`PARTICLES_UPRIGHT`: no turn of their own at the
+start, as every other flat particle has), added to what is behind and black but for their glow. Chose this over baking the volumetric smoke: the smoke's grid is a cloud that spreads to fill a room,
 with no fireball or billows, and a bake needs no GPU, so it runs in a test, a build or a thread. The renderer
 bakes its three built-in flipbooks (Fireball, Billow, Blaze; 8 by 8 frames of 64 pixels on a 48-cell grid) on a
 thread as it starts and uploads them when done (`Assets::take_flipbooks`); a frame that draws one before then

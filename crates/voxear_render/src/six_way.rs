@@ -34,8 +34,9 @@ pub enum SixWayKind {
     Explosion,
     /// A puff of smoke that swells, billows and thins away, cold.
     Smoke,
-    /// Tongues of flame licking up from a bed, hot below and cooling into
-    /// smoke at their tips: a loop, its last frame running on into its first.
+    /// Tongues of flame licking up from a bed, hottest in their heart and
+    /// cooler at their tips, with no smoke of their own: a loop, its last
+    /// frame running on into its first.
     Fire,
 }
 
@@ -238,6 +239,8 @@ struct Simulation {
     noise: Noise,
     density: f32,
     detail: f32,
+    /// How hot it burns, as the bake says.
+    heat: f32,
     /// The middle of the grid and half its width, in the simulation's
     /// metres: the whole bake fits in it, at one scale for every frame.
     middle: [f32; 3],
@@ -325,6 +328,7 @@ impl Simulation {
             noise: Noise::new(bake.seed),
             density: bake.density.max(0.0),
             detail: bake.detail.max(0.0),
+            heat,
             middle: [0.0; 3],
             reach: 1.0,
         };
@@ -444,6 +448,9 @@ impl Simulation {
 
     /// Fills `cells` with the bake at `t`: how thick and how hot each is.
     fn fill(&self, cells: &mut Cells, t: f32) {
+        if self.kind == SixWayKind::Fire {
+            return self.fill_flame(cells, t);
+        }
         let n = cells.side as usize;
         let cell = 2.0 * self.reach / n as f32;
         // The billows, laid into a grid of their own first.
@@ -516,6 +523,61 @@ impl Simulation {
                 }
             }
         }
+    }
+
+    /// Fills `cells` with a fire at `t`: a column of flame from a bed
+    /// across the grid's foot, narrowing to its tip, its sides pushed about
+    /// by noise flowing up, more the higher it is, so it licks from side to
+    /// side; torn by noise drawn out upward, deeper the higher it is, so the
+    /// base burns whole and the top breaks into tongues. Only gas hot
+    /// enough to glow shows, as a flame has no smoke of its own. The noise
+    /// is read a loop apart and blended, so the end meets the start.
+    fn fill_flame(&self, cells: &mut Cells, t: f32) {
+        let n = cells.side as usize;
+        for z in 0..n {
+            for y in 0..n {
+                for x in 0..n {
+                    let p = [x, y, z].map(|c| (c as f32 + 0.5) / n as f32);
+                    let (now, later) = (self.flame(p, t), self.flame(p, t - 1.0));
+                    let i = (z * n + y) * n + x;
+                    cells.density[i] = now.0 + (later.0 - now.0) * t;
+                    cells.heat[i] = now.1 + (later.1 - now.1) * t;
+                }
+            }
+        }
+    }
+
+    /// How thick and how hot a fire is at `p`, from 0 to 1 across the
+    /// grid, with its noise moved up by `flow`.
+    fn flame(&self, p: [f32; 3], flow: f32) -> (f32, f32) {
+        let height = (p[1] - 0.06) / 0.9;
+        if !(0.0..1.0).contains(&height) {
+            return (0.0, 0.0);
+        }
+        let detail = self.detail;
+        // Pushed aside, the more the higher, by broad slow noise and finer quicker noise.
+        let broad = [p[0] * 2.5, p[1] * 1.6 - flow * 3.0, p[2] * 2.5];
+        let fine = [p[0] * 6.0 + 9.0, p[1] * 3.5 - flow * 6.0, p[2] * 6.0 + 4.0];
+        let push = [0.0f32, 13.0].map(|o| {
+            let broad = self.noise.at([broad[0] + o, broad[1], broad[2] + o]) - 0.5;
+            let fine = self.noise.at([fine[0] + o, fine[1], fine[2] + o]) - 0.5;
+            (broad * 0.5 + fine * 0.2) * height.powf(1.3) * detail
+        });
+        let (dx, dz) = (p[0] - 0.5 + push[0], p[2] - 0.5 + push[1]);
+        let off = (dx * dx + dz * dz).sqrt();
+        // Its width: rounded at the bed, narrowing to a point.
+        let wide = 0.2 * (1.0 - height).powf(0.65) * (0.75 + 0.25 * smooth(0.0, 0.12, height));
+        // Torn by noise drawn out upward, moving up faster than the flame sways.
+        let tear = [p[0] * 11.0 + 21.0, p[1] * 3.0 - flow * 5.0, p[2] * 11.0 + 7.0];
+        let torn = self.noise.at(tear) * 0.7 + self.noise.at(tear.map(|v| v * 2.1 + 5.0)) * 0.3;
+        let inside = (wide - off) / 0.2 + (torn - 0.5) * (0.4 + 1.4 * height) * detail - 0.25 * height;
+        // Faded in over the bed, so no line shows where it burns from.
+        let thick = (inside * 5.0).clamp(0.0, 1.0) * smooth(0.0, 0.08, height);
+        // Hottest low in its heart, cooler at its edges and its tips, so it reads as flame round a bright core.
+        let heat = (1.05 - 0.5 * (off / wide.max(1e-3)).min(1.0) - 0.5 * height) * self.heat;
+        let heat = (heat * smooth(0.0, 0.5, thick)).clamp(0.0, 1.0);
+        let glows = smooth(0.06, 0.25, heat);
+        (thick * glows * self.density * 0.8, heat)
     }
 }
 
@@ -753,6 +815,37 @@ mod tests {
         let covered = |frame| channel(&book, 0, frame, 3).iter().filter(|&&a| a > 0.1).count();
         assert!(covered(6) > covered(0), "it swells: {} then {}", covered(0), covered(6));
         assert!(covered(15) < covered(9), "and thins away: {} then {}", covered(9), covered(15));
+    }
+
+    #[test]
+    fn a_fire_burns_whole_at_its_base_and_licks_apart_in_tongues() {
+        let book =
+            SixWayBake { tiles: [4, 4], frame_size: 64, grid: 64, ..SixWayBake::of(SixWayKind::Fire) }.bake_on(4);
+        let side = book.width / book.tiles[0];
+        // How many separate runs of flame a row crosses: one at the base, several where it is torn into tongues.
+        let runs = |alpha: &[f32], y: u32| {
+            let row = &alpha[(y * side) as usize..((y + 1) * side) as usize];
+            row.windows(2).filter(|pair| pair[0] <= 0.15 && pair[1] > 0.15).count()
+        };
+        if let Ok(dir) = std::env::var("VOXEAR_TEST_OUTPUT") {
+            let first = std::path::Path::new(&dir).join("blaze first.png");
+            book.save(&first, &std::path::Path::new(&dir).join("blaze second.png")).unwrap();
+        }
+        let (mut low, mut high, mut cold, mut shown) = (0, 0, 0, 0);
+        for frame in 0..16 {
+            let (alpha, heat) = (channel(&book, 0, frame, 3), channel(&book, 1, frame, 3));
+            let rows: Vec<u32> = (0..side)
+                .filter(|&y| alpha[(y * side) as usize..((y + 1) * side) as usize].iter().any(|&a| a > 0.15))
+                .collect();
+            let (top, bottom) = (rows[0], rows[rows.len() - 1]);
+            let tall = bottom - top;
+            low += (bottom - tall / 6..=bottom).map(|y| runs(&alpha, y)).max().unwrap_or(0);
+            high += (top..top + tall / 3).map(|y| runs(&alpha, y)).max().unwrap_or(0);
+            cold += alpha.iter().zip(&heat).filter(|&(&a, &h)| a > 0.3 && h < 0.1).count();
+            shown += alpha.iter().filter(|&&a| a > 0.3).count();
+        }
+        assert!(high > low + 8, "tongues at the top ({high} runs over 16 frames) against its base ({low})");
+        assert!(cold * 100 < shown, "a flame shows only what glows: {cold} cold pixels of {shown}");
     }
 
     #[test]

@@ -6375,6 +6375,46 @@ fn a_fireball_flipbook_glows_by_its_temperature_and_cools() {
 }
 
 #[test]
+fn a_bonfires_flames_stand_upright_and_glow_orange() {
+    use voxear_render::{BuiltinTexture::Blaze, ParticleSystem, Starter};
+    let flames = Starter::Bonfire.effect().emitters[0].system;
+    assert!(flames.upright && flames.texture.is_builtin(Blaze), "the Bonfire's first emitter is its flames");
+    // One of its flames, held still in the middle of the view.
+    let one = |burst: u32| {
+        one_particle(Blaze, 0.0, 1.0, |system| {
+            *system = ParticleSystem {
+                rate: 0.0,
+                burst,
+                looping: false,
+                lifetime: [3.0, 3.0],
+                speed: [0.0, 0.0],
+                size: [2.0, 2.0],
+                size_end: 2.0,
+                gravity: 0.0,
+                radius: 0.0,
+                light: 0.0,
+                ..flames
+            };
+        })
+    };
+    let Some(flame) = one(1) else { return };
+    let empty = one(0).unwrap();
+    keep_image("particles bonfire flame.png", &flame);
+    // Orange: what it adds is red and yellow, with no grey or white of a smoke's under it.
+    let (glowing, alone) = (middle_light(&flame), middle_light(&empty));
+    let [r, g, b] = [0, 1, 2].map(|k| glowing[k] - alone[k]);
+    assert!(r > 10_000 && r > g && r > b * 3, "an orange flame: {r}, {g}, {b} more than without");
+    // Upright: its glow is taller than it is wide.
+    let lit: Vec<(u32, u32)> = (0..360u32)
+        .flat_map(|y| (0..640u32).map(move |x| (x, y)))
+        .filter(|&at| i32::from(rgb_at(&flame, at)[0]) > i32::from(rgb_at(&empty, at)[0]) + 40)
+        .collect();
+    let wide = lit.iter().map(|at| at.0).max().unwrap_or(0) - lit.iter().map(|at| at.0).min().unwrap_or(0);
+    let tall = lit.iter().map(|at| at.1).max().unwrap_or(0) - lit.iter().map(|at| at.1).min().unwrap_or(0);
+    assert!(tall * 10 > wide * 13, "a flame stands up: {tall} pixels tall, {wide} wide");
+}
+
+#[test]
 fn an_emission_ramp_colours_the_fire() {
     use voxear_core::curve::Gradient;
     use voxear_render::BuiltinTexture::Fireball;

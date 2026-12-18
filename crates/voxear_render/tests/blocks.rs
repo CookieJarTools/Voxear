@@ -4626,7 +4626,8 @@ fn filled_world() -> Option<(Renderer, World)> {
         ground_cover: Default::default(),
     };
     let mut world = World::new();
-    world.spawn((BlockWorld::new(bumpy_field(256), &faces, 1.0), look, Transform::default()));
+    // Wide enough that its meshes for rays, coarser far off, want more than lighting's share.
+    world.spawn((BlockWorld::new(bumpy_field(512), &faces, 1.0), look, Transform::default()));
     let down = Quat::from_rotation_x(0.6);
     world.spawn((Camera::default(), Transform::new(Vec3::new(8.0, 30.0, 8.0), down, Vec3::ONE)));
     let mut last = None;
@@ -4647,9 +4648,9 @@ fn a_world_of_blocks_lighting_leaves_its_share_free_for_models_and_gives_back_it
     let Some((mut renderer, world)) = filled_world() else { return };
     let filled = renderer.mesh_pool();
     eprintln!("filled: {}", filled.describe());
-    // The world's 64 chunks want more than lighting's share: it stops short, a quarter of the space left free.
+    // The world's 256 chunks want more than lighting's share: it stops short, a quarter of the space left free.
     let kept = filled.vertex_capacity / 4;
-    assert!(filled.lighting_meshes > 8 && filled.lighting_meshes < 64, "{filled:?}");
+    assert!(filled.lighting_meshes > 8 && filled.lighting_meshes < 256, "{filled:?}");
     assert!(filled.free_vertices >= kept, "the room kept for models is free: {filled:?}");
     assert!(filled.lighting_vertices + filled.model_vertices <= filled.vertex_capacity * 3 / 4, "{filled:?}");
 

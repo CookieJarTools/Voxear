@@ -1178,6 +1178,18 @@ fn an_endless_terrain_is_made_round_the_scene_view_wherever_it_looks_from() {
     let ground = voxear_terrain::ground_at(&editor.game.engine.world, -6000.0, 9000.0).expect("ground under the view");
     assert_eq!(ground.terrain, field);
     assert_eq!(editor.game.engine.world.get::<Terrain>(field).unwrap().heights.tiles_x(), 3);
+    // A Far distance: a ring of the same ground four times coarser round it, gone again at 0.
+    assert_eq!(prop_rows(&editor.ui, "Far distance").len(), 1);
+    type_number(&mut editor, &mut renderer, "Far distance", "12000");
+    assert_eq!(file(&editor).endless.map(|e| e.far), Some(12_000.0));
+    frame(&mut editor, &mut renderer);
+    let ring = voxear_engine::terrain::far_ring(&editor.game.engine.world, field).expect("a far ring");
+    assert_eq!(editor.game.engine.world.get::<Terrain>(ring).unwrap().heights.spacing(), 16.0);
+    shot(&mut renderer, "terrain-far-ring.png");
+    type_number(&mut editor, &mut renderer, "Far distance", "0");
+    frame(&mut editor, &mut renderer);
+    assert!(voxear_engine::terrain::far_ring(&editor.game.engine.world, field).is_none());
+    assert!(!editor.game.engine.world.is_alive(ring));
     // Only the layers that make ground without end are offered.
     show_tool(&mut editor, &mut renderer, "Layers");
     let add = first_with(&editor.ui, editor.ui.root(), "collection-add").expect("Add Layer");

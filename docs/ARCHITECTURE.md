@@ -1344,6 +1344,37 @@ foundations Nanite is built on, so this is a later step rather than a rewrite:
   (`atmosphereAmbient`); the GI's rays take the sky's own (`gradientSkyLight`), as they find the ground's themselves
 - IES profiles and light cookies
 
+**Far lights** *(implemented)*. A lamp past its range lights nothing round it, yet a real one still shows as a point
+of light, so every local light with `far_glow` (on by default) keeps one (`src/far_lights.rs`,
+`shaders/far_lights.slang`). Extraction lists them beside the clustered lights (`ExtractedFrame::far_lights`), and each
+view keeps the nearest 16,384 it shows any of (`far_lights::for_view`): faded in from half its range to one and a half
+times, out over the last fifth of `[far_lights] distance`, times the project's strength. After the fog and before the
+smoke and particles, the **Far lights** pass draws each as six vertices added over the HDR colour:
+- the vertex shader reads the depth at four places round the light's pixel and keeps the share where nothing nearer
+  stands (less 0.5 m and 0.4% of the distance, for the lamp's own housing and coarse ground far off);
+- the haze and the fog between dim it as they dim a particle that far off (`particleFog`: the aerial perspective
+  table, the volumetric fog's volume or the height fog);
+- its light is what the lamp gives at the eye, `I / d²`, spread over a Gaussian blur of `size` pixels at 1080 rows:
+  a pixel there is `1 / lodScale²` of the sky across, so the point is as bright at every size of screen, and never
+  brighter than a few-centimetre bulb's (100 × its intensity);
+- spot, rectangle and disc lights show from in front, a tenth as bright from behind.
+- a world of blocks' glowing blocks join them (`far_lights::block_glows`): the mesher lists each chunk's blocks with
+  `light` by cubes of four a side (`ChunkMesh::glows`: the brightest's place and the light of all added), for the
+  world's own chunks and its rings, a ring's chunk over the world's own columns left out; each is the world's glow
+  colour times its light over 15, four times a block's area, reaching 15 blocks.
+Settings: `[far_lights]` in Project Settings (`FarLightSettings`, `ProjectSettings.ChangeFarLights` in C#, the
+`far_lights` section of the editor's project settings calls) and each Light's `far_glow` (`Light.FarGlow`, the Far
+glow row, `far_glow` through `vox editor call`).
+
+**Distance haze** *(implemented)*. Everything drawn far off is hazed through one function, `hazeOver` in
+`shaders/atmosphere.slang` (and `hazed`, which lays it over a colour): lit and unlit meshes, worlds of blocks and
+their rings, terrain, voxels, water, ice, glass and particles. Under the atmosphere it is the aerial perspective table
+(`aerialPerspectiveAt`). Under a gradient sky it is the same air's extinction, the luminance of Rayleigh scattering
+and the haze's Mie extinction per kilometre, over distances `distance_haze` times as long, fading towards the sky's
+horizon colour; the far view's edge (`FarHaze`) closes it in under either. Weather thickens it through the sky's
+`haze` and `distance_haze`; the height fog is a pass of its own over it (the Fog pass), a separate medium low down,
+so neither counts the other's air. Its cost is an `exp` a pixel.
+
 **Shadows.** The sun's shadows are virtual shadow maps (`src/vsm.rs`, `shaders/virtual_shadows.slang`), with four
 cascades over a shadow distance kept as a setting (`[sun] shadows = "cascades"`, `SunShadows`). Soft shadows use
 PCSS, and contact shadows cover small detail.

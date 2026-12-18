@@ -232,6 +232,9 @@ pub struct Pipelines {
     /// 2D quads: sprites and tiles (see `sprites`).
     pub sprites: vk::Pipeline,
     pub decal_glow: vk::Pipeline,
+    /// Lights too far off to light anything, as glowing points added over
+    /// the scene (see `far_lights`).
+    pub far_lights: vk::Pipeline,
     /// Lays the particles drawn at half size over the scene.
     pub particle_composite: vk::Pipeline,
     /// Alpha particles blended in any order: quads, tails and ribbons, into
@@ -1209,6 +1212,13 @@ impl Pipelines {
                 blend: Blend::Additive,
                 ..GraphicsPipelineDesc::new("Decal glow", particles, c"decalVertex", c"decalGlowFragment")
             })?,
+            // Tested against the depth in their vertex shader, which reads it.
+            far_lights: graphics(&GraphicsPipelineDesc {
+                color_formats: hdr,
+                cull: vk::CullModeFlags::NONE,
+                blend: Blend::Additive,
+                ..GraphicsPipelineDesc::new("Far lights", particles, c"farLightVertex", c"farLightFragment")
+            })?,
             particle_shadow: graphics(&GraphicsPipelineDesc {
                 cull: vk::CullModeFlags::NONE,
                 depth_bias: Some(SHADOW_BIAS),
@@ -1938,6 +1948,7 @@ impl Pipelines {
             self.decals,
             self.decal_glow,
             self.sprites,
+            self.far_lights,
             self.particle_composite,
             self.particles_any_order,
             self.particle_trails_any_order,

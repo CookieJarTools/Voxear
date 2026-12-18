@@ -31,6 +31,7 @@ const MODE: i32 = 15;
 const COOKIE_SIZE: i32 = 16;
 const SHADOW_TINT: i32 = 17;
 const BODY: i32 = 18;
+const FAR_GLOW: i32 = 19;
 
 /// As `LightKind` in Voxear.Core numbers them.
 const KINDS: [LightKind; 6] =
@@ -92,6 +93,7 @@ fn read(light: &Light, what: i32) -> Option<[f32; 4]> {
             [r, g, b, 1.0]
         }
         BODY => flag(light.body == voxear_render::SkyBody::Moon),
+        FAR_GLOW => flag(light.far_glow),
         _ => return None,
     })
 }
@@ -107,6 +109,7 @@ fn write(light: &mut Light, what: i32, [x, y, z, _]: [f32; 4]) {
                 intensity: was.intensity,
                 shadows: was.shadows,
                 soft_shadows: was.soft_shadows,
+                far_glow: was.far_glow,
                 mode: was.mode,
                 ..default_light(kind_of(x))
             };
@@ -130,6 +133,7 @@ fn write(light: &mut Light, what: i32, [x, y, z, _]: [f32; 4]) {
         COOKIE_SIZE => light.cookie_size = x.max(0.01),
         SHADOW_TINT => light.shadow_tint = Vec3::from(linear([x, y, z].map(|c| c.clamp(0.0, 1.0)))),
         BODY => light.body = if x != 0.0 { voxear_render::SkyBody::Moon } else { voxear_render::SkyBody::Sun },
+        FAR_GLOW => light.far_glow = x != 0.0,
         _ => {}
     }
 }
@@ -172,6 +176,9 @@ mod tests {
         assert_eq!(values(&mut world, lamp, SOFT_SHADOWS, None), Some(flag(true)), "soft by default");
         values(&mut world, lamp, SOFT_SHADOWS, Some(flag(false)));
         assert!(!world.get::<Light>(lamp).unwrap().soft_shadows);
+        assert_eq!(values(&mut world, lamp, FAR_GLOW, None), Some(flag(true)), "glows far off by default");
+        values(&mut world, lamp, FAR_GLOW, Some(flag(false)));
+        assert!(!world.get::<Light>(lamp).unwrap().far_glow);
         values(&mut world, lamp, TEMPERATURE, Some(number(2700.0)));
         assert_eq!(world.get::<Light>(lamp).unwrap().temperature, Some(2700.0));
         values(&mut world, lamp, TEMPERATURE, Some(number(0.0)));

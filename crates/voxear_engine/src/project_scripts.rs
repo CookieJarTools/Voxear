@@ -1,7 +1,7 @@
 //! Project Settings as scripts reach them (`ProjectSettings` in
 //! Voxear.Core): each section the game started with, read as JSON laid out
 //! as `voxear.toml` writes it, through the `Post` call. A game's options
-//! change the portals', the water trails', navigation's, the input's press
+//! change the portals', the water trails', the far lights', navigation's, the input's press
 //! point and deadzone, and the time scale while it runs, from the next
 //! frame; the time steps, the floating origin, the quality budgets, the
 //! graphics and the network are fixed once the game has started, and read
@@ -12,7 +12,7 @@ use serde::{Serialize, de::DeserializeOwned};
 use voxear_ecs::World;
 
 use crate::{
-    GraphicsSettings, InputSettings, PortalSettings, ProjectFile, QualitySettings, TimeSettings, WaterTrailSettings,
+    FarLightSettings, GraphicsSettings, InputSettings, PortalSettings, ProjectFile, QualitySettings, TimeSettings, WaterTrailSettings,
     navigation::NavigationSettings, net::NetworkSettings, origin::OriginSettings,
 };
 
@@ -25,6 +25,7 @@ pub struct ProjectInEffect {
     pub quality: QualitySettings,
     pub portals: PortalSettings,
     pub water_trails: WaterTrailSettings,
+    pub far_lights: FarLightSettings,
     pub network: NetworkSettings,
     pub navigation: NavigationSettings,
     pub graphics: GraphicsSettings,
@@ -39,6 +40,7 @@ impl ProjectInEffect {
             quality: file.quality.clone(),
             portals: file.portals,
             water_trails: file.water_trails,
+            far_lights: file.far_lights,
             network: file.network.clone(),
             navigation: file.navigation.clone(),
             graphics: file.graphics,
@@ -56,6 +58,7 @@ pub fn section(world: &World, name: &str) -> Result<String> {
         "quality" => serde_json::to_value(&settings.quality)?,
         "portals" => serde_json::to_value(settings.portals)?,
         "water_trails" => serde_json::to_value(settings.water_trails)?,
+        "far_lights" => serde_json::to_value(settings.far_lights)?,
         "network" => serde_json::to_value(&settings.network)?,
         "navigation" => serde_json::to_value(&settings.navigation)?,
         "graphics" => serde_json::to_value(settings.graphics)?,
@@ -81,6 +84,10 @@ pub fn change(world: &mut World, json: &str) -> Result<()> {
         "water_trails" => {
             settings.water_trails = laid_over(&settings.water_trails, fields)?;
             settings.water_trails.put(world);
+        }
+        "far_lights" => {
+            settings.far_lights = laid_over(&settings.far_lights, fields)?;
+            settings.far_lights.put(world);
         }
         "navigation" => {
             settings.navigation = laid_over(&settings.navigation, fields)?;

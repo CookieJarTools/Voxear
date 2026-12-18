@@ -2664,11 +2664,7 @@ FragmentOut waterFragment(WaterOut input)
         color = packWaterColor(packed, packLight);
     }
 #endif
-    if (atmosphere)
-    {
-        float4 haze = aerialPerspectiveAt(frame, pixel / float2(frame->viewport), eyeDistance(frame, input.world));
-        color = color * haze.a + haze.rgb * skyLook(frame);
-    }
+    color = hazed(frame, pixel / float2(frame->viewport), eyeDistance(frame, input.world), color);
     color = cloudsBefore(frame, pixel / float2(frame->viewport), input.world, color);
     FragmentOut o;
     o.color = float4(color, 1.0);
@@ -2974,11 +2970,7 @@ FragmentOut lavaFragment(Frame* frame, WaterOut input, WaterBody body, bool stre
     float3 color = s.diffuse * ambient + (min(shade(s, l, sunLight), 2.0) * shadow + fresnel * reflected) * (rock * (0.2 + 0.8 * top)) + emitted;
 
     float2 pixel = input.position.xy;
-    if (atmosphere)
-    {
-        float4 haze = aerialPerspectiveAt(frame, pixel / float2(frame->viewport), eyeDistance(frame, input.world));
-        color = color * haze.a + haze.rgb * skyLook(frame);
-    }
+    color = hazed(frame, pixel / float2(frame->viewport), eyeDistance(frame, input.world), color);
     color = cloudsBefore(frame, pixel / float2(frame->viewport), input.world, color);
     FragmentOut o;
     o.color = float4(color, 1.0);
@@ -3509,11 +3501,7 @@ FragmentOut wallWater(Frame* frame, WallOut input, WaterBody water)
     // The water's edge against its surface, bright and frothy.
     float rim = saturate(1.0 - below / 0.06);
     color = lerp(color, ambient * 0.9 + sunLight * 0.1, rim * 0.7);
-    if (atmosphere)
-    {
-        float4 haze = aerialPerspectiveAt(frame, pixel / float2(frame->viewport), eyeDistance(frame, input.world));
-        color = color * haze.a + haze.rgb * skyLook(frame);
-    }
+    color = hazed(frame, pixel / float2(frame->viewport), eyeDistance(frame, input.world), color);
     color = cloudsBefore(frame, pixel / float2(frame->viewport), input.world, color);
     FragmentOut o;
     o.color = float4(color, 1.0);
@@ -4228,10 +4216,9 @@ FragmentOut blockIceLit(Frame* frame, BlockWaterOut input, float2 corner, float 
     float3 color = below ? albedo * (ambient * 0.3 + sunLight * shadow * saturate(l.y) * 0.08 / PI)
                          : albedo * (ambient + sunLight * shadow * saturate(dot(n, l)) / PI) + shade(s, l, sunLight) * shadow * (1.0 - snow);
     float2 pixel = input.position.xy;
-    if (atmosphere && !below)
+    if (!below)
     {
-        float4 haze = aerialPerspectiveAt(frame, pixel / float2(frame->viewport), eyeDistance(frame, at));
-        color = color * haze.a + haze.rgb * skyLook(frame);
+        color = hazed(frame, pixel / float2(frame->viewport), eyeDistance(frame, at), color);
     }
     color = cloudsBefore(frame, pixel / float2(frame->viewport), at, color);
     FragmentOut o;
@@ -4616,11 +4603,7 @@ FragmentOut voxelDropFragment(VoxelDropOut input)
     float wrapped = saturate((dot(n, l) + 0.5) / 1.5) + 0.35 * saturate(-dot(n, l));
     float3 color = albedo * (ambient + sunLight * shadow * wrapped / PI);
     float2 pixel = input.position.xy;
-    if (atmosphere)
-    {
-        float4 haze = aerialPerspectiveAt(frame, pixel / float2(frame->viewport), eyeDistance(frame, input.world));
-        color = color * haze.a + haze.rgb * skyLook(frame);
-    }
+    color = hazed(frame, pixel / float2(frame->viewport), eyeDistance(frame, input.world), color);
     color = cloudsBefore(frame, pixel / float2(frame->viewport), input.world, color);
     FragmentOut o;
     o.color = float4(color, 1.0);
@@ -4965,11 +4948,7 @@ FragmentOut blockWaterLit(
         color = packWaterColor(packed, packLight);
     }
 #endif
-    if (atmosphere)
-    {
-        float4 haze = aerialPerspectiveAt(frame, pixel / float2(frame->viewport), here);
-        color = color * haze.a + haze.rgb * skyLook(frame);
-    }
+    color = hazed(frame, pixel / float2(frame->viewport), here, color);
     FragmentOut o;
     o.color = float4(color, 1.0);
     o.velocity = motion(input.currentClip, input.previousClip);

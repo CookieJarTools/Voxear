@@ -250,6 +250,7 @@ pub fn build(
         world: project.file.world,
         portals: project.file.portals,
         water_trails: project.file.water_trails,
+        far_lights: project.file.far_lights,
         navigation: project.file.navigation.clone(),
         crowds: project.file.crowds.clone(),
         foliage: project.file.foliage,

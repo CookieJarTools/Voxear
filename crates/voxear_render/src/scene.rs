@@ -172,6 +172,10 @@ pub struct Light {
     /// What of it a lighting bake keeps (see `lightmaps`): nothing, its
     /// bounce, or its bounce and its direct light on lightmapped surfaces.
     pub mode: crate::LightMode,
+    /// Whether a point, spot, area or tube light glows as a small point
+    /// once it is too far off to light anything round it, so a town's
+    /// lamps read from far away (see `far_lights`); on by default.
+    pub far_glow: bool,
 }
 
 /// What a directional light shows as in the sky.
@@ -246,6 +250,7 @@ impl Light {
             profile: None,
             body: SkyBody::Sun,
             mode: crate::LightMode::Mixed,
+            far_glow: true,
         }
     }
 }
@@ -337,6 +342,9 @@ pub struct ExtractedFrame {
     pub occlusion_culling: bool,
     pub instances: Vec<GpuInstance>,
     pub lights: Vec<GpuLight>,
+    /// The local lights that glow far off, before the view keeps those it
+    /// shows (see `far_lights::for_view`).
+    pub far_lights: Vec<crate::gpu::GpuFarLight>,
     /// A directional light exists, so the sun's shadow cascades are needed.
     pub has_sun: bool,
     /// The sky's light's own colour and how strong it is, as its light says, for a shader pack's frame.
@@ -1054,6 +1062,7 @@ pub fn extract(
     drop(choosing);
     let lighting = voxear_core::profile_marker!("Lights").scope();
     let mut lights = Vec::new();
+    let mut far_lights = Vec::new();
     // The local lights that may cast shadows, by their index in `lights`.
     let mut shadowed = Vec::new();
     let mut sun_found = false;
@@ -1151,6 +1160,9 @@ pub fn extract(
                     let shadow = shadow_light(light, transform, &gpu);
                     (gpu.shadow_near, gpu.shadow_far) = (shadow.near, shadows::local_far(&shadow));
                     shadowed.push((lights.len(), entity, shadow));
+                }
+                if light.far_glow {
+                    far_lights.extend(crate::far_lights::far_light(&gpu));
                 }
                 lights.push(gpu);
                 if source.uses_bake() {
@@ -1410,6 +1422,7 @@ pub fn extract(
         frame,
         instances,
         lights,
+        far_lights,
         has_sun: sun_found,
         sun_own,
         local_shadows: Vec::new(),

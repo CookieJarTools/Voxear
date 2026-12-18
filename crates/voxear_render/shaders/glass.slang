@@ -204,12 +204,8 @@ float4 glassFragment(VertexOut input) : SV_Target0
         }
     }
     lit += emission;
-    if (atmosphere)
-    {
-        // What lies behind is hazed already; the pane's own light is hazed as far as the pane.
-        float4 haze = aerialPerspectiveAt(frame, input.position.xy / float2(frame->viewport), eyeDistance(frame, input.worldPosition));
-        lit *= haze.a;
-    }
+    // What lies behind is hazed already; the pane's own light is hazed as far as the pane.
+    lit *= hazeOver(frame, input.position.xy / float2(frame->viewport), eyeDistance(frame, input.worldPosition)).a;
     float3 color = through + lit;
     if (frame->debugView == DEBUG_VIEW_NORMALS)
     {

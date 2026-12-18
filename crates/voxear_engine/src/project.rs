@@ -42,6 +42,9 @@ pub struct ProjectFile {
     /// How trails on water are worked out (see [`WaterTrailSettings`]).
     #[serde(default)]
     pub water_trails: WaterTrailSettings,
+    /// How lights far off glow (see [`FarLightSettings`]).
+    #[serde(default)]
+    pub far_lights: FarLightSettings,
     /// How plants move in the wind and when pushed (see
     /// `voxear_render::FoliageMotion`).
     ///
@@ -96,6 +99,7 @@ impl ProjectFile {
             world: voxear_terrain::WorldBudget::default(),
             portals: PortalSettings::default(),
             water_trails: WaterTrailSettings::default(),
+            far_lights: FarLightSettings::default(),
             foliage: voxear_render::FoliageMotion::default(),
             time: TimeSettings::default(),
             input: InputSettings::default(),
@@ -385,6 +389,47 @@ impl WaterTrailSettings {
         let (least, most) = voxear_render::WaterTrails::AREA;
         let area = self.area.clamp(least, most);
         world.insert_resource(voxear_render::WaterTrails { quality: self.quality, area, look: self.look });
+    }
+}
+
+/// How lamps, lit windows and torches too far off to light anything glow
+/// as small points of light (see `voxear_render::far_lights`): whether they
+/// do at all, how bright, times what the light gives, how wide each point
+/// is in pixels at 1080 rows, and how far off they still show. Each light
+/// may turn its own off (`far_glow = false`).
+///
+/// ```toml
+/// [far_lights]
+/// enabled = true
+/// strength = 1.0
+/// size = 2.0
+/// distance = 20000.0
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct FarLightSettings {
+    pub enabled: bool,
+    pub strength: f32,
+    pub size: f32,
+    pub distance: f32,
+}
+
+impl Default for FarLightSettings {
+    fn default() -> Self {
+        let far = voxear_render::far_lights::FarLights::default();
+        Self { enabled: far.enabled, strength: far.strength, size: far.size, distance: far.distance }
+    }
+}
+
+impl FarLightSettings {
+    /// Puts the project's settings where the renderer reads them.
+    pub fn put(&self, world: &mut voxear_ecs::World) {
+        world.insert_resource(voxear_render::far_lights::FarLights {
+            enabled: self.enabled,
+            strength: self.strength.clamp(0.0, 100.0),
+            size: self.size.clamp(0.5, 16.0),
+            distance: self.distance.max(0.0),
+        });
     }
 }
 

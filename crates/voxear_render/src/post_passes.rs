@@ -69,6 +69,9 @@ pub struct PostInput {
     /// The particles, drawn after the fog, each fogged as far off as it is,
     /// and before the view under the water.
     pub particles: Option<crate::particles::Draw>,
+    /// The lights too far off to light anything, drawn as glowing points
+    /// after the fog (see `far_lights`).
+    pub far_lights: Option<crate::far_lights::Draw>,
     /// Where flat particles moving fast are marked for TAA, when any are
     /// drawn (see `particles::record_motion`).
     pub particle_motion: Option<(BufferId, vk::Buffer)>,
@@ -151,6 +154,9 @@ pub fn record(
         let push = Push { textures, ..push };
         let images = [(depth, ImageAccess::Sampled), (hdr, ImageAccess::ColorAttachment)];
         fg.add_pass("Background", &images, &[], move |ctx| draw(ctx, pipelines.background, &push, hdr, true));
+    }
+    if let Some(far) = &input.far_lights {
+        crate::far_lights::record(fg, (pipelines, push), far, (hdr, depth, input.fog_volume), render_extent);
     }
     if input.cut_at_white {
         fg.add_pass("Cut at white", &[(hdr, ImageAccess::ColorAttachment)], &[], move |ctx| {

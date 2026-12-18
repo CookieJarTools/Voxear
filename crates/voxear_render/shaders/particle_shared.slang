@@ -203,14 +203,9 @@ float4 particleFog(Frame* frame, float3 world, float4 clip)
     float3 ray = world - eye;
     float distance = max(length(ray), 1e-4);
     float2 uv = saturate(clip.xy / clip.w * 0.5 + 0.5);
-    float3 added = 0.0;
-    float through = 1.0;
-    if (frame->lighting.sky == SKY_ATMOSPHERE)
-    {
-        float4 haze = aerialPerspectiveAt(frame, uv, distance);
-        added = haze.rgb * skyLook(frame);
-        through = haze.a;
-    }
+    float4 haze = hazeOver(frame, uv, distance);
+    float3 added = haze.rgb;
+    float through = haze.a;
     if (push.textures.y != NO_TEXTURE)
     {
         float far = frame->post.fogVolumeFar;

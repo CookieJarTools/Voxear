@@ -154,6 +154,17 @@ public readonly struct Light : IEquatable<Light>, IObjComponent
 	}
 
 	/// <summary>
+	/// Whether a Point, Spot, Rectangle, Disc or Tube light glows as a small point once it is too far off to light
+	/// anything round it, so a town's lamps and lit windows read from far away. On by default; Project Settings' Far
+	/// Lights turn them all off or set how bright and how far they show.
+	/// </summary>
+	public bool FarGlow
+	{
+		get { return NativeLights.Number(Obj, NativeLights.FarGlow, 1f) != 0f; }
+		set { Set(NativeLights.FarGlow, value ? 1f : 0f); }
+	}
+
+	/// <summary>
 	/// A picture it shines through, its colours tinting the light: projected over a Spot light's cone, or tiled over
 	/// the world by a Directional light every CookieSize metres. Texture.None for none.
 	/// </summary>

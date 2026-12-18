@@ -16,6 +16,7 @@
 
 #include "particle_shared.slang"
 #include "distortion_shapes.slang"
+#include "far_lights.slang"
 
 // A particle as it is now: where in the world and how fast it goes, how old
 // it is in seconds and as a share of its life, and its random numbers.

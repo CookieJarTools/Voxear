@@ -24,6 +24,7 @@ mod cooked_picture;
 mod crowd_search;
 mod debug_pass;
 pub mod decals;
+pub mod far_lights;
 pub mod far_meshes;
 pub mod sprites;
 pub mod sprite_frames;
@@ -647,6 +648,9 @@ struct FrameBuffers {
     lights2d: Buffer,
     edges2d: Buffer,
     terrains2d: Buffer,
+    /// The lights this view draws as glowing points far off (see
+    /// `far_lights`).
+    far_lights: Buffer,
     smokes: Buffer,
     smoke_cells: Buffer,
     smoke_holes: Buffer,
@@ -3998,6 +4002,7 @@ impl View {
                 lights2d,
                 edges2d,
                 terrains2d,
+                far_lights,
                 smokes,
                 smoke_cells,
                 smoke_holes,
@@ -4055,6 +4060,7 @@ impl View {
                 lights2d,
                 edges2d,
                 terrains2d,
+                far_lights,
                 smokes,
                 smoke_cells,
                 smoke_holes,
@@ -5520,6 +5526,7 @@ impl View {
                 lights2d: buffers.lights2d.address,
                 edges2d: buffers.edges2d.address,
                 terrains2d: buffers.terrains2d.address,
+                far_lights: buffers.far_lights.address,
                 smokes: buffers.smokes.address,
                 smoke_cells: buffers.smoke_cells.address,
                 smoke_holes: buffers.smoke_holes.address,
@@ -5677,6 +5684,14 @@ impl View {
         buffers.lights2d.write(0, &two_d.lights);
         buffers.edges2d.write(0, &two_d.edges);
         buffers.terrains2d.write(0, &two_d.terrains);
+        let far_settings = world.resource::<far_lights::FarLights>().copied().unwrap_or_default();
+        let mut far_found = std::mem::take(&mut extracted.far_lights);
+        if far_settings.enabled {
+            far_found.extend(far_lights::block_glows(world));
+        }
+        let far_list = far_lights::for_view(far_found, camera, &far_settings);
+        buffers.far_lights.write(0, &far_list);
+        let far_count = far_list.len() as u32;
         let (smokes, smoke_cells, smoke_holes) = match portal {
             Some(_) => Default::default(),
             None => smoke::gather(world, (camera, &|entity| extracted.sees(entity)), setup.time),
@@ -6103,6 +6118,10 @@ impl View {
             fog_volume: volume.map(|volume| volume.integrated),
             under_water,
             particles,
+            far_lights: (far_count > 0).then(|| far_lights::Draw {
+                count: far_count,
+                tables: frame_setup.atmosphere.as_ref().map(|tables| tables.all().to_vec()).unwrap_or_default(),
+            }),
             particle_motion,
             smoke,
             distortions: frame_setup.distortions,
@@ -6618,6 +6637,12 @@ fn create_frame_buffers(gpu: &Gpu, prefix: &str, slot: usize) -> Result<FrameBuf
         terrains2d: gpu.create_buffer(
             &format!("{prefix}2D terrains {slot}"),
             sprites::MAX_TERRAINS_2D as u64 * size_of::<sprites::GpuTerrain2D>() as u64,
+            storage,
+            host,
+        )?,
+        far_lights: gpu.create_buffer(
+            &format!("{prefix}far lights {slot}"),
+            far_lights::MAX_FAR_LIGHTS as u64 * size_of::<gpu::GpuFarLight>() as u64,
             storage,
             host,
         )?,

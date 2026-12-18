@@ -37,7 +37,7 @@ pub fn props(light: &Light) -> Vec<Prop> {
     }
     props.push(Prop::Intensity);
     if local {
-        props.push(Prop::Range);
+        props.extend([Prop::Range, Prop::LightFarGlow]);
     }
     // Shape.
     match kind {
@@ -63,7 +63,12 @@ pub fn props(light: &Light) -> Vec<Prop> {
 fn heading(light: &Light, prop: &Prop) -> Option<&'static str> {
     let group = |prop: &Prop| match prop {
         Prop::LightKind => None,
-        Prop::LightAppearance | Prop::LightColor | Prop::LightTemperature | Prop::Intensity | Prop::Range => {
+        Prop::LightAppearance
+        | Prop::LightColor
+        | Prop::LightTemperature
+        | Prop::Intensity
+        | Prop::Range
+        | Prop::LightFarGlow => {
             Some("Light")
         }
         Prop::LightSoftness | Prop::LightShadowTint | Prop::LightShadows | Prop::LightSoftShadows => Some("Shadows"),

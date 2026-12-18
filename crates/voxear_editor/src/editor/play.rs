@@ -605,6 +605,8 @@ impl Editor {
         self.game.project.file.physics.put(&mut engine.world);
         // And how trails on water are worked out.
         self.game.project.file.water_trails.put(&mut engine.world);
+        // And how lights far off glow.
+        self.game.project.file.far_lights.put(&mut engine.world);
         engine.world.insert_resource(self.game.project.file.foliage.bounded());
         // The project's settings as scripts read and change them, and the input's press point and deadzone.
         let in_effect = voxear_engine::project_scripts::ProjectInEffect::of(&self.game.project.file);

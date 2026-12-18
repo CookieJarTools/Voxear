@@ -431,6 +431,34 @@ float4 aerialPerspectiveAt(Frame* frame, float2 screenUv, float metres)
     return float4(haze.rgb, through);
 }
 
+// What the air in front of a point `metres` away, seen at `screenUv`, adds to its light, and how much of the point's
+// light it lets through. Under the atmosphere, its tables' haze (aerialPerspectiveAt). Under a gradient sky, the same
+// air thins what is seen by as much, grey, towards the sky's colour at the horizon, so far land fades into the sky
+// whichever it is; the sky's haze and its Distance haze set how quickly, and the far view's edge closes it in.
+float4 hazeOver(Frame* frame, float2 screenUv, float metres)
+{
+    if (frame->lighting.sky == SKY_ATMOSPHERE)
+    {
+        float4 haze = aerialPerspectiveAt(frame, screenUv, metres);
+        return float4(haze.rgb * skyLook(frame), haze.a);
+    }
+    Atmosphere air = frame->lighting.atmosphere;
+    float perKm = dot(air.rayleighScattering + air.mieExtinction, float3(0.2126, 0.7152, 0.0722));
+    float through = exp(-perKm * metres * 0.001 * air.aerialScale);
+    if (air.visibility > 0.0)
+    {
+        through *= exp(-3.912 * metres / air.visibility);
+    }
+    return float4(frame->skyHorizon * (1.0 - through), through);
+}
+
+// `color`, the light of a point `metres` away seen at `screenUv`, through the air in front of it (hazeOver).
+float3 hazed(Frame* frame, float2 screenUv, float metres, float3 color)
+{
+    float4 haze = hazeOver(frame, screenUv, metres);
+    return color * haze.a + haze.rgb;
+}
+
 // The light a surface gets from the sky and the ground round it, facing up
 // by `up` (1 straight up, 0 straight down): the sky's light straight up and
 // at the horizon all round, and the ground as the sun and sky light it.

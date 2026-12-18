@@ -92,6 +92,8 @@ distance_haze = 16.0
 
 However far the view reaches, the haze goes on building with distance, so the furthest hills are the palest. Where a level has a [[Endless Worlds|world without end]], the haze also closes in where its far view ends: no more than a fiftieth of the land there shows through. The last ridges fade into the sky rather than standing dark against it, or stopping at an edge. Ridges a third and two thirds of the way out keep about a quarter and a twentieth of their contrast, so the land reads in layers to the horizon. A longer far distance (see [[Block Worlds]]) pushes the haze further out.
 
+A gradient sky hazes the distance too. Far land, water and plants fade towards its horizon colour, as quickly as `haze` and `distance_haze` say, and close in where an endless world's far view ends, so a level without the atmosphere still has depth and no hard line where the far view begins. With the defaults, land a kilometre off keeps about five sixths of its contrast and land four kilometres off about half. `haze_tint` and `haze_glow` are the atmosphere's alone. Weather's fog and dust thicken this haze as they do the atmosphere's; the height fog in [[Post-Processing]] is the mist near the ground, laid over it, not counted in it.
+
 ## Clouds
 
 A sky can have clouds: heaped clouds in a layer over the level, which drift with the wind. They gather in fields and banks with clear sky between, from wisps and small clouds to great masses that heap up to the layer's top, so no two parts of the sky look alike. Their shadows cross the ground, the water and everything else the sun lights, and where the level has fog with light shafts, the shafts fall between them.

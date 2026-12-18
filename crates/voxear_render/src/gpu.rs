@@ -1479,6 +1479,9 @@ pub struct GpuBuffers {
     pub lights2d: u64,
     pub edges2d: u64,
     pub terrains2d: u64,
+    /// The lights this view draws as glowing points far off (see
+    /// `far_lights`), `push.max_draws` of them in their own pass.
+    pub far_lights: u64,
 }
 
 /// A decal as the GPU draws it: its box from a cube a unit across, and back;
@@ -1498,6 +1501,21 @@ pub struct GpuDecal {
     pub builtin: u32,
     pub pixels: u32,
     pub _pad: u32,
+}
+
+/// A light drawn as a glowing point far off (`shaders/far_lights.slang`):
+/// where it is, how far it lights, its radiance, already faded for the
+/// view, whether it shines one way only, along `direction`, as spot and
+/// area lights do, and how wide its point is in pixels at 1080 rows.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct GpuFarLight {
+    pub position: [f32; 3],
+    pub range: f32,
+    pub color: [f32; 3],
+    pub one_way: u32,
+    pub direction: [f32; 3],
+    pub size: f32,
 }
 
 /// A plant of a Foliage as the GPU keeps it, 32 bytes where its instance
@@ -2180,8 +2198,9 @@ mod tests {
         assert_eq!(size_of::<GpuDdgi>(), 48 * DDGI_CASCADES + 32 + 48);
         assert_eq!(size_of::<GpuLighting>(), lighting);
         assert_eq!(size_of::<GpuPost>(), post);
-        assert_eq!(size_of::<GpuBuffers>(), 101 * 8);
+        assert_eq!(size_of::<GpuBuffers>(), 102 * 8);
         assert_eq!(size_of::<GpuDecal>(), 176);
+        assert_eq!(size_of::<GpuFarLight>(), 48);
         assert_eq!(size_of::<GpuPlant>(), 32);
         assert_eq!(size_of::<GpuPlantKind>(), 64 + 32 + 16);
         assert_eq!(size_of::<GpuPlantJob>(), 32);

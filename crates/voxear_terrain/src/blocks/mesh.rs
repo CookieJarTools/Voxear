@@ -223,6 +223,9 @@ pub struct ChunkMesh {
     /// its small cubes may cut into its blocks' outline there (see
     /// [`OPEN_EDGES`]). Empty, or short, for none.
     pub edges: Vec<u8>,
+    /// Its blocks that give light, as torches and lamps do, for drawing as
+    /// glowing points far off (see [`glows`]). Nothing draws them near.
+    pub glows: Vec<[u8; 4]>,
 }
 
 /// The bits of [`ChunkMesh::edges`]: a face's edge toward -U, +U, -V and +V
@@ -370,6 +373,47 @@ pub fn unpack(quad: [u32; 2]) -> ([u32; 3], [u32; 2], usize, u8, [u8; 4]) {
     (at, size, ((first >> 25) & 7) as usize, second as u8, shade)
 }
 
+/// How many blocks a side the cubes are that a chunk's glowing blocks are
+/// gathered in (see [`glows`]).
+pub const GLOW_CELL: u32 = 4;
+
+/// The blocks of `chunk` that give light, by `faces`, gathered in cubes of
+/// [`GLOW_CELL`] blocks a side: for each cube with any, the place of its
+/// brightest, in blocks from the chunk's corner, and the light of all of
+/// them added up, as far as 255. A lamp of light 15 counts 15; a cube full
+/// of lava counts for all its blocks, so a lava field glows as brightly as
+/// it is wide.
+pub fn glows(chunk: &super::chunk::Chunk, faces: &[BlockFaces]) -> Vec<[u8; 4]> {
+    let light = |id: BlockId| faces.get(usize::from(id)).map_or(0, |kind| kind.light);
+    if !chunk.may_hold(|id| light(id) > 0) {
+        return Vec::new();
+    }
+    let cells = (CHUNK / GLOW_CELL) as usize;
+    // Each cube's brightest block and its light, and all of its light.
+    let mut found = vec![([0u8; 3], 0u8, 0u32); cells * cells * cells];
+    for y in 0..CHUNK {
+        for z in 0..CHUNK {
+            for x in 0..CHUNK {
+                let gives = light(chunk.get(x, y, z));
+                if gives == 0 {
+                    continue;
+                }
+                let [cx, cy, cz] = [x, y, z].map(|v| (v / GLOW_CELL) as usize);
+                let cell = &mut found[(cy * cells + cz) * cells + cx];
+                if gives > cell.1 {
+                    (cell.0, cell.1) = ([x as u8, y as u8, z as u8], gives);
+                }
+                cell.2 += u32::from(gives);
+            }
+        }
+    }
+    found
+        .into_iter()
+        .filter(|cell| cell.2 > 0)
+        .map(|([x, y, z], _, all)| [x, y, z, all.min(255) as u8])
+        .collect()
+}
+
 /// How many blocks a side the padded blocks round a chunk are: the chunk
 /// and a block of each neighbour.
 const PADDED: usize = CHUNK as usize + 2;
@@ -474,7 +518,7 @@ pub fn mesh_lit(
     let any_mix = faces.iter().any(|faces| faces.mixes != 0);
     let kind = |id: BlockId| faces.get(usize::from(id)).copied().unwrap_or_default();
     let side = CHUNK as usize;
-    let mut mesh = ChunkMesh::default();
+    let mut mesh = ChunkMesh { glows: glows(chunk, faces), ..ChunkMesh::default() };
     // Each face of the layer's key to merge by: its surface, shading and what keeps it apart, and over those its
     // corners' light.
     let mut shaded = vec![0u64; side * side];
@@ -1407,6 +1451,32 @@ mod tests {
     use super::*;
     use crate::blocks::flow::Water;
     use crate::blocks::chunk::Chunk;
+
+    #[test]
+    fn a_chunks_glowing_blocks_are_gathered_by_cube_the_brightest_kept_and_their_light_added() {
+        let lamp = BlockFaces { light: 14, ..BlockFaces::default() };
+        let ember = BlockFaces { light: 3, ..BlockFaces::default() };
+        let faces = [BlockFaces::default(), BlockFaces::default(), lamp, ember];
+        let mut chunk = Chunk::filled(AIR);
+        assert!(glows(&chunk, &faces).is_empty(), "nothing glows in air");
+        chunk.set(1, 5, 2, 1);
+        assert!(glows(&chunk, &faces).is_empty(), "nor in a block that gives no light");
+        chunk.set(2, 6, 3, 2);
+        chunk.set(1, 6, 3, 3);
+        chunk.set(30, 0, 31, 2);
+        let mut found = glows(&chunk, &faces);
+        found.sort();
+        assert_eq!(found, [[2, 6, 3, 17], [30, 0, 31, 14]], "the lamp's place, with the ember's light added");
+        let mut lava = Chunk::filled(AIR);
+        for x in 0..CHUNK {
+            for z in 0..CHUNK {
+                lava.set(x, 0, z, 2);
+            }
+        }
+        let found = glows(&lava, &faces);
+        assert_eq!(found.len(), 64, "a cube of four blocks a side each");
+        assert!(found.iter().all(|glow| glow[3] == 224), "sixteen lamps' light each: {:?}", &found[..2]);
+    }
 
     /// Faces counted one a block: each side of a solid block that meets air.
     fn naive_faces(map: &BlockMap, key: [i32; 3]) -> usize {

@@ -94,6 +94,9 @@ pub struct PlayerSettings {
     /// The project's `[water_trails]` settings.
     #[serde(default)]
     pub water_trails: crate::project::WaterTrailSettings,
+    /// The project's `[far_lights]` settings.
+    #[serde(default)]
+    pub far_lights: crate::project::FarLightSettings,
     /// What each kind of ground costs things finding their way.
     #[serde(default)]
     pub navigation: crate::navigation::NavigationSettings,
@@ -396,6 +399,7 @@ pub fn run_player(data: &Path, args: &PlayerArgs) -> Result<()> {
             world: settings.world,
             portals: settings.portals,
             water_trails: settings.water_trails,
+            far_lights: settings.far_lights,
             foliage: settings.foliage,
             time: settings.time,
             input: crate::project::InputSettings {

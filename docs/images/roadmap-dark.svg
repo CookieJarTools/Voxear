@@ -1,5 +1,5 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="880" height="960" viewBox="0 0 880 960" role="img" aria-label="Voxear roadmap">
-<rect x="0.5" y="0.5" width="879" height="959" rx="12" fill="#0d1117" stroke="#30363d"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="880" height="1000" viewBox="0 0 880 1000" role="img" aria-label="Voxear roadmap">
+<rect x="0.5" y="0.5" width="879" height="999" rx="12" fill="#0d1117" stroke="#30363d"/>
 <text x="32" y="44" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" font-size="20" font-weight="600" fill="#e6edf3">Roadmap</text>
 <circle cx="730.6" cy="39" r="7.5" fill="#0d1117" stroke="#8a97ff" stroke-width="2"/><path d="M730.6 33.5 a5.5 5.5 0 0 1 0 11 z" fill="#8a97ff"/>
 <text x="744.6" y="44" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" font-size="13" fill="#9198a1">In progress</text>
@@ -7,7 +7,7 @@
 <text x="630.6" y="44" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" font-size="13" fill="#9198a1">Continuous</text>
 <circle cx="547.0" cy="39" r="8" fill="#3fb950"/><path d="M543.5 39 l2.5 2.5 l4.5-5" fill="none" stroke="#0d1117" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
 <text x="561.0" y="44" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" font-size="13" fill="#9198a1">Done</text>
-<line x1="56" y1="112" x2="56" y2="912" stroke="#30363d" stroke-width="2"/>
+<line x1="56" y1="112" x2="56" y2="952" stroke="#30363d" stroke-width="2"/>
 <circle cx="56" cy="112" r="8" fill="#3fb950"/><path d="M52.5 112 l2.5 2.5 l4.5-5" fill="none" stroke="#0d1117" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
 <text x="80" y="117" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="12" fill="#9198a1">M0</text>
 <text x="120" y="117" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" font-size="14" font-weight="500" fill="#e6edf3">Foundation</text>
@@ -68,36 +68,41 @@
 <text x="380" y="637" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" font-size="13" fill="#9198a1">Ground fits, roads, kits, painted land, areas, routes, worlds of any size</text>
 <rect x="32" y="656" width="816" height="32" rx="7" fill="#151b23"/>
 <circle cx="56" cy="672" r="7.5" fill="#0d1117" stroke="#8a97ff" stroke-width="2"/><path d="M56 666.5 a5.5 5.5 0 0 1 0 11 z" fill="#8a97ff"/>
-<text x="80" y="677" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="12" fill="#9198a1">M9</text>
-<text x="120" y="677" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" font-size="14" font-weight="600" fill="#e6edf3">Navigation, cameras, Timeline</text>
-<text x="380" y="677" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" font-size="13" fill="#9198a1">Ways over blocks and meshes, agents, crowds, obstacles, camera rigs, Timeline</text>
+<text x="80" y="677" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="12" fill="#9198a1"></text>
+<text x="120" y="677" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" font-size="14" font-weight="600" fill="#e6edf3">Far view</text>
+<text x="380" y="677" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" font-size="13" fill="#9198a1">Far lights, haze to the horizon, merged far meshes, baked far shading</text>
 <rect x="32" y="696" width="816" height="32" rx="7" fill="#151b23"/>
 <circle cx="56" cy="712" r="7.5" fill="#0d1117" stroke="#8a97ff" stroke-width="2"/><path d="M56 706.5 a5.5 5.5 0 0 1 0 11 z" fill="#8a97ff"/>
-<text x="80" y="717" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="12" fill="#9198a1">M10</text>
-<text x="120" y="717" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" font-size="14" font-weight="600" fill="#e6edf3">2D and networking</text>
-<text x="380" y="717" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" font-size="13" fill="#9198a1">Replication, RPCs and prediction, sprites, tilemaps and 2D lights</text>
+<text x="80" y="717" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="12" fill="#9198a1">M9</text>
+<text x="120" y="717" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" font-size="14" font-weight="600" fill="#e6edf3">Navigation, cameras, Timeline</text>
+<text x="380" y="717" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" font-size="13" fill="#9198a1">Ways over blocks and meshes, agents, crowds, obstacles, camera rigs, Timeline</text>
 <rect x="32" y="736" width="816" height="32" rx="7" fill="#151b23"/>
 <circle cx="56" cy="752" r="7.5" fill="#0d1117" stroke="#8a97ff" stroke-width="2"/><path d="M56 746.5 a5.5 5.5 0 0 1 0 11 z" fill="#8a97ff"/>
-<text x="80" y="757" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="12" fill="#9198a1">M11</text>
-<text x="120" y="757" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" font-size="14" font-weight="600" fill="#e6edf3">Modding and platform services</text>
-<text x="380" y="757" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" font-size="13" fill="#9198a1">Lobbies on Steam and the local network; mods, the Workshop</text>
+<text x="80" y="757" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="12" fill="#9198a1">M10</text>
+<text x="120" y="757" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" font-size="14" font-weight="600" fill="#e6edf3">2D and networking</text>
+<text x="380" y="757" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" font-size="13" fill="#9198a1">Replication, RPCs and prediction, sprites, tilemaps and 2D lights</text>
 <rect x="32" y="776" width="816" height="32" rx="7" fill="#151b23"/>
 <circle cx="56" cy="792" r="7.5" fill="#0d1117" stroke="#8a97ff" stroke-width="2"/><path d="M56 786.5 a5.5 5.5 0 0 1 0 11 z" fill="#8a97ff"/>
-<text x="80" y="797" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="12" fill="#9198a1">M12</text>
-<text x="120" y="797" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" font-size="14" font-weight="600" fill="#e6edf3">Ship it</text>
-<text x="380" y="797" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" font-size="13" fill="#9198a1">Builds end to end, scripts as native code, crash reports, store uploads</text>
-<circle cx="56" cy="832" r="8" fill="#3fb950"/><path d="M52.5 832 l2.5 2.5 l4.5-5" fill="none" stroke="#0d1117" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-<text x="80" y="837" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="12" fill="#9198a1"></text>
-<text x="120" y="837" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" font-size="14" font-weight="500" fill="#e6edf3">Shader packs</text>
-<text x="380" y="837" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" font-size="13" fill="#9198a1">A player&#x27;s own passes, lighting, tonemap, sky, shadows and menu</text>
-<rect x="32" y="856" width="816" height="32" rx="7" fill="#151b23"/>
-<circle cx="56" cy="872" r="7.5" fill="#0d1117" stroke="#8a97ff" stroke-width="2"/><path d="M56 866.5 a5.5 5.5 0 0 1 0 11 z" fill="#8a97ff"/>
+<text x="80" y="797" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="12" fill="#9198a1">M11</text>
+<text x="120" y="797" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" font-size="14" font-weight="600" fill="#e6edf3">Modding and platform services</text>
+<text x="380" y="797" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" font-size="13" fill="#9198a1">Lobbies on Steam and the local network; mods, the Workshop</text>
+<rect x="32" y="816" width="816" height="32" rx="7" fill="#151b23"/>
+<circle cx="56" cy="832" r="7.5" fill="#0d1117" stroke="#8a97ff" stroke-width="2"/><path d="M56 826.5 a5.5 5.5 0 0 1 0 11 z" fill="#8a97ff"/>
+<text x="80" y="837" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="12" fill="#9198a1">M12</text>
+<text x="120" y="837" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" font-size="14" font-weight="600" fill="#e6edf3">Ship it</text>
+<text x="380" y="837" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" font-size="13" fill="#9198a1">Builds end to end, scripts as native code, crash reports, store uploads</text>
+<circle cx="56" cy="872" r="8" fill="#3fb950"/><path d="M52.5 872 l2.5 2.5 l4.5-5" fill="none" stroke="#0d1117" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
 <text x="80" y="877" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="12" fill="#9198a1"></text>
-<text x="120" y="877" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" font-size="14" font-weight="600" fill="#e6edf3">Small voxels</text>
-<text x="380" y="877" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" font-size="13" fill="#9198a1">Voxels tens of km off: digging, collapse, crashes, side-on courses, an abyss</text>
+<text x="120" y="877" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" font-size="14" font-weight="500" fill="#e6edf3">Shader packs</text>
+<text x="380" y="877" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" font-size="13" fill="#9198a1">A player&#x27;s own passes, lighting, tonemap, sky, shadows and menu</text>
 <rect x="32" y="896" width="816" height="32" rx="7" fill="#151b23"/>
 <circle cx="56" cy="912" r="7.5" fill="#0d1117" stroke="#8a97ff" stroke-width="2"/><path d="M56 906.5 a5.5 5.5 0 0 1 0 11 z" fill="#8a97ff"/>
-<text x="80" y="917" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="12" fill="#9198a1">M13</text>
-<text x="120" y="917" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" font-size="14" font-weight="600" fill="#e6edf3">Virtualised geometry</text>
-<text x="380" y="917" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" font-size="13" fill="#9198a1">Far meshes for towns far off; next, clusters of triangles streamed on the GPU</text>
+<text x="80" y="917" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="12" fill="#9198a1"></text>
+<text x="120" y="917" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" font-size="14" font-weight="600" fill="#e6edf3">Small voxels</text>
+<text x="380" y="917" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" font-size="13" fill="#9198a1">Voxels tens of km off: digging, collapse, crashes, side-on courses, an abyss</text>
+<rect x="32" y="936" width="816" height="32" rx="7" fill="#151b23"/>
+<circle cx="56" cy="952" r="7.5" fill="#0d1117" stroke="#8a97ff" stroke-width="2"/><path d="M56 946.5 a5.5 5.5 0 0 1 0 11 z" fill="#8a97ff"/>
+<text x="80" y="957" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="12" fill="#9198a1">M13</text>
+<text x="120" y="957" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" font-size="14" font-weight="600" fill="#e6edf3">Virtualised geometry</text>
+<text x="380" y="957" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" font-size="13" fill="#9198a1">Far meshes for towns far off; next, clusters of triangles streamed on the GPU</text>
 </svg>

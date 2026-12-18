@@ -178,6 +178,7 @@ impl Game {
         voxear_terrain::MachineBudget::open(&mut game.engine.world, game.project.file.world, None);
         game.project.file.portals.put(&mut game.engine.world);
         game.project.file.water_trails.put(&mut game.engine.world);
+        game.project.file.far_lights.put(&mut game.engine.world);
         game.project.file.navigation.put(&mut game.engine.world);
         game.project.file.crowds.put(&mut game.engine.world);
         game.engine.world.insert_resource(game.project.file.foliage.bounded());

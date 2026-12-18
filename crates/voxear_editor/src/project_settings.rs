@@ -37,7 +37,7 @@ pub const CATEGORIES: &[Category] = &[
     },
     Category {
         name: "Graphics",
-        about: "Vsync, HDR, the GPU's features, Portals and trails on water",
+        about: "Vsync, HDR, the GPU's features, far lights, Portals and trails on water",
         manual: "Objs and Levels/Portals",
     },
     Category {
@@ -383,6 +383,36 @@ const FIXED: &[Setting] = &[
         "Ray tracing",
         Kind::Toggle,
         "Uses the GPU's ray tracing where it has it, for GI, reflections and ray-traced sound. Off leaves them to what works without it. Taken up when a build or vox run starts.",
+    )
+    .advanced(),
+    Setting::new(
+        ("Graphics", "Far Lights"),
+        "far_lights.enabled",
+        "Far lights",
+        Kind::Toggle,
+        "Lamps, lit windows and torches too far off to light anything glow as small points of light, so towns read from far away at night. Each light's Far glow turns its own off.",
+    ),
+    Setting::new(
+        ("Graphics", "Far Lights"),
+        "far_lights.strength",
+        "Strength",
+        number(0.0, 100.0, "×"),
+        "How bright the points are, times the light each lamp gives at that distance. 1 is as bright as the lamp; more makes far towns read more clearly.",
+    ),
+    Setting::new(
+        ("Graphics", "Far Lights"),
+        "far_lights.size",
+        "Size",
+        number(0.5, 16.0, "px"),
+        "How wide each point is drawn, in pixels at 1080 rows. Wider points are softer and dimmer, as the same light is spread further.",
+    )
+    .advanced(),
+    Setting::new(
+        ("Graphics", "Far Lights"),
+        "far_lights.distance",
+        "Distance",
+        number(0.0, 100000.0, "m"),
+        "How far off lights still glow; they fade out over the last fifth.",
     )
     .advanced(),
     Setting::new(

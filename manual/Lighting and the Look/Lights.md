@@ -29,6 +29,7 @@ Select the light, and the Inspector shows:
 | Temperature | With Filter and Temperature, the light's colour temperature in kelvin, as below |
 | Intensity | How bright it is |
 | Range | How far the light reaches, in metres, from the nearest point of its shape. It fades out smoothly by then |
+| Far glow | Whether it glows as a small point of light once it is too far off to light anything round it, for any light but a directional one. On by default: see [Lights far off](#lights-far-off) |
 | Shadows | Whether the light casts shadows, for any light but a directional one. On by default: see below |
 | Inner angle, Outer angle | A spot light's cone, in degrees: full brightness inside the inner angle, fading to nothing at the outer |
 | Width, Height | A rectangle's size, in metres |
@@ -255,9 +256,47 @@ protected override void Update()
 | `InnerSpotAngle`, `OuterSpotAngle` | A spot light's cone, in degrees |
 | `Shadows` | Whether it casts shadows |
 | `SoftShadows` | Whether its shadow softens as wide as it is |
+| `FarGlow` | Whether it glows as a small point once it is too far off to light anything |
 | `Size`, `Radius`, `Length` | A rectangle's size, a disc's, tube's, point or spot light's radius, and a tube's length, in metres |
 | `Softness` | How wide the sun looks, in degrees, for soft shadows |
 | `Remove()` | Takes the Light off its Obj |
+
+## Lights far off
+
+A lamp lights only what is within its **Range**. Past that, a real lamp still shows as a point of light: a town at night reads from kilometres away by its street lamps and windows. Every point, spot, rectangle, disc and tube light does the same, with nothing to set up.
+
+- **As bright as the light:** each point carries the light that lamp gives at that distance, from its colour and intensity, so a bright lamp shows further than a candle.
+- **Fades in past its range:** from half its range to half again beyond it, where what it lights stops showing it.
+- **Through the air:** the haze and the fog dim it as they dim anything that far off, so lamps across a foggy valley fade first.
+- **Hidden behind things:** a hill, a wall or the ground in front of a lamp hides its point.
+- **One way:** a spot light, a rectangle or a disc shows its point brightest from in front, as a lit window does, and dimly from behind.
+- **By day** the points are still drawn, but against the daylight they barely show.
+
+In a world of blocks, every block that gives light, such as a torch, a lantern or lava, glows the same way in the world's **Light color**: blocks within four of each other glow as one point, as bright as their light added up, so a lava field glows as widely as it is.
+
+Turn a light's **Far glow** off for a lamp that should vanish when far off, such as a light inside a closed room:
+
+```toml
+[obj.light]
+type = "point"
+far_glow = false
+```
+
+**Project Settings → Graphics → Far Lights** sets them for the whole project:
+
+| Setting | What it does |
+| --- | --- |
+| Far lights | Whether lights glow far off at all. On by default |
+| Strength | How bright the points are, times the light each lamp gives there. 1 by default; raise it to make far towns read more clearly than they would |
+| Size | How wide each point is drawn, in pixels at 1080 rows, 2 by default. Wider points are softer and dimmer |
+| Distance | How far off lights still glow, 20 km by default. They fade out over the last fifth |
+
+```toml
+[far_lights]
+strength = 2.0
+```
+
+A script reads them from `ProjectSettings.FarLights` and changes them while the game runs, as a game's graphics options would: `ProjectSettings.ChangeFarLights(far => far.Strength = 2f)`. Up to 16,384 lights glow at once, the nearest first. Their cost is small: see the roadmap for timings.
 
 ## Using many lights
 

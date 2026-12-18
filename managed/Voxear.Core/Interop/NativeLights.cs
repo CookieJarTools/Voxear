@@ -27,6 +27,7 @@ internal static unsafe class NativeLights
 	public const int CookieSize = 16;
 	public const int ShadowTint = 17;
 	public const int Body = 18;
+	public const int FarGlow = 19;
 
 	/// <summary>A value of an Obj's Light, or false when the Obj has none.</summary>
 	public static bool Get(Obj obj, int what, out Vector4 value)

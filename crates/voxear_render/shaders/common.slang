@@ -2667,6 +2667,19 @@ struct GpuTerrain2D
     float2 pad;
 };
 
+// A light drawn as a glowing point far off (src/gpu.rs's GpuFarLight): where it is, how far it lights, its radiance
+// faded for the view, whether it shines one way only, along direction, and how wide its point is, in pixels at 1080
+// rows.
+struct GpuFarLight
+{
+    float3 position;
+    float range;
+    float3 color;
+    uint oneWay;
+    float3 direction;
+    float size;
+};
+
 struct Buffers
 {
     Instance* instances;
@@ -2829,6 +2842,9 @@ struct Buffers
     GpuLight2D* lights2d;
     GpuEdge2D* edges2d;
     GpuTerrain2D* terrains2d;
+    // The lights this view draws as glowing points far off, push.maxDraws of them in their own pass
+    // (src/far_lights.rs, far_lights.slang).
+    GpuFarLight* farLights;
 };
 
 static const uint PARTICLE_MOTION_TILE = 16;

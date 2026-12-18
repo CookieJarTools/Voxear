@@ -450,6 +450,9 @@ fn mesh_levels(
     let last = ends[LEVELS - 1];
     out.buckets = [0, ends[0], ends[1], ends[2], last, last, last, last, last];
     out.cone = cone(&out.positions, &out.indices);
+    if let Some(chunk) = map.chunk(key) {
+        out.glows = super::mesh::glows(chunk, faces);
+    }
     if map.chunk(key).is_some_and(|chunk| chunk.may_hold(|block| is_water(faces, block))) {
         out.quads.extend(water_surface(map, key, faces, &padded, made));
         out.falls = super::mesh::water_falls(map, key, faces);

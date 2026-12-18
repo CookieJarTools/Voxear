@@ -2059,11 +2059,7 @@ VoxelOut voxelWaterLit(Frame* frame, float2 pixel, float3 d, VoxelHit hit)
         float3 foamLit = 0.85 * (ambient + sunLight * shadow * saturate(l.y + 0.3) / PI);
         color = lerp(color, foamLit, foam);
     }
-    if (atmosphere)
-    {
-        float4 haze = aerialPerspectiveAt(frame, pixel / float2(frame->viewport), hit.metres);
-        color = color * haze.a + haze.rgb * skyLook(frame);
-    }
+    color = hazed(frame, pixel / float2(frame->viewport), hit.metres, color);
     color = cloudsBefore(frame, pixel / float2(frame->viewport), world, color);
     VoxelOut o;
     o.color = float4(color, 1.0);
@@ -2244,11 +2240,7 @@ VoxelOut voxelOpaque(VoxelVertex input)
     }
     color += albedo * glows * glows * VOXEL_GLOW_SHINE;
 
-    if (atmosphere)
-    {
-        float4 haze = aerialPerspectiveAt(frame, pixel / float2(frame->viewport), hit.metres);
-        color = color * haze.a + haze.rgb * skyLook(frame);
-    }
+    color = hazed(frame, pixel / float2(frame->viewport), hit.metres, color);
     color = cloudsBefore(frame, pixel / float2(frame->viewport), world, color);
     if (frame->debugView == DEBUG_VIEW_NORMALS)
     {
@@ -2327,11 +2319,7 @@ VoxelOut voxelHorizonLit(Frame* frame, float2 pixel, float3 d, float far)
         color += shadowTint(frame, s, l, sunThrough, shadow);
         color += ambientLight(frame, world, s, sunLight, atmosphere) * s.diffuse;
     }
-    if (atmosphere)
-    {
-        float4 haze = aerialPerspectiveAt(frame, pixel / float2(frame->viewport), far);
-        color = color * haze.a + haze.rgb * skyLook(frame);
-    }
+    color = hazed(frame, pixel / float2(frame->viewport), far, color);
     color = cloudsBefore(frame, pixel / float2(frame->viewport), world, color);
     if (frame->debugView == DEBUG_VIEW_NORMALS)
     {
@@ -2458,13 +2446,10 @@ VoxelGlassLight voxelGlassLit(Frame* frame, VoxelVolumes* volumes, float2 pixel,
         inside += share * (sunLight * sunIn * phase + ambient);
     }
     color += (1.0 - fresnel) * albedo * inside;
-    if (atmosphere)
-    {
-        // The haze before it, over as much as it hides of what is behind it.
-        float hides = 1.0 - dot(light.through, 1.0 / 3.0);
-        float4 haze = aerialPerspectiveAt(frame, pixel / float2(frame->viewport), metres);
-        color = color * haze.a + haze.rgb * skyLook(frame) * hides;
-    }
+    // The haze before it, over as much as it hides of what is behind it.
+    float hides = 1.0 - dot(light.through, 1.0 / 3.0);
+    float4 haze = hazeOver(frame, pixel / float2(frame->viewport), metres);
+    color = color * haze.a + haze.rgb * hides;
     light.color = color;
     return light;
 }

@@ -4764,6 +4764,35 @@ placed can be moved or deleted and the ground comes back. The plan, with answers
   across and built on by hand anywhere (tested: made 20 km across, a block built 15 km out kept as the view leaves
   and comes back).
 
+## Far view (in progress)
+
+Worlds that read to the horizon with no setup: what lies kilometres off keeps its shape, its lights and its depth, and
+the far detail levels do not show where they begin. The design is in [ARCHITECTURE.md](ARCHITECTURE.md) under Far
+lights and Distance haze.
+
+- ~~**Far lights:**~~ done. Every lamp, lit window and torch past its range still shows as a small glowing point in
+  its own colour and brightness, dimmed with distance, by the haze and fog between and behind anything nearer; spot
+  and panel lights mostly from in front. A world of blocks' glowing blocks show the same way, gathered by cubes of
+  four blocks, out over its far rings. On for every light; Far glow on each light (`far_glow`, `Light.FarGlow`) and
+  Project Settings ▸ Graphics ▸ Far Lights (`[far_lights]`: enabled, strength, size, distance;
+  `ProjectSettings.ChangeFarLights`) turn it off or tune it, through `vox editor call` too. The pass costs 0.005 ms
+  (least of 60 frames, 1080p, Greywater Basin at night with 540 lamps). Tests: a lamp 300 m off glows, not with its
+  far glow off or the project's setting off, not behind a wall; dimmer four times as far, brighter stronger; a
+  chunk's glowing blocks gathered by cube; scene files and Light fields keep the switch. Manual: Lights ▸ Lights far
+  off. Not done: glowing blocks inside structures that a far ring builds coarse are lost with the coarse blocks.
+- ~~**Distance haze under a gradient sky:**~~ done. The atmosphere's aerial perspective hazed far land, water, plants
+  and particles, but a gradient sky, the default, hazed nothing. Now everything is hazed through one function under
+  either sky: under a gradient one by the same air's extinction towards its horizon colour, set by the sky's Haze and
+  Distance haze (now shown for both skies), closing in at an endless world's far view. Weather thickens it as before;
+  the height fog stays a layer of its own. Test: a black block 4 km off under a gradient sky is half hazed towards
+  the horizon's blue, none with Distance haze 0. Manual: The Sky ▸ Haze.
+- ~~**Merged far meshes:**~~ done, under M13 below: a level's still models merged cell by cell into one mesh a
+  material, drawn in their place past a distance. Not done: textures baked into one atlas a cell.
+- **Baked far shading:** past the sun's shadows, far meshes and rings keep baked sun, shadow and ambient occlusion,
+  so far hills keep their shape.
+- **Far-view defaults:** a new world starts with its far rings, impostors, far grass, haze and far lights tuned to
+  work together.
+
 ## M9 — Navigation, cameras and Timeline (in progress)
 
 - Navigation, for block worlds first, then mesh levels:

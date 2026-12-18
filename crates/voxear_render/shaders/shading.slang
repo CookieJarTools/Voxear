@@ -1448,15 +1448,10 @@ SurfaceOutput customSurfaceAt(Frame* frame, VertexOut input, SurfaceOutput surfa
 }
 
 // An unlit custom shader's pixel: its colour as it is, hazed by the
-// atmosphere as anything lit is.
+// air as anything lit is.
 FragmentOut unlitOutput(Frame* frame, VertexOut input, float3 color)
 {
-    if (frame->lighting.sky == SKY_ATMOSPHERE)
-    {
-        float2 screenUv = input.position.xy / float2(frame->viewport);
-        float4 haze = aerialPerspectiveAt(frame, screenUv, eyeDistance(frame, input.worldPosition));
-        color = color * haze.a + haze.rgb * skyLook(frame);
-    }
+    color = hazed(frame, input.position.xy / float2(frame->viewport), eyeDistance(frame, input.worldPosition), color);
     // The clouds in front of it: far ground beyond their layer, or near ground with the camera in them.
     color = cloudsBefore(frame, input.position.xy / float2(frame->viewport), input.worldPosition, color);
     FragmentOut o;
@@ -1836,12 +1831,7 @@ FragmentOut shadeSurface(VertexOut input, bool frontFacing)
         color = packModelColor(packed, packLight);
     }
 #endif
-    if (atmosphere)
-    {
-        float2 screenUv = input.position.xy / float2(frame->viewport);
-        float4 haze = aerialPerspectiveAt(frame, screenUv, eyeDistance(frame, input.worldPosition));
-        color = color * haze.a + haze.rgb * skyLook(frame);
-    }
+    color = hazed(frame, input.position.xy / float2(frame->viewport), eyeDistance(frame, input.worldPosition), color);
     // The clouds in front of it: far ground beyond their layer, or near ground with the camera in them.
     color = cloudsBefore(frame, input.position.xy / float2(frame->viewport), input.worldPosition, color);
 

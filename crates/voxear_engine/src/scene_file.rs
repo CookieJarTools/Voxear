@@ -1314,6 +1314,9 @@ pub enum LightData {
         /// Whether its shadow softens as wide as it is (see `Light::soft_shadows`).
         #[serde(default = "yes", skip_serializing_if = "is_true")]
         soft_shadows: bool,
+        /// Whether it glows as a small point far off (see `Light::far_glow`).
+        #[serde(default = "yes", skip_serializing_if = "is_true")]
+        far_glow: bool,
     },
     Spot {
         #[serde(default = "white")]
@@ -1345,6 +1348,9 @@ pub enum LightData {
         /// Whether its shadow softens as wide as it is (see `Light::soft_shadows`).
         #[serde(default = "yes", skip_serializing_if = "is_true")]
         soft_shadows: bool,
+        /// Whether it glows as a small point far off (see `Light::far_glow`).
+        #[serde(default = "yes", skip_serializing_if = "is_true")]
+        far_glow: bool,
     },
     /// A panel shining from its face along the Obj's +Z, `width` along +X.
     Rectangle {
@@ -1367,6 +1373,9 @@ pub enum LightData {
         /// Whether its shadow softens as wide as it is (see `Light::soft_shadows`).
         #[serde(default = "yes", skip_serializing_if = "is_true")]
         soft_shadows: bool,
+        /// Whether it glows as a small point far off (see `Light::far_glow`).
+        #[serde(default = "yes", skip_serializing_if = "is_true")]
+        far_glow: bool,
         /// What of it a lighting bake keeps: `"realtime"`, `"mixed"` (the default) or `"baked"`.
         #[serde(default, skip_serializing_if = "LightModeData::is_mixed")]
         mode: LightModeData,
@@ -1389,6 +1398,9 @@ pub enum LightData {
         /// Whether its shadow softens as wide as it is (see `Light::soft_shadows`).
         #[serde(default = "yes", skip_serializing_if = "is_true")]
         soft_shadows: bool,
+        /// Whether it glows as a small point far off (see `Light::far_glow`).
+        #[serde(default = "yes", skip_serializing_if = "is_true")]
+        far_glow: bool,
         /// What of it a lighting bake keeps: `"realtime"`, `"mixed"` (the default) or `"baked"`.
         #[serde(default, skip_serializing_if = "LightModeData::is_mixed")]
         mode: LightModeData,
@@ -1414,6 +1426,9 @@ pub enum LightData {
         /// Whether its shadow softens as wide as it is (see `Light::soft_shadows`).
         #[serde(default = "yes", skip_serializing_if = "is_true")]
         soft_shadows: bool,
+        /// Whether it glows as a small point far off (see `Light::far_glow`).
+        #[serde(default = "yes", skip_serializing_if = "is_true")]
+        far_glow: bool,
         /// What of it a lighting bake keeps: `"realtime"`, `"mixed"` (the default) or `"baked"`.
         #[serde(default, skip_serializing_if = "LightModeData::is_mixed")]
         mode: LightModeData,
@@ -1499,6 +1514,19 @@ impl LightData {
             | Self::Rectangle { soft_shadows, .. }
             | Self::Disc { soft_shadows, .. }
             | Self::Tube { soft_shadows, .. } => soft_shadows,
+            Self::Directional { .. } => true,
+        }
+    }
+
+    /// Whether a local light glows as a small point far off; the sun is
+    /// never drawn so.
+    pub fn far_glow(&self) -> bool {
+        match *self {
+            Self::Point { far_glow, .. }
+            | Self::Spot { far_glow, .. }
+            | Self::Rectangle { far_glow, .. }
+            | Self::Disc { far_glow, .. }
+            | Self::Tube { far_glow, .. } => far_glow,
             Self::Directional { .. } => true,
         }
     }
@@ -3665,6 +3693,7 @@ pub(crate) fn light_component(data: &LightData) -> Light {
         temperature: data.temperature(),
         shadows: data.shadows(),
         soft_shadows: data.soft_shadows(),
+        far_glow: data.far_glow(),
         mode: data.mode().mode(),
         ..light
     }
@@ -3689,7 +3718,7 @@ fn light_data(content: &Content, light: &Light) -> LightData {
     let temperature = light.temperature;
     let cookie = light.cookie.and_then(|texture| content.picture_guid(texture)).map(|guid| guid.to_string());
     let profile = light.profile.and_then(|texture| content.light_profile_guid(texture)).map(|guid| guid.to_string());
-    let (shadows, soft_shadows) = (light.shadows, light.soft_shadows);
+    let (shadows, soft_shadows, far_glow) = (light.shadows, light.soft_shadows, light.far_glow);
     let mode = LightModeData::of(light.mode);
     match light.kind {
         LightKind::Directional => LightData::Directional {
@@ -3715,6 +3744,7 @@ fn light_data(content: &Content, light: &Light) -> LightData {
             profile,
             radius: light.radius,
             soft_shadows,
+            far_glow,
             mode,
         },
         LightKind::Spot => LightData::Spot {
@@ -3730,6 +3760,7 @@ fn light_data(content: &Content, light: &Light) -> LightData {
             mode,
             radius: light.radius,
             soft_shadows,
+            far_glow,
         },
         LightKind::Rectangle => {
             let (width, height) = (light.width, light.height);
@@ -3742,16 +3773,17 @@ fn light_data(content: &Content, light: &Light) -> LightData {
                 width,
                 height,
                 soft_shadows,
+                far_glow,
                 mode,
             }
         }
         LightKind::Disc => {
             let radius = light.radius;
-            LightData::Disc { color, intensity, temperature, range: light.range, shadows, radius, soft_shadows, mode }
+            LightData::Disc { color, intensity, temperature, range: light.range, shadows, radius, soft_shadows, far_glow, mode }
         }
         LightKind::Tube => {
             let (length, radius) = (light.length, light.radius);
-            LightData::Tube { color, intensity, temperature, range: light.range, shadows, length, radius, soft_shadows, mode }
+            LightData::Tube { color, intensity, temperature, range: light.range, shadows, length, radius, soft_shadows, far_glow, mode }
         }
     }
 }
@@ -4317,6 +4349,18 @@ mod tests {
             let hard: LightData = toml::from_str(&format!("type = \"{kind}\"\nsoft_shadows = false")).unwrap();
             assert!(!light_component(&hard).soft_shadows, "{kind}");
             assert_eq!(toml::from_str::<LightData>(&toml::to_string(&hard).unwrap()).unwrap(), hard);
+        }
+    }
+
+    #[test]
+    fn a_light_glows_far_off_unless_turned_off_and_says_so_only_when_off() {
+        for kind in ["point", "spot", "rectangle", "disc", "tube"] {
+            let plain: LightData = toml::from_str(&format!("type = \"{kind}\"")).unwrap();
+            assert!(light_component(&plain).far_glow, "{kind} glows far off unless told not to");
+            assert!(!toml::to_string(&plain).unwrap().contains("far_glow"));
+            let dark: LightData = toml::from_str(&format!("type = \"{kind}\"\nfar_glow = false")).unwrap();
+            assert!(!light_component(&dark).far_glow, "{kind}");
+            assert_eq!(toml::from_str::<LightData>(&toml::to_string(&dark).unwrap()).unwrap(), dark);
         }
     }
 

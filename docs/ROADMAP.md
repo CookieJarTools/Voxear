@@ -3790,11 +3790,18 @@ is worked out on the CPU, the same on every machine; drawing, culling and erosio
     chunks are worked out again only when something changed. In GrownPlants on High: block shadows 3.9 → 3.3 ms
     on the GPU, scene extraction 8.3 → 1.2 ms and block picking 2.6 → 1.1 ms of CPU a frame. Not yet 144 fps:
     the GPU frame is about 10.5 ms at 1080p, most of it block shadows and the far rings' triangles. Measured again
-    over an endless world of blocks at 1080p, the least of 600 frames: 8.1 ms on High (2.4M triangles), 9.6 ms on
-    Ultra (4.2M), of which drawing the blocks is 4.5 and 1.25 ms on High (lit, and depth first). Drawing the lit
-    blocks is mostly per pixel (2.5 ms of 6.7 at a quarter of the pixels), and the sun's soft shadow is the most
-    of that (1.5 ms; reflections 0.4, the blocks' own shading, lamps and haze under 0.15 each); half the shadow's
-    blocker reads (four texels a read) and fewer filter taps on narrow edges changed nothing measurable.
+    over GrownPlants' endless world of blocks at 1080p, the least of 600 frames, from a camera of its own 130 m up
+    at (300, -100), turned 200 degrees and 10 down, over trees, a hill and the rings to the horizon (the level's own
+    player stands with its head in the ground there, so its view is a wall, and every frame of it is cheap): 15.2 ms
+    on High (7.3M block triangles; lit blocks 8.1 ms, depth first 4.7) and 18.3 ms on Ultra (12.3M; 9.7 and 5.9).
+    The depth pass is the triangles, most of them near: the rings past 2 km are 1.4M of Ultra's and 1.1 ms. Of the
+    lit pass, lighting the blocks past 160 m is 2.7 ms and the sun's soft shadow 1.9 ms. Now the sun's shadows'
+    reach is looked up once, and not where a face is shaded, and where a pixel is wider than the soft edge the
+    shadow is one filtered tap: lit blocks 8.1 → 7.2 ms on High and 9.7 → 9.0 on Ultra, the frame 15.2 → 14.1-14.6
+    and 18.3 → 17.5. Still far from 144 fps (6.9 ms): what is left is near triangles in the depth pass (leaves are
+    leaves all the way in, every face between two leaf blocks drawn and cut out) and the lit pass's per-pixel cost;
+    a leaf's light through it read in one tap and contact shadows left out gained nothing measurable, the clouds'
+    shadow left out 0.2 ms.
   - ~~**Biome tints:**~~ done: a block's new **Tint** (None, Grass, Grass Top, Foliage) has its colour take the
     biome it stands in, from each biome's new grass and foliage tints, fading from one biome's to the next: the
     generator's biomes on a lattice every 4 blocks, each point averaged with those 3 each way round it
@@ -4324,10 +4331,13 @@ is worked out on the CPU, the same on every machine; drawing, culling and erosio
   2.9 s, and now its frames go on and the new world comes over about 14 frames, the slowest 33 ms: a pool grows
   once for every chunk coming (it staged 474 MB for 220) and takes 16 MB of them a frame, the old pool drawn until
   the new one has them all. Costs: a smooth world loads slower (three levels a chunk, Voxel Terrain 34 ms
-  to 67). Not done: the coarse rings made and kept on the GPU, as nothing but drawing needs them; coarser levels past
-  the chunks' fixed sides (resampled blocks); a frame's draws merged across a chunk's levels; ground
-  generated per metre rather than per block, as noise for caves and overhangs is worked out for every block under
-  the surface.
+  to 67). Measured and set aside, as the frame is not held up by them (GrownPlants' endless world on Ultra, 1080p):
+  the coarse rings made on the GPU would shorten its first load, the rings past 2 km taking 14 of its 22 s, but not
+  its frames (0.2 ms a frame of streaming on the main thread); coarser levels past the chunks' fixed sides would
+  draw fewer of the rings' triangles, all of those past 2 km 1.4M of 12.3M and 1.1 ms of the GPU's 18.3; a frame's
+  draws merged across a chunk's levels would save at most the indirect draws' own cost, under 0.3 ms a pass for
+  9,300 (a depth pass of them all over a wall took 0.29 ms). Not done: ground generated per metre rather than per
+  block, as noise for caves and overhangs is worked out for every block under the surface.
 - ~~**A coarser mesh for the GI's rays far off:**~~ done: a world of cubes' chunks 3 chunks and more from the camera
   are given to the GI's rays laid to cells of 2 blocks, and from 6 chunks to cells of 4, each corner of its faces
   moved to the nearest cell's and the faces left flat dropped, so the mesh stays closed and keeps its faces'

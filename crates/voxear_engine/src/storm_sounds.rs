@@ -19,7 +19,7 @@ use crate::audio::{Audio, Bus, Sound, VoiceId, VoiceParams};
 use crate::weather::Weather;
 
 /// How fast the sounds are made, a second.
-const RATE: u32 = 44_100;
+pub(crate) const RATE: u32 = 44_100;
 /// How long each loop is, in seconds.
 const RAIN_LOOP: f32 = 4.0;
 const WIND_LOOP: f32 = 8.0;
@@ -78,10 +78,10 @@ fn made_now() -> &'static Made {
 }
 
 /// Random numbers from a seed, the same each time.
-struct Noise(u64);
+pub(crate) struct Noise(u64);
 
 impl Noise {
-    fn next(&mut self) -> f32 {
+    pub(crate) fn next(&mut self) -> f32 {
         self.0 = self.0.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
         ((self.0 >> 40) as f32 / (1u64 << 24) as f32) * 2.0 - 1.0
     }
@@ -89,10 +89,10 @@ impl Noise {
 
 /// A filter that lets through what is lower than `hz` and softens the rest.
 #[derive(Clone, Copy, Default)]
-struct Low(f32);
+pub(crate) struct Low(f32);
 
 impl Low {
-    fn run(&mut self, x: f32, hz: f32) -> f32 {
+    pub(crate) fn run(&mut self, x: f32, hz: f32) -> f32 {
         let k = 1.0 - (-std::f32::consts::TAU * hz / RATE as f32).exp();
         self.0 += (x - self.0) * k;
         self.0
@@ -101,14 +101,14 @@ impl Low {
 
 /// What makes one of the sounds, a sample at a time, from noise, given the
 /// time; each channel has one of its own.
-trait Maker: Clone {
+pub(crate) trait Maker: Clone {
     fn sample(&mut self, noise: &mut Noise, t: f32) -> f32;
 }
 
 /// A sound of `seconds`, two channels each made by its own `maker` from
 /// noise of its own: a loop has its end laid over its start, so it goes
 /// round without a seam.
-fn stereo(seconds: f32, looped: bool, maker: impl Maker) -> Sound {
+pub(crate) fn stereo(seconds: f32, looped: bool, maker: impl Maker) -> Sound {
     let frames = (seconds * RATE as f32) as usize;
     let fade = if looped { RATE as usize / 2 } else { 0 };
     let channel = |seed: u64| {

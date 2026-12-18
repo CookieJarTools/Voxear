@@ -31,7 +31,7 @@ Add a **Storms** component to any Obj of the level, such as the one that holds i
 | Standing Storms | Great storms that never leave their place, each a wall of weather round a calm eye. They stand at seeded places, never within 2.5 km of the level's middle |
 | Seed | Another seed gives the level other storms; a script sets it as `Storms.Seed` |
 | Sea Look, Swell Height, Storm Whirlpools, Maelstroms, Night Glow | The sea under the weather: see [[Block Worlds#Rough seas]] |
-| Sounds | How loud the weather's own rain, wind, surf and thunder are, from 0 for none to 1 (see [[Weather#Sounds]]) |
+| Sounds | How loud the weather's own rain, wind, surf and thunder are, and the roar of waterfalls in worlds of blocks, from 0 for none to 1 (see [[Weather#Sounds]]) |
 
 A natural storm lives five to twelve minutes, drifts at 3 to 9 m/s, mostly the way the level's weather comes from, and comes on and dies away over the first and last third of its life.
 

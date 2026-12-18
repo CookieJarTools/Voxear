@@ -239,8 +239,8 @@ pub use print_ghost::{GHOST_GREEN, GHOST_RED, MAX_PRINT_GHOSTS, PrintGhost, Prin
 pub use smoke::{SMOKE_GRID, Smoke, SmokeBlast, SmokeCue, SmokeFill, SmokeHoles, SmokeShot, smoke_origin};
 pub use grass::{GrassLook, GrassTint, GroundCoverLook};
 pub use blocks::{
-    BlockCounts, BlockLight, BlockLook, BlockTints, BlockVoxels, GpuBlockMotion, GpuMotionKey, GpuMovingBlock, MAX_BLOCK_SURFACES,
-    MAX_MOTIONS, MAX_MOVING,
+    BlockCounts, BlockLight, BlockLook, BlockTints, BlockVoxels, FallFoot, GpuBlockMotion, GpuMotionKey, GpuMovingBlock, MAX_BLOCK_SURFACES,
+    MAX_MOTIONS, MAX_MOVING, fall_feet,
 };
 pub use terrain::{SurfaceLook, TerrainLook};
 pub use wind::{WindShape, WindZone, level_air, plants_wind};

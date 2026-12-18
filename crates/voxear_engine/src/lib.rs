@@ -79,6 +79,7 @@ pub mod world_areas;
 pub mod world_routes;
 pub mod post_scripts;
 pub mod smoke;
+pub mod fall_sounds;
 pub mod storm_sounds;
 pub mod storms;
 pub mod voxel_prints;

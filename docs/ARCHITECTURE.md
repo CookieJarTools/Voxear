@@ -1554,6 +1554,9 @@ sounds once from filtered noise (`Maker`: rain, wind, surf, near and far thunder
 and keeps three looping voices eased to `heard_at` the listener: the weather's rain and wind, the sea's roughness
 near its top, all by the Storms component's `sounds`, muffled under cover. A rise of `Weather::flash` from nothing
 queues a peal a few seconds on, nearer the sooner it comes.
+`fall_sounds::FallSounds`, run after it, makes a waterfall's roar the same way and keeps a 3D voice at the foot of
+each of the four falls nearest the listener (`voxear_render::fall_feet`, the splash's own list), matched to the
+last frame's by place so a voice stays with its fall, eased in and out.
 
 Scripts reach storms through one native call, `storm_call(what, id, numbers)`, and `storm_state` for the bytes
 of `StormsSaved`; a save of the scene keeps those bytes beside the blocks' edits.

@@ -2679,7 +2679,7 @@ pub(crate) fn record_opaque(
 /// reaches along x and z, falls landing side by side being one; and how
 /// high the fall stands over it, all in metres.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct FallFoot {
+pub struct FallFoot {
     pub at: Vec3,
     pub size: [f32; 2],
     pub high: f32,
@@ -2692,7 +2692,7 @@ const SPLASH_REACH: f32 = 96.0;
 
 /// The feet of the falls nearest `camera`, the nearest first, among the
 /// worlds of cubes: the splash at each is thrown up by `particles::gather`.
-pub(crate) fn fall_feet(world: &World, camera: Vec3) -> Vec<FallFoot> {
+pub fn fall_feet(world: &World, camera: Vec3) -> Vec<FallFoot> {
     use voxear_scene::{Destroying, Transform, WorldTransform};
     let side = CHUNK as i32;
     let mut feet: Vec<(f32, FallFoot)> = Vec::new();

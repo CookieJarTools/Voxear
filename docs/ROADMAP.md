@@ -3945,10 +3945,14 @@ is worked out on the CPU, the same on every machine; drawing, culling and erosio
     up, its pixels' motion that of the threads so they stay sharp; a still top keeps the sides a fall lands beside
     (`mesh::water_foam`) for foam fading out across the block; a chunk keeps where its falls land (`ChunkMesh::falls`)
     and `particles::gather` gives the eight nearest feet (`blocks::fall_feet`, falls side by side one foot) mist and
-    spray, neither simulated. Not done: a sound, a Voxel Terrain's falls, foam where a fall lands on water that stands
+    spray, neither simulated. A sound (`engine::fall_sounds`): a roar made from filtered noise, as the weather's,
+    looped at the feet of the four falls nearest the listener within 48 m (`voxear_render::fall_feet`), louder the
+    taller and wider the fall, eased in and out as they come and go, scaled by the Storms component's Sounds, listed
+    as Waterfall in the Audio panel. Not done: a Voxel Terrain's falls, foam where a fall lands on water that stands
     lower than its block. Tests: a fall's quads, its foot and the pool beside it; a long fall one quad from fourteen
     down; the splash's systems from a foot near the camera and none far off; the GPU drawing a fall whiter lower down,
-    changed a tenth of a second on, with foam by its foot.
+    changed a tenth of a second on, with foam by its foot; the roar's loop and loudness, heard from a fall's foot and
+    dying away out of reach.
     After a first look: still water spreads over water (falling water only over ground), so a lake runs into a hole
     dug beside it, and a block between two sources becomes one; a Voxel Terrain's water is smooth, its surface made
     by surface nets over a field of water's and ground's depths, faces only where water meets air, a generated sea's

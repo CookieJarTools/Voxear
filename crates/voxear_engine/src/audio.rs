@@ -549,6 +549,8 @@ pub struct GameAudio {
     ducking: Ducking,
     /// The weather's rain, wind, surf and thunder.
     storm: crate::storm_sounds::StormSounds,
+    /// The roar of the waterfalls nearest the listener.
+    falls: crate::fall_sounds::FallSounds,
     /// Sound heard by rays traced on the GPU, with ray-traced audio on.
     pub tracer: crate::sound_tracing::SoundTracer,
     /// The level's baked reverb probes, when it has them.
@@ -612,6 +614,7 @@ impl GameAudio {
             shots: HashMap::new(),
             ducking: Ducking::default(),
             storm: crate::storm_sounds::StormSounds::default(),
+            falls: crate::fall_sounds::FallSounds::default(),
             tracer: crate::sound_tracing::SoundTracer::default(),
             reverb_probes: None,
         }
@@ -745,6 +748,8 @@ impl GameAudio {
         }
         voxear_core::profile_scope!("Storm");
         self.storm.update(&mut self.audio, world, dt);
+        voxear_core::profile_scope!("Falls");
+        self.falls.update(&mut self.audio, world, dt);
     }
 
     /// Gives the mixer how the listener's room rings, as Steam Audio last
@@ -1012,6 +1017,9 @@ impl GameAudio {
                     }
                     None if report.id == self.preview => (None, "Preview".to_string(), self.preview_path.clone()),
                     None if self.storm.voices().contains(&report.id) => (None, "Weather".to_string(), String::new()),
+                    None if self.falls.voices().iter().any(|(voice, _)| *voice == report.id) => {
+                        (None, "Waterfall".to_string(), String::new())
+                    }
                     None => (None, "One-shot".to_string(), path(self.shots.get(&report.id).copied())),
                 };
                 HeardVoice { report, source, name, sound }
@@ -1025,6 +1033,7 @@ impl GameAudio {
     /// and puts the volumes scripts set back to full for the next run.
     pub fn stop_game(&mut self) {
         self.storm.quiet(&mut self.audio);
+        self.falls.quiet(&mut self.audio);
         self.audio.stop_game();
         self.sources.clear();
         self.set_reverb(false);

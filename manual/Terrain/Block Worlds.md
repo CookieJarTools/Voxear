@@ -318,6 +318,8 @@ Water flows. Each block of water you place is a **source**: it stays full and ne
 
 Falling water shows that it falls. White threads run down its sides: few at its top, where it is still a sheet, and most of it lower down, where it has broken up. Where it lands, mist hangs over its foot and spray is thrown up from it, more the taller the fall, and where it lands in water, foam is churned up beside it. The mist and spray show for the eight falls nearest the camera, within about a hundred metres.
 
+Falls are heard too: a roar from where each lands, louder the taller and wider the fall, for the four nearest the listener within about fifty metres. The sound is the engine's own, made as the game starts, and as loud as the Storms component's **Sounds** says, as the weather's are (see [[Storms]]). The Audio panel lists each as **Waterfall**.
+
 Water flows five blocks a second, the same on every machine, both in play and in the editor as you build; while a game is paused, it stands still. It starts wherever something changes, so a generated sea stays as it was made until you dig into it or build beside it. It stays within the chunks its world reaches: at the world's edge it stops as if at a wall. Saving keeps the water where it has run to.
 
 For a sea, pick a block of water as the **Sea block** of generated ground: the air below the generator's sea level is filled with it.

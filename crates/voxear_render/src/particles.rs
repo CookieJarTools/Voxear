@@ -178,6 +178,39 @@ impl ParticleTrails {
     }
 }
 
+/// How a Particle System's texture is laid along its ribbon, the
+/// picture's left to right running along it and its top to bottom across.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RibbonPicture {
+    /// No picture: soft at its edges, coloured as its particles are.
+    #[default]
+    Off,
+    /// Once along its whole length, from its Obj to its oldest end, riding
+    /// with the particles as they age: a comet's tail, a sword's swing.
+    Stretch,
+    /// Once between each particle and the next, repeating along it: a
+    /// chain, footprints, a lightning bolt's links.
+    Tile,
+}
+
+impl RibbonPicture {
+    pub const ALL: [Self; 3] = [Self::Off, Self::Stretch, Self::Tile];
+
+    fn is_off(&self) -> bool {
+        *self == Self::Off
+    }
+
+    /// As the editor shows it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Off => "Off",
+            Self::Stretch => "Stretch",
+            Self::Tile => "Tile",
+        }
+    }
+}
+
 /// How many points of its way a particle with a trail keeps
 /// (`PARTICLE_TRAIL_POINTS` in the shaders), and how many particles' room
 /// in the pool they take, three points to a particle's.
@@ -394,6 +427,9 @@ pub struct ParticleSystem {
     /// How wide a tail or the ribbon is, against the particles.
     #[serde(skip_serializing_if = "is_trail_width")]
     pub trail_width: f32,
+    /// Its texture laid along its ribbon, where its Trails are a Ribbon.
+    #[serde(skip_serializing_if = "RibbonPicture::is_off")]
+    pub ribbon_picture: RibbonPicture,
     /// A mesh each particle is drawn as, tumbling as it spins, as wide as
     /// its size across, in place of a flat picture: debris, shell cases,
     /// stones. A built-in one, or one of the project's models.
@@ -1060,6 +1096,7 @@ impl Default for ParticleSystem {
             trails: ParticleTrails::Off,
             trail_time: TRAIL_TIME,
             trail_width: TRAIL_WIDTH,
+            ribbon_picture: RibbonPicture::Off,
             mesh: None,
             effect: None,
             graph: None,
@@ -2022,6 +2059,9 @@ pub(crate) const COLLIDE_GROUND: u32 = 1 << 19;
 pub(crate) const COLLIDE_RAYS: u32 = 1 << 20;
 /// Put into the fog volume, not drawn.
 const FOG: u32 = 1 << 21;
+/// Its texture laid along its ribbon: once along it, or once a piece.
+const RIBBON_STRETCH: u32 = 1 << 22;
+const RIBBON_TILE: u32 = 1 << 23;
 /// Its room in the pool holds none of its own particles yet: only for the
 /// pass that steps them.
 pub(crate) const FRESH: u32 = 32;
@@ -2054,6 +2094,8 @@ pub(crate) fn gpu(
         (system.blend == ParticleBlend::Distortion, DISTORTS),
         (system.trails == ParticleTrails::Particles, TRAILS),
         (system.trails == ParticleTrails::Ribbon, RIBBON),
+        (system.trails == ParticleTrails::Ribbon && system.ribbon_picture == RibbonPicture::Stretch, RIBBON_STRETCH),
+        (system.trails == ParticleTrails::Ribbon && system.ribbon_picture == RibbonPicture::Tile, RIBBON_TILE),
         (system.trails == ParticleTrails::Ribbon && sending(system, time - started, playback.stopped.map(|s| s - started)), RIBBON_FED),
     ];
     let flags = flags

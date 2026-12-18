@@ -43,7 +43,7 @@ use voxear_engine::{
 use voxear_render::{
     Camera, Foliage, FoliageInteraction, Impostors, Light, LightKind, LodGroup, LodLevel, LodMeasure, MAX_TRANSITIONS, MeshRenderer, Portal, PostVolume, ProbeResolution, ProbeUpdate, ReflectionProbe, Renderer,
     ModelRenderer, Ocean, Season, Seasons, SkyBody, VolumeShape, Weather, WindShape, WindSource, WindZone, DryArea, DryShape, Liquid, Pool, Stream,
-    BuiltinMesh, BuiltinTexture, EffectRef, EmitShape, ForceField, ForceKind, ParticleBlend, ParticleMesh, DistortionShape, ParticleTexture, ParticleTrails, Starter, ParticleCollision, ParticleSpace, ParticleSystem,
+    BuiltinMesh, BuiltinTexture, EffectRef, EmitShape, ForceField, ForceKind, ParticleBlend, ParticleMesh, DistortionShape, ParticleTexture, ParticleTrails, RibbonPicture, Starter, ParticleCollision, ParticleSpace, ParticleSystem,
 };
 use voxear_scene::{BehaviourSpec, Behaviours, Name, Parent, SceneComponents, Switch};
 use voxear_terrain::generate::{CaveExit, CaveMode, CaveShape, RoomForm};
@@ -654,6 +654,7 @@ pub enum Prop {
     ParticleTrails,
     ParticleTrailTime,
     ParticleTrailWidth,
+    ParticleRibbonPicture,
     /// Whether scripts hear of its particles' strikes.
     ParticleHitEvents,
     ParticleSheltered,
@@ -1411,6 +1412,7 @@ impl Prop {
             | Prop::ParticleTrails
             | Prop::ParticleTrailTime
             | Prop::ParticleTrailWidth
+            | Prop::ParticleRibbonPicture
             | Prop::ParticleHitEvents
             | Prop::ParticleSheltered
             | Prop::ParticleUpright
@@ -1916,6 +1918,7 @@ impl Prop {
             Prop::ParticleTrails => "trails",
             Prop::ParticleTrailTime => "trail_time",
             Prop::ParticleTrailWidth => "trail_width",
+            Prop::ParticleRibbonPicture => "ribbon_picture",
             Prop::ParticleHitEvents => "hit_events",
             Prop::ParticleSheltered => "sheltered",
             Prop::ParticleUpright => "upright",
@@ -2964,7 +2967,11 @@ pub fn props(world: &World, entity: Entity, part: &Part, types: &ScriptTypes) ->
             props.extend(match system.trails {
                 ParticleTrails::Off => vec![],
                 ParticleTrails::Particles => vec![Prop::ParticleTrailTime, Prop::ParticleTrailWidth],
-                ParticleTrails::Ribbon => vec![Prop::ParticleTrailWidth],
+                // A picture along the ribbon, where it has one.
+                ParticleTrails::Ribbon if system.texture.is_builtin(BuiltinTexture::Dot) => {
+                    vec![Prop::ParticleTrailWidth]
+                }
+                ParticleTrails::Ribbon => vec![Prop::ParticleTrailWidth, Prop::ParticleRibbonPicture],
             });
             props.push(Prop::ParticleGraph);
             props.extend(crate::particle_fx_props::graph_props(world, &system));
@@ -3406,6 +3413,7 @@ pub fn label(prop: &Prop) -> String {
         Prop::ParticleTrails => "Trails",
         Prop::ParticleTrailTime => "Trail Time",
         Prop::ParticleTrailWidth => "Trail Width",
+        Prop::ParticleRibbonPicture => "Ribbon Picture",
         Prop::ParticleHitEvents => "Hit Events",
         Prop::ParticleSheltered => "Sheltered",
         Prop::ParticleUpright => "Upright",
@@ -4650,6 +4658,7 @@ pub fn get(game: &Game, types: &ScriptTypes, entity: Entity, prop: &Prop) -> Opt
         | Prop::ParticleTrails
         | Prop::ParticleTrailTime
         | Prop::ParticleTrailWidth
+        | Prop::ParticleRibbonPicture
         | Prop::ParticleHitEvents
         | Prop::ParticleSheltered
         | Prop::ParticleUpright
@@ -7458,6 +7467,10 @@ fn particle_value(system: &ParticleSystem, prop: &Prop) -> Option<Value> {
         }
         Prop::ParticleTrailTime => Value::Number(system.trail_time),
         Prop::ParticleTrailWidth => Value::Number(system.trail_width),
+        Prop::ParticleRibbonPicture => {
+            let index = RibbonPicture::ALL.iter().position(|p| *p == system.ribbon_picture).unwrap_or(0);
+            choice(index, RibbonPicture::ALL.iter().map(|p| p.name()).collect())
+        }
         Prop::ParticleHitEvents => Value::Toggle(system.hit_events),
         Prop::ParticleSheltered => Value::Toggle(system.sheltered),
         Prop::ParticleUpright => Value::Toggle(system.upright),
@@ -7557,6 +7570,9 @@ fn set_particle(system: &mut ParticleSystem, prop: &Prop, value: Value) {
         }
         (Prop::ParticleTrailTime, Value::Number(n)) => system.trail_time = n.max(0.01),
         (Prop::ParticleTrailWidth, Value::Number(n)) => system.trail_width = n.max(0.0),
+        (Prop::ParticleRibbonPicture, Value::Choice(index, _)) => {
+            system.ribbon_picture = RibbonPicture::ALL.get(index).copied().unwrap_or_default();
+        }
         (Prop::ParticleHitEvents, Value::Toggle(on)) => system.hit_events = on,
         (Prop::ParticleSheltered, Value::Toggle(on)) => system.sheltered = on,
         (Prop::ParticleUpright, Value::Toggle(on)) => system.upright = on,
@@ -8180,6 +8196,11 @@ mod tests {
         assert!(set_component(&mut world, entity, &Prop::ParticleTrails, Value::Choice(2, Vec::new())));
         assert_eq!(world.get::<ParticleSystem>(entity).unwrap().trails, ParticleTrails::Ribbon);
         assert!(shown(&world).contains(&Prop::ParticleTrailWidth) && !shown(&world).contains(&Prop::ParticleTrailTime));
+        // A ribbon with a picture lays it along itself.
+        let pictured = !world.get::<ParticleSystem>(entity).unwrap().texture.is_builtin(BuiltinTexture::Dot);
+        assert_eq!(shown(&world).contains(&Prop::ParticleRibbonPicture), pictured);
+        assert!(set_component(&mut world, entity, &Prop::ParticleRibbonPicture, Value::Choice(2, Vec::new())));
+        assert_eq!(world.get::<ParticleSystem>(entity).unwrap().ribbon_picture, RibbonPicture::Tile);
         assert!(set_component(&mut world, entity, &Prop::ParticleTrails, Value::Choice(1, Vec::new())));
         assert!(shown(&world).contains(&Prop::ParticleTrailTime));
         assert!(set_component(&mut world, entity, &Prop::ParticleTrailTime, Value::Number(-2.0)));

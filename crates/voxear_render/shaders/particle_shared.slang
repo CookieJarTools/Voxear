@@ -43,6 +43,9 @@ struct ParticleOut
     nointerpolation float heat : HEAT;
     // How much of its opacity shows here, from 0 to 1: all of it but along a trail, which fades from point to point.
     float fade : FADE;
+    // A picture laid along a ribbon (PARTICLES_RIBBON_STRETCH, _TILE): 1 where corner.y is how far along it, in
+    // pictures, which the picture's left to right runs along; 0 for a picture laid over its quad.
+    nointerpolation uint along : ALONG;
 };
 
 // When slot `slot` of `system` last set out a particle, up to the system's
@@ -168,6 +171,7 @@ ParticleOut particleNone(ParticleSystem system, float2 corner)
     output.tile = float4(0.0, 0.0, 1.0, 1.0);
     output.tileNext = float4(0.0, 0.0, 1.0, 1.0);
     output.blend = 0.0;
+    output.along = 0;
     output.lightMap = NO_TEXTURE;
     output.sixLit = 0;
     output.lightRight = 0.0;
@@ -319,6 +323,7 @@ ParticleOut particlePlaceGoing(Frame* frame, ParticleSystem system, float3 world
     output.tile = float4(float2(picture % tiles.x, picture / tiles.x) * share, share);
     output.tileNext = float4(float2(next % tiles.x, next / tiles.x) * share, share);
     output.blend = playing && next != picture ? saturate(played - float(picture)) : 0.0;
+    output.along = 0;
 
     float4 centre = transform(frame->viewProj, float4(world, 1.0));
     bool lit = (system.flags & PARTICLES_LIT) != 0;
@@ -403,6 +408,16 @@ float4 particleFragment(ParticleOut input) : SV_Target0
     if (input.texture != NO_TEXTURE)
     {
         float2 within = float2(input.corner.x, -input.corner.y) * 0.5 + 0.5;
+        if (input.along != 0)
+        {
+            // Along a ribbon: its left to right along it, as many times as corner.y counts, its top to bottom across;
+            // kept half a pixel inside its picture's ends, as the picture beside it in a sheet would bleed in there.
+            uint width;
+            uint height;
+            textures[NonUniformResourceIndex(input.texture)].GetDimensions(width, height);
+            float inset = 0.5 / max(float(width) * input.tile.z, 1.0);
+            within = float2(clamp(frac(input.corner.y), inset, 1.0 - inset), input.corner.x * 0.5 + 0.5);
+        }
         float4 picture = sampleTexture(input.texture, input.tile.xy + within * input.tile.zw);
         if (input.blend > 0.0)
         {

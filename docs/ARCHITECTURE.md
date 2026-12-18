@@ -4096,7 +4096,13 @@ sent out, so it is a strip from each to the next, and on to the Obj while it is 
 the particles' own pixel shader as strips turned to the camera along their length, each corner coloured and lit
 as its particle is; how much shows is the one thing that varies along a piece, so it alone is interpolated. A
 strip thinner on screen than a couple of pixels is drawn that wide and as much fainter, since a line thinner
-than that breaks into dots as it moves.
+than that breaks into dots as it moves. A ribbon may lay its system's texture along it (`RibbonPicture`, flags
+`PARTICLES_RIBBON_STRETCH` and `_TILE`): each corner then carries how far along it is, in pictures, in its
+quad's `corner.y`, interpolated, and `along` tells the pixel shader to read the picture's left to right along
+that, wrapped, and its top to bottom across. **Stretch** counts a point's age through its life, so the picture
+runs once from the Obj to the oldest end and rides with the particles; **Tile** lays a whole picture over each
+piece, from each particle to the next, its own quad, so no picture wraps round inside one: a running count
+wrapped in the pixel shader seamed where it wrapped, the picture's smallest level read across the jump.
 
 **Mesh particles** *(implemented)*. A system with a Mesh draws an instance a particle, the vertex shader reading
 the particle as the flat ones do (`particleNow`, from the pool or from its age), scaling the mesh so its bounding
@@ -4251,7 +4257,7 @@ state (`SystemState`) and distance, which the Profiler's side list shows with a 
 - **Physics.** Particles stay visual only: gameplay gets hit events a frame or two late for sounds and
   marks, effects start on every machine by RPC with a seed, and a server simulates none.
 - **Drawing.** Flipbooks blended by motion vectors; lighting worked out once a particle rather than once a
-  corner; anti-aliasing told about fast flat particles; a picture along a ribbon; a
+  corner; anti-aliasing told about fast flat particles; a
   coarser LOD for far mesh particles, and their shadows.
 - **Scripts.** An event when an effect has finished.
 - **Scaling.** Far systems stepping every other frame, the least significant thinned first when over budget,

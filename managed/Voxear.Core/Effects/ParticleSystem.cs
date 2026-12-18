@@ -301,6 +301,21 @@ public readonly struct ParticleSystem : IEquatable<ParticleSystem>, IObjComponen
 		set { Set(NativeParticles.TrailWidth, value); }
 	}
 
+	/// <summary>Its texture laid along its ribbon, where its Trails are a Ribbon: once along it, or once a piece.</summary>
+	public RibbonPicture RibbonPicture
+	{
+		get
+		{
+			return Whole()?["ribbon_picture"]?.GetValue<string>() switch
+			{
+				"stretch" => RibbonPicture.Stretch,
+				"tile" => RibbonPicture.Tile,
+				_ => RibbonPicture.Off,
+			};
+		}
+		set { ChangeWhole("ribbon_picture", value.ToString().ToLowerInvariant()); }
+	}
+
 	/// <summary>What its particles are drawn with: a built-in texture, or one of the project's pictures.</summary>
 	public ParticleTexture Texture
 	{

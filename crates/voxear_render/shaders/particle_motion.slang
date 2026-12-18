@@ -53,6 +53,10 @@ static const uint PARTICLE_EVENT_DEATH = 2;
 static const uint PARTICLE_EVENT_HIT = 3;
 // Its particles thicken the fog volume rather than being drawn (particles.slang's fogMain).
 static const uint PARTICLES_FOG = 1u << 21;
+// Its texture laid along its ribbon (particles.slang's ribbonVertex): once from its Obj to its oldest end, or once
+// between each particle and the next.
+static const uint PARTICLES_RIBBON_STRETCH = 1u << 22;
+static const uint PARTICLES_RIBBON_TILE = 1u << 23;
 // How fast a simulated mesh particle must be going, in metres a second, to tumble at its system's full Spin: slower,
 // it turns less, and at rest not at all. How far it has turned is kept in the low half of its number
 // (PARTICLE_TURNED), in 65536ths of a turn, which leaves the high half to pick its random numbers.

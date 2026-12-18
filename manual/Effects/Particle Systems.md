@@ -160,7 +160,9 @@ A ribbon is for the streak behind a spell, a blade or a rocket. Put the system o
 
 **Trail Width** is how wide a tail or the ribbon is, against the particles: 1 as wide as they are.
 
-Trails are coloured and lit as their particles are, and drawn soft-edged without the Texture. A particle with a tail takes the room of six in the [budget](#the-particle-budget). A ribbon takes no more than its particles.
+A ribbon can lay the system's **Texture** along itself with **Ribbon Picture**: **Stretch** draws the picture once along the whole ribbon, from the Obj to its oldest end, moving with the particles as they age, for a comet's tail or a sword's swing; **Tile** draws it once between each particle and the next, for a chain or a bolt's links. The picture's left to right runs along the ribbon and its top to bottom across, so draw it lying on its side. From a script, `system.RibbonPicture`.
+
+Trails are coloured and lit as their particles are, and otherwise drawn soft-edged without the Texture. A particle with a tail takes the room of six in the [budget](#the-particle-budget). A ribbon takes no more than its particles.
 
 ## Particle graphs
 

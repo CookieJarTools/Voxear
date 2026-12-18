@@ -277,11 +277,15 @@ static const float TRAIL_LEAST = 1.25;
 
 // A corner of a trail: `here` on its way, which runs along `way` there, `wide` across, on the side `side` of it
 // (-1 or 1), showing `fade` of the opacity of its particle, which is `point.age` old. Coloured and lit as the
-// particle is, there; drawn without its picture, soft at its edges, turned to face the camera along its length.
-ParticleOut trailPlace(Frame* frame, ParticleSystem system, float3 here, float3 way, float wide, float side, float fade, ParticleNow point)
+// particle is, there; drawn without its picture, soft at its edges, turned to face the camera along its length; or,
+// `along` 0 or more, with its picture laid along it, `along` pictures from its start here.
+ParticleOut trailPlace(Frame* frame, ParticleSystem system, float3 here, float3 way, float wide, float side, float fade, ParticleNow point, float along = -1.0)
 {
     ParticleSystem plain = system;
-    plain.texture = NO_TEXTURE;
+    if (along < 0.0)
+    {
+        plain.texture = NO_TEXTURE;
+    }
     plain.stretch = 0.0;
     plain.flags &= ~(PARTICLES_SIX_WAY | PARTICLES_HEAT);
     uint h = point.h;
@@ -308,6 +312,11 @@ ParticleOut trailPlace(Frame* frame, ParticleSystem system, float3 here, float3 
     output.depth = clipViewDepth(frame, clip);
     output.fade = output.color.a * fade;
     output.color.a = 1.0;
+    if (along >= 0.0 && output.texture != NO_TEXTURE)
+    {
+        output.corner.y = along;
+        output.along = 1;
+    }
     return output;
 }
 
@@ -417,7 +426,18 @@ ParticleOut ribbonVertex(uint vertexId : SV_VertexID)
         before = beyond.at;
     }
     float wide = particleWide(system, here.aged, here.h) * system.trailWidth;
-    return trailPlace(frame, system, here.at, after - before, wide, corner.x, 1.0, here);
+    // Its picture: from the Obj, as young as it is, to the oldest end, just short of a second time round; or a
+    // whole picture a piece, each piece its own quad, so none wraps round within one and seams.
+    float along = -1.0;
+    if ((system.flags & PARTICLES_RIBBON_STRETCH) != 0)
+    {
+        along = min(here.aged, 0.999);
+    }
+    else if ((system.flags & PARTICLES_RIBBON_TILE) != 0)
+    {
+        along = later ? 0.999 : 0.0;
+    }
+    return trailPlace(frame, system, here.at, after - before, wide, corner.x, 1.0, here, along);
 }
 
 // A corner of a particle drawn as a mesh.

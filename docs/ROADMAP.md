@@ -3047,6 +3047,12 @@ plain C# in a package (see Packages). They build on input and physics (M4) and, 
   the nearest first; the vertex shader reads its particles through the order. No setting: `ParticleSorting(false)`
   as a resource turns it off, for comparing. Tests: the rule; on a GPU, a stream rising at the camera shows its
   nearest particle in front, and its last sent out with sorting off.
+- **A picture along a ribbon ✅.** A Particle System whose **Trails** are a **Ribbon** and that has a Texture
+  lays it along the ribbon by its **Ribbon Picture**: **Stretch** once from the Obj to the oldest end, riding with
+  the particles, or **Tile** once between each particle and the next. The picture's left to right runs along the
+  ribbon, its top to bottom across. `system.RibbonPicture` in C#, `ribbon_picture` from `vox editor call`.
+  Tests: the Inspector's row; the C# field; on a GPU, the Puff tiled along a carried ribbon breaks into puffs and
+  stretched along it stays one.
 - **Particles in the fog volume ✅.** A Particle System's **Fog Volume** puts its particles into the fog where it
   is drawn as a volume, in place of drawing them: mist, dust and lingering smoke lit as the fog is, with the
   sun's shafts through them and lamps glowing in them. A compute pass adds each particle into the froxels it
@@ -3114,7 +3120,7 @@ plain C# in a package (see Packages). They build on input and physics (M4) and, 
   bending a picture.
 - Particles, still to come, in this order (the design is in [ARCHITECTURE.md](ARCHITECTURE.md#particles)):
   - flipbooks blended by motion vectors, and anti-aliasing told about
-    fast flat particles; a picture along a ribbon; a mesh's LODs and shadows for
+    fast flat particles; a mesh's LODs and shadows for
     mesh particles
   - decals on hit, shadows cast by particles, blending in any order
 

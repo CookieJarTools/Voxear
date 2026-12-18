@@ -6729,6 +6729,24 @@ fn sparks_draw_tails_behind_them_and_a_ribbon_joins_a_moving_systems_particles()
     let ((dotted, dots_across), (covered, across)) = (bright_columns(&apart, &empty), bright_columns(&ribbon, &empty));
     assert!(dots_across > 250 && dotted * 2 < dots_across, "sparks with gaps between: {dotted} columns of {dots_across}");
     assert!(across > 250 && covered * 100 >= across * 98, "one unbroken ribbon: {covered} columns of {across}");
+
+    // The Puff laid along it: tiled, a puff a piece with the gaps between their soft ends; stretched, one puff
+    // along the whole of it, unbroken.
+    use voxear_render::{BuiltinTexture, ParticleTexture, RibbonPicture};
+    let puffed = ParticleSystem { texture: ParticleTexture::Builtin(BuiltinTexture::Puff), ..joined };
+    let tile = ParticleSystem { ribbon_picture: RibbonPicture::Tile, ..puffed };
+    let stretch = ParticleSystem { ribbon_picture: RibbonPicture::Stretch, ..puffed };
+    let (tiled, _) = simulated_render(tile, 60, |_| {}, carried).unwrap();
+    let (stretched, _) = simulated_render(stretch, 60, |_| {}, carried).unwrap();
+    keep_image("particles ribbon tiled.png", &tiled);
+    keep_image("particles ribbon stretched.png", &stretched);
+    let runs = |pixels: &[u8]| {
+        let bright = |x: u32| (0..360u32).any(|y| rgb_at(pixels, (x, y))[0] > rgb_at(&empty, (x, y))[0] + 40);
+        (1..640u32).filter(|&x| bright(x) && !bright(x - 1)).count()
+    };
+    let (pieces, whole) = (runs(&tiled), runs(&stretched));
+    assert!(pieces >= 5, "a puff a piece along the ribbon: {pieces} runs of bright columns");
+    assert!(whole <= 2, "one puff along the whole ribbon: {whole} runs of bright columns");
 }
 
 /// The scene `floor_render` draws, with `systems` at the fountain's foot, two seconds of frames after they started.

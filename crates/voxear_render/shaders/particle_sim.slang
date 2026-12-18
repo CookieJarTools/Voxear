@@ -4,8 +4,8 @@
 // the main view's passes, once its depth is drawn. A
 // system has a run of the pool to itself and fills it in a ring, each new
 // particle taking the place of its oldest, which has died by then; so
-// nothing is counted or sorted, and particles are drawn in the order they
-// were sent out. The pass steps whole chunks of the pool, only those of
+// nothing is counted, and particles are drawn in the order they were sent
+// out, unless their blending needs them sorted (particles.slang's sortMain). The pass steps whole chunks of the pool, only those of
 // systems that have particles out.
 //
 // A new particle may be older than nothing: one sent out part way through

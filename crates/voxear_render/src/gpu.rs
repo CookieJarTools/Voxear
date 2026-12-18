@@ -1448,6 +1448,9 @@ pub struct GpuBuffers {
     /// their places among the instances (see `plant_voxels`).
     pub plant_voxels: u64,
     pub plant_voxel_list: u64,
+    /// The order this view draws the particles of each sorted system in, a
+    /// run of `particles::MOST_SORTED` a system (see `particles::sorts`).
+    pub particle_order: u64,
 }
 
 /// A plant of a Foliage as the GPU keeps it, 32 bytes where its instance
@@ -1741,7 +1744,10 @@ pub struct GpuParticleSystem {
     /// ramp, a key to a row, `[where, red, green, blue]`.
     pub heat: f32,
     pub heat_keys: u32,
-    pub _heat_pad: [u32; 2],
+    /// Where its particles' order starts in the view's order list, for a
+    /// system whose particles are sorted.
+    pub sort_first: u32,
+    pub _heat_pad: u32,
     pub heat_ramp: [[f32; 4]; 8],
 }
 
@@ -2022,7 +2028,7 @@ mod tests {
         assert_eq!(size_of::<GpuDdgi>(), 32 * DDGI_CASCADES + 32 + 48);
         assert_eq!(size_of::<GpuLighting>(), lighting);
         assert_eq!(size_of::<GpuPost>(), post);
-        assert_eq!(size_of::<GpuBuffers>(), 91 * 8);
+        assert_eq!(size_of::<GpuBuffers>(), 92 * 8);
         assert_eq!(size_of::<GpuPlant>(), 32);
         assert_eq!(size_of::<GpuPlantKind>(), 64 + 32 + 16);
         assert_eq!(size_of::<GpuPlantJob>(), 32);

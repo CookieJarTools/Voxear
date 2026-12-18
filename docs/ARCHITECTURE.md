@@ -4089,6 +4089,18 @@ then the rest over them. A spark deep in near smoke therefore shows through it, 
 rule over a setting: soft particles that size show no difference, and a hard-edged one (Softness 0) is never
 halved. `ParticleHalfSize(false)` as a resource of the world turns it off, for comparing.
 
+**Sorting** *(implemented)*. Alpha particles cover what is drawn before them, so a system's are drawn the farthest
+first; added light and distortion add up the same in any order, meshes hide one another by depth and a ribbon is
+one strip, so those are not sorted (`particles::sorts`). Where the frame's systems are gathered, up to 32 of them,
+the nearest first, each of no more than 2,048 particles, get a run of the view's order list and the flag
+`PARTICLES_SORTED`; its start rides in the system's `sortFirst`. A compute pass (`particles.slang`'s `sortMain`),
+after the step and before drawing, gives each one workgroup: every place's distance along the view beside it in
+the workgroup's memory, a bitonic sort, and the places written out in order. The vertex shader reads a particle's
+place through the list. Chose one workgroup a system over sorting the whole frame's particles together: systems
+are already drawn the farthest first, a sort the size of one system fits in a workgroup's memory with no passes
+between, and what costs is only what needs it. Particles of two systems that overlap still draw a system at a
+time. `ParticleSorting(false)` turns it off, for comparing.
+
 **Played at a place** *(implemented)*. A game's effects mostly happen where something lands or fires, so
 `Particles.Play(effect, position)` asks for no Obj beforehand. The engine makes one
 (`voxear_engine::particles::play`): a Particle System that plays the effect, started now, marked `PlayedEffect`,
@@ -4141,8 +4153,7 @@ in sRGB both ways, as colours do.
 - **More in an effect.** Sub-emitters and events, and values an effect shows on the Particle System that plays
   it.
 - **Drawing.** Flipbooks blended by motion vectors; lighting worked out once a particle rather than once a
-  corner; mist, dust and lingering smoke put into the fog volume; sorting only where blending needs it, and
-  anti-aliasing told about fast flat particles; a picture along a ribbon; a
+  corner; mist, dust and lingering smoke put into the fog volume; anti-aliasing told about fast flat particles; a picture along a ribbon; a
   coarser LOD for far mesh particles, and their shadows.
 - **Scripts.** Bursts sent out at a place from a system already playing, values an effect shows for a play to
   set, and an event when an effect has finished.

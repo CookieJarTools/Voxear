@@ -225,6 +225,9 @@ pub struct Frame {
     /// after glass; and the pool the simulated ones' particles are in.
     pub particles: Vec<crate::particles::Drawn>,
     pub particle_pool: Option<BufferId>,
+    /// The order list the sorted systems' particles are sorted into, when
+    /// any are.
+    pub particle_order: Option<BufferId>,
     /// The simulated particles' step, in the view that records it.
     pub particle_step: Option<crate::particles::Step>,
     /// How many drops the sea's spray has, listed after the Particle Systems.
@@ -1116,10 +1119,11 @@ pub fn record(
         let spray = frame.spray.filter(|_| !sea_images.is_empty());
         sampled.extend(sea_images);
         let clusters = draws.clusters;
-        let pool = frame.particle_pool;
+        let (pool, order) = (frame.particle_pool, frame.particle_order);
         let index_buffer = draws.index_buffer;
+        let extent = frame.extent;
         let particle_targets =
-            crate::particles::Targets { hdr, velocity, depth, sampled, clusters, pool, index_buffer, extent: frame.extent };
+            crate::particles::Targets { hdr, velocity, depth, sampled, clusters, pool, order, index_buffer, extent };
         let (counts, rapids) = (frame.particles.clone(), frame.rapids.clone());
         let step = frame.particle_step;
         particles = Some(crate::particles::Draw { step, counts, spray, rapids, targets: particle_targets });

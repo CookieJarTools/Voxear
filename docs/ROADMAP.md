@@ -2975,6 +2975,12 @@ plain C# in a package (see Packages). They build on input and physics (M4) and, 
   their colour ran to white over their lives. Tests: a bake whole at its base and in tongues at its top with
   nothing cold showing; the Inspector's row; the C# field; on a GPU, one of the Bonfire's flames orange and taller
   than wide.
+- **Particle sorting ✅.** Alpha particles are drawn the farthest first, so a near puff covers a far one whatever
+  order they were sent out in. Only where blending needs it: Additive and Distortion particles, meshes and ribbons
+  are not sorted. A compute pass sorts each system of up to 2,048 particles in one workgroup, 32 systems a view,
+  the nearest first; the vertex shader reads its particles through the order. No setting: `ParticleSorting(false)`
+  as a resource turns it off, for comparing. Tests: the rule; on a GPU, a stream rising at the camera shows its
+  nearest particle in front, and its last sent out with sorting off.
 - **Trails and mesh particles ✅.** A Particle System's **Trails**: **Particles** draws each a tail along the way
   it has come, a strip through the last 15 points of it, which the step keeps after the system's particles in
   the pool, one a tick of the trail's clock, so a tail is as long in seconds as **Trail Time** says whatever the
@@ -3037,7 +3043,7 @@ plain C# in a package (see Packages). They build on input and physics (M4) and, 
 - Particles, still to come, in this order (the design is in [ARCHITECTURE.md](ARCHITECTURE.md#particles)):
   - collision with what is out of view: the ground and colliders, and the scene's rays
   - sub-emitters and events; values an effect shows on the Particle System that plays it
-  - sorting, particles in the fog volume, flipbooks blended by motion vectors, and anti-aliasing told about
+  - particles in the fog volume, flipbooks blended by motion vectors, and anti-aliasing told about
     fast flat particles; a picture along a ribbon; a mesh's LODs and shadows for
     mesh particles
   - bursts sent out at a place from a system already playing, and values an effect shows that a play sets

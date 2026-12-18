@@ -1867,7 +1867,9 @@ struct ParticleSystem
     // has, and the ramp, a key to a row, from cold to hot.
     float heat;
     uint heatKeys;
-    uint2 heatPad;
+    // Where its particles' order starts in the view's order list, for a sorted one (PARTICLES_SORTED).
+    uint sortFirst;
+    uint heatPad;
     float4 heatRamp[8];
 };
 
@@ -2584,6 +2586,9 @@ struct Buffers
     // (plant_voxels.slang).
     uint* plantVoxels;
     uint* plantVoxelList;
+    // The order this view draws each sorted Particle System's particles in, the farthest first: a run of
+    // PARTICLE_MOST_SORTED a system, from its sortFirst (particles.slang's sortMain).
+    uint* particleOrder;
 };
 
 static const uint INSTANCE_BONES_WEIGHED = 1;

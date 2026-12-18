@@ -6415,6 +6415,87 @@ fn a_bonfires_flames_stand_upright_and_glow_orange() {
 }
 
 #[test]
+fn alpha_particles_are_drawn_the_farthest_first() {
+    use voxear_render::{ParticleBlend, ParticlePlayback, ParticleSystem};
+    // A stream rising straight at a camera looking down on it, red when sent out and blue by the end of its life:
+    // the oldest are the highest, the nearest the camera, so where they all lie on one another the blue one shows.
+    let drawn = |sorting: bool| {
+        let mut renderer = renderer()?;
+        let mut world = World::new();
+        let down = Quat::from_rotation_x(std::f32::consts::FRAC_PI_2);
+        world.spawn((Camera::default(), Transform::new(Vec3::new(0.0, 8.0, 0.0), down, Vec3::ONE)));
+        let stream = ParticleSystem {
+            blend: ParticleBlend::Alpha,
+            lit: false,
+            rate: 12.0,
+            lifetime: [2.0, 2.0],
+            speed: [2.5, 2.5],
+            angle: 0.0,
+            radius: 0.0,
+            gravity: 0.0,
+            size: [1.0, 1.0],
+            size_end: 1.0,
+            color: [1.0, 0.0, 0.0, 1.0],
+            color_end: [0.0, 0.0, 1.0, 1.0],
+            softness: 0.0,
+            ..ParticleSystem::default()
+        };
+        let mut time = 10.0;
+        world.spawn((stream, ParticlePlayback { started: 0.0, stopped: None }, Transform::default()));
+        world.insert_resource(steady_post());
+        world.insert_resource(voxear_render::ParticleSorting(sorting));
+        run(&mut renderer, &world, &mut time, 4);
+        Some(renderer.read_pixels().unwrap().2)
+    };
+    let Some(sorted) = drawn(true) else { return };
+    let unsorted = drawn(false).unwrap();
+    keep_image("particles sorted.png", &sorted);
+    keep_image("particles unsorted.png", &unsorted);
+    let [r, _, b] = rgb_at(&sorted, (320, 180));
+    assert!(b > r * 2, "the nearest, oldest particle in front: red {r}, blue {b}");
+    // In the order they were sent out, a younger, redder one is drawn over it.
+    let [r, _, b] = rgb_at(&unsorted, (320, 180));
+    assert!(r > b, "unsorted, the last sent out in front: red {r}, blue {b}");
+}
+
+/// The sorting pass's GPU time with as many sorted systems as a view sorts,
+/// each as full as one sorts, its least over 60 frames. Not run with the
+/// rest: `cargo test -p voxear_render --test gpu -- --ignored --nocapture
+/// particle_sorting_timings`.
+#[test]
+#[ignore]
+fn particle_sorting_timings() {
+    use voxear_render::{ParticlePlayback, ParticleSystem};
+    let Some(mut renderer) = renderer() else { return };
+    let mut world = World::new();
+    world.spawn((Camera::default(), Transform::from_position(Vec3::new(0.0, 4.0, -30.0))));
+    let full = voxear_render::MOST_SORTED;
+    for i in 0..voxear_render::SORTED_SYSTEMS {
+        let smoke = ParticleSystem {
+            rate: full as f32 / 4.0,
+            lifetime: [4.0, 4.0],
+            speed: [1.0, 2.0],
+            size: [0.5, 1.0],
+            ..ParticleSystem::default()
+        };
+        let at = Vec3::new((i % 8) as f32 * 4.0 - 14.0, (i / 8) as f32 * 3.0, 0.0);
+        world.spawn((smoke, ParticlePlayback { started: 0.0, stopped: None }, Transform::from_position(at)));
+    }
+    let mut time = 10.0;
+    let mut least = f32::MAX;
+    for frame in 0..100 {
+        time += FRAME;
+        renderer.render(&world, time).expect("frame renders");
+        if frame < 40 {
+            continue;
+        }
+        let sorting = renderer.timings().iter().filter(|(name, _)| name == "Particle sorting").map(|(_, ms)| *ms);
+        least = sorting.fold(least, f32::min);
+    }
+    println!("{} systems of {full} particles sorted: {least:.3} ms", voxear_render::SORTED_SYSTEMS);
+}
+
+#[test]
 fn an_emission_ramp_colours_the_fire() {
     use voxear_core::curve::Gradient;
     use voxear_render::BuiltinTexture::Fireball;

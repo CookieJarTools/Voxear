@@ -101,8 +101,10 @@ ParticleOut particleVertex(uint vertexId : SV_VertexID)
     Frame* frame = push.frame;
     ParticleSystem system = buffers()->particleSystems[push.source];
     float2 corner = PARTICLE_CORNERS[vertexId % 6];
+    uint slot = vertexId / 6;
+    slot = (system.flags & PARTICLES_SORTED) != 0 ? buffers()->particleOrder[system.sortFirst + slot] : slot;
     ParticleNow now;
-    if (!particleNow(system, vertexId / 6, now))
+    if (!particleNow(system, slot, now))
     {
         return particleNone(system, corner);
     }
@@ -112,6 +114,68 @@ ParticleOut particleVertex(uint vertexId : SV_VertexID)
         return particleNone(system, corner);
     }
     return particlePlaceGoing(frame, system, now.at, now.going, now.age, now.aged, corner, now.h, 1.0);
+}
+
+// Sorting (src/particles.rs's sorts): a system whose blending needs it has its particles drawn the farthest
+// first, in the order this works out each frame, a workgroup a system. Each particle's distance along the view is
+// put beside its place, and the two sorted together in the workgroup's memory, nearest last; one with none out,
+// or none in its place, goes first, as it draws nothing. `push.source` is the system, `push.level` how many places
+// it has, no more than PARTICLE_MOST_SORTED.
+static const uint PARTICLE_MOST_SORTED = 2048;
+static const uint PARTICLE_SORTERS = 1024;
+groupshared float sortKeys[PARTICLE_MOST_SORTED];
+groupshared uint sortSlots[PARTICLE_MOST_SORTED];
+
+[shader("compute")]
+[numthreads(PARTICLE_SORTERS, 1, 1)]
+void sortMain(uint3 id : SV_GroupThreadID)
+{
+    Frame* frame = push.frame;
+    ParticleSystem system = buffers()->particleSystems[push.source];
+    uint count = min(push.level, PARTICLE_MOST_SORTED);
+    uint n = 2;
+    while (n < count)
+    {
+        n <<= 1;
+    }
+    for (uint i = id.x; i < n; i += PARTICLE_SORTERS)
+    {
+        ParticleNow now;
+        float key = i < count ? -1e30 : 1e30;
+        if (i < count && particleNow(system, i, now))
+        {
+            key = -dot(now.at - frame->cameraPosition, frame->cameraForward);
+        }
+        sortKeys[i] = key;
+        sortSlots[i] = i;
+    }
+    // A bitonic sort: runs of k sorted each way, merged into runs of 2k, until one run of all n.
+    for (uint k = 2; k <= n; k <<= 1)
+    {
+        for (uint j = k >> 1; j > 0; j >>= 1)
+        {
+            GroupMemoryBarrierWithGroupSync();
+            for (uint i = id.x; i < n; i += PARTICLE_SORTERS)
+            {
+                uint other = i ^ j;
+                bool rising = (i & k) == 0;
+                if (other > i && (sortKeys[i] > sortKeys[other]) == rising)
+                {
+                    float key = sortKeys[i];
+                    sortKeys[i] = sortKeys[other];
+                    sortKeys[other] = key;
+                    uint slot = sortSlots[i];
+                    sortSlots[i] = sortSlots[other];
+                    sortSlots[other] = slot;
+                }
+            }
+        }
+    }
+    GroupMemoryBarrierWithGroupSync();
+    for (uint i = id.x; i < count; i += PARTICLE_SORTERS)
+    {
+        buffers()->particleOrder[system.sortFirst + i] = sortSlots[i];
+    }
 }
 
 // How narrow a trail is drawn at the least, in pixels from its middle to its edge: one thinner than this fades

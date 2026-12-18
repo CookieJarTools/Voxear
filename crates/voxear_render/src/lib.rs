@@ -226,7 +226,7 @@ pub use particle_meshes::{BuiltinMesh, ParticleMesh, ParticleMeshes};
 pub use particle_sim::{DEFAULT_PARTICLE_BUDGET, MAX_HITS as MAX_PARTICLE_HITS, MAX_PARTICLE_BUDGET, ParticleBudget, ParticleCounts, ParticleHit};
 pub use particles::{
     MAX_PARTICLE_LIGHTS, EmitShape, ParticleBlend, ParticleCollision, ParticleGraphInfo, ParticleGraphs, ParticlePlayback, ParticleSpace, ParticleSystem, ParticleTime,
-    ParticleDistortion, ParticleHalfSize, ParticleTrails,
+    ParticleDistortion, ParticleHalfSize, ParticleSorting, ParticleTrails, MOST_SORTED, SORTED_SYSTEMS,
 };
 pub use mist::{MAX_MIST_POINTS, MIST_RISE, Mist, MistTrail};
 pub use print_ghost::{GHOST_GREEN, GHOST_RED, MAX_PRINT_GHOSTS, PrintGhost, PrintGhostLook, PrintGhosts};
@@ -612,6 +612,9 @@ struct FrameBuffers {
     debug_lines: Buffer,
     debug_triangles: Buffer,
     particle_systems: Buffer,
+    /// The order the sorted Particle Systems' particles are drawn in, which
+    /// the GPU works out (see `particles::sorts`).
+    particle_order: Buffer,
     smokes: Buffer,
     smoke_cells: Buffer,
     smoke_holes: Buffer,
@@ -3905,6 +3908,7 @@ impl View {
                 debug_lines,
                 debug_triangles,
                 particle_systems,
+                particle_order,
                 smokes,
                 smoke_cells,
                 smoke_holes,
@@ -3954,6 +3958,7 @@ impl View {
                 debug_lines,
                 debug_triangles,
                 particle_systems,
+                particle_order,
                 smokes,
                 smoke_cells,
                 smoke_holes,
@@ -5375,6 +5380,7 @@ impl View {
                 stream_points: self.ocean.stream_points[slot].address,
                 debug_triangles: buffers.debug_triangles.address,
                 particle_systems: buffers.particle_systems.address,
+                particle_order: buffers.particle_order.address,
                 smokes: buffers.smokes.address,
                 smoke_cells: buffers.smoke_cells.address,
                 smoke_holes: buffers.smoke_holes.address,
@@ -5691,6 +5697,9 @@ impl View {
             }
             _ => None,
         };
+        // The order list, when any system's particles are sorted.
+        let particle_order =
+            particles.iter().any(|drawn| drawn.sorted).then(|| fg.import_buffer(&buffers.particle_order));
         let targets = passes::Targets {
             hdr,
             velocity,
@@ -5797,6 +5806,7 @@ impl View {
             glass,
             particles,
             particle_pool: setup.simulated.2,
+            particle_order,
             particle_step,
             spray,
             rapids,
@@ -6378,6 +6388,12 @@ fn create_frame_buffers(gpu: &Gpu, prefix: &str, slot: usize) -> Result<FrameBuf
             particles::MAX_PARTICLE_SYSTEMS as u64 * size_of::<gpu::GpuParticleSystem>() as u64,
             storage,
             host,
+        )?,
+        particle_order: gpu.create_buffer(
+            &format!("{prefix}particle order {slot}"),
+            u64::from(particles::SORTED_SYSTEMS * particles::MOST_SORTED) * 4,
+            storage,
+            MemoryLocation::GpuOnly,
         )?,
         smokes: gpu.create_buffer(
             &format!("{prefix}smokes {slot}"),

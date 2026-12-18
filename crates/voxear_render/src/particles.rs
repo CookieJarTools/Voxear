@@ -694,12 +694,36 @@ pub struct Drawn {
     /// Drawn as Distortion: into the frame's distortion image, not the
     /// scene (see `record_distortion`).
     pub distorts: bool,
+    /// Its particles drawn the farthest first, in the order a pass sorts
+    /// them into before they are drawn (see [`sorts`]).
+    pub sorted: bool,
+}
+
+/// The most particles a system has for them to be sorted, and the most
+/// systems a view sorts: the order list holds as many of each.
+pub const MOST_SORTED: u32 = 2048;
+pub const SORTED_SYSTEMS: u32 = 32;
+
+/// Whether a system's flat particles are drawn the farthest first: only where
+/// blending needs it, as Alpha particles cover what is drawn before them and
+/// added light does not. Meshes hide one another by depth, a ribbon is drawn
+/// whole, and a system of more than [`MOST_SORTED`] stays in the order its
+/// particles were sent out.
+pub fn sorts(drawn: &Drawn, additive: bool) -> bool {
+    let flat = drawn.mesh.is_none() && drawn.trails != ParticleTrails::Ribbon && !drawn.distorts;
+    flat && !additive && (2..=MOST_SORTED).contains(&drawn.count)
 }
 
 /// Whether soft particles large on screen are drawn at half size: a
 /// resource of the world, for comparing the two; without one, they are.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ParticleHalfSize(pub bool);
+
+/// Whether the systems whose blending needs it have their particles sorted
+/// (see [`sorts`]): a resource of the world, for comparing; without one,
+/// they do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ParticleSorting(pub bool);
 
 /// How large a soft particle looks before its system is drawn at half size:
 /// its width against how far its system is from the camera.
@@ -797,14 +821,21 @@ pub(crate) fn gather(
             let half = halving && flat && !distorts && system.largest() > HALF_SIZE_FROM * distance.sqrt().max(1.0);
             if !simulated {
                 if system.slots() > 0 {
-                    let how = Drawn { count: system.slots(), trails: ParticleTrails::Off, mesh, half, distorts };
+                    let how = Drawn {
+                        count: system.slots(),
+                        trails: ParticleTrails::Off,
+                        mesh,
+                        half,
+                        distorts,
+                        sorted: false,
+                    };
                     systems.push((distance, drawn, how));
                 }
                 continue;
             }
             let Some(at) = placed.get(&(entity, emitter)) else { continue };
             let drawn = GpuParticleSystem { pool_first: at.first, capacity: at.capacity, head: at.oldest, ..drawn };
-            let how = Drawn { count: at.capacity, trails: system.trails, mesh, half, distorts };
+            let how = Drawn { count: at.capacity, trails: system.trails, mesh, half, distorts, sorted: false };
             systems.push((distance, drawn, how));
         }
     }
@@ -815,7 +846,14 @@ pub(crate) fn gather(
             // Worked out from their age alone: they have no particles kept for them.
             debug_assert!(!system.is_simulated(), "a fall's splash is not simulated");
             let half = halving && system.largest() > HALF_SIZE_FROM * distance.sqrt().max(1.0);
-            let how = Drawn { count: system.slots(), trails: ParticleTrails::Off, mesh: None, half, distorts: false };
+            let how = Drawn {
+                count: system.slots(),
+                trails: ParticleTrails::Off,
+                mesh: None,
+                half,
+                distorts: false,
+                sorted: false,
+            };
             let drawn = gpu(&system, Mat4::from_translation(foot.at), time, None);
             systems.push((distance, GpuParticleSystem { flags: drawn.flags & !SIMULATED, ..drawn }, how));
         }
@@ -824,8 +862,18 @@ pub(crate) fn gather(
     systems.sort_by(|a, b| b.0.total_cmp(&a.0));
     let over = systems.len().saturating_sub(MAX_PARTICLE_SYSTEMS - 1 - SPRAYING_STREAMS);
     systems.drain(..over);
-    let (mut gpus, counts): (Vec<GpuParticleSystem>, Vec<Drawn>) =
+    let (mut gpus, mut counts): (Vec<GpuParticleSystem>, Vec<Drawn>) =
         systems.into_iter().map(|(_, gpu, drawn)| (gpu, drawn)).unzip();
+    // Those whose blending needs it sorted, the nearest first while the order list has room.
+    let sorting = world.resource::<ParticleSorting>().is_none_or(|sorting| sorting.0);
+    let mut room = 0..if sorting { SORTED_SYSTEMS } else { 0 };
+    for (gpu, drawn) in gpus.iter_mut().zip(&mut counts).rev() {
+        if !sorts(drawn, gpu.flags & ADDITIVE != 0) {
+            continue;
+        }
+        let Some(at) = room.next() else { break };
+        (drawn.sorted, gpu.sort_first, gpu.flags) = (true, at * MOST_SORTED, gpu.flags | SORTED);
+    }
     let sea = crate::ocean::seas(world).into_iter().next().map(|sea| (sea.ocean.spray, sea.position.y));
     let spray = sea.filter(|(amount, _)| *amount > 0.0).map(|(amount, level)| {
         let drops = sea_spray(amount);
@@ -1001,6 +1049,9 @@ pub struct Targets {
     pub clusters: BufferId,
     /// The pool of simulated particles, when any are drawn.
     pub pool: Option<BufferId>,
+    /// The order list the sorted systems' particles are sorted into, when
+    /// any are (see [`sorts`]).
+    pub order: Option<BufferId>,
     /// Every mesh's indices, for the systems whose particles are meshes.
     pub index_buffer: vk::Buffer,
     pub extent: vk::Extent2D,
@@ -1023,15 +1074,30 @@ pub(crate) fn record(
     fog_volume: Option<ImageId>,
 ) -> anyhow::Result<()> {
     let Draw { step, counts, spray, rapids, targets } = draw;
-    let Targets { hdr, velocity, depth, sampled, clusters, pool, index_buffer, extent } = targets;
+    let Targets { hdr, velocity, depth, sampled, clusters, pool, order, index_buffer, extent } = targets;
     let depth_texture = fg.texture(depth);
     if let (Some(step), Some(pool)) = (step, pool) {
         let stepping = (pipelines.particle_sim, Push { textures: [depth_texture.0, 0, 0, 0], ..push });
         record_step(fg, stepping, step, (pool, depth));
     }
+    // The sorted systems' particles, the farthest first, a workgroup a system.
+    if let Some(order) = order {
+        let sorted: Vec<(u32, u32)> =
+            (0..).zip(&counts).filter(|(_, drawn)| drawn.sorted).map(|(at, drawn)| (at, drawn.count)).collect();
+        let mut buffers = vec![(order, BufferAccess::ComputeWrite)];
+        buffers.extend(pool.map(|pool| (pool, BufferAccess::ShaderRead)));
+        fg.add_pass("Particle sorting", &[], &buffers, move |ctx| {
+            bind(ctx, pipelines.particle_sort, vk::PipelineBindPoint::COMPUTE, &push);
+            for &(system, count) in &sorted {
+                ctx.bindless.push(ctx.gpu, ctx.cmd, &Push { source: system, level: count, ..push });
+                unsafe { ctx.gpu.device.cmd_dispatch(ctx.cmd, 1, 1, 1) };
+            }
+        });
+    }
     let volume = fog_volume.map_or(crate::gpu::NO_TEXTURE, |volume| fg.texture(volume).0);
     let read: Vec<_> = sampled.iter().chain(&fog_volume).map(|&image| (image, ImageAccess::Sampled)).collect();
-    let buffers: Vec<_> = [Some(clusters), pool].into_iter().flatten().map(|b| (b, BufferAccess::ShaderRead)).collect();
+    let buffers: Vec<_> =
+        [Some(clusters), pool, order].into_iter().flatten().map(|b| (b, BufferAccess::ShaderRead)).collect();
     let meshes: Vec<(u32, Drawn)> = (0..).zip(counts.iter().copied()).filter(|(_, drawn)| drawn.mesh.is_some()).collect();
     // Those drawn as Distortion go into the frame's distortion image, after (`record_distortion`).
     if !meshes.is_empty() {
@@ -1252,6 +1318,9 @@ const DISTORTS: u32 = 65536;
 /// Its light map's alpha is a temperature, glowing through its Emission
 /// ramp.
 const HEAT: u32 = 131072;
+/// Its particles are drawn in the order its place in the view's order list
+/// says, the farthest first.
+const SORTED: u32 = 262144;
 /// Its room in the pool holds none of its own particles yet: only for the
 /// pass that steps them.
 pub(crate) const FRESH: u32 = 32;
@@ -1520,6 +1589,20 @@ const NO_TEXTURES: Looks<'static> = Looks { find: &|_| None, six_way: &|_| None,
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_flat_alpha_particles_few_enough_are_sorted() {
+        let smoke =
+            Drawn { count: 40, trails: ParticleTrails::Off, mesh: None, half: true, distorts: false, sorted: false };
+        assert!(sorts(&smoke, false), "smoke, at half size or not");
+        assert!(!sorts(&smoke, true), "added light comes out the same in any order");
+        assert!(sorts(&Drawn { trails: ParticleTrails::Particles, ..smoke }, false), "with tails");
+        assert!(!sorts(&Drawn { trails: ParticleTrails::Ribbon, ..smoke }, false), "a ribbon is one strip");
+        assert!(!sorts(&Drawn { mesh: Some((0, 36)), ..smoke }, false), "meshes hide one another by depth");
+        assert!(!sorts(&Drawn { distorts: true, ..smoke }, false));
+        assert!(!sorts(&Drawn { count: 1, ..smoke }, false), "one has no order");
+        assert!(!sorts(&Drawn { count: MOST_SORTED + 1, ..smoke }, false), "more than a workgroup sorts");
+    }
 
     #[test]
     fn a_fire_flickers_and_a_flash_fades_as_fast_as_its_particles_die() {

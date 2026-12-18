@@ -594,6 +594,69 @@ fn foliage_paints_plants_onto_the_terrain_and_shift_takes_them_away_each_a_step_
 }
 
 #[test]
+fn a_foliage_on_a_terrain_grows_its_plants_on_the_surface_its_grow_tool_names() {
+    use serde_json::json;
+    let Some((_dir, mut renderer, mut editor, field)) = editor_with_a_terrain() else { return };
+    // Mud covers the ground; the Snow, painted nowhere, none of it.
+    show_tool(&mut editor, &mut renderer, "Paint");
+    add_surface(&mut editor, &mut renderer, "Mud.material");
+    add_surface(&mut editor, &mut renderer, "Snow.material");
+    let obj = voxear_editor::link::obj_ref(&editor.game, field);
+    let args = json!({ "obj": obj, "component": "foliage" });
+    ask(&mut editor, &mut renderer, "component.add", args).expect("a Foliage added");
+    frame(&mut editor, &mut renderer);
+    let strip = first_with(&editor.ui, editor.ui.root(), "foliage-tools").expect("the Foliage's tools");
+    let grow = editor.ui.children(strip).into_iter().find(|&s| editor.ui.text(s) == "Grow").expect("Grow");
+    click(&mut editor.ui, grow);
+    frame(&mut editor, &mut renderer);
+    let mut set = |editor: &mut voxear_editor::Editor, renderer: &mut Renderer, name: &str, value| {
+        let args = json!({ "obj": obj, "component": "foliage", "field": name, "value": value });
+        ask(editor, renderer, "field.set", args).unwrap_or_else(|error| panic!("{name}: {error}"));
+        for _ in 0..8 {
+            frame(editor, renderer);
+        }
+    };
+    set(&mut editor, &mut renderer, "grow", json!(true));
+    for label in ["On surface", "Biome", "Steepest ground", "Spacing", "Chance"] {
+        assert_eq!(prop_rows(&editor.ui, label).len(), 1, "the Grow tool's {label}");
+    }
+    for label in ["On block", "Under water", "Far block", "Near plant"] {
+        assert!(prop_rows(&editor.ui, label).is_empty(), "no {label} on a terrain");
+    }
+    let path_of = |editor: &voxear_editor::Editor, name: &str| {
+        let db = editor.game.content.db();
+        db.entries().find(|entry| entry.path.ends_with(name)).map(|entry| entry.path.clone()).expect(name)
+    };
+    let standing = |editor: &voxear_editor::Editor| voxear_engine::terrain_plants::standing(&editor.game.engine.world, field);
+    // On the snow, painted nowhere: none.
+    let snow = path_of(&editor, "Snow.material");
+    set(&mut editor, &mut renderer, "grow#2", json!(snow));
+    assert!(standing(&editor).is_empty(), "none on the snow: {}", standing(&editor).len());
+    // On the mud, over every tile round the Scene view, standing on the ground.
+    let mud = path_of(&editor, "Mud.material");
+    set(&mut editor, &mut renderer, "grow#2", json!(mud));
+    let grown = standing(&editor);
+    assert!(grown.len() > 500, "grown on the mud: {}", grown.len());
+    for plant in &grown {
+        let [x, y, z] = plant.position;
+        let ground = height(&editor, field, x, z);
+        assert!((y - ground).abs() < 0.05, "a plant at ({x}, {z}) {y} m up on ground {ground} m up");
+    }
+    let source = editor.game.engine.world.get::<voxear_engine::scene_file::FoliageSource>(field).unwrap().0.clone();
+    let surfaces = source.grow.unwrap().surfaces;
+    let named = |reference: &str| editor.game.content.parse(reference).ok().and_then(|parsed| parsed.guid());
+    assert_eq!(surfaces.len(), 1);
+    assert_eq!(named(&surfaces[0]), editor.game.content.db().guid_of(&mud), "kept as its material: {surfaces:?}");
+    shot(&mut renderer, "terrain-grown-plants.png");
+    // Undone, back on the snow and none.
+    editor.undo(&mut renderer);
+    for _ in 0..8 {
+        frame(&mut editor, &mut renderer);
+    }
+    assert!(standing(&editor).is_empty(), "undone: {}", standing(&editor).len());
+}
+
+#[test]
 fn grass_is_added_from_the_mesh_picker_and_dug_up_in_the_scene_view_each_a_step_to_undo() {
     let Some((_dir, mut renderer, mut editor, field)) = editor_with_a_terrain() else { return };
     show_tool(&mut editor, &mut renderer, "Grass");

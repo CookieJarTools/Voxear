@@ -95,6 +95,9 @@ pub enum PlantsField {
     Spacing,
     Grows,
     GrowOn,
+    /// On a heightmap Terrain, the surface its plants stand on, by its
+    /// material, in place of a block.
+    GrowOnSurface,
     GrowBiome,
     GrowTemperatureMask,
     GrowTemperatures,
@@ -132,16 +135,24 @@ pub fn props(world: &World, entity: Entity, settings: Vec<Prop>) -> Vec<Prop> {
     if ui(world).tool == FoliageTool::Grow {
         let mut fields = vec![F::Grows];
         if let Some(grow) = source(world, entity).and_then(|data| data.grow.as_ref()) {
-            fields.extend([F::GrowOn, F::GrowUnderWater, F::GrowBiome, F::GrowTemperatureMask]);
+            // Under a heightmap Terrain, its plants stand on its surfaces, with nothing under water or far off.
+            let on_terrain = voxear_engine::terrain_plants::terrain_over(world, entity).is_some();
+            if on_terrain {
+                fields.extend([F::GrowOnSurface, F::GrowBiome, F::GrowTemperatureMask]);
+            } else {
+                fields.extend([F::GrowOn, F::GrowUnderWater, F::GrowBiome, F::GrowTemperatureMask]);
+            }
             fields.extend(grow.temperature.map(|_| F::GrowTemperatures));
             fields.push(F::GrowHumidityMask);
             fields.extend(grow.humidity.map(|_| F::GrowHumidities));
             fields.push(F::GrowHeightMask);
             fields.extend(grow.height.map(|_| F::GrowHeights));
             fields.extend([F::GrowSteepest, F::GrowSpacing, F::GrowSeparation, F::GrowChance, F::GrowPatches]);
-            fields.extend([F::GrowScale, F::GrowAligned, F::GrowSeed, F::GrowFarBlock]);
-            fields.extend([F::GrowNearPlant, F::GrowNearBlock]);
-            if !grow.near_plants.is_empty() || !grow.near_blocks.is_empty() {
+            fields.extend([F::GrowScale, F::GrowAligned, F::GrowSeed]);
+            if !on_terrain {
+                fields.extend([F::GrowFarBlock, F::GrowNearPlant, F::GrowNearBlock]);
+            }
+            if !on_terrain && (!grow.near_plants.is_empty() || !grow.near_blocks.is_empty()) {
                 fields.push(F::GrowWithin);
             }
         }
@@ -188,8 +199,9 @@ pub fn label(field: PlantsField) -> &'static str {
         F::Lean => "Lean with ground",
         F::Steepest => "Steepest ground",
         F::Spacing => "Spacing",
-        F::Grows => "Grow on Block World",
+        F::Grows => "Grow on ground",
         F::GrowOn => "On block",
+        F::GrowOnSurface => "On surface",
         F::GrowBiome => "Biome",
         F::GrowTemperatureMask => "Temperature",
         F::GrowTemperatures => "Temperatures",
@@ -254,6 +266,7 @@ pub fn get(game: &Game, entity: Entity, field: PlantsField) -> Option<Value> {
     Some(match field {
         F::Grows => Value::Toggle(data.grow.is_some()),
         F::GrowOn => Value::Asset(path_of(game, grow()?.on.first().map(String::as_str))),
+        F::GrowOnSurface => Value::Asset(path_of(game, grow()?.surfaces.first().map(String::as_str))),
         F::GrowBiome => {
             // Any, each biome, and its own ranges where they are none's.
             let grow = grow()?;
@@ -456,6 +469,7 @@ pub fn takes(field: PlantsField) -> Option<AssetKind> {
     match field {
         F::Cut => Some(AssetKind::Prefab),
         F::GrowOn | F::GrowFarBlock | F::GrowNearBlock => Some(AssetKind::Block),
+        F::GrowOnSurface => Some(AssetKind::Material),
         F::GrowNearPlant => Some(AssetKind::Model),
         _ => None,
     }
@@ -465,6 +479,7 @@ pub fn takes(field: PlantsField) -> Option<AssetKind> {
 pub fn takes_name(field: PlantsField) -> &'static str {
     match field {
         F::GrowOn | F::GrowFarBlock | F::GrowNearBlock => "Block",
+        F::GrowOnSurface => "Material",
         F::GrowNearPlant => "Model",
         _ => "Prefab",
     }
@@ -487,6 +502,7 @@ pub fn pick(game: &mut Game, entity: Entity, field: PlantsField, choice: &Pick) 
     };
     change(&mut game.engine.world, entity, |data| match (field, data.grow.as_mut()) {
         (F::GrowOn, Some(grow)) => grow.on = reference.into_iter().collect(),
+        (F::GrowOnSurface, Some(grow)) => grow.surfaces = reference.into_iter().collect(),
         (F::GrowFarBlock, Some(grow)) => grow.far_block = reference,
         // The first of those it keeps near to is the one shown: picking sets it, None takes them all out.
         (F::GrowNearPlant, Some(grow)) => grow.near_plants = reference.into_iter().collect(),

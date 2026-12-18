@@ -1699,8 +1699,10 @@ pub struct ScatterData {
 }
 
 /// Where a Foliage grows by itself on the Block World it is under (see
-/// `voxear_terrain::blocks::grow`): the blocks its plants stand on, the
-/// climate and heights they like, the steepest ground, and how thickly.
+/// `voxear_terrain::blocks::grow`), or the heightmap Terrain (see
+/// `voxear_terrain::scatter` and `terrain_plants`): the blocks or the
+/// terrain's surfaces its plants stand on, the climate and heights they
+/// like, the steepest ground, and how thickly.
 /// The same world grows the same plants every time; another `seed` grows
 /// them in other places.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -1710,6 +1712,11 @@ pub struct GrowData {
     /// path; none for any ground.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub on: Vec<String>,
+    /// On a heightmap Terrain, the surfaces its plants stand on, each by
+    /// its material, a `.material` by GUID or project path; none for any
+    /// ground. They stand on as much of the ground as those surfaces are.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub surfaces: Vec<String>,
     /// How warm, in °C, from and to; left out for any.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub temperature: Option<[f32; 2]>,
@@ -1775,6 +1782,7 @@ impl Default for GrowData {
         let rule = voxear_terrain::blocks::grow::GrowRule::default();
         Self {
             on: Vec::new(),
+            surfaces: Vec::new(),
             temperature: None,
             humidity: None,
             height: None,

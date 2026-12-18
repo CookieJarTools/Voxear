@@ -128,7 +128,7 @@ impl Default for GrowRule {
 
 impl GrowRule {
     /// Its grid of tries.
-    fn placement(&self) -> Placement {
+    pub(crate) fn placement(&self) -> Placement {
         Placement {
             spacing: self.spacing,
             separation: self.separation,
@@ -140,13 +140,13 @@ impl GrowRule {
 
     /// Whether ground `above_sea` metres up, rising `slope` for every metre
     /// along, is ground it grows on.
-    fn stands_on(&self, above_sea: f32, slope: f32) -> bool {
+    pub(crate) fn stands_on(&self, above_sea: f32, slope: f32) -> bool {
         let high = self.height.is_none_or(|[from, to]| (from.min(to)..=from.max(to)).contains(&above_sea));
         high && slope <= self.slope.clamp(0.0, 89.0).to_radians().tan()
     }
 
     /// Whether it likes a place `temperature` °C warm and `humidity` wet.
-    fn likes(&self, (temperature, humidity): (f32, f32)) -> bool {
+    pub(crate) fn likes(&self, (temperature, humidity): (f32, f32)) -> bool {
         let within = |range: Option<[f32; 2]>, v: f32| range.is_none_or(|[a, b]| (a.min(b)..=a.max(b)).contains(&v));
         within(self.temperature, temperature) && within(self.humidity, humidity)
     }
@@ -244,7 +244,7 @@ impl Grown {
 
 /// A number from `seed` and `part`, well mixed: whole numbers alone, so the
 /// same everywhere.
-fn mixed(seed: u32, part: u32) -> u32 {
+pub(crate) fn mixed(seed: u32, part: u32) -> u32 {
     let mut h = seed ^ part.wrapping_mul(0x9E37_79B9);
     h ^= h >> 16;
     h = h.wrapping_mul(0x7FEB_352D);
@@ -254,7 +254,7 @@ fn mixed(seed: u32, part: u32) -> u32 {
 }
 
 /// From 0 up to 1.
-fn unit(hash: u32) -> f32 {
+pub(crate) fn unit(hash: u32) -> f32 {
     (hash >> 8) as f32 / 16_777_216.0
 }
 
@@ -262,7 +262,7 @@ fn unit(hash: u32) -> f32 {
 /// from one of its own to the next: each corner of a grid that size has a
 /// number of its own, from whole numbers alone, and a place between four
 /// has theirs blended.
-fn patchy(seed: u32, [x, z]: [f32; 2], size: f32) -> f32 {
+pub(crate) fn patchy(seed: u32, [x, z]: [f32; 2], size: f32) -> f32 {
     let (x, z) = (x / size, z / size);
     let (cx, cz) = (x.floor(), z.floor());
     let ease = |t: f32| t * t * (3.0 - 2.0 * t);

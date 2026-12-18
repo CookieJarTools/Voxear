@@ -537,9 +537,11 @@ impl Game {
             crate::portals::find_exits(world);
             crate::blocks::stream(world, &mut self.content);
             crate::grown_plants::update(world, &mut self.content);
+            crate::terrain_plants::update(world, &mut self.content);
             let made = crate::terrain::streamed(world)
                 && crate::blocks::streamed(world)
-                && crate::grown_plants::settled(world);
+                && crate::grown_plants::settled(world)
+                && crate::terrain_plants::settled(world);
             if made {
                 return true;
             }
@@ -1551,6 +1553,7 @@ impl Game {
         }
         crate::grown_plants::update(&mut self.engine.world, &mut self.content);
         crate::block_models::update(&mut self.engine.world, &mut self.content, renderer.as_deref_mut());
+        crate::terrain_plants::update(&mut self.engine.world, &mut self.content);
         // Trees coming down, and what they broke into, while the game plays.
         if !self.engine.is_edit_mode() {
             crate::trees::update(&mut self.engine.world, &mut self.content, delta);

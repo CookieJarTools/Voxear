@@ -5144,7 +5144,11 @@ plants are checked against the blocks and those whose ground changed are marked 
 it is put back. So nothing of them is saved or sent: whoever has the blocks has the plants. A plant a script takes
 away shows as a bit the engine did not set; it is kept on the Foliage's Obj by column and number (`CutPlants`), put
 on again whenever that column's plants are made, and written after the blocks' changes (`VXCP`) that saves and
-joining players carry. The starter plants
+joining players carry. A Foliage on a heightmap Terrain grows by the same rule (`voxear_terrain::scatter`,
+engine `terrain_plants`): the same placement grid over each terrain tile, kept where the ground's height over the
+sea, its slope over a spacing each way, the climate and a hash against the named surfaces' share all allow; each
+tile's plants on a hidden Obj under the terrain (`TerrainPlantTile`), scattered again only when the `Arc`s of its
+heights' and shares' tiles change, so an endless window keeps what stays in it. The starter plants
 (`voxear_render::StarterPlant`) are box models of cubes made by code, written into a project as it picks them.
 Past where plants are drawn they show as blocks. The streamer has one hook for anything a generator builds
 beyond the near chunks (`stream::FarBuilt`, a list on `BlockMaking`): each says a stamp, the first ring it is

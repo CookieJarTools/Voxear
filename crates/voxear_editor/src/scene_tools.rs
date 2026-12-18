@@ -17,7 +17,7 @@
 
 use voxear_core::math::{Mat4, Quat, Vec2, Vec3, Vec4};
 use voxear_ecs::{Entity, World};
-use voxear_engine::{audio::AudioSource, grown_plants::GrownColumn};
+use voxear_engine::{audio::AudioSource, grown_plants::GrownColumn, terrain_plants::TerrainPlantTile};
 use voxear_render::{Camera, Foliage, Light, MeshHandle, MeshRenderer, ModelRenderer, Renderer};
 use voxear_scene::{Destroying, EditorOnly, Parent, Switch, Switched, Transform, WorldTransform};
 use voxear_ui::{Color, Shape};
@@ -405,6 +405,18 @@ fn mesh_hits(
         let obj = placed.map_or_else(|| transform.matrix(), |w| w.0);
         for (_, plant) in grown.standing() {
             try_box(column.source, plant.matrix(obj), bounds, None);
+        }
+    }
+    // So is one a heightmap Terrain grew, a tile's on an Obj of the engine's own.
+    let tiles = world
+        .query_ref::<(&TerrainPlantTile, &Foliage, &voxear_scene::Plants, &Transform, Option<&WorldTransform>)>()
+        .without::<Destroying>();
+    let tiles = tiles.into_iter().filter(|(tile, ..)| plants && drawn(tile.source, Switch::Foliage));
+    for (tile, foliage, grown, transform, placed) in tiles {
+        let Some(bounds) = renderer.mesh_bounds(foliage.mesh) else { continue };
+        let obj = placed.map_or_else(|| transform.matrix(), |w| w.0);
+        for (_, plant) in grown.standing() {
+            try_box(tile.source, plant.matrix(obj), bounds, None);
         }
     }
     hits.extend(grounds);

@@ -3256,8 +3256,8 @@ is worked out on the CPU, the same on every machine; drawing, culling and erosio
   colour and Colour spread tint its blades in patches over the level, worked out on the GPU from smooth noise on
   whole-number cells, two octaves turned against each other (`grassTint`, a blade's tint carried in
   `VertexOut.tint` in place of its instance's); tests: a white field drawn green and straw in patches, every blade
-  tinted; the rows set from a terminal and drawn. Still to come: scatter layers by rule for placed plants, and a
-  basemap and impostors for far grass.
+  tinted; the rows set from a terminal and drawn. Scatter layers by rule for placed plants: see More terrain
+  generation. Still to come: a basemap and impostors for far grass.
 - ~~**Changing terrain from scripts:**~~ done: edits (raise, crater with its rim, flatten, paint a surface, cut or
   fill holes, grow or clear grass) as small commands applied straight to the tiles they reach, in nothing but sums,
   products, square roots and smoothsteps, heights to whole 1/1024 m steps, so the same edits make the same ground on
@@ -3822,8 +3822,8 @@ is worked out on the CPU, the same on every machine; drawing, culling and erosio
   (`ClimateSource`), or from height alone without one; Cover's Rules renamed from Height and Slope. Grass on
   surfaces follows. Tests: climate fields and cooling, snow where cold and desert where hot and dry, the editor (a
   Snow surface nowhere in a mild world, everywhere once its temperatures widen). Manual: Surfaces, Generating
-  Terrain. Not done: trees scattered by rules on a heightmap terrain (a Foliage's plants by surface or biome); a
-  Block World grows its own (see Block worlds, Plants a world grows).
+  Terrain. Trees scattered by rules on a heightmap terrain: see More terrain generation; a Block World grows its
+  own (see Block worlds, Plants a world grows).
 - ~~**Endless worlds:**~~ done: a terrain's Endless setting (`[endless]` in its file: view distance and spacing,
   0.25 to 4 m) keeps a window of tiles round the camera (`voxear_terrain::endless`), up to 33 a side, its heights
   starting at `Terrain::origin`. Each tile is made alone on the terrain's background threads from the layers that
@@ -3839,8 +3839,23 @@ is worked out on the CPU, the same on every machine; drawing, culling and erosio
   saving, the editor's Endless setting, the GPU drawing the same ground after a move. Manual: Endless Worlds. Not
   done: coarser far tiles, rivers along valleys without end.
 - **More terrain generation:** feeding the layer stack so it can be painted and stamped over afterwards:
-  - trees and other plants scattered by surface and biome (done for Block Worlds, which grow their own; heightmap
-    terrains to come, with the same rule)
+  - ~~trees and other plants scattered by surface and biome~~ done, with the scatter layers by rule for placed
+    plants: a Foliage on a heightmap Terrain's Obj or under it grows by the Block Worlds' rule
+    (`voxear_terrain::scatter`, `terrain_plants`): `GrowData::surfaces` names the surfaces its plants stand on by
+    material, and a try stands where they are as much of the ground as its chance, so a wood thins out at its edge;
+    heights over the sea from the Obj and the topmost Generate layer's generator, its climate, slope, spacing,
+    separation, chance, patches, sizes and seed as on blocks. Worked out a tile at a time round the camera within the
+    draw distance, four tiles a tick, nearest first, on hidden Objs under the terrain (`TerrainPlantTile`), each tile
+    scattered again only when its heights' or shares' tile does or the rule changes, so an endless terrain's window
+    moving keeps the tiles still in it; plants scripts take away kept while their tile's ground is as it was.
+    Editor: the Grow tool's **Grow on ground** (was Grow on Block World) and **On surface** in place of On block, the
+    Block World's rows hidden; reached by `field.set`. Scripts find and cut them as any plants (`Plants.Query`).
+    Clicking one selects its Foliage. Blocks version: a Foliage's own voxel impostors draw them far off. Tests: a
+    rule's plants on its surfaces and heights, standing on the ground, the same every time, thinned by chance, none
+    on steep ground, in a climate too cold or too high; the engine (trees on the grass round the camera, the same
+    every run, following the camera, a tree taken away staying gone, more on every surface); the editor (On surface
+    picked from a terminal, none on a surface painted nowhere, grown on the one covering the ground, undone).
+    Manual: Foliage. Later: woods far off past the draw distance, as a Block World's far block.
   - ~~stream-power erosion for ranges~~ done: an Erosion layer's Kind, **Uplift** (`erosion::Wearing`,
     `erosion::uplift`): ground raised as ranges are while its rivers cut down by the square root of the ground
     draining into them, each cell draining to a lower neighbour picked by chance weighted by slope, so valleys wander
@@ -4349,8 +4364,8 @@ is worked out on the CPU, the same on every machine; drawing, culling and erosio
   and a tile to build into): far tiles are kept on disk without what is built into them, a nearer ring made in
   full takes it block for block from the tile its ground would be, and a change builds those rings again and no
   ground. Tests: a wood over grass and none over the sea, the hook (built in, changed, nearer rings, gone, the
-  near chunks untouched), a GPU world whose far view has faces of leaves. Not done: the same rule on heightmap
-  terrains.
+  near chunks untouched), a GPU world whose far view has faces of leaves. The same rule on heightmap terrains: see
+  Terrain, More terrain generation.
 - ~~**Small details on a Block World:**~~ done: thirteen more starter plants of small cubes
   (`voxear_render::StarterPlant`: Tall Grass, Daisy, Bluebell, Fern, Dry Bush, Mushroom, Birch, Dead Tree, Stump,
   Log, Stick, Pebbles, Boulder), the Tree with limbs under its crown, each growing where it suits it by climate,

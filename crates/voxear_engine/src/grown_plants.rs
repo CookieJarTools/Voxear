@@ -82,11 +82,11 @@ struct Kept {
 /// What a Foliage's grown plants share with it: how they are drawn, their
 /// trunks, what one cut down becomes, and their layer.
 #[derive(Clone, PartialEq)]
-struct Look {
-    foliage: Option<Foliage>,
-    trunk: Option<Trunk>,
-    cut: Option<String>,
-    layer: Option<Layer>,
+pub(crate) struct Look {
+    pub(crate) foliage: Option<Foliage>,
+    pub(crate) trunk: Option<Trunk>,
+    pub(crate) cut: Option<String>,
+    pub(crate) layer: Option<Layer>,
 }
 
 /// A world's coarser rings' faces, as it has them.
@@ -843,7 +843,7 @@ pub fn on_maps(world: &World, content: &mut Content, entity: Entity) -> Vec<Wood
 }
 
 /// Gives a column's Obj what its plants share with their Foliage.
-fn dress(world: &mut World, child: Entity, look: &Look) {
+pub(crate) fn dress(world: &mut World, child: Entity, look: &Look) {
     world.remove::<Foliage>(child);
     if let Some(foliage) = &look.foliage {
         world.insert(child, foliage.clone());
@@ -1210,9 +1210,11 @@ pub fn standing(world: &World, source: Entity) -> Vec<Plant> {
 }
 
 /// The Foliage an Obj's plants were grown for, where the Obj is one of the
-/// engine's own holding a column's plants.
+/// engine's own holding a column's plants, or a heightmap Terrain's tile's
+/// (see `terrain_plants`).
 pub fn source_of(world: &World, entity: Entity) -> Option<Entity> {
-    world.get::<GrownColumn>(entity).map(|grown| grown.source)
+    let tile = || world.get::<crate::terrain_plants::TerrainPlantTile>(entity).map(|tile| tile.source);
+    world.get::<GrownColumn>(entity).map(|grown| grown.source).or_else(tile)
 }
 
 #[cfg(test)]

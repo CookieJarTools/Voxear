@@ -51,7 +51,7 @@ Scattered plants stand on the Obj's level, so scatter over flat ground, or paint
 
 A Foliage under a [[Block Worlds|Block World]] can grow by itself. The world works out where its plants stand from its own ground, one column of chunks at a time. So a world without end grows its plants as its ground is made round the camera, and the same world grows the same plants every time it is opened, on every machine.
 
-Make the Foliage's Obj a child of the Block World's Obj, open the Foliage's **Grow** tool and tick **Grow on Block World**. A Block World's **Add plant** row does all of this for you (see [[Block Worlds#Plants a world grows]]).
+Make the Foliage's Obj a child of the Block World's Obj, open the Foliage's **Grow** tool and tick **Grow on ground**. A Block World's **Add plant** row does all of this for you (see [[Block Worlds#Plants a world grows]]).
 
 | Setting | What it does |
 | --- | --- |
@@ -124,6 +124,31 @@ aligned = false
 near_plants = ["Plants/Tree.boxmodel", "Plants/Pine.boxmodel"]
 near_blocks = ["Blocks/Oak Leaves.block"]
 within = 6.0
+```
+
+## Growing on a Terrain
+
+A Foliage on a heightmap [[Terrains|Terrain]]'s Obj, or under it, grows by itself by the same rule: trees in the valleys, pines up to the tree line, bushes on the grass and none on the rock. The terrain works out where its plants stand from its own ground, a tile of it at a time round the camera, so a terrain without end grows them as its tiles are made, and the same terrain grows the same plants every time.
+
+Add a **Foliage** to the Terrain's Obj, or to an Obj under it, open its **Grow** tool and tick **Grow on ground**. The settings are a Block World's, with **On surface** in place of **On block**:
+
+| Setting | What it does |
+| --- | --- |
+| On surface | The terrain's surface the plants stand on, picked by its material. None for any ground. A plant stands where its surface is as much of the ground as its chance says: where grass gives way to rock, the trees thin out |
+| Height | Heights over the sea: the Obj's height plus the ground's, less the sea level of the generator of its topmost Generate layer, or 0 without one |
+| Temperature, Humidity | The climate of that generator, or with none, 15 °C at the sea and cooler higher up, half wet |
+
+**Under water**, **Far block**, **Near plant** and **Near block** are a Block World's alone and do not show. Plants are grown out to the Foliage's **Draw distance** from the camera, a few tiles a frame, nearest first. Sculpt or paint the ground and the plants of the tiles it changed are grown again on the new ground. Scripts find, cut down and remove these plants as any others (see [[Painting and Cutting Plants]]). One taken away stays gone while the camera goes and comes back, until the ground of its tile or the rule changes and the tile is grown again.
+
+```toml
+[obj.foliage.grow]
+surfaces = ["Materials/Grass.material"]   # the surfaces it stands on, by material; left out for any ground
+height = [0.0, 900.0]                     # up to the tree line
+spacing = 8.0
+separation = 4.0
+chance = 0.7
+slope = 30.0
+aligned = false
 ```
 
 ## How many

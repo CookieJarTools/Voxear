@@ -31,6 +31,7 @@ pub mod raster;
 pub mod rivers;
 pub mod ray;
 pub mod runtime;
+pub mod scatter;
 pub mod surfaces;
 pub mod workers;
 

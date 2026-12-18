@@ -1749,6 +1749,13 @@ pub struct GpuParticleSystem {
     pub sort_first: u32,
     pub _heat_pad: u32,
     pub heat_ramp: [[f32; 4]; 8],
+    /// Its sub-emitter: the frame's stepped system it sends out more of,
+    /// how many for each event, the event (`ParticleEvent` as a number, 0
+    /// for none) and how much of its particle's speed each takes on.
+    pub sub_system: u32,
+    pub sub_count: u32,
+    pub sub_on: u32,
+    pub sub_inherit: f32,
 }
 
 /// A particle striking what the main view sees, as the step writes it for a
@@ -1809,6 +1816,24 @@ pub struct GpuParticleSim {
     pub block_corner: [i32; 4],
     pub block_place: [f32; 4],
     pub colliders: [GpuParticleCollider; crate::particle_ground::MAX_COLLIDERS],
+    /// Where the next particle of each fed system goes, by its room's first
+    /// chunk; what sub-emitters ask for this frame, and how many of those
+    /// there is room for.
+    pub heads: u64,
+    pub spawns: u64,
+    pub spawn_room: u32,
+    pub _spawn_pad: [u32; 3],
+}
+
+/// What a sub-emitter asks for, as the step writes it (`ParticleSpawn` in
+/// `shaders/common.slang`).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct GpuParticleSpawn {
+    pub position: [f32; 3],
+    pub system: u32,
+    pub velocity: [f32; 3],
+    pub count: u32,
 }
 
 impl Default for GpuParticleSim {
@@ -2093,13 +2118,14 @@ mod tests {
         assert_eq!(size_of::<GpuUiPanel>(), 48);
         assert_eq!(size_of::<GpuSmoke>(), 96);
         assert_eq!(size_of::<GpuMist>(), 64);
-        assert_eq!(size_of::<GpuParticleSystem>(), 64 + 16 * 9 + 64 * 3 + 128 + 16 + 64 + 16 * 10 + 16 + 128);
+        assert_eq!(size_of::<GpuParticleSystem>(), 64 + 16 * 9 + 64 * 3 + 128 + 16 + 64 + 16 * 10 + 16 + 128 + 16);
         assert_eq!(size_of::<GpuParticle>(), 36);
         assert_eq!(
             size_of::<GpuParticleSim>(),
-            16 + 32 + 16 + 48 * crate::forces::MAX_FORCES + 16 + 16 + 32 + 48 * crate::particle_ground::MAX_COLLIDERS
+            16 + 32 + 16 + 48 * crate::forces::MAX_FORCES + 16 + 16 + 32 + 48 * crate::particle_ground::MAX_COLLIDERS + 32
         );
         assert_eq!(size_of::<GpuParticleRay>(), 32);
+        assert_eq!(size_of::<GpuParticleSpawn>(), 32);
         assert_eq!(size_of::<GpuDebugLine>(), 48);
         assert_eq!(size_of::<GpuDebugTriangle>(), 64);
         assert_eq!(size_of::<GpuPrintGhost>(), 128);

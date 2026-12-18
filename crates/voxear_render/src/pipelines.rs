@@ -165,6 +165,8 @@ pub struct Pipelines {
     pub tracks: vk::Pipeline,
     /// Steps the simulated particles (see `particle_sim`).
     pub particle_sim: vk::Pipeline,
+    /// Sends out what the step's sub-emitters asked for (see `particle_sim`).
+    pub particle_spawn: vk::Pipeline,
     /// Sorts the particles of systems whose blending needs it, the farthest
     /// first (see `particles::sorts`).
     pub particle_sort: vk::Pipeline,
@@ -927,6 +929,7 @@ impl Pipelines {
             plant_expand: maker.compute("Plants", foliage_push, c"expandMain")?,
             tracks: maker.compute("Tracks", tracks, c"tracksMain")?,
             particle_sim: maker.compute("Particle simulation", particle_sim, c"simulateMain")?,
+            particle_spawn: maker.compute("Particle sub-emitters", particle_sim, c"spawnMain")?,
             particle_sort: maker.compute("Particle sorting", particles, c"sortMain")?,
             erosion_flux: maker.compute("Erosion flow", erosion, c"erosionFlux")?,
             erosion_water: maker.compute("Erosion water", erosion, c"erosionWater")?,
@@ -1757,6 +1760,7 @@ impl Pipelines {
             self.plant_expand,
             self.tracks,
             self.particle_sim,
+            self.particle_spawn,
             self.particle_sort,
             self.erosion_flux,
             self.erosion_water,

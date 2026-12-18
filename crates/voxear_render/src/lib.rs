@@ -220,14 +220,14 @@ pub use impostors::Impostor;
 pub use model_renderer::{MOST_INSTANCE_GLOW, ModelPart, ModelRenderer, NO_TINT, TINTS, TintSlot};
 pub use seasons::{Leaves, Season, SeasonLook, Seasons};
 pub use effects::{
-    BuiltinTexture, EffectRef, Emitter, MAX_EMITTERS, emitters, ends_after as particles_end_after, longest_life as particles_longest_life, ParticleEffect, ParticleEffects, ParticlePictures, ParticleTexture, Starter,
+    BuiltinTexture, EffectRef, Emitter, MAX_EMITTERS, emitters, fed_rooms, effect_of, shown_values, ends_after as particles_end_after, longest_life as particles_longest_life, ParticleEffect, ParticleEffects, ParticlePictures, ParticleTexture, Starter,
 };
 pub use forces::{BLAST_TIME, Blast, ForceField, ForceKind, MAX_FORCES, ParticleBlasts};
 pub use particle_meshes::{BuiltinMesh, ParticleMesh, ParticleMeshes};
 pub use particle_ground::{MAX_COLLIDERS as MAX_PARTICLE_COLLIDERS, ParticleCollider, ParticleColliderShape, ParticleColliders};
 pub use particle_sim::{DEFAULT_PARTICLE_BUDGET, MAX_HITS as MAX_PARTICLE_HITS, MAX_PARTICLE_BUDGET, MAX_RAYS as MAX_PARTICLE_RAYS, ParticleBudget, ParticleCounts, ParticleHit};
 pub use particles::{
-    MAX_PARTICLE_LIGHTS, EmitShape, ParticleBlend, ParticleCollision, ParticleGraphInfo, ParticleGraphs, ParticlePlayback, ParticleSpace, ParticleSystem, ParticleTime,
+    MAX_PARTICLE_LIGHTS, EmitShape, ParticleBlend, ParticleCollision, ParticleGraphInfo, ParticleGraphs, ParticlePlayback, ParticleSpace, ParticleSystem, ParticleTime, ParticleEffectOpen, played_by as particles_played_by, ParticleEvent, SubEmitter, MAX_SUB_COUNT, EffectValue, EffectValueKind, ShownValues, EffectValues, EffectSetting, MAX_EFFECT_VALUES,
     ParticleDistortion, ParticleHalfSize, ParticleSorting, ParticleTrails, MOST_SORTED, SORTED_SYSTEMS,
 };
 pub use mist::{MAX_MIST_POINTS, MIST_RISE, Mist, MistTrail};

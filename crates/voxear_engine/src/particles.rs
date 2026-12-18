@@ -10,7 +10,7 @@
 use voxear_core::math::{Quat, Vec3};
 use voxear_ecs::{Entity, World};
 use voxear_render::{
-    Blast, EffectRef, EmitShape, ForceField, ForceKind, ParticleBlasts, ParticleBlend, ParticleCollision,
+    Blast, EffectRef, EffectValue, EmitShape, ForceField, ForceKind, ParticleBlasts, ParticleBlend, ParticleCollision,
     ParticlePlayback, ParticleSpace, ParticleSystem, ParticleTrails,
 };
 use voxear_scene::{Name, Parent, Transform};
@@ -69,6 +69,11 @@ const DISTORTION_SHAPE: i32 = 47;
 const DISTORTION_STRENGTH: i32 = 48;
 const DISTORTION_SPLIT: i32 = 49;
 const DISTORTION_WIDTH: i32 = 50;
+// A value an effect shows, of the system that plays it: EFFECT_VALUE, plus 16 for each emitter before the one it is
+// of, plus its place in `EffectValue::ALL`; read or set, or with EFFECT_VALUE_RESET in place of EFFECT_VALUE, set back
+// to the effect's own.
+const EFFECT_VALUE: i32 = 1000;
+const EFFECT_VALUE_RESET: i32 = 2000;
 
 /// The time Particle Systems are played and stopped by, and blasts go off
 /// in: the engine's, but for how the editor's preview holds it back; and
@@ -522,7 +527,7 @@ pub fn list_colliders(world: &mut World) {
             let at = placed.map_or(local.position, |placed| placed.0.w_axis.truncate());
             voxear_render::emitters(effects, own)
                 .filter(|system| system.collision == ParticleCollision::Ground)
-                .map(move |system| (at, reach(system)))
+                .map(move |system| (at, reach(&system)))
                 .collect::<Vec<_>>()
         })
         .collect();
@@ -604,6 +609,9 @@ fn values(world: &mut World, entity: Entity, what: i32, written: Option<[f32; 4]
         _ => {}
     }
     world.get::<ParticleSystem>(entity)?;
+    if what >= EFFECT_VALUE {
+        return effect_value(world, entity, what, written);
+    }
     match (what, written) {
         // Over again from the start, or no more particles sent out, those out living on.
         (PLAY, Some(_)) => drop(world.insert(entity, ParticlePlayback { started: now, stopped: None })),
@@ -616,6 +624,39 @@ fn values(world: &mut World, entity: Entity, what: i32, written: Option<[f32; 4]
         (_, Some(value)) => write(world.get_mut::<ParticleSystem>(entity)?, what, value),
     }
     Some(written.unwrap_or_default())
+}
+
+/// Reads or sets a value the effect `entity`'s Particle System plays shows,
+/// as `values` numbers it; a colour as it looks on screen. `None` for one
+/// the effect does not show, or past those that can be set.
+fn effect_value(world: &mut World, entity: Entity, what: i32, written: Option<[f32; 4]>) -> Option<[f32; 4]> {
+    let reset = what >= EFFECT_VALUE_RESET;
+    let at = what - if reset { EFFECT_VALUE_RESET } else { EFFECT_VALUE };
+    let (emitter, value) = (u32::try_from(at / 16).ok()?, *EffectValue::ALL.get((at % 16) as usize)?);
+    let system = *world.get::<ParticleSystem>(entity)?;
+    let shown = voxear_render::shown_values(world.resource::<voxear_render::ParticleEffects>(), &system);
+    let own = shown.into_iter().find(|(at, _, shown, _)| *at == emitter && *shown == value).map(|(.., own)| own)?;
+    let on_screen = |[r, g, b, a]: [f32; 4]| {
+        let [r, g, b] = srgb([r, g, b]);
+        [r, g, b, a]
+    };
+    let Some(set) = written else {
+        let now = system.values.get(emitter, value).unwrap_or(own);
+        return Some(if value == EffectValue::Color { on_screen(now) } else { now });
+    };
+    let set = match value {
+        EffectValue::Color => {
+            let [r, g, b] = linear([set[0], set[1], set[2]]);
+            [r, g, b, set[3]]
+        }
+        _ => set,
+    };
+    // Kept within what it can be, as the effect's own would be.
+    let mut kept = ParticleSystem::default();
+    value.write(&mut kept, set);
+    let set = (!reset).then(|| value.read(&kept)).filter(|set| *set != own);
+    let system = world.get_mut::<ParticleSystem>(entity)?;
+    system.values.set(emitter, value, set).then_some(written.unwrap_or_default())
 }
 
 fn read(system: &ParticleSystem, what: i32) -> Option<[f32; 4]> {
@@ -981,6 +1022,39 @@ mod tests {
         let field = *world.get::<ForceField>(obj).unwrap();
         assert_eq!((field.kind, field.radius), (ForceKind::Vortex, 0.0));
         assert_eq!(field_values(&mut world, obj, FIELD_KIND, None), Some([2.0, 0.0, 0.0, 0.0]));
+    }
+
+    #[test]
+    fn scripts_set_what_an_effect_shows_on_the_system_that_plays_it_and_nothing_else() {
+        use voxear_render::{Emitter, ParticleEffect, ParticleEffects};
+        let mut shows = ParticleSystem { rate: 4.0, ..ParticleSystem::default() };
+        shows.shown.set(EffectValue::Rate, true);
+        shows.shown.set(EffectValue::Color, true);
+        let emitters = vec![
+            Emitter { name: "Hidden".into(), system: ParticleSystem::default() },
+            Emitter { name: "Shown".into(), system: shows },
+        ];
+        let guid = voxear_assets::AssetGuid::new_random();
+        let mut world = World::new();
+        let effect = std::sync::Arc::new(ParticleEffect { emitters });
+        world.insert_resource(ParticleEffects(std::collections::HashMap::from([(guid, effect)])));
+        let obj = world.spawn((ParticleSystem { effect: Some(EffectRef::Asset(guid)), ..ParticleSystem::default() },));
+        let rate = |emitter: i32| EFFECT_VALUE + emitter * 16;
+        let color = EFFECT_VALUE + 16 + 5;
+        assert_eq!(values(&mut world, obj, rate(1), None), Some([4.0, 0.0, 0.0, 0.0]), "the effect's own");
+        assert_eq!(values(&mut world, obj, rate(0), None), None, "not shown");
+        assert_eq!(values(&mut world, obj, rate(0), Some([9.0; 4])), None);
+        values(&mut world, obj, rate(1), Some([-3.0, 0.0, 0.0, 0.0]));
+        values(&mut world, obj, color, Some([1.0, 0.5, 0.0, 1.0]));
+        let system = *world.get::<ParticleSystem>(obj).unwrap();
+        assert_eq!(system.values.get(1, EffectValue::Rate), Some([0.0; 4]), "kept within what it can be");
+        assert!((system.values.get(1, EffectValue::Color).unwrap()[1] - 0.214).abs() < 0.01, "linear");
+        let on_screen = values(&mut world, obj, color, None).unwrap();
+        assert!((on_screen[1] - 0.5).abs() < 1e-3, "as it looks: {on_screen:?}");
+        values(&mut world, obj, EFFECT_VALUE_RESET + 16, Some([0.0; 4]));
+        values(&mut world, obj, rate(1), Some([4.0, 0.0, 0.0, 0.0]));
+        let left = world.get::<ParticleSystem>(obj).unwrap().values;
+        assert_eq!((left.get(1, EffectValue::Rate), left.get(1, EffectValue::Color).is_some()), (None, true));
     }
 
     #[test]

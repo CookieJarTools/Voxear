@@ -4169,6 +4169,28 @@ fill is the one place walls are known, it costs at most a few milliseconds and i
 fills sliding is free. A cloud that has filled again jumps by whatever the new fill differs, which its soft edges
 and swirls hide.
 
+**Sub-emitters** *(implemented)*. An emitter of an effect may name another of the same effect (`SubEmitter`: an
+event, the emitter by its place, a count, how much speed it inherits). `effects::emitters` gives every emitter with
+`fed` set to the room `fed_rooms` works out for one that another feeds: as many as its feeders have out (their own
+room, or theirs when fed in turn) times the count, twice for Hit, times how much longer it lives. A fed emitter
+sends out nothing of its own and is stepped while a feeder has particles out. The step writes a `ParticleSpawn` (a
+place, the fed system among the frame's, a speed, a count) when a particle is born, dies (alive before the step and
+not after) or strikes something, by the depth, the ground or the rays' pass; at most `PARTICLE_SPAWNS` (4,096) a
+frame in `particleCounters[3]`. A pass after the step and the rays (`particle_sim.slang`'s `spawnMain`) sends each
+out: it takes as many places from the fed system's head on the GPU (`ParticleSim::heads`, by its room's first
+chunk, so needs no slot of its own) and writes new particles from the fed system's shape and speed round the
+place. Chose heads on the GPU over counting on the CPU: the CPU never knows how many were sent, and the ring needs
+no more than where the next goes. An effect open on its own is a scene of Objs, so the editor lists them in the
+file's order (`ParticleEffectOpen`), and their sub-emitters feed one another by those places as they do once
+played.
+
+**Values an effect shows** *(implemented)*. Each emitter has a set of `EffectValue`s it shows (`ShownValues`,
+written as a list of names), and a Particle System that plays an effect keeps at most eight `EffectSetting`s of
+an emitter, a value and what to (`EffectValues`, in place so the system stays a plain value). `effects::emitters`
+writes them over the emitters' own; one set back to the effect's own is dropped, so it follows the effect again.
+Scripts reach them by number (`EFFECT_VALUE` plus sixteen an emitter plus the value), the Inspector by rows of
+its own under each emitter's name (`particle_fx_props`).
+
 **Curves from scripts.** C# has `Curve` and `Gradient` of its own, up to eight keys, joined in straight lines as
 the engine's are. They cross as words through the text call components share, a key a line, a gradient's colours
 in sRGB both ways, as colours do.
@@ -4177,8 +4199,6 @@ in sRGB both ways, as colours do.
 
 - **Physics.** Particles stay visual only: gameplay gets hit events a frame or two late for sounds and
   marks, effects start on every machine by RPC with a seed, and a server simulates none.
-- **More in an effect.** Sub-emitters and events, and values an effect shows on the Particle System that plays
-  it.
 - **Drawing.** Flipbooks blended by motion vectors; lighting worked out once a particle rather than once a
   corner; mist, dust and lingering smoke put into the fog volume; anti-aliasing told about fast flat particles; a picture along a ribbon; a
   coarser LOD for far mesh particles, and their shadows.

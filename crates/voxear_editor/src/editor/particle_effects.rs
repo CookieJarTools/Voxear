@@ -6,7 +6,7 @@
 
 use voxear_ecs::{Entity, World};
 use voxear_engine::particles::ParticlePreview;
-use voxear_render::{ParticlePlayback, ParticleSystem, Renderer, Starter};
+use voxear_render::{ParticleEffectOpen, ParticlePlayback, ParticleSystem, Renderer, Starter};
 use voxear_ui::NodeId;
 
 use super::Editor;
@@ -38,11 +38,31 @@ impl Editor {
         self.selected().into_iter().filter(|&entity| has(entity)).collect()
     }
 
+    /// Keeps the list of the Objs of a particle effect open on its own: its
+    /// emitters, in the order its file keeps them, for their sub-emitters
+    /// to feed one another by as the effect's do once it is played.
+    fn keep_open_effect(&mut self) {
+        let path = self.open_prefab_path().filter(|path| path.ends_with(".particles"));
+        let order = self.game.levels.scene_order();
+        let objs = path.and_then(|path| order.into_iter().find(|(_, open, _)| *open == path)).map(|(_, _, objs)| objs);
+        let world = &mut self.game.engine.world;
+        let emitters = objs.map(|objs| objs.into_iter().filter(|&entity| world.has::<ParticleSystem>(entity)).collect());
+        let now = world.resource::<ParticleEffectOpen>().map(|open| open.0.clone());
+        if now == emitters {
+            return;
+        }
+        match emitters {
+            Some(emitters) => world.insert_resource(ParticleEffectOpen(emitters)),
+            None => drop(world.remove_resource::<ParticleEffectOpen>()),
+        }
+    }
+
     /// The playback strip over each Scene view, while there are Particle
     /// Systems to play: play and pause, Restart, the speed, and a scrubber
     /// over how long they last. An effect that plays once plays over again
     /// when it is over, so an explosion can be watched while it is worked on.
     pub(super) fn update_particle_preview(&mut self) {
+        self.keep_open_effect();
         let targets = self.previewed_particles();
         let views: Vec<_> = self.all_scene_views().map(|view| view.particle_strip).collect();
         for strip in views {

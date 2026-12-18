@@ -62,6 +62,13 @@ internal static unsafe class NativeParticles
 	public const int DistortionSplit = 49;
 	public const int DistortionWidth = 50;
 
+	/// <summary>
+	/// A value the effect a system plays shows: EffectValue, plus 16 for each emitter before the one it is of, plus
+	/// the ParticleValue; or from ResetEffectValue, set back to the effect's own.
+	/// </summary>
+	public const int EffectValue = 1000;
+	public const int ResetEffectValue = 2000;
+
 	/// <summary>What is asked in words, through NativeComponent's texts: the effect a system plays, read and set.</summary>
 	public const int Effect = 0;
 	public const int SetEffect = 1;

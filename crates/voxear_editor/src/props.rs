@@ -1064,6 +1064,9 @@ pub enum Prop {
     Plants(crate::plants_props::PlantsField),
     /// A value of heat's components (see `heat_props`).
     Heat(crate::heat_props::HeatField),
+    /// A Particle System's row that only means something with an effect
+    /// (see `particle_fx_props`).
+    ParticleEffectField(crate::particle_fx_props::EffectField),
     /// A value of the level's Storms (see `storm_props`).
     Storm(crate::storm_props::StormField),
     /// A value of an Obj's Nav Agent (see `nav_props`).
@@ -1267,6 +1270,7 @@ impl Prop {
             Prop::BlockWorld(_) => Part::BlockWorld,
             Prop::Plants(_) => Part::Foliage,
             Prop::Heat(field) => crate::heat_props::part(*field),
+            Prop::ParticleEffectField(_) => Part::ParticleSystem,
             Prop::Storm(_) => Part::Storms,
             Prop::Nav(_) => Part::NavAgent,
             Prop::NavArea(_) => Part::NavArea,
@@ -1764,6 +1768,7 @@ impl Prop {
             Prop::BlockWorld(field) => crate::block_props::key(*field),
             Prop::Plants(field) => crate::plants_props::key(*field),
             Prop::Heat(field) => crate::heat_props::key(*field),
+            Prop::ParticleEffectField(field) => return crate::particle_fx_props::key(*field),
             Prop::Storm(field) => crate::storm_props::key(*field),
             Prop::Nav(field) => crate::nav_props::key(*field),
             Prop::NavArea(field) => crate::nav_props::area_key(*field),
@@ -2856,9 +2861,11 @@ pub fn props(world: &World, entity: Entity, part: &Part, types: &ScriptTypes) ->
         ],
         Part::ParticleSystem => {
             let system = world.get::<ParticleSystem>(entity).copied().unwrap_or_default();
-            // Playing an effect, its own settings are not used: only which effect.
+            // Playing an effect, its own settings are not used: only which effect, and what that shows to set.
             if system.effect.is_some() {
-                return vec![Prop::ParticleEffect];
+                let mut props = vec![Prop::ParticleEffect];
+                props.extend(crate::particle_fx_props::props(world, entity, &system));
+                return props;
             }
             let shape = system.shape;
             let mut props = vec![
@@ -2958,6 +2965,7 @@ pub fn props(world: &World, entity: Entity, part: &Part, types: &ScriptTypes) ->
                 props.extend([Prop::ParticleBounce, Prop::ParticleFriction, Prop::ParticleLifeLost, Prop::ParticleHitEvents]);
             }
             props.extend([Prop::ParticleSheltered, Prop::ParticleSeed, Prop::ParticleSimulated]);
+            props.extend(crate::particle_fx_props::props(world, entity, &system));
             props
         }
         // The swell and wind only for Custom weather: the others set their own.
@@ -3232,6 +3240,7 @@ pub fn props(world: &World, entity: Entity, part: &Part, types: &ScriptTypes) ->
 pub fn label(prop: &Prop) -> String {
     let label = match prop {
         Prop::Heat(field) => return crate::heat_props::label(*field),
+        Prop::ParticleEffectField(field) => return crate::particle_fx_props::label(*field),
         Prop::Storm(field) => return crate::storm_props::label(*field),
         Prop::Nav(field) => return crate::nav_props::label(*field),
         Prop::NavArea(field) => return crate::nav_props::area_label(*field),
@@ -4264,6 +4273,7 @@ pub fn get(game: &Game, types: &ScriptTypes, entity: Entity, prop: &Prop) -> Opt
         Prop::BlockWorld(field) => return crate::block_props::get(game, entity, *field),
         Prop::Plants(field) => return crate::plants_props::get(game, entity, *field),
         Prop::Heat(field) => return crate::heat_props::get(game, entity, *field),
+        Prop::ParticleEffectField(field) => return crate::particle_fx_props::get(&game.engine.world, entity, *field),
         Prop::Storm(field) => return crate::storm_props::get(game, entity, *field),
         Prop::Nav(field) => return crate::nav_props::get(game, entity, *field),
         Prop::NavArea(field) => return crate::nav_props::area_get(game, entity, *field),
@@ -5212,6 +5222,9 @@ pub fn set(
             choice.is_some_and(|(_, choice)| crate::heat_props::pick(game, entity, *field, &choice))
         }
         (Prop::Heat(field), value) => crate::heat_props::set(game, entity, *field, value),
+        (Prop::ParticleEffectField(field), value) => {
+            crate::particle_fx_props::set(&mut game.engine.world, entity, *field, value)
+        }
         (Prop::GroundFit(field), Value::Asset(label)) if crate::fit_props::is_picked(*field) => {
             let choice = crate::fit_props::choices(game, *field).into_iter().find(|(l, _)| *l == label);
             choice.is_some_and(|(_, choice)| crate::fit_props::pick(game, entity, *field, &choice))

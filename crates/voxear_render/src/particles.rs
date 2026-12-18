@@ -401,6 +401,295 @@ pub struct ParticleSystem {
     /// How its particles bend the picture when it is drawn as Distortion.
     #[serde(skip_serializing_if = "ParticleDistortion::is_default")]
     pub distortion: ParticleDistortion,
+    /// Another emitter of its effect that sends out its particles where
+    /// each of these is born, dies or strikes something: a firework's
+    /// burst where its rocket dies, sparks where a shell lands.
+    #[serde(skip_serializing_if = "SubEmitter::is_off")]
+    pub sub_emitter: SubEmitter,
+    /// Which of its settings the effect it is an emitter of shows on the
+    /// Particle System that plays it, to set there.
+    #[serde(skip_serializing_if = "ShownValues::is_empty")]
+    pub shown: ShownValues,
+    /// Playing an effect, what it sets of what that effect shows, in place
+    /// of the effect's own.
+    #[serde(skip_serializing_if = "EffectValues::is_empty")]
+    pub values: EffectValues,
+    /// Sent out by another emitter's particles, through its sub-emitter,
+    /// and by nothing of its own: how many particles it has room for then,
+    /// worked out as its effect is played; 0 for one nothing feeds.
+    #[serde(skip)]
+    pub fed: u32,
+}
+
+/// What happens to a particle that a sub-emitter sends out more where it
+/// happens.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ParticleEvent {
+    #[default]
+    Off,
+    /// As it is sent out.
+    Birth,
+    /// As its life ends, or it dies where it strikes something.
+    Death,
+    /// Each time it strikes what it meets, as its Collision says.
+    Hit,
+}
+
+impl ParticleEvent {
+    pub const ALL: [Self; 4] = [Self::Off, Self::Birth, Self::Death, Self::Hit];
+
+    /// As the editor shows it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Off => "Off",
+            Self::Birth => "Birth",
+            Self::Death => "Death",
+            Self::Hit => "Hit",
+        }
+    }
+}
+
+/// The most particles a sub-emitter sends out for each event.
+pub const MAX_SUB_COUNT: u32 = 64;
+
+/// An emitter of the same effect that sends out `count` of its particles
+/// where each particle of this one has `on` happen to it, from that
+/// particle's place, going as its own shape and speed say and taking on
+/// `inherit` of that particle's speed. The emitter it names sends out
+/// nothing of its own.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct SubEmitter {
+    pub on: ParticleEvent,
+    /// Which of the effect's emitters, by its place in the effect.
+    pub emitter: u32,
+    pub count: u32,
+    pub inherit: f32,
+}
+
+impl Default for SubEmitter {
+    fn default() -> Self {
+        Self { on: ParticleEvent::Off, emitter: 0, count: 8, inherit: 0.0 }
+    }
+}
+
+impl SubEmitter {
+    fn is_off(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// Whether it sends anything out at all.
+    pub fn sends(&self) -> bool {
+        self.on != ParticleEvent::Off && self.count > 0
+    }
+}
+
+/// A setting of an emitter its effect can show on the Particle System that
+/// plays it, and what that system sets it to there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EffectValue {
+    Rate,
+    Burst,
+    Lifetime,
+    Speed,
+    Size,
+    Color,
+    Intensity,
+    Gravity,
+    Light,
+}
+
+/// How an effect's value is given: one number, a range of two, or a colour.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EffectValueKind {
+    Number,
+    Whole,
+    Range,
+    Color,
+}
+
+impl EffectValue {
+    pub const ALL: [Self; 9] = [
+        Self::Rate,
+        Self::Burst,
+        Self::Lifetime,
+        Self::Speed,
+        Self::Size,
+        Self::Color,
+        Self::Intensity,
+        Self::Gravity,
+        Self::Light,
+    ];
+
+    /// As the editor shows it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Rate => "Rate",
+            Self::Burst => "Burst",
+            Self::Lifetime => "Lifetime",
+            Self::Speed => "Speed",
+            Self::Size => "Size",
+            Self::Color => "Color",
+            Self::Intensity => "Intensity",
+            Self::Gravity => "Gravity",
+            Self::Light => "Light",
+        }
+    }
+
+    pub fn kind(self) -> EffectValueKind {
+        match self {
+            Self::Burst => EffectValueKind::Whole,
+            Self::Lifetime | Self::Speed | Self::Size => EffectValueKind::Range,
+            Self::Color => EffectValueKind::Color,
+            _ => EffectValueKind::Number,
+        }
+    }
+
+    fn bit(self) -> u32 {
+        1 << Self::ALL.iter().position(|value| *value == self).unwrap_or(0)
+    }
+
+    /// What `system` has it as: a number in x, a range in x and y, a
+    /// colour, linear, in all four.
+    pub fn read(self, system: &ParticleSystem) -> [f32; 4] {
+        let number = |x: f32| [x, 0.0, 0.0, 0.0];
+        match self {
+            Self::Rate => number(system.rate),
+            Self::Burst => number(system.burst as f32),
+            Self::Lifetime => [system.lifetime[0], system.lifetime[1], 0.0, 0.0],
+            Self::Speed => [system.speed[0], system.speed[1], 0.0, 0.0],
+            Self::Size => [system.size[0], system.size[1], 0.0, 0.0],
+            Self::Color => system.color,
+            Self::Intensity => number(system.intensity),
+            Self::Gravity => number(system.gravity),
+            Self::Light => number(system.light),
+        }
+    }
+
+    /// Sets it in `system` to `value`, given as [`read`](Self::read) gives it.
+    pub fn write(self, system: &mut ParticleSystem, [x, y, z, w]: [f32; 4]) {
+        match self {
+            Self::Rate => system.rate = x.max(0.0),
+            Self::Burst => system.burst = x.max(0.0).round() as u32,
+            Self::Lifetime => system.lifetime = [x.max(0.01), y.max(0.01)],
+            Self::Speed => system.speed = [x, y],
+            Self::Size => system.size = [x.max(0.0), y.max(0.0)],
+            Self::Color => system.color = [x.max(0.0), y.max(0.0), z.max(0.0), w.clamp(0.0, 1.0)],
+            Self::Intensity => system.intensity = x.max(0.0),
+            Self::Gravity => system.gravity = x,
+            Self::Light => system.light = x.max(0.0),
+        }
+    }
+}
+
+/// Which settings an emitter shows on the Particle System that plays its
+/// effect, written as a list of their names.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ShownValues(u32);
+
+impl ShownValues {
+    pub fn is_empty(&self) -> bool {
+        self.0 == 0
+    }
+
+    pub fn contains(&self, value: EffectValue) -> bool {
+        self.0 & value.bit() != 0
+    }
+
+    pub fn set(&mut self, value: EffectValue, shown: bool) {
+        match shown {
+            true => self.0 |= value.bit(),
+            false => self.0 &= !value.bit(),
+        }
+    }
+
+    /// Those shown, in the order of [`EffectValue::ALL`].
+    pub fn iter(self) -> impl Iterator<Item = EffectValue> {
+        EffectValue::ALL.into_iter().filter(move |value| self.contains(*value))
+    }
+}
+
+impl Serialize for ShownValues {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_seq(self.iter())
+    }
+}
+
+impl<'de> Deserialize<'de> for ShownValues {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let values = Vec::<EffectValue>::deserialize(deserializer)?;
+        let mut shown = Self::default();
+        values.into_iter().for_each(|value| shown.set(value, true));
+        Ok(shown)
+    }
+}
+
+/// The most values a Particle System sets of what its effect shows.
+pub const MAX_EFFECT_VALUES: usize = 8;
+
+/// One value a Particle System sets of what its effect shows: which emitter,
+/// which of its settings, and what to, as [`EffectValue::read`] gives it.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EffectSetting {
+    pub emitter: u32,
+    pub value: EffectValue,
+    pub set: [f32; 4],
+}
+
+/// What a Particle System sets of what its effect shows, at most
+/// [`MAX_EFFECT_VALUES`], kept in place so a system copies as a plain
+/// value; written as a list.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct EffectValues([Option<EffectSetting>; MAX_EFFECT_VALUES]);
+
+impl EffectValues {
+    pub fn is_empty(&self) -> bool {
+        self.0.iter().all(Option::is_none)
+    }
+
+    /// What it sets emitter `emitter`'s `value` to, if it sets it.
+    pub fn get(&self, emitter: u32, value: EffectValue) -> Option<[f32; 4]> {
+        self.iter().find(|setting| setting.emitter == emitter && setting.value == value).map(|setting| setting.set)
+    }
+
+    /// Sets emitter `emitter`'s `value` to `set`, or with none, back to
+    /// the effect's own. False when it already sets as many as it can.
+    pub fn set(&mut self, emitter: u32, value: EffectValue, set: Option<[f32; 4]>) -> bool {
+        let at = self.0.iter().position(|kept| kept.is_some_and(|kept| kept.emitter == emitter && kept.value == value));
+        let Some(set) = set else {
+            if let Some(at) = at {
+                self.0[at] = None;
+            }
+            return true;
+        };
+        let Some(at) = at.or_else(|| self.0.iter().position(Option::is_none)) else { return false };
+        self.0[at] = Some(EffectSetting { emitter, value, set });
+        true
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = &EffectSetting> {
+        self.0.iter().flatten()
+    }
+}
+
+impl Serialize for EffectValues {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_seq(self.iter())
+    }
+}
+
+impl<'de> Deserialize<'de> for EffectValues {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let settings = Vec::<EffectSetting>::deserialize(deserializer)?;
+        let mut values = Self::default();
+        for setting in settings.into_iter().take(MAX_EFFECT_VALUES) {
+            values.set(setting.emitter, setting.value, Some(setting.set));
+        }
+        Ok(values)
+    }
 }
 
 /// How a Particle System drawn as Distortion bends the picture behind each
@@ -576,6 +865,10 @@ impl Default for ParticleSystem {
             effect: None,
             graph: None,
             distortion: ParticleDistortion::default(),
+            sub_emitter: SubEmitter::default(),
+            shown: ShownValues::default(),
+            values: EffectValues::default(),
+            fed: 0,
         }
     }
 }
@@ -601,6 +894,7 @@ impl ParticleSystem {
             (self.forces > 0.0, "Forces"),
             (self.trails != ParticleTrails::Off, "Trails"),
             (self.graph.is_some(), "Graph"),
+            (self.sub_emitter.sends() || self.fed > 0, "Sub Emitter"),
         ];
         needs
             .into_iter()
@@ -635,6 +929,9 @@ impl ParticleSystem {
     /// long as the longest lived lives, and each burst still out, one for
     /// every round that starts in that time.
     pub fn capacity(&self) -> u32 {
+        if self.fed > 0 {
+            return self.fed.min(MAX_SIMULATED_PARTICLES);
+        }
         let longest = self.lifetime[0].max(self.lifetime[1]).max(0.01);
         let stream = (self.rate.max(0.0) * longest).ceil() as u64;
         let rounds = if self.looping { (longest / self.duration.max(0.01)).ceil().max(1.0) as u64 } else { 1 };
@@ -760,11 +1057,42 @@ impl Component for ParticlePlayback {}
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ParticleTime(pub f32);
 
+/// The Objs of a particle effect open on its own to be worked on, an
+/// emitter each, in the effect's order: their sub-emitters feed one another
+/// by their places here as the effect's emitters do once it is played.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ParticleEffectOpen(pub Vec<Entity>);
+
+impl ParticleEffectOpen {
+    /// Where `entity` is among the effect's emitters, if it is one.
+    pub fn place(&self, entity: Entity) -> Option<u32> {
+        self.0.iter().position(|&emitter| emitter == entity).map(|at| at as u32)
+    }
+}
+
+/// The systems `own`, the Particle System on `entity`, plays, as
+/// [`emitters`](crate::effects::emitters) gives them; and for an emitter of
+/// an effect open on its own, itself, fed by its fellows' sub-emitters as
+/// that effect's would be.
+pub fn played_by(world: &World, entity: Entity, own: &ParticleSystem) -> Vec<ParticleSystem> {
+    let effects = world.resource::<ParticleEffects>();
+    let mut played: Vec<ParticleSystem> = crate::effects::emitters(effects, own).collect();
+    let open = world.resource::<ParticleEffectOpen>();
+    if let (None, Some(open)) = (own.effect, open)
+        && let Some(at) = open.place(entity)
+    {
+        let fellows: Vec<ParticleSystem> =
+            open.0.iter().map(|&fellow| world.get::<ParticleSystem>(fellow).map_or_else(ParticleSystem::default, |s| *s)).collect();
+        played[0].fed = crate::effects::fed_rooms(&fellows)[at as usize];
+    }
+    played
+}
+
 /// Whether any of `world`'s Particle Systems, or their effects' emitters,
 /// draw with one of the built-in six-way flipbooks.
 pub(crate) fn uses_flipbooks(world: &World) -> bool {
     let effects = world.resource::<ParticleEffects>();
-    let flipbook = |system: &ParticleSystem| match system.texture {
+    let flipbook = |system: ParticleSystem| match system.texture {
         ParticleTexture::Builtin(builtin) => crate::effects::BuiltinTexture::FLIPBOOKS.contains(&builtin),
         ParticleTexture::Asset(_) => false,
     };
@@ -813,7 +1141,8 @@ pub(crate) fn gather(
         let model = at.map_or_else(|| transform.matrix(), |w| w.0);
         let distance = model.w_axis.truncate().distance_squared(camera);
         // Its effect's emitters, each a system of its own in the order the effect lists them, or itself.
-        for (emitter, system) in (0..).zip(crate::effects::emitters(effects, own)) {
+        for (emitter, system) in (0..).zip(played_by(world, entity, own)) {
+            let system = &system;
             let drawn = textured(gpu(system, model, time, playback.copied()), system, textures);
             let mut drawn = GpuParticleSystem { seed: seed_of(own, system, emitter), ..drawn };
             // Its particle graph, by its number; and kept or worked out where drawn, as the graph's Update says.
@@ -1049,6 +1378,9 @@ pub struct Step {
     /// none where it traces none this frame.
     pub rays: u32,
     pub rays_pipeline: Option<vk::Pipeline>,
+    /// How many workgroups the pass that sends out what sub-emitters ask
+    /// for runs, 0 for none.
+    pub spawns: u32,
 }
 
 /// What the particles' pass draws into and reads.
@@ -1096,7 +1428,7 @@ pub(crate) fn record(
     let depth_texture = fg.texture(depth);
     if let (Some(step), Some(pool)) = (step, pool) {
         let stepping = (pipelines.particle_sim, Push { textures: [depth_texture.0, 0, 0, 0], ..push });
-        record_step(fg, stepping, step, (pool, depth));
+        record_step(fg, stepping, pipelines.particle_spawn, step, (pool, depth));
     }
     // The sorted systems' particles, the farthest first, a workgroup a system.
     if let Some(order) = order {
@@ -1267,6 +1599,7 @@ fn draw_flat(ctx: &crate::graph::PassContext, pipelines: Pipelines, push: &Push,
 fn record_step(
     fg: &mut FrameGraph<'_>,
     (pipeline, push): (vk::Pipeline, Push),
+    spawn: vk::Pipeline,
     step: Step,
     (pool, depth): (BufferId, ImageId),
 ) {
@@ -1296,6 +1629,12 @@ fn record_step(
             after(stepping, stepping);
             bind(ctx, rays, vk::PipelineBindPoint::COMPUTE, &push);
             unsafe { ctx.gpu.device.cmd_dispatch(ctx.cmd, step.rays, 1, 1) };
+        }
+        // What the sub-emitters asked for, as the step and the rays found their particles born, dying or striking.
+        if step.spawns > 0 {
+            after(stepping, stepping);
+            bind(ctx, spawn, vk::PipelineBindPoint::COMPUTE, &push);
+            unsafe { ctx.gpu.device.cmd_dispatch(ctx.cmd, step.spawns, 1, 1) };
         }
         after(stepping, (S::ALL_TRANSFER, A::TRANSFER_READ));
         let region = vk::BufferCopy { src_offset: 0, dst_offset: 0, size };
@@ -1575,7 +1914,8 @@ pub(crate) fn lights(
         }
         let position = at.map_or(transform.position, |w| w.0.w_axis.truncate());
         let playback = playback.copied().unwrap_or(ParticlePlayback { started: 0.0, stopped: None });
-        for (emitter, system) in (0u32..).zip(crate::effects::emitters(effects, own)) {
+        for (emitter, system) in (0u32..).zip(played_by(world, entity, own)) {
+            let system = &system;
             if system.light <= 0.0 || system.light_range <= 0.0 {
                 continue;
             }

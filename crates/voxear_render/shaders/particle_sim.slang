@@ -595,6 +595,7 @@ void simulateMain(uint3 id : SV_DispatchThreadID)
             if (met)
             {
                 particle.life = particle.age + (particle.life - particle.age) * (1.0 - system->lifeLost);
+                particleSendSub(system, PARTICLE_EVENT_HIT, at, going);
                 if ((flags & PARTICLES_HITS) != 0)
                 {
                     // Written out for the CPU, as many as there is room for; the rest are not heard of.
@@ -639,6 +640,14 @@ void simulateMain(uint3 id : SV_DispatchThreadID)
         }
     }
     *kept = particle;
+    // Its sub-emitter's event: born this step, or dying in it.
+    uint event = born ? PARTICLE_EVENT_BIRTH : (particle.age >= particle.life ? PARTICLE_EVENT_DEATH : 0);
+    if (event != 0 && event == system->subOn)
+    {
+        float3 at = inWorld ? particle.position : transform(system->model, float4(particle.position, 1.0)).xyz;
+        float3 going = inWorld ? particle.velocity : transform(system->model, float4(particle.velocity, 0.0)).xyz;
+        particleSendSub(system, event, at, going);
+    }
     if (tailed && born)
     {
         for (uint point = 0; point < PARTICLE_TRAIL_POINTS; point++)
@@ -665,5 +674,66 @@ void simulateMain(uint3 id : SV_DispatchThreadID)
     {
         uint ignored;
         InterlockedAdd(buffers()->particleCounters[0], lanes, ignored);
+    }
+}
+
+// Sends out what the sub-emitters asked for this frame: for each ask, as many particles of the system it names as it
+// asks, at its place, set out as that system's shape and speed say, turned as its Obj is, with the speed the ask
+// gives them on top. Each takes the place of its system's oldest, from where the system's head is kept on the GPU.
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void spawnMain(uint3 id : SV_DispatchThreadID)
+{
+    ParticleSim* sim = buffers()->particleSim;
+    uint count = min(buffers()->particleCounters[3], sim->spawnRoom);
+    if (id.x >= count)
+    {
+        return;
+    }
+    ParticleSpawn spawn = sim->spawns[id.x];
+    ParticleSystem* system = &buffers()->particleSteps[spawn.system];
+    uint capacity = system->capacity;
+    uint sent = min(spawn.count, capacity);
+    if (sent == 0)
+    {
+        return;
+    }
+    uint first;
+    InterlockedAdd(sim->heads[system->poolFirst / PARTICLE_CHUNK], sent, first);
+    uint flags = system->flags;
+    bool inWorld = (flags & PARTICLES_WORLD) != 0;
+    bool tailed = (flags & PARTICLES_TRAILS) != 0;
+    for (uint n = 0; n < sent; n++)
+    {
+        uint number = first + n;
+        uint slot = number % capacity;
+        uint h = particleHash(system->seed ^ particleHash(number * 2654435761u + 0x7F4A7C15u));
+        Particle particle;
+        particle.seed = (flags & PARTICLES_MESH) != 0 ? h & ~PARTICLE_TURNED : h;
+        particle.life = lerp(system->lifetime.x, system->lifetime.y, particleRandom(h));
+        float3 from;
+        float3 way;
+        particleSetOut(system->shape, system->radius, system->angle, system->boxSize, h, from, way);
+        float3 velocity = way * lerp(system->speed.x, system->speed.y, particleRandom(h));
+        // Its shape round the place it is sent out at, turned and sized as its Obj is.
+        float3 at = spawn.position + transform(system->model, float4(from, 0.0)).xyz;
+        velocity = transform(system->model, float4(velocity, 0.0)).xyz + spawn.velocity;
+        if (!inWorld)
+        {
+            at = transform(system->toLocal, float4(at, 1.0)).xyz;
+            velocity = transform(system->toLocal, float4(velocity, 0.0)).xyz;
+        }
+        particle.position = at;
+        particle.velocity = velocity;
+        particle.age = 0.0;
+        buffers()->particles[system->poolFirst + slot] = particle;
+        if (tailed)
+        {
+            float3* tail = &buffers()->particleTrails[(system->poolFirst + capacity) * 3 + slot * PARTICLE_TRAIL_POINTS];
+            for (uint point = 0; point < PARTICLE_TRAIL_POINTS; point++)
+            {
+                tail[point] = at;
+            }
+        }
     }
 }

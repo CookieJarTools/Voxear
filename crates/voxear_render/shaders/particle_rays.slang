@@ -74,6 +74,11 @@ void particleRaysMain(uint3 id : SV_DispatchThreadID)
     if (struck > PARTICLE_GRAVITY * buffers()->particleSim->deltaTime * 2.0 + 0.1)
     {
         particle.life = particle.age + (particle.life - particle.age) * (1.0 - system->lifeLost);
+        particleSendSub(system, PARTICLE_EVENT_HIT, at, velocity);
+        if (particle.age >= particle.life)
+        {
+            particleSendSub(system, PARTICLE_EVENT_DEATH, at, velocity);
+        }
         if ((system->flags & PARTICLES_HITS) != 0)
         {
             uint written;

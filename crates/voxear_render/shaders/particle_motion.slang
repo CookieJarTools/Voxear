@@ -46,6 +46,11 @@ static const uint PARTICLES_SORTED = 262144;
 // the scene's triangles, by a ray along each one's way (particle_rays.slang).
 static const uint PARTICLES_COLLIDE_GROUND = 1u << 19;
 static const uint PARTICLES_COLLIDE_RAYS = 1u << 20;
+// What happens to a particle that its system's sub-emitter sends out more where it happens (ParticleEvent in
+// src/particles.rs).
+static const uint PARTICLE_EVENT_BIRTH = 1;
+static const uint PARTICLE_EVENT_DEATH = 2;
+static const uint PARTICLE_EVENT_HIT = 3;
 // How fast a simulated mesh particle must be going, in metres a second, to tumble at its system's full Spin: slower,
 // it turns less, and at rest not at all. How far it has turned is kept in the low half of its number
 // (PARTICLE_TURNED), in 65536ths of a turn, which leaves the high half to pick its random numbers.
@@ -76,6 +81,24 @@ uint particleHash(uint v)
 }
 
 // The next of a particle's random numbers, from 0 to 1.
+// Asks for `system`'s sub-emitter to send out its particles at `at`, in the world, when `event` is the one it sends
+// them out on: written for the spawn pass, as many as there is room for a frame; the rest are not sent out.
+void particleSendSub(ParticleSystem* system, uint event, float3 at, float3 velocity)
+{
+    if (system->subOn != event || event == 0 || system->subCount == 0)
+    {
+        return;
+    }
+    ParticleSim* sim = buffers()->particleSim;
+    uint written;
+    InterlockedAdd(buffers()->particleCounters[3], 1u, written);
+    if (written < sim->spawnRoom)
+    {
+        ParticleSpawn spawn = { at, system->subSystem, velocity * system->subInherit, system->subCount };
+        sim->spawns[written] = spawn;
+    }
+}
+
 float particleRandom(inout uint h)
 {
     h = particleHash(h);

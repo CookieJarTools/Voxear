@@ -20,7 +20,9 @@ use voxear_core::curve::{Curve, Gradient};
 use voxear_rhi::TextureId;
 
 use crate::particle_meshes::{BuiltinMesh, ParticleMesh};
-use crate::particles::{EmitShape, ParticleBlend, ParticleCollision, ParticleSpace, ParticleSystem, ParticleTrails};
+use crate::particles::{
+    EmitShape, ParticleBlend, ParticleCollision, ParticleEvent, ParticleSpace, ParticleSystem, ParticleTrails,
+};
 
 /// What a built-in texture's or starter's reference starts with, as a file
 /// writes it: `builtin:puff`, `builtin:explosion`.
@@ -588,8 +590,10 @@ impl ParticleEffect {
             let mut table = toml::Table::new();
             table.insert("name".into(), toml::Value::String(emitter.name.clone()));
             table.extend(all.into_iter().filter(|(key, value)| fresh.get(key) != Some(value)));
-            let written = toml::to_string(&table).map_err(|error| error.to_string())?;
-            text.push_str(&format!("\n[[emitter]]\n{written}"));
+            // Written as one of a list, so its own tables, as its sub-emitter, are under it.
+            let listed = toml::Table::from_iter([("emitter".to_string(), toml::Value::Array(vec![table.into()]))]);
+            let written = toml::to_string(&listed).map_err(|error| error.to_string())?;
+            text.push_str(&format!("\n{written}"));
         }
         Ok(text)
     }
@@ -601,12 +605,38 @@ impl ParticleEffect {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ParticleEffects(pub HashMap<AssetGuid, Arc<ParticleEffect>>);
 
-/// The systems `system` runs: its effect's emitters, when it names one, or
-/// itself; none while its effect is not read yet.
+/// The effect `system` plays, when it names one that is read.
+pub fn effect_of<'a>(library: Option<&'a ParticleEffects>, system: &ParticleSystem) -> Option<&'a ParticleEffect> {
+    match system.effect? {
+        EffectRef::Builtin(starter) => Some(starter.effect()),
+        EffectRef::Asset(guid) => library?.0.get(&guid).map(|effect| &**effect),
+    }
+}
+
+/// What the effect `system` plays shows on it to set: each value, by its
+/// emitter's place and name, with what the effect has it as.
+pub fn shown_values(
+    library: Option<&ParticleEffects>,
+    system: &ParticleSystem,
+) -> Vec<(u32, String, crate::particles::EffectValue, [f32; 4])> {
+    let Some(effect) = effect_of(library, system) else { return Vec::new() };
+    let emitters = (0u32..).zip(effect.emitters.iter().take(MAX_EMITTERS));
+    emitters
+        .flat_map(|(at, emitter)| {
+            let own = emitter.system;
+            own.shown.iter().map(move |value| (at, emitter.name.clone(), value, value.read(&own)))
+        })
+        .collect()
+}
+
+/// The systems `system` runs: its effect's emitters, when it names one, each
+/// with what `system` sets of the values the effect shows and marked fed
+/// when another emitter's sub-emitter sends it out; or itself. None while
+/// its effect is not read yet.
 pub fn emitters<'a>(
     library: Option<&'a ParticleEffects>,
     system: &'a ParticleSystem,
-) -> impl Iterator<Item = &'a ParticleSystem> {
+) -> impl Iterator<Item = ParticleSystem> + 'a {
     let (own, effect): (Option<&ParticleSystem>, &[Emitter]) = match system.effect {
         None => (Some(system), &[]),
         Some(EffectRef::Builtin(starter)) => (None, &starter.effect().emitters),
@@ -615,7 +645,53 @@ pub fn emitters<'a>(
             (None, found.map_or(&[], |effect| &effect.emitters))
         }
     };
-    own.into_iter().chain(effect.iter().take(MAX_EMITTERS).map(|emitter| &emitter.system))
+    let effect = &effect[..effect.len().min(MAX_EMITTERS)];
+    let mut played: Vec<ParticleSystem> = (0u32..)
+        .zip(effect)
+        .map(|(at, emitter)| {
+            let mut played = emitter.system;
+            for setting in system.values.iter().filter(|setting| setting.emitter == at) {
+                setting.value.write(&mut played, setting.set);
+            }
+            played
+        })
+        .collect();
+    let rooms = fed_rooms(&played);
+    for (played, room) in played.iter_mut().zip(rooms) {
+        played.fed = room;
+    }
+    own.map(|own| ParticleSystem { fed: 0, ..*own }).into_iter().chain(played)
+}
+
+/// How many particles each of an effect's `emitters` has room for when
+/// another of them feeds it by its sub-emitter, 0 for one nothing feeds:
+/// enough for as many as its feeders have out, each sending out its count
+/// (twice that for strikes, which may come more than once), living as long
+/// as they do or longer. An emitter does not feed itself.
+pub fn fed_rooms(emitters: &[ParticleSystem]) -> Vec<u32> {
+    let most = u64::from(crate::particles::MAX_SIMULATED_PARTICLES);
+    let longest = |system: &ParticleSystem| system.lifetime[0].max(system.lifetime[1]).max(0.01);
+    let mut rooms = vec![0u64; emitters.len()];
+    // Again while any changes, as a fed emitter that feeds another has as many out as it is fed.
+    for _ in 0..emitters.len() {
+        let mut next = vec![0u64; emitters.len()];
+        for (at, feeder) in emitters.iter().enumerate() {
+            let sub = feeder.sub_emitter;
+            let to = sub.emitter as usize;
+            if !sub.sends() || to == at || to >= emitters.len() {
+                continue;
+            }
+            let out = if rooms[at] > 0 { rooms[at] } else { u64::from(feeder.capacity()) };
+            let times = if sub.on == ParticleEvent::Hit { 2 } else { 1 };
+            let each = sub.count.min(crate::particles::MAX_SUB_COUNT) * times;
+            let lasting = (longest(&emitters[to]) / longest(feeder)).max(1.0);
+            next[to] = (next[to] + (out as f64 * f64::from(each) * f64::from(lasting)).ceil() as u64).min(most);
+        }
+        if std::mem::replace(&mut rooms, next) == rooms {
+            break;
+        }
+    }
+    rooms.into_iter().map(|room| room as u32).collect()
 }
 
 /// How long after it starts `system` has nothing left out, in seconds: once
@@ -1470,6 +1546,61 @@ mod tests {
         // An emitter does not play an effect of its own.
         let nested = ParticleEffect::from_toml("[[emitter]]\neffect = \"builtin:fire\"").unwrap();
         assert_eq!(nested.emitters[0].system.effect, None);
+    }
+
+    #[test]
+    fn an_effects_emitters_play_with_what_their_player_sets_and_those_sub_emitters_feed_have_room() {
+        use crate::particles::{EffectValue, ParticleEvent, SubEmitter};
+        // A rocket that bursts into sparks as it dies, which crackle as they are born; the rocket shows its colour.
+        let rocket = ParticleSystem {
+            rate: 2.0,
+            lifetime: [1.0, 1.0],
+            sub_emitter: SubEmitter { on: ParticleEvent::Death, emitter: 1, count: 40, inherit: 0.5 },
+            ..ParticleSystem::default()
+        };
+        let mut rocket = rocket;
+        rocket.shown.set(EffectValue::Color, true);
+        rocket.shown.set(EffectValue::Rate, true);
+        let sparks = ParticleSystem {
+            lifetime: [2.0, 2.0],
+            sub_emitter: SubEmitter { on: ParticleEvent::Birth, emitter: 2, count: 1, inherit: 0.0 },
+            ..ParticleSystem::default()
+        };
+        let crackle = ParticleSystem { lifetime: [0.5, 0.5], ..ParticleSystem::default() };
+        let rooms = fed_rooms(&[rocket, sparks, crackle]);
+        // Two rockets out at once, forty sparks each, living twice as long; a crackle for each spark.
+        assert_eq!(rooms, vec![0, 2 * 40 * 2, 2 * 40 * 2]);
+        let selfish = ParticleSystem { sub_emitter: SubEmitter { emitter: 0, ..rocket.sub_emitter }, ..rocket };
+        assert_eq!(fed_rooms(&[selfish]), vec![0], "an emitter does not feed itself");
+
+        let effect = ParticleEffect {
+            emitters: [("Rocket", rocket), ("Sparks", sparks), ("Crackle", crackle)]
+                .map(|(name, system)| Emitter { name: name.into(), system })
+                .into(),
+        };
+        let text = effect.to_toml().unwrap();
+        assert!(text.contains("shown = [\"rate\", \"color\"]") && text.contains("on = \"death\""), "{text}");
+        assert_eq!(ParticleEffect::from_toml(&text).unwrap(), effect);
+        let guid = AssetGuid::new_random();
+        let library = ParticleEffects(HashMap::from([(guid, Arc::new(effect))]));
+        let mut player = ParticleSystem { effect: Some(EffectRef::Asset(guid)), ..ParticleSystem::default() };
+        assert!(player.values.set(0, EffectValue::Color, Some([1.0, 0.0, 0.0, 1.0])));
+        let played: Vec<ParticleSystem> = emitters(Some(&library), &player).collect();
+        assert_eq!(played[0].color, [1.0, 0.0, 0.0, 1.0], "its colour as the player sets it");
+        assert_eq!((played[0].fed, played[1].fed > 0, played[2].fed > 0), (0, true, true));
+        assert!(played[1].is_simulated() && played[1].capacity() == played[1].fed);
+        let shown = shown_values(Some(&library), &player);
+        let shown: Vec<_> = shown.iter().map(|(at, name, value, _)| (*at, name.as_str(), *value)).collect();
+        assert_eq!(shown, vec![(0, "Rocket", EffectValue::Rate), (0, "Rocket", EffectValue::Color)]);
+        // A player's values are written with it, and no more are kept than it can set.
+        let written = toml::to_string(&player).unwrap();
+        assert_eq!(toml::from_str::<ParticleSystem>(&written).unwrap().values, player.values, "{written}");
+        for at in 0..crate::particles::MAX_EFFECT_VALUES as u32 {
+            player.values.set(at + 1, EffectValue::Rate, Some([1.0; 4]));
+        }
+        assert!(!player.values.set(99, EffectValue::Rate, Some([1.0; 4])), "full");
+        assert!(player.values.set(0, EffectValue::Color, None));
+        assert!(player.values.set(99, EffectValue::Rate, Some([1.0; 4])), "room again");
     }
 
     #[test]

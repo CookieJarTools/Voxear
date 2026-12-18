@@ -33,6 +33,12 @@ internal static class ParticleTests
 		smoke.Forces = 1f;
 		Check.True(smoke.Collision == ParticleCollision.Off, "nothing to collide");
 		Check.True((int)ParticleCollision.Ground == 2 && (int)ParticleCollision.Rays == 3, "numbered as the engine numbers them");
+		smoke.SubEmitter = new ParticleSubEmitter(ParticleEvent.Death, 1, 40);
+		smoke.SetShown(ParticleValue.Color, true);
+		smoke.SetValue(0, ParticleValue.Rate, 3f);
+		Check.True(smoke.SubEmitter == ParticleSubEmitter.None && !smoke.IsShown(ParticleValue.Color), "no effect to be part of");
+		Check.True(smoke.GetValue(0, ParticleValue.Rate) == Vector4.Zero && !smoke.Shows(0, ParticleValue.Rate), "nothing shown");
+		Check.True((int)ParticleEvent.Hit == 3 && (int)ParticleValue.Light == 8, "numbered as the engine numbers them");
 		Check.Near(0f, smoke.Bounce + smoke.Friction + smoke.LifeLost + smoke.Forces);
 		smoke.Trails = ParticleTrails.Ribbon;
 		smoke.TrailTime = 1f;

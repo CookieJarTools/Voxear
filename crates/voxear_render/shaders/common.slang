@@ -1871,6 +1871,12 @@ struct ParticleSystem
     uint sortFirst;
     uint heatPad;
     float4 heatRamp[8];
+    // Its sub-emitter: the frame's stepped system it sends out more of, how many for each event, the event
+    // (PARTICLE_EVENT_*, 0 for none) and how much of its particle's speed each takes on.
+    uint subSystem;
+    uint subCount;
+    uint subOn;
+    float subInherit;
 };
 
 // A simulated particle, kept from frame to frame (GpuParticle in src/gpu.rs): where it is and how fast it goes, in
@@ -1959,6 +1965,18 @@ struct ParticleRay
 // x first, then z, then y.
 static const uint PARTICLE_BLOCKS = 64;
 
+// What a sub-emitter asks for, as the step or the rays' pass writes it for the spawn pass (particle_sim.slang's
+// spawnMain): where, in the world; which of the step's systems sends them out; the speed they take on, in the world;
+// and how many. Counted in particleCounters[3], at most PARTICLE_SPAWNS a frame.
+static const uint PARTICLE_SPAWNS = 4096;
+struct ParticleSpawn
+{
+    float3 position;
+    uint system;
+    float3 velocity;
+    uint count;
+};
+
 struct ParticleSim
 {
     float time;
@@ -1981,6 +1999,12 @@ struct ParticleSim
     int4 blockCorner;
     float4 blockPlace;
     ParticleCollider colliders[MAX_PARTICLE_COLLIDERS];
+    // Where the next particle of each system its sub-emitters feed goes, by its room's first chunk; what they ask
+    // for this frame; and how many of those there is room for, none when no system has a sub-emitter.
+    uint* heads;
+    ParticleSpawn* spawns;
+    uint spawnRoom;
+    uint3 spawnPad;
 };
 
 // A terrain as its patches are drawn (src/terrain.rs, shaders/terrain.slang).

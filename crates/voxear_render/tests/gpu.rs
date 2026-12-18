@@ -9668,3 +9668,99 @@ fn a_clip_played_from_its_baked_frames_poses_as_the_clip_does() {
     assert!(differing_pixels(&half, &half_sampled) < 20, "half way, as sampled");
     assert!(differing_pixels(&half, &played) > 200, "half way is not the end");
 }
+
+/// A firework played as an effect: four rockets sent up from just over a floor, living half a second, and the green
+/// sparks the rockets' sub-emitter sends out on `on`, ten each time, which drift slowly and live three seconds. For
+/// Hit the rockets instead fall onto the floor from a metre up, meeting it by the depth, and live three seconds.
+/// How many particles are alive after `frames` frames, and the picture.
+fn sub_emitted(on: voxear_render::ParticleEvent, frames: u32) -> Option<(u32, Vec<u8>)> {
+    use voxear_render::{
+        EffectRef, Emitter, ParticleCollision, ParticleEffect, ParticleEffects, ParticleEvent, ParticlePlayback,
+        ParticleSpace, ParticleSystem, Sky, SubEmitter,
+    };
+    let mut renderer = renderer()?;
+    let mut world = World::new();
+    world.spawn((Camera::default(), Transform::from_position(Vec3::new(0.0, 1.5, -6.0))));
+    world.insert_resource(Sky { ambient: 0.1, ..Sky::default() });
+    let cube = renderer.primitive(Primitive::Cube).unwrap();
+    let grey = MaterialDesc { base_color: [0.3, 0.3, 0.3, 1.0], ..MaterialDesc::default() };
+    let grey = renderer.add_material(&grey).unwrap();
+    let floor = Transform::new(Vec3::new(0.0, -0.5, 0.0), Quat::IDENTITY, Vec3::new(12.0, 1.0, 12.0));
+    world.spawn((MeshRenderer::new(cube, grey), floor));
+    let wall = Transform::new(Vec3::new(0.0, 2.0, 3.0), Quat::IDENTITY, Vec3::new(12.0, 6.0, 0.2));
+    world.spawn((MeshRenderer::new(cube, grey), wall));
+    let hit = on == ParticleEvent::Hit;
+    let rocket = ParticleSystem {
+        rate: 0.0,
+        burst: 4,
+        looping: false,
+        duration: 5.0,
+        lifetime: if hit { [3.0, 3.0] } else { [0.5, 0.5] },
+        speed: if hit { [0.0, 0.0] } else { [2.0, 2.0] },
+        gravity: if hit { 1.0 } else { 0.0 },
+        space: ParticleSpace::World,
+        collision: if hit { ParticleCollision::Depth } else { ParticleCollision::Off },
+        bounce: 0.3,
+        sub_emitter: SubEmitter { on, emitter: 1, count: 10, inherit: 0.0 },
+        ..sparks()
+    };
+    let spark = ParticleSystem {
+        rate: 0.0,
+        burst: 0,
+        looping: false,
+        duration: 5.0,
+        lifetime: [3.0, 3.0],
+        speed: [0.3, 0.6],
+        angle: 180.0,
+        gravity: 0.0,
+        space: ParticleSpace::World,
+        color: [0.2, 1.0, 0.3, 1.0],
+        color_end: [0.2, 1.0, 0.3, 1.0],
+        ..sparks()
+    };
+    let emitters = vec![
+        Emitter { name: "Rockets".into(), system: rocket },
+        Emitter { name: "Sparks".into(), system: spark },
+    ];
+    let guid = voxear_assets::AssetGuid::new_random();
+    let effect = std::sync::Arc::new(ParticleEffect { emitters });
+    world.insert_resource(ParticleEffects(std::collections::HashMap::from([(guid, effect)])));
+    let mut time = 10.0;
+    let player = ParticleSystem { effect: Some(EffectRef::Asset(guid)), ..ParticleSystem::default() };
+    let playback = ParticlePlayback { started: time, stopped: None };
+    let at = Vec3::new(0.0, if hit { 1.0 } else { 0.5 }, 0.0);
+    world.spawn((player, playback, Transform::from_position(at)));
+    world.insert_resource(steady_post());
+    let stats = run(&mut renderer, &world, &mut time, frames);
+    Some((stats.particles.alive, renderer.read_pixels().unwrap().2))
+}
+
+/// How many of `pixels` are much greener than red, and the middle row of them.
+fn green_spread(pixels: &[u8]) -> (usize, f32) {
+    let all = (0..360u32).flat_map(|y| (0..640u32).map(move |x| (x, y)));
+    let green: Vec<u32> = all.filter(|&at| rgb_at(pixels, at)[1] > rgb_at(pixels, at)[0] + 60).map(|(_, y)| y).collect();
+    (green.len(), green.iter().sum::<u32>() as f32 / green.len().max(1) as f32)
+}
+
+#[test]
+fn sub_emitters_send_out_their_emitter_where_particles_are_born_die_or_strike() {
+    use voxear_render::ParticleEvent;
+    let Some((off, quiet)) = sub_emitted(ParticleEvent::Off, 60) else { return };
+    assert_eq!((off, green_spread(&quiet).0), (0, 0), "without a sub-emitter the sparks send out nothing");
+    // Born: ten sparks for each of the four rockets, as they set out from just over the floor.
+    let (born, at_birth) = sub_emitted(ParticleEvent::Birth, 10).unwrap();
+    keep_image("particles sub-emitter birth.png", &at_birth);
+    assert_eq!(born, 4 + 40, "four rockets and forty sparks");
+    // Dying: the rockets gone, and forty sparks where they died, a metre higher up.
+    let (died, at_death) = sub_emitted(ParticleEvent::Death, 60).unwrap();
+    keep_image("particles sub-emitter death.png", &at_death);
+    assert_eq!(died, 40, "forty sparks, the rockets gone");
+    let ((shown_birth, row_birth), (shown_death, row_death)) = (green_spread(&at_birth), green_spread(&at_death));
+    assert!(shown_birth > 20 && shown_death > 20, "the sparks are drawn: {shown_birth}, {shown_death}");
+    assert!(row_death + 20.0 < row_birth, "where the rockets died, over where they set out: {row_death} against {row_birth}");
+    // Striking the floor: ten sparks each time a rocket strikes it, which a bouncing one does more than once.
+    let (struck, on_floor) = sub_emitted(ParticleEvent::Hit, 50).unwrap();
+    keep_image("particles sub-emitter hit.png", &on_floor);
+    let sparks = struck - 4;
+    assert!((40..=160).contains(&sparks) && sparks % 10 == 0, "ten for each strike: {sparks}");
+}

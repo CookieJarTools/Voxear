@@ -42,6 +42,23 @@ Double-click the file to open the effect on its own, in place of the level, as a
 
 Only the Particle Systems are the effect: where an emitter's Obj stands isn't kept, nor anything else you put on it.
 
+### Sub-emitters
+
+An emitter of an effect can send out another of the same effect where its own particles are born, die or strike something: a firework's burst where each rocket dies, a puff of dust where each clod lands, a thread of smoke behind each spark. Open the effect and set the emitter's **Sub Emitter**:
+
+| Setting | What it does |
+| --- | --- |
+| Sub Emitter | When: **Birth** as each particle is sent out, **Death** as it dies, or **Hit** each time it strikes something, as its Collision says. Off sends nothing |
+| Sends Out | Which of the effect's other emitters, by its name |
+| Count | How many it sends out each time, up to 64 |
+| Inherit Speed | How much of the particle's speed they take on, from 0 to 1 |
+
+The emitter it sends out sends out nothing of its own: its Rate and Burst don't count, only its shape, speed and the rest, from wherever the particle was. It may send out another in turn. The effect makes room for as many as its feeders could have out at once; past 4,096 events a frame among every effect, the rest send nothing. Sub-emitters are simulated (see [Simulated systems](#simulated-systems)) and only work in an effect.
+
+### Values an effect shows
+
+An effect can show some of its emitters' settings on the Particle System that plays it, to set there without making another effect: the same fire, burning low and blue. On an emitter, tick **Show Rate**, **Show Color** and the rest, from Rate, Burst, Lifetime, Speed, Size, Color, Intensity, Gravity and Light. A Particle System playing the effect then shows each under its emitter's name, as the effect has it until you change it. Setting one back to what the effect has makes it follow the effect again. A system sets at most eight.
+
 ## Watching particles play
 
 While a Particle System is selected, or an effect is open, a strip at the foot of the Scene view plays it:
@@ -322,6 +339,16 @@ smoke.TurbulenceSize = 2f;
 
 A behaviour can also have a `ParticleSystem` field, picked in the Inspector, to reach another Obj's system.
 
+A system playing an effect sets the values its effect shows with `SetValue`, by the emitter's place in the effect from 0, reads them with `GetValue`, and sets one back to the effect's own with `ResetValue`. `Shows` says whether the effect shows a value. An emitter's own `SubEmitter`, `IsShown` and `SetShown` are what the effect's Inspector sets.
+
+```csharp
+// The same fire, burning low and blue.
+var fire = hearth.Particles;
+fire.SetValue(0, ParticleValue.Rate, 10f);
+fire.SetValue(0, ParticleValue.Color, new Color(0.3f, 0.5f, 1f));
+fire.SetValue(0, ParticleValue.Lifetime, new Vector2(0.5f, 0.8f));
+```
+
 ### Curves and gradients
 
 `SizeCurve`, `OpacityCurve` and `SpeedCurve` are a `Curve` each, and `ColorGradient` is a `Gradient`, as the Inspector edits them. A curve is up to eight keys of where, from 0 at a particle's birth to 1 at its death, and what. A gradient's keys are where and which colour. Set one with no keys, `Curve.None`, to go back to the plain settings.
@@ -362,4 +389,4 @@ A `ParticleHit` has the `Point` struck, the `Normal` of the surface there, the `
 
 ## What's coming
 
-Still to come: collision with what's out of view, a picture along a ribbon, mesh particles that cast shadows, mist and dust in the fog, and particle graphs that take their properties from each system.
+Still to come: a picture along a ribbon, mesh particles that cast shadows, mist and dust in the fog, and particle graphs that take their properties from each system.

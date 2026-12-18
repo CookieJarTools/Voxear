@@ -37,7 +37,6 @@ use voxear_rhi::{Buffer, Frames, Gpu, MemoryLocation, Retired, vk};
 use voxear_scene::{Destroying, Transform, WorldOrigin, WorldTransform};
 
 use crate::{
-    effects::ParticleEffects,
     gpu::{GpuParticle, GpuParticleHit, GpuParticleRay, GpuParticleSim, GpuParticleSystem},
     graph::{BufferId, FrameGraph},
     particles::{self, ParticlePlayback, ParticleSpace, ParticleSystem, Placed, PlacedSystems, Step},
@@ -82,6 +81,11 @@ pub struct ParticleHit {
 /// system (`PARTICLE_RAYS` in the shaders); those past it meet nothing that
 /// frame.
 pub const MAX_RAYS: u32 = 65536;
+
+/// The most a frame's sub-emitters ask for, each a particle born, dying or
+/// striking something; those past it send nothing out
+/// (`PARTICLE_SPAWNS` in `shaders/common.slang`).
+pub const MAX_SPAWNS: u32 = 4096;
 
 /// How many chunks the pool starts with.
 const FIRST_CHUNKS: u32 = 64;
@@ -187,6 +191,25 @@ struct Kept {
     seen: u64,
 }
 
+/// Whether any of the emitters whose sub-emitters feed the one at `me`
+/// among its `fellows` (each with what it is kept by) has had particles
+/// out lately, as it was last stepped: while one has, its own are kept
+/// stepped.
+fn feeding(kept: &HashMap<(Entity, u32), Kept>, fellows: &[((Entity, u32), ParticleSystem)], me: u32) -> bool {
+    (0u32..).zip(fellows).any(|(at, (key, feeder))| {
+        let sub = feeder.sub_emitter;
+        let longest = feeder.lifetime[0].max(feeder.lifetime[1]).max(0.01);
+        let out = |kept: &Kept| kept.last.is_some_and(|last| last - kept.last_out <= longest + SEEN_OUT);
+        at != me && sub.sends() && sub.emitter == me && kept.get(key).is_some_and(out)
+    })
+}
+
+/// The Particle System of `entity`, an emitter of an effect open on its
+/// own, or one that feeds nothing where it has none.
+fn fellow_system(world: &World, entity: Entity) -> ParticleSystem {
+    world.get::<ParticleSystem>(entity).map_or_else(ParticleSystem::default, |system| *system)
+}
+
 /// What a system sends out in a step.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct Sent {
@@ -264,6 +287,13 @@ pub(crate) struct ParticleSim {
     /// how many may be this frame.
     rays: Option<Buffer>,
     ray_room: u32,
+    /// Where the next particle of each system a sub-emitter feeds goes, by
+    /// its room's first chunk, and what sub-emitters ask for in a frame,
+    /// both in the GPU's own memory; none until a system has a sub-emitter;
+    /// and how many asks there is room for this frame.
+    heads: Option<Buffer>,
+    spawns: Option<Buffer>,
+    spawn_room: u32,
     /// The blocks round the camera, for particles that meet the ground.
     blocks: crate::particle_ground::KeptBlocks,
     spans: Spans,
@@ -290,6 +320,9 @@ impl ParticleSim {
             heard: Vec::new(),
             rays: None,
             ray_room: 0,
+            heads: None,
+            spawns: None,
+            spawn_room: 0,
             blocks: crate::particle_ground::KeptBlocks::default(),
             spans: Spans::default(),
             kept: HashMap::new(),
@@ -371,14 +404,26 @@ impl ParticleSim {
         let mut left_out = 0;
         let query = world
             .query_ref::<(Entity, &ParticleSystem, &Transform, Option<&WorldTransform>, Option<&ParticlePlayback>)>();
-        let effects = world.resource::<ParticleEffects>();
         let graphs = world.resource::<particles::ParticleGraphs>();
+        let open = world.resource::<particles::ParticleEffectOpen>();
+        let mut opened: Vec<(Entity, u32)> = Vec::new();
         for (entity, own, transform, at, playback) in query.without::<Destroying>() {
             let model = at.map_or_else(|| transform.matrix(), |w| w.0);
             let origin = model.w_axis.truncate();
             let whole = playback.copied().unwrap_or(ParticlePlayback { started: 0.0, stopped: None });
-            // Its effect's emitters, each a system of its own, or itself.
-            for (emitter, system) in (0u32..).zip(crate::effects::emitters(effects, own)) {
+            // Its effect's emitters, each a system of its own, or itself; and where each is among the frame's.
+            let played = particles::played_by(world, entity, own);
+            let open_at = own.effect.is_none().then(|| open.and_then(|open| open.place(entity))).flatten();
+            // Its fellow emitters, and itself among them: its effect's, or those of the effect open on its own.
+            let fellows: Vec<((Entity, u32), ParticleSystem)> = match (open, open_at) {
+                (Some(open), Some(_)) => {
+                    open.0.iter().map(|&fellow| ((fellow, 0), fellow_system(world, fellow))).collect()
+                }
+                _ => (0u32..).zip(&played).map(|(at, system)| ((entity, at), *system)).collect(),
+            };
+            let entity_first = systems.len();
+            let mut stepped_as = [u32::MAX; crate::effects::MAX_EMITTERS + 1];
+            for (emitter, system) in (0u32..).zip(&played) {
                 let key = (entity, emitter);
                 let capacity = system.capacity();
                 if !system.is_simulated_with(graphs) || capacity == 0 {
@@ -417,6 +462,8 @@ impl ParticleSim {
                     };
                     self.kept.insert(key, kept);
                 }
+                let me = open_at.unwrap_or(emitter);
+                let fed_out = system.fed > 0 && feeding(&self.kept, &fellows, me);
                 let kept = self.kept.get_mut(&key).expect("made above");
                 kept.seen = frame;
                 if kept.started != playback.started {
@@ -431,7 +478,14 @@ impl ParticleSim {
                         (None, 0.0, true, 0, f32::NEG_INFINITY);
                 }
                 let stopped = playback.stopped.map_or(f32::INFINITY, |stopped| stopped - playback.started);
-                let sent = sent(system, kept.last, now, stopped, &mut kept.owed);
+                // One that a sub-emitter feeds sends out nothing of its own, and is kept out while its feeders are.
+                let sent = match system.fed {
+                    0 => sent(system, kept.last, now, stopped, &mut kept.owed),
+                    _ => Sent::default(),
+                };
+                if fed_out {
+                    kept.last_out = now;
+                }
                 kept.last = Some(now);
                 let burst = sent.burst.min(capacity);
                 let count = burst + sent.stream.min(capacity - burst);
@@ -450,6 +504,10 @@ impl ParticleSim {
                 // Each tick gone by since the last step, a point for its particles' tails to keep.
                 let ticks = kept.trail_tick.replace(stepped.trail_tick).map_or(0, |last| stepped.trail_tick.saturating_sub(last));
                 let index = systems.len() as u32;
+                stepped_as[emitter as usize] = index;
+                if open_at.is_some() {
+                    opened.push((entity, index));
+                }
                 keys.push(key);
                 systems.push(GpuParticleSystem {
                     flags: stepped.flags | fresh,
@@ -467,6 +525,14 @@ impl ParticleSim {
                     trail_new: if delta_time > 0.0 { ticks.min(particles::TRAIL_POINTS) } else { 0 },
                     graph: graph.0,
                     graph_pictures: graph.1,
+                    // Its sub-emitter, by the emitter it feeds until that is found among the frame's.
+                    sub_system: system.sub_emitter.emitter,
+                    sub_count: system.sub_emitter.count.min(particles::MAX_SUB_COUNT),
+                    sub_on: match (own.effect.is_some() || open_at.is_some()) && system.sub_emitter.sends() {
+                        true => system.sub_emitter.on as u32,
+                        false => 0,
+                    },
+                    sub_inherit: system.sub_emitter.inherit,
                     ..stepped
                 });
                 // Only its particles are stepped: their tails' points, kept after them, are written along with them.
@@ -475,6 +541,25 @@ impl ParticleSim {
                 kept.emitted = kept.emitted.wrapping_add(count);
                 (kept.origin, kept.shift) = (origin, Vec3::ZERO);
                 placed.insert(key, Placed { first: kept.first * CHUNK, capacity, oldest: kept.head });
+            }
+            // Each sub-emitter sends out the emitter it feeds as the frame steps it, or nothing while that is not;
+            // those of an effect open on its own once all its Objs are stepped.
+            if open_at.is_some() {
+                continue;
+            }
+            for stepped in systems.iter_mut().skip(entity_first).filter(|stepped| stepped.sub_on != 0) {
+                stepped.sub_system = stepped_as.get(stepped.sub_system as usize).copied().unwrap_or(u32::MAX);
+                if stepped.sub_system == u32::MAX {
+                    stepped.sub_on = 0;
+                }
+            }
+        }
+        if let Some(open) = open {
+            for &(_, index) in &opened {
+                let stepped = &mut systems[index as usize];
+                let fed = open.0.get(stepped.sub_system as usize);
+                let fed = fed.and_then(|fed| opened.iter().find(|(entity, _)| entity == fed));
+                (stepped.sub_system, stepped.sub_on) = fed.map_or((u32::MAX, 0), |&(_, fed)| (fed, stepped.sub_on));
             }
         }
         // Systems that have gone give their room back.
@@ -520,6 +605,20 @@ impl ParticleSim {
             self.rays = Some(gpu.create_buffer("particle rays", size, usage, MemoryLocation::GpuOnly)?);
         }
         let (rays_address, ray_room) = (self.rays.as_ref().map_or(0, |rays| rays.address), self.ray_room);
+        // Systems with a sub-emitter have room for what they ask for, written as the frame steps them.
+        self.spawn_room = if systems.iter().any(|system| system.sub_on != 0) { MAX_SPAWNS } else { 0 };
+        if self.spawn_room > 0 && self.spawns.is_none() {
+            let usage = vk::BufferUsageFlags::STORAGE_BUFFER;
+            let size = u64::from(MAX_SPAWNS) * size_of::<crate::gpu::GpuParticleSpawn>() as u64;
+            self.spawns = Some(gpu.create_buffer("particle spawns", size, usage, MemoryLocation::GpuOnly)?);
+            let size = u64::from(MAX_PARTICLE_BUDGET / CHUNK + 1) * 4;
+            self.heads = Some(gpu.create_buffer("particle heads", size, usage, MemoryLocation::GpuOnly)?);
+        }
+        let spawning = (
+            self.heads.as_ref().map_or(0, |heads| heads.address),
+            self.spawns.as_ref().map_or(0, |spawns| spawns.address),
+            self.spawn_room,
+        );
         let kept_blocks = grounded && self.blocks.kept;
         let (blocks_version, blocks_corner, blocks_place) = (self.blocks.version, self.blocks.corner, self.blocks.place);
         let blocks_bits = kept_blocks.then(|| self.blocks.bits.clone());
@@ -560,6 +659,7 @@ impl ParticleSim {
         }
         header.ray_room = ray_room;
         header.rays = rays_address;
+        (header.heads, header.spawns, header.spawn_room) = spawning;
         buffers.frame.write(0, &[header]);
         Ok(())
     }
@@ -671,6 +771,7 @@ impl ParticleSim {
             hits_address: hits.address,
             rays: self.ray_room.div_ceil(64),
             rays_pipeline: None,
+            spawns: self.spawn_room.div_ceil(64),
             systems: buffers.systems.address,
             chunks: buffers.chunks.address,
             frame: buffers.frame.address,
@@ -685,7 +786,8 @@ impl ParticleSim {
                 gpu.destroy_buffer(buffer);
             }
         }
-        for buffer in [self.counters.take(), self.hits.take(), self.rays.take()].into_iter().flatten() {
+        let kept = [self.counters.take(), self.hits.take(), self.rays.take(), self.heads.take(), self.spawns.take()];
+        for buffer in kept.into_iter().flatten() {
             gpu.destroy_buffer(buffer);
         }
         if let Some(pool) = self.pool.take() {

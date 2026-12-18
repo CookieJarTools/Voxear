@@ -424,6 +424,115 @@ public readonly struct ParticleSystem : IEquatable<ParticleSystem>, IObjComponen
 	}
 
 	/// <summary>
+	/// Sets one of the values the effect it plays shows, of emitter <paramref name="emitter"/>, by its place in the
+	/// effect from 0, in place of the effect's own. Set back to the effect's own, it follows the effect again.
+	/// Nothing happens for a value the effect does not show.
+	/// <code>
+	/// // The same fire, burning low and blue.
+	/// fire.SetValue(0, ParticleValue.Rate, 10f);
+	/// fire.SetValue(0, ParticleValue.Color, new Color(0.3f, 0.5f, 1f));
+	/// </code>
+	/// </summary>
+	public void SetValue(int emitter, ParticleValue value, float number)
+	{
+		SetEffectValue(emitter, value, new Vector4(number, 0f, 0f, 0f));
+	}
+
+	/// <summary>Sets one of the effect's shown ranges, Lifetime, Speed or Size, least and most.</summary>
+	public void SetValue(int emitter, ParticleValue value, Vector2 range)
+	{
+		SetEffectValue(emitter, value, new Vector4(range, 0f, 0f));
+	}
+
+	/// <summary>Sets the effect's shown Color of an emitter.</summary>
+	public void SetValue(int emitter, ParticleValue value, Color color)
+	{
+		SetEffectValue(emitter, value, new Vector4(color.R, color.G, color.B, color.A));
+	}
+
+	/// <summary>
+	/// One of the values the effect it plays shows, as it is set here or as the effect has it: a number, or a
+	/// range's least and most in X and Y, or a colour's red, green, blue and opacity. Zero for one it does not show.
+	/// </summary>
+	public Vector4 GetValue(int emitter, ParticleValue value)
+	{
+		return emitter >= 0 && NativeParticles.Get(Obj, EffectValueNumber(emitter, value), out var read) ? read : Vector4.Zero;
+	}
+
+	/// <summary>Whether the effect it plays shows <paramref name="value"/> of emitter <paramref name="emitter"/>.</summary>
+	public bool Shows(int emitter, ParticleValue value)
+	{
+		return emitter >= 0 && NativeParticles.Get(Obj, EffectValueNumber(emitter, value), out _);
+	}
+
+	/// <summary>Sets one of the effect's shown values back to the effect's own.</summary>
+	public void ResetValue(int emitter, ParticleValue value)
+	{
+		if (emitter >= 0)
+		{
+			NativeParticles.Set(Obj, NativeParticles.ResetEffectValue + emitter * 16 + (int)value, Vector4.Zero);
+		}
+	}
+
+	/// <summary>
+	/// As an emitter of an effect: the effect's other emitter it sends out where its particles are born, die or
+	/// strike something. None for one that sends nothing out.
+	/// </summary>
+	public ParticleSubEmitter SubEmitter
+	{
+		get
+		{
+			if (Whole()?["sub_emitter"] is not JsonObject sub)
+			{
+				return ParticleSubEmitter.None;
+			}
+			var on = sub["on"]?.GetValue<string>() switch
+			{
+				"birth" => ParticleEvent.Birth,
+				"death" => ParticleEvent.Death,
+				"hit" => ParticleEvent.Hit,
+				_ => ParticleEvent.Off,
+			};
+			var emitter = sub["emitter"]?.GetValue<int>() ?? 0;
+			return new ParticleSubEmitter(on, emitter, sub["count"]?.GetValue<int>() ?? 8, sub["inherit"]?.GetValue<float>() ?? 0f);
+		}
+		set
+		{
+			var sub = new JsonObject
+			{
+				["on"] = value.On.ToString().ToLowerInvariant(),
+				["emitter"] = Math.Max(value.Emitter, 0),
+				["count"] = Math.Clamp(value.Count, 0, ParticleSubEmitter.MostCount),
+				["inherit"] = Math.Clamp(value.Inherit, 0f, 1f),
+			};
+			ChangeWhole("sub_emitter", sub);
+		}
+	}
+
+	/// <summary>
+	/// As an emitter of an effect: whether the effect shows its <paramref name="value"/> on the Particle System that
+	/// plays it, to set there with SetValue.
+	/// </summary>
+	public bool IsShown(ParticleValue value)
+	{
+		var shown = Whole()?["shown"] as JsonArray;
+		var word = ValueWord(value);
+		return shown?.Any(node => node?.GetValue<string>() == word) ?? false;
+	}
+
+	/// <summary>As an emitter of an effect: shows its <paramref name="value"/> on what plays the effect, or not.</summary>
+	public void SetShown(ParticleValue value, bool shown)
+	{
+		var words = (Whole()?["shown"] as JsonArray)?.Select(node => node?.GetValue<string>()).OfType<string>().ToList() ?? [];
+		words.Remove(ValueWord(value));
+		if (shown)
+		{
+			words.Add(ValueWord(value));
+		}
+		ChangeWhole("shown", new JsonArray([.. words.Select(word => JsonValue.Create(word))]));
+	}
+
+	/// <summary>
 	/// Whether scripts hear of each strike its particles make, as OnParticleHit on its Obj's behaviours and
 	/// Particles.Hit. Only with Collision on. The first 512 strikes a frame among every system are told.
 	/// </summary>
@@ -591,6 +700,24 @@ public readonly struct ParticleSystem : IEquatable<ParticleSystem>, IObjComponen
 		if (!NativeComponent.Tell(NativeComponent.Particles, Obj, which + NativeParticles.Change, keys) && Native.IsConnected)
 		{
 			Log.Error($"{Obj} has no Particle System; give it one with AddParticles.");
+		}
+	}
+
+	private static int EffectValueNumber(int emitter, ParticleValue value)
+	{
+		return NativeParticles.EffectValue + emitter * 16 + (int)value;
+	}
+
+	private static string ValueWord(ParticleValue value)
+	{
+		return value.ToString().ToLowerInvariant();
+	}
+
+	private void SetEffectValue(int emitter, ParticleValue value, Vector4 set)
+	{
+		if (emitter >= 0)
+		{
+			NativeParticles.Set(Obj, EffectValueNumber(emitter, value), set);
 		}
 	}
 

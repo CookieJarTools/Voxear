@@ -2930,6 +2930,16 @@ plain C# in a package (see Packages). They build on input and physics (M4) and, 
   `LifeLost`, `Forces`. `samples/Effects` has sparks bouncing down steps and a whirl in its dust. The manual's
   Force Fields. Tests: fields and blasts gathered without a GPU; on one, sparks landing, dying and bouncing on
   a floor, a field pulling either way, and a blast.
+- **Sub-emitters and values an effect shows ✅.** An emitter of an effect sends out another of the same effect
+  where its particles are born, die or strike something: **Sub Emitter** (Birth, Death, Hit), **Sends Out** by
+  the emitter's name, **Count** and **Inherit Speed**. The emitter it feeds sends out nothing of its own and gets
+  room for what its feeders send. The step writes each event, at most 4,096 a frame, and a pass after it sends
+  them out from a head kept on the GPU. Works in an effect open on its own too. An emitter ticks which of its
+  settings the effect **shows** (Rate, Burst, Lifetime, Speed, Size, Color, Intensity, Gravity, Light), and a
+  Particle System playing it sets those under each emitter's name, up to eight. C# `SubEmitter`, `SetValue`,
+  `GetValue`, `ResetValue`, `ParticleEvent`, `ParticleValue`; the rows reach `field.set`. Manual: Sub-emitters,
+  Values an effect shows. Tests: the rooms fed and the values played without a GPU, the rows, the script numbers;
+  on one, sparks sent out at the rockets' birth, death and strikes.
 - **Particle collision out of view ✅.** **Collision** has two more kinds beside Depth. **Ground** lands particles
   on the ground and what stands on it, in view or not: heightmap Terrains by the heights the GPU already holds, the
   blocks of a world of cubes within 32 blocks of the camera (`particle_ground`, a bit a block, read again only as
@@ -3064,7 +3074,6 @@ plain C# in a package (see Packages). They build on input and physics (M4) and, 
   Lighting page. Manual: Distortion. Tests: the shapes, presets and pulses, the settings, and on a GPU each kind
   bending a picture.
 - Particles, still to come, in this order (the design is in [ARCHITECTURE.md](ARCHITECTURE.md#particles)):
-  - sub-emitters and events; values an effect shows on the Particle System that plays it
   - particles in the fog volume, flipbooks blended by motion vectors, and anti-aliasing told about
     fast flat particles; a picture along a ribbon; a mesh's LODs and shadows for
     mesh particles

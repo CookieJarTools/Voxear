@@ -32,4 +32,10 @@ public enum TerrainEditKind
 
 	/// <summary>Blows a crater out of the ground at Point, Radius metres round, its lip thrown up, laying Surface on what it bares.</summary>
 	Explode = 9,
+
+	/// <summary>
+	/// Stamps a picture or a mesh's top into the ground at Point, a square Radius metres from its middle to its sides,
+	/// its white Amount metres up, its top facing along To; a rounded hill with neither.
+	/// </summary>
+	Stamp = 10,
 }

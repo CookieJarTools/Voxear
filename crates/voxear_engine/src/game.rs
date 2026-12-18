@@ -2486,6 +2486,21 @@ impl ScriptServices for GameServices<'_> {
         u8::try_from(found).ok()
     }
 
+    fn terrain_stamp(
+        &mut self,
+        reference: &str,
+    ) -> Option<(voxear_terrain::runtime::StampKey, std::sync::Arc<voxear_terrain::import::Greys>)> {
+        let key = self.content.stamp_key(reference)?;
+        Some((key, self.content.stamp_greys(key)?))
+    }
+
+    fn terrain_stamp_greys(
+        &mut self,
+        key: voxear_terrain::runtime::StampKey,
+    ) -> Option<std::sync::Arc<voxear_terrain::import::Greys>> {
+        self.content.stamp_greys(key)
+    }
+
     fn prefab_path(&self, prefab: u32) -> Option<String> {
         let guid = self.content.prefab_guid(PrefabId(prefab))?;
         Some(self.content.db().get(guid)?.path.clone())

@@ -397,6 +397,11 @@ impl Editor {
                 self.refuse_while_playing("change a graph")?;
                 self.graph_comment(call, args, renderer)
             }
+            "terrain.get" => self.terrain_get(args),
+            "terrain.pick" => self.terrain_pick(args),
+            "terrain.layer.add" => self.terrain_layer_add(args),
+            "terrain.surface.add" => self.terrain_surface_add(args, renderer),
+            "terrain.brush" => self.terrain_brush(args),
             "block_world.write_land" => {
                 self.refuse_while_playing("write a world's land into its generator")?;
                 self.block_world_write_land(args, renderer)

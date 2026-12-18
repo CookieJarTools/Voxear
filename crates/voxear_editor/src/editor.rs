@@ -70,6 +70,7 @@ mod lighting_bakes;
 mod placing;
 mod play;
 mod test_runs;
+mod terrain_calls;
 mod prefab_mode;
 mod prefab_overrides;
 mod voxel_prints;

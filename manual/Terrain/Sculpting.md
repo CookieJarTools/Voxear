@@ -19,11 +19,23 @@ The brush paints into a **Sculpt** layer (see [[Layers]]): the one picked when i
 | Holes | Cuts holes in the ground; **Shift** as the stroke starts fills them. See [[Holes]] |
 | Dig | Digs a ball the brush's size out of the ground where you click, and along where you drag; **Shift** fills instead. Click again in the same place to dig deeper. See [[Digging]] |
 | Fill | Heaps a ball of ground up; **Shift** digs instead |
+| Stamp | Stamps a picture or a mesh's top into the ground once a click, as wide as the brush; **Shift** presses it in |
 
 | Setting | What it does |
 | --- | --- |
 | Size | The brush's radius, in metres |
 | Strength | How fast it works, 0 to 1 |
+
+The Stamp brush has settings of its own:
+
+| Setting | What it does |
+| --- | --- |
+| Height | How high its white, or the mesh's highest point, raises the ground at full **Strength**, in metres; at 0, a quarter as high as the brush is wide |
+| Turn | How far it is turned, in degrees |
+| Picture | The grey picture it stamps; with none, a rounded hill |
+| Mesh | A mesh whose top it stamps, as the mesh looks from above, in place of the picture; only the ground under the mesh changes |
+
+Each click stamps once; click again on the same place to stamp it higher. Its stamps go into the Sculpt layer as the other brushes' strokes do. For a stamp you can move and size afterwards, drop the picture or the mesh on the list of layers instead (see [[Layers]]).
 
 **[** and **]** make the brush smaller and larger, and with **Shift** weaker and stronger.
 

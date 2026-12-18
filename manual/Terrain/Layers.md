@@ -13,6 +13,7 @@ Pick **Layers** along the top of the Terrain in the Inspector. Its layers are li
 - Drag it by its grip to move it up or down.
 - Its cross takes it out.
 - **Add Layer** offers a new layer of each kind, on top.
+- Drag a picture or a mesh from the Project panel and drop it on the list to stamp it, as a new Stamp layer on top in the middle of the terrain. A picture comes an eighth of the terrain across, as it is proportioned; a mesh as large as it is, its highest point as high.
 
 Each change is one step to undo. A new terrain has no layers: flat ground at its **Base height**.
 
@@ -21,7 +22,7 @@ Each change is one step to undo. A new terrain has no layers: flat ground at its
 | Kind | What it makes |
 | --- | --- |
 | Generate | Ground made by a world generator, from coasts to mountain ranges (see [[Generating Terrain]]) |
-| Stamp | A grey picture, or a rounded hill without one, placed, turned and sized on the ground |
+| Stamp | A grey picture, a mesh's top, or a rounded hill without either, placed, turned and sized on the ground |
 | Noise | Rolling, ridged or billowing ground all over, from a seed |
 | Sculpt | What the [[Sculpting]] brushes paint |
 | Spline | The ground laid level along a line: a road, a riverbed |
@@ -52,11 +53,14 @@ A stamp of negative **Height** with **Add** digs a pit: a shell crater. A noise 
 | Setting | What it does |
 | --- | --- |
 | Picture | The grey picture it stamps; None for a rounded hill |
+| Mesh | A mesh whose top it stamps in place of the picture, as the mesh looks from above: its highest point at **Height**, and only the ground under it changed |
 | Position | Where its middle is, in metres from the terrain's corner |
 | Rotation | How far it is turned, in degrees |
 | Size | How wide and long it is, in metres |
 | Height | How high white stands, in metres; below nothing for a pit |
 | Falloff | How far in from its edges it eases into the ground, 0 for a hard edge to 1 for all the way |
+
+A mesh stamp lays a rock's shape, a building's pad or a hill modelled elsewhere into the ground. Use **Max** to raise the ground to the mesh where it is lower, and **Add** to heap the mesh onto the ground as it is. Give it a **Falloff** of 0, as the mesh has its own edges.
 
 A picked stamp shows its outline on the ground in the Scene view, with three dots: the one in its middle moves it, the one past its far side turns it, and the one at its corner sizes it. Each drag is one step to undo.
 
@@ -73,6 +77,10 @@ A spline layer lays the ground level along its points, **Width** metres across, 
 | Smooth | **Radius**, in metres |
 
 The same seed always makes the same ground, on every machine.
+
+## The ceiling
+
+Heights are kept exactly in steps of 1/1024 m up to 15,625 m above or below nothing: the **ceiling**. Layers can raise the ground past it, a **Multiply** layer over tall ground most easily, and the list then shows a warning with the height it reaches. Past the ceiling, scripts' changes to the ground (see [[Changing Terrain from Scripts]]) stand unevenly, and saves and players who join get those tiles whole rather than as small changes. Lower the layers until the warning goes.
 
 ## How fast it is
 

@@ -41,10 +41,14 @@ pub enum BrushKind {
     /// Heaps ground up under the brush into a Dig layer, or digs it away
     /// held inverted.
     Fill,
+    /// Stamps a picture or a mesh's top into the ground once a click, as
+    /// wide as the brush and its white `height` metres up, turned `turn`
+    /// degrees: lowered held inverted (Shift).
+    Stamp,
 }
 
 impl BrushKind {
-    pub const ALL: [BrushKind; 9] = [
+    pub const ALL: [BrushKind; 10] = [
         BrushKind::Raise,
         BrushKind::Smooth,
         BrushKind::Flatten,
@@ -54,6 +58,7 @@ impl BrushKind {
         BrushKind::Holes,
         BrushKind::Dig,
         BrushKind::Fill,
+        BrushKind::Stamp,
     ];
 
     pub fn name(self) -> &'static str {
@@ -67,6 +72,7 @@ impl BrushKind {
             BrushKind::Holes => "Holes",
             BrushKind::Dig => "Dig",
             BrushKind::Fill => "Fill",
+            BrushKind::Stamp => "Stamp",
         }
     }
 
@@ -81,11 +87,18 @@ impl BrushKind {
     pub fn digs(self) -> bool {
         matches!(self, BrushKind::Dig | BrushKind::Fill)
     }
+
+    /// Whether it does its work once a click (see [`stamp`]) rather than
+    /// as long as it is held.
+    pub fn once_a_click(self) -> bool {
+        self == BrushKind::Stamp
+    }
 }
 
 /// A brush: what it does, how wide (`radius`, in metres) and how strong
-/// (0 to 1), the height Set Height brings the ground to, the steps Terrace
-/// cuts, and the size of Noise's bumps, in metres.
+/// (0 to 1), the height Set Height brings the ground to and Stamp raises
+/// it by, the steps Terrace cuts, the size of Noise's bumps, in metres, and
+/// how far Stamp turns its picture, in degrees.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Brush {
     pub kind: BrushKind,
@@ -94,12 +107,59 @@ pub struct Brush {
     pub height: f32,
     pub step: f32,
     pub noise_size: f32,
+    pub turn: f32,
 }
 
 impl Default for Brush {
     fn default() -> Self {
-        Self { kind: BrushKind::Raise, radius: 8.0, strength: 0.5, height: 0.0, step: 2.0, noise_size: 4.0 }
+        Self { kind: BrushKind::Raise, radius: 8.0, strength: 0.5, height: 0.0, step: 2.0, noise_size: 4.0, turn: 0.0 }
     }
+}
+
+/// How far a stamp eases into the ground at its edges, as a share of its
+/// half-width, as a Stamp layer's Falloff says.
+const STAMP_FALLOFF: f32 = 0.25;
+
+/// One click of the Stamp brush at `at` (metres from the corner) into
+/// sculpt raster `raster`: `picture` (a picture's greys, or a mesh's top;
+/// a rounded hill without one) as wide as the brush, turned as it says,
+/// raising the ground by its grey times the brush's height (at 0, a
+/// quarter of its width) and strength, or lowering it `inverted`. Returns
+/// the area it changed.
+pub fn stamp(
+    brush: &Brush,
+    at: [f32; 2],
+    inverted: bool,
+    picture: Option<&crate::import::Greys>,
+    file: &TerrainFile,
+    (rasters, raster): (&mut Rasters, u32),
+) -> Area {
+    let spacing = file.spacing();
+    let radius = brush.radius.max(spacing);
+    // A turned square stays within a circle round its corners.
+    let reach = radius * std::f32::consts::SQRT_2;
+    let quads = i64::from(file.tiles() * TILE_QUADS);
+    let first = |v: f32| (((v - reach) / spacing).floor() as i64).clamp(0, quads);
+    let last = |v: f32| (((v + reach) / spacing).ceil() as i64).clamp(0, quads);
+    let (x0, x1, z0, z1) = (first(at[0]), last(at[0]), first(at[1]), last(at[1]));
+    let way = if inverted { -1.0 } else { 1.0 };
+    let height = if brush.height != 0.0 { brush.height } else { radius * 0.5 };
+    let raise = way * height * brush.strength.clamp(0.0, 1.0);
+    let size = crate::composite::stamp_size(radius, picture);
+    for z in z0..=z1 {
+        for x in x0..=x1 {
+            let place = (x as f32 * spacing, z as f32 * spacing);
+            let Some((grey, weight)) = crate::composite::stamp_at(place, at, brush.turn, size, STAMP_FALLOFF, picture)
+            else {
+                continue;
+            };
+            let change = grey * weight * raise;
+            if change != 0.0 {
+                add(rasters, raster, x, z, change);
+            }
+        }
+    }
+    [x0 as f32 * spacing, z0 as f32 * spacing, x1 as f32 * spacing, z1 as f32 * spacing]
 }
 
 /// How fast Raise moves the ground at full strength, in metres a second.
@@ -182,8 +242,8 @@ pub fn dab(
                     let way = if inverted { -1.0 } else { 1.0 };
                     way * bump * strength * falloff * amount * RAISE_SPEED * 0.5
                 }
-                // Cut by `cut`, into the raster of holes.
-                BrushKind::Holes | BrushKind::Dig | BrushKind::Fill => 0.0,
+                // Cut by `cut`, into the raster of holes; dug by `dig`; stamped once a click by `stamp`.
+                BrushKind::Holes | BrushKind::Dig | BrushKind::Fill | BrushKind::Stamp => 0.0,
             };
             if change != 0.0 {
                 add(rasters, raster, x, z, change);
@@ -345,5 +405,36 @@ mod tests {
         let sources = Sources { pictures: &none, worlds: &no_worlds, rasters: &rasters };
         let filled = compositor.composite(&file, &sources, Some(&ground), &Dirty::Areas(vec![[250.0, 295.0, 262.0, 305.0]]));
         assert!(!filled.has_holes());
+    }
+
+    #[test]
+    fn a_stamp_raises_its_picture_once_turned_and_shift_lowers_it() {
+        let file = sculpted();
+        let mut rasters = Rasters::default();
+        // A picture white on its left half, black on its right.
+        let values = (0..16 * 16).map(|i| if i % 16 < 8 { 1.0 } else { 0.0 }).collect();
+        let picture = crate::import::Greys { width: 16, height: 16, values, cover: None };
+        let brush = Brush { kind: BrushKind::Stamp, radius: 10.0, strength: 1.0, height: 4.0, ..Brush::default() };
+        let at = [256.0, 100.0];
+        stamp(&brush, at, false, Some(&picture), &file, (&mut rasters, 1));
+        assert!((rasters.sample(1, 251, 100) - 4.0).abs() < 1e-3, "white, on its left");
+        assert_eq!(rasters.sample(1, 261, 100), 0.0, "black, on its right");
+        assert_eq!(rasters.sample(1, 256, 120), 0.0, "nothing past its edge");
+        // Turned half a turn, white on the right: added to what is there.
+        let turned = Brush { turn: 180.0, ..brush };
+        stamp(&turned, at, false, Some(&picture), &file, (&mut rasters, 1));
+        assert!((rasters.sample(1, 261, 100) - 4.0).abs() < 1e-3);
+        // Shift takes the first back off.
+        stamp(&brush, at, true, Some(&picture), &file, (&mut rasters, 1));
+        assert!(rasters.sample(1, 251, 100).abs() < 1e-3);
+        // A rounded hill without a picture.
+        let mut hill = Rasters::default();
+        stamp(&brush, at, false, None, &file, (&mut hill, 1));
+        assert!((hill.sample(1, 256, 100) - 4.0).abs() < 1e-3 && hill.sample(1, 263, 100) < 2.0);
+        // With no height of its own, a quarter as high as the brush is wide.
+        let mut unset = Rasters::default();
+        stamp(&Brush { height: 0.0, ..brush }, at, false, None, &file, (&mut unset, 1));
+        assert!((unset.sample(1, 256, 100) - 5.0).abs() < 1e-3);
+        assert!(BrushKind::Stamp.once_a_click() && BrushKind::Stamp.sculpts());
     }
 }

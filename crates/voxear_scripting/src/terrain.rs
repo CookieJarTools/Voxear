@@ -11,7 +11,7 @@ use voxear_ecs::{Entity, World};
 use voxear_scene::{Destroying, Plants, world_matrix};
 use voxear_terrain::{
     Terrain,
-    runtime::{Edit, TerrainEdits},
+    runtime::{Edit, StampKey, TerrainEdits},
 };
 
 use crate::{
@@ -69,10 +69,11 @@ pub(crate) unsafe extern "C" fn terrain_raycast(
 
 /// An edit to the ground as C# sends it: `TerrainEditData` in Voxear.Core,
 /// made by a `TerrainEdit`. `kind` is 0 raise, 1 crater, 2 flatten, 3 paint,
-/// 4 holes, 5 grass, 6 dig, 7 fill, 8 tunnel and 9 explode; `amount` the
-/// height raised, the crater's depth, the height in the world flattened to,
-/// the paint's strength or the grass's density; `cut` whether holes are cut
-/// or filled; `to` where a tunnel goes to.
+/// 4 holes, 5 grass, 6 dig, 7 fill, 8 tunnel, 9 explode and 10 stamp;
+/// `amount` the height raised, the crater's depth, the height in the world
+/// flattened to, the paint's strength, the grass's density or how high a
+/// stamp's white stands; `cut` whether holes are cut or filled; `to` where
+/// a tunnel goes to, or which way a stamp's top faces along the ground.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
 pub struct TerrainEditData {
@@ -89,7 +90,7 @@ const _: () = assert!(size_of::<TerrainEditData>() == 40, "TerrainEditData in Vo
 /// The edit `data` makes of a terrain whose corner is at `corner`, in its
 /// space, with `surface` the number of the surface it lays; none for an
 /// edit of no kind, or a paint of a surface the terrain has not.
-fn local_edit(data: &TerrainEditData, corner: Vec3, surface: Option<u8>) -> Option<Edit> {
+fn local_edit(data: &TerrainEditData, corner: Vec3, surface: Option<u8>, stamp: StampKey) -> Option<Edit> {
     let at = [data.at[0] - corner.x, data.at[2] - corner.z];
     let (radius, amount) = (data.radius, data.amount);
     let local = |p: [f32; 3]| (Vec3::from(p) - corner).to_array();
@@ -104,8 +105,20 @@ fn local_edit(data: &TerrainEditData, corner: Vec3, surface: Option<u8>) -> Opti
         7 => Edit::Fill { at: local(data.at), radius },
         8 => Edit::Tunnel { from: local(data.at), to: local(data.to), radius, surface },
         9 => Edit::Explode { at: local(data.at), radius, surface },
+        10 => Edit::Stamp { at, radius, turn: turn_towards(data.to), height: amount, picture: stamp },
         _ => return None,
     })
+}
+
+/// A stamp's turn, its cosine and sine, so that its top (the picture's, or
+/// a mesh's far side) faces along `facing` on the ground: none turned for
+/// no way at all. A square root and a division alone, the same everywhere.
+fn turn_towards(facing: [f32; 3]) -> [f32; 2] {
+    let length = (facing[0] * facing[0] + facing[2] * facing[2]).sqrt();
+    if !(length > 1e-6) {
+        return [1.0, 0.0];
+    }
+    [facing[2] / length, facing[0] / length]
 }
 
 /// Changes the ground of every terrain an edit reaches, kept with its
@@ -123,6 +136,19 @@ pub(crate) unsafe extern "C" fn terrain_edit(
     }
     let data = unsafe { *edit };
     let material = unsafe { utf8(surface, surface_len) }.into_owned();
+    // A stamp names its picture or mesh where others name a surface.
+    let (material, stamp) = match data.kind {
+        10 if material.is_empty() => (String::new(), None),
+        10 => match with_services(|services| services.terrain_stamp(&material)).flatten() {
+            Some(found) => (String::new(), Some(found)),
+            None => {
+                tracing::warn!("Terrain.Stamp: `{material}` is not a picture or a mesh; a rounded hill is stamped");
+                (String::new(), None)
+            }
+        },
+        _ => (material, None),
+    };
+    let key = stamp.as_ref().map_or(StampKey::default(), |(key, _)| *key);
     let changed = with_world(|world| {
         let mut changed = 0;
         // Edits are kept as changes to a terrain as built, which one without end, made as it is seen, never is.
@@ -135,15 +161,19 @@ pub(crate) unsafe extern "C" fn terrain_edit(
             let surface = (!material.is_empty())
                 .then(|| with_services(|services| services.terrain_surface(world, entity, &material)).flatten())
                 .flatten();
-            let Some(edit) = local_edit(&data, corner, surface) else { continue };
+            let Some(edit) = local_edit(&data, corner, surface, key) else { continue };
             // A terrain keeps its edits from the first that reaches it.
             let mut terrain = terrain;
+            if let Some((key, greys)) = &stamp {
+                give_stamp(world, entity, &mut terrain, *key, greys.clone());
+            }
             let mut edits = world.remove::<TerrainEdits>(entity).unwrap_or_else(|| TerrainEdits::new(&terrain));
             let reached = edits.apply(&mut terrain, &edit).is_some();
             if reached || edits.has_edits() {
                 world.insert(entity, edits);
             }
             if reached && let Some(kept) = world.get_mut::<Terrain>(entity) {
+                kept.stamps = terrain.stamps;
                 kept.heights = terrain.heights;
                 kept.weights = terrain.weights;
                 kept.grass = terrain.grass;
@@ -164,6 +194,26 @@ pub(crate) unsafe extern "C" fn terrain_edit(
         Some(changed)
     });
     changed.unwrap_or(0)
+}
+
+/// Gives a terrain the greys of a picture or mesh its stamp edits lay, and
+/// its Obj's terrain too, so edits loaded later find them.
+fn give_stamp(
+    world: &mut World,
+    entity: Entity,
+    terrain: &mut Terrain,
+    key: StampKey,
+    greys: std::sync::Arc<voxear_terrain::import::Greys>,
+) {
+    if terrain.stamps.as_ref().is_some_and(|stamps| stamps.0.contains_key(&key)) {
+        return;
+    }
+    let mut stamps = terrain.stamps.as_deref().cloned().unwrap_or_default();
+    stamps.0.insert(key, greys);
+    terrain.stamps = Some(std::sync::Arc::new(stamps));
+    if let Some(kept) = world.get_mut::<Terrain>(entity) {
+        kept.stamps = terrain.stamps.clone();
+    }
 }
 
 /// Takes away the plants standing within `radius` metres of `at` along the
@@ -253,6 +303,12 @@ fn restore(world: &mut World, bytes: &[u8]) -> anyhow::Result<i32> {
         at += 4 + len;
         let Some(entity) = with_services(|services| services.obj_by_key(world, key)).flatten() else { continue };
         let Some(mut terrain) = world.get::<Terrain>(entity).cloned() else { continue };
+        // The pictures and meshes its stamps lay, before they are laid again.
+        for key in voxear_terrain::runtime::stamps_in(edits) {
+            if let Some(greys) = with_services(|services| services.terrain_stamp_greys(key)).flatten() {
+                give_stamp(world, entity, &mut terrain, key, greys);
+            }
+        }
         let mut kept = world.remove::<TerrainEdits>(entity).unwrap_or_else(|| TerrainEdits::new(&terrain));
         let loaded = kept.load(&mut terrain, edits);
         world.insert(entity, kept);

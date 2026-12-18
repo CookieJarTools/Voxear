@@ -611,6 +611,7 @@ mod tests {
         let mut stamped = making.clone();
         let stamp = LayerKind::Stamp {
             picture: None,
+            mesh: None,
             position: [1536.0, 1536.0],
             rotation: 0.0,
             size: [200.0, 200.0],

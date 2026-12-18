@@ -3140,8 +3140,14 @@ is worked out on the CPU, the same on every machine; drawing, culling and erosio
   points to move; each stroke or drag one step to undo. The GI's meshes for rays wait until a tile stops changing.
   Tests: compositing, masks, brushes, rasters and files; GPU (a changed tile is drawn changed); the editor (layers
   from the menu, a stamp's dot dragged, a stroke in the Scene view, each undone); layers made on load. Manual:
-  Layers, Sculpting. Still to come: pictures dropped onto the list as stamps, mesh stamps, a stamp brush, and the
-  ceiling warning.
+  Layers, Sculpting. Later: a picture dropped onto the layer list adds a Stamp layer of it in the middle, sized from
+  the picture; a mesh (a model or one of its meshes) stamps its top, rasterised from above at 256² and only under its
+  triangles; the Stamp brush lays the brush's picture or mesh once a click, turned and raised by its rows, Shift
+  lowering, and the same as `Terrain.Stamp` / `TerrainEdit.Stamp` from scripts (a picture or mesh named by a 20-byte
+  key in the saved edit); ground past 15,625 m, where heights stop keeping whole 1/1024 m steps, shows a warning under
+  the list. `vox editor call terrain.get`, `terrain.pick`, `terrain.layer.add`, `terrain.surface.add` and
+  `terrain.brush`. Tests: a mesh's top, stamps and stamp edits; the editor (picture and mesh stamps, the brush and the
+  warning from calls, each undone).
 - ~~**Surfaces, painting and holes:**~~ done: up to 32 surfaces in the `.terrain` file, each a material (picked from
   the project's, read through the bindless table, so no texture arrays), its tile size, how sharply it meets the
   others by its height picture, and triplanar for cliffs. Surfaces stack from the ground's own up, each covering
@@ -3156,9 +3162,9 @@ is worked out on the CPU, the same on every machine; drawing, culling and erosio
   settings and the brush; each stroke one step to undo. Tests: shares, painting, holes and files; GPU (32 surfaces
   each where its shares are and blended between; the ground below seen and sunlit through a hole); physics (a ball
   falls through a hole); the editor (surfaces added, painted, a hole cut and filled, each undone); shares read as
-  written and worked out again when the surfaces change. Manual: Surfaces, Painting, Holes. Still to come:
-  distance resampling, a basemap far off, variants and hex tiling against repeats; curvature and flow rules;
-  materials dropped onto the list.
+  written and worked out again when the surfaces change. Manual: Surfaces, Painting, Holes. Later: a material
+  dropped onto the surface list adds it. Still to come: distance resampling, a basemap far off, variants and hex
+  tiling against repeats; curvature and flow rules.
 - ~~**Plants on terrain:**~~ done. Placed plants: a plant's place, turn, size and lean are a `Plants` component of
   its own (in `voxear_scene`), so a server with no renderer has them; the Foliage's Paint tool paints its plant
   onto whatever is below the brush, terrain or mesh, to a density, between two sizes, leaning with the ground as

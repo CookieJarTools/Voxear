@@ -60,6 +60,49 @@ pub enum Edit {
     /// metres round, its middle a third of that under `at`, and the earth
     /// thrown up round its lip, laying surface `surface` on what it bares.
     Explode { at: [f32; 3], radius: f32, surface: Option<u8> },
+    /// Stamps `picture` (a picture or a mesh's top, found among the
+    /// terrain's [`Stamps`]; a rounded hill where it is none or not there)
+    /// into the ground, `radius` metres from its middle to its longer side
+    /// and as its picture is proportioned, turned by `turn` (its cosine and
+    /// sine, as sent, so every machine turns it alike), raising the ground
+    /// by its grey times `height`, lowering it for less than nothing.
+    Stamp { at: [f32; 2], radius: f32, turn: [f32; 2], height: f32, picture: StampKey },
+}
+
+/// Which picture or mesh a stamp lays, as every machine knows it: its
+/// asset's GUID, and for a mesh of a model, a hash of the mesh's name
+/// ([`StampKey::part_of`]); a built-in mesh has no GUID. All nothing for a
+/// rounded hill.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct StampKey {
+    pub guid: u128,
+    pub part: u32,
+}
+
+impl StampKey {
+    /// The key of a mesh by its name within its model (or a built-in
+    /// mesh's name): the same on every machine.
+    pub fn part_of(name: &str) -> u32 {
+        let hash = crate::layers::stable_hash(name.as_bytes());
+        // Never 0, which is no part.
+        ((hash ^ (hash >> 32)) as u32).max(1)
+    }
+
+    /// Whether it names nothing: a rounded hill.
+    pub fn is_hill(self) -> bool {
+        self == Self::default()
+    }
+}
+
+/// The pictures and meshes' tops a terrain's stamp edits lay, by their
+/// keys, which the engine gives it before applying edits that name them.
+#[derive(Clone, Default)]
+pub struct Stamps(pub std::collections::HashMap<StampKey, Arc<crate::import::Greys>>);
+
+impl std::fmt::Debug for Stamps {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_set().entries(self.0.keys()).finish()
+    }
 }
 
 impl Edit {
@@ -73,6 +116,8 @@ impl Edit {
             | Edit::Paint { at, radius, .. }
             | Edit::Holes { at, radius, .. }
             | Edit::Grass { at, radius, .. } => (at, radius),
+            // A turned square stays within a circle round its corners.
+            Edit::Stamp { at, radius, .. } => (at, radius * std::f32::consts::SQRT_2),
             Edit::Dig { at, radius, .. } | Edit::Fill { at, radius } => ([at[0], at[2]], radius),
             Edit::Explode { at, radius, .. } => ([at[0], at[2]], radius * EXPLOSION_REACH),
             Edit::Tunnel { from, to, radius, .. } => {
@@ -125,6 +170,7 @@ impl Edit {
             Edit::Dig { at, radius, .. } | Edit::Fill { at, radius } => &[at[0], at[1], at[2], *radius],
             Edit::Tunnel { from, to, radius, .. } => &[from[0], from[1], from[2], to[0], to[1], to[2], *radius],
             Edit::Explode { at, radius, .. } => &[at[0], at[1], at[2], *radius],
+            Edit::Stamp { at, radius, turn, height, .. } => &[at[0], at[1], *radius, turn[0], turn[1], *height],
         };
         numbers.iter().all(|v| v.is_finite()) && self.reach().1 > 0.0
     }
@@ -142,7 +188,8 @@ impl Edit {
             | Edit::Crater { at, .. }
             | Edit::Paint { at, .. }
             | Edit::Holes { at, .. }
-            | Edit::Grass { at, .. } => *at = [at[0] + by[0], at[1] + by[2]],
+            | Edit::Grass { at, .. }
+            | Edit::Stamp { at, .. } => *at = [at[0] + by[0], at[1] + by[2]],
             Edit::Dig { at, .. } | Edit::Fill { at, .. } | Edit::Explode { at, .. } => shift(at),
             Edit::Tunnel { from, to, .. } => {
                 shift(from);
@@ -204,6 +251,12 @@ impl Edit {
                 put(&mut out, &[from[0], from[1], from[2], to[0], to[1], to[2], radius]);
                 out.push(surface.unwrap_or(0xFF));
             }
+            Edit::Stamp { at, radius, turn, height, picture } => {
+                out.push(10);
+                put(&mut out, &[at[0], at[1], radius, height, turn[0], turn[1]]);
+                out.extend(picture.guid.to_le_bytes());
+                out.extend(picture.part.to_le_bytes());
+            }
         }
         out
     }
@@ -239,6 +292,14 @@ impl Edit {
                 radius: number(6)?,
                 surface: optional(byte(7)?),
             },
+            10 => {
+                let key = bytes.get(25..45).context("an edit ends early")?;
+                let picture = StampKey {
+                    guid: u128::from_le_bytes(key[..16].try_into().expect("sixteen")),
+                    part: u32::from_le_bytes(key[16..].try_into().expect("four")),
+                };
+                Edit::Stamp { at, radius: number(2)?, height: number(3)?, turn: [number(4)?, number(5)?], picture }
+            }
             kind => anyhow::bail!("no edit of kind {kind}"),
         })
     }
@@ -273,7 +334,7 @@ fn on_step(height: f32) -> f32 {
 /// where it is not on a step, as a height past 16 km is not.
 fn steps_from(built: f32, now: f32) -> Option<i32> {
     let steps = (now * STEPS).round();
-    (steps / STEPS == now && steps.abs() < 1.6e7).then(|| steps as i32 - (built * STEPS).round() as i32)
+    (steps / STEPS == now && now.abs() < crate::heights::CEILING).then(|| steps as i32 - (built * STEPS).round() as i32)
 }
 
 /// The samples of the whole terrain an edit reaching `radius` metres round
@@ -370,6 +431,24 @@ pub fn apply(ground: &mut Terrain, edit: &Edit) -> Option<Area> {
         Edit::Crater { radius, .. } => radius,
         _ => reach,
     };
+    if let Edit::Stamp { at, radius, turn, height, picture } = *edit {
+        let greys = ground.stamps.as_ref().and_then(|stamps| stamps.0.get(&picture).cloned());
+        let size = crate::composite::stamp_size(radius, greys.as_deref());
+        let mut changed = Vec::new();
+        for &(tx, tz) in &tiles {
+            let tile = ground.heights.tile(tx, tz);
+            let mut samples = tile.samples().to_vec();
+            for_samples(tx, tz, rect, |index, x, z| {
+                let place = (x as f32 * spacing, z as f32 * spacing);
+                let stamped = crate::composite::stamp_turned(place, at, turn, size, 0.25, greys.as_deref());
+                if let Some((grey, weight)) = stamped {
+                    samples[index] = on_step(samples[index] + grey * weight * height);
+                }
+            });
+            changed.push((tx, tz, HeightTile::from_samples(samples).with_holes(tile.holes().map(Box::from))));
+        }
+        ground.heights = Arc::new(ground.heights.with_tiles(changed));
+    }
     if matches!(edit, Edit::Raise { .. } | Edit::Crater { .. } | Edit::Flatten { .. } | Edit::Holes { .. }) {
         let mut changed = Vec::new();
         for &(tx, tz) in &tiles {
@@ -545,6 +624,7 @@ impl TerrainEdits {
         let loaded = match read_saved(&self.built, bytes)? {
             Saved::Commands(commands) => {
                 let mut loaded = self.built.clone();
+                loaded.stamps = now.stamps.clone();
                 commands.iter().for_each(|edit| _ = apply(&mut loaded, edit));
                 self.commands = Some(commands);
                 loaded
@@ -748,6 +828,25 @@ pub fn read_edits(built: &Terrain, bytes: &[u8]) -> Result<Terrain> {
     })
 }
 
+/// The pictures and meshes the stamps among saved edits lay, for the
+/// engine to give the terrain before loading them; none where they were
+/// saved as tiles, which need none.
+pub fn stamps_in(bytes: &[u8]) -> Vec<StampKey> {
+    let Ok(Saved::Commands(commands)) = read_saved(&Terrain::new(Heightmap::flat(1, 1, 1.0, 0.0)), bytes) else {
+        return Vec::new();
+    };
+    let mut keys = Vec::new();
+    for edit in commands {
+        if let Edit::Stamp { picture, .. } = edit
+            && !picture.is_hill()
+            && !keys.contains(&picture)
+        {
+            keys.push(picture);
+        }
+    }
+    keys
+}
+
 fn read_saved(built: &Terrain, bytes: &[u8]) -> Result<Saved> {
     ensure!(bytes.get(..8) == Some(MAGIC), "not a terrain's edits");
     let number = |at: usize| -> Result<u32> {
@@ -945,6 +1044,46 @@ mod tests {
         );
         assert_eq!(apply(&mut same, &Edit::Raise { at: [10.0, 10.0], radius: f32::NAN, height: 1.0 }), None);
         assert!(Arc::ptr_eq(&same.heights, &built.heights));
+    }
+
+    #[test]
+    fn a_stamp_edit_lays_its_picture_turned_and_reads_back_from_its_bytes() {
+        let built = field();
+        let key = StampKey { guid: 0xABCD_0001, part: StampKey::part_of("Rock") };
+        // White on its left half, black on its right.
+        let values = (0..16 * 16).map(|i| if i % 16 < 8 { 1.0 } else { 0.0 }).collect();
+        let picture = Arc::new(crate::import::Greys { width: 16, height: 16, values, cover: None });
+        let stamp = Edit::Stamp { at: [100.0, 100.0], radius: 10.0, turn: [1.0, 0.0], height: 2.0, picture: key };
+        let bytes = stamp.to_bytes();
+        assert_eq!(bytes.len(), 45);
+        assert_eq!(Edit::from_bytes(&bytes).unwrap(), stamp);
+        let mut now = built.clone();
+        now.stamps = Some(Arc::new(Stamps([(key, picture)].into_iter().collect())));
+        let mut edits = TerrainEdits::new(&built);
+        edits.apply(&mut now, &stamp).expect("on the terrain");
+        let raised = |ground: &Terrain, x: f32| ground.heights.height_at(x, 100.0) - built.heights.height_at(x, 100.0);
+        assert!((raised(&now, 95.0) - 2.0).abs() < 2e-3, "white on its left: {}", raised(&now, 95.0));
+        assert!(raised(&now, 105.0).abs() < 2e-3, "black on its right");
+        assert_eq!(now.heights.sample(200, 200) * 1024.0, (now.heights.sample(200, 200) * 1024.0).round(), "on a step");
+        // Half a turn: white on the right.
+        let mut turned = built.clone();
+        turned.stamps = now.stamps.clone();
+        apply(
+            &mut turned,
+            &Edit::Stamp { at: [100.0, 100.0], radius: 10.0, turn: [-1.0, 0.0], height: 2.0, picture: key },
+        );
+        assert!((raised(&turned, 105.0) - 2.0).abs() < 2e-3);
+        // Saved as the edit, needing its picture again, and read back exactly with it.
+        let saved = edits.save(&now);
+        assert_eq!(stamps_in(&saved), vec![key]);
+        let mut loaded = built.clone();
+        loaded.stamps = now.stamps.clone();
+        TerrainEdits::new(&built).load(&mut loaded, &saved).expect("loaded");
+        assert_eq!(loaded.heights.tiles()[0].samples(), now.heights.tiles()[0].samples());
+        // Not given its picture, a rounded hill.
+        let mut hill = built.clone();
+        apply(&mut hill, &stamp);
+        assert!((raised(&hill, 100.0) - 2.0).abs() < 2e-3 && raised(&hill, 108.0) < 1.0);
     }
 
     #[test]

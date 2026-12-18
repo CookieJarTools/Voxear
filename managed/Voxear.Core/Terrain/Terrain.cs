@@ -168,6 +168,26 @@ public static unsafe class Terrain
 		return Apply(TerrainEdit.Explode(point, radius, walls));
 	}
 
+	/// <summary>
+	/// Stamps <paramref name="picture"/> into the ground at <paramref name="point"/>, <paramref name="radius"/> metres
+	/// from its middle to its sides, its white <paramref name="height"/> metres up: a crater's shape, a footprint, a
+	/// rune burnt into a hillside. A rounded hill without a picture. The same on every machine.
+	/// </summary>
+	public static bool Stamp(Vector3 point, float radius, float height, Texture picture = default)
+	{
+		return Apply(TerrainEdit.Stamp(point, radius, height, picture));
+	}
+
+	/// <summary>
+	/// Stamps the top of <paramref name="mesh"/>, as it looks from above, into the ground at <paramref name="point"/>,
+	/// its longer side <paramref name="radius"/> metres from the middle and its highest point <paramref name="height"/>
+	/// metres up; less than nothing presses its shape in. Only the ground under it changes.
+	/// </summary>
+	public static bool Stamp(Vector3 point, float radius, float height, MeshAsset mesh)
+	{
+		return Apply(TerrainEdit.Stamp(point, radius, height, mesh));
+	}
+
 	/// <summary>Makes an edit to every terrain it reaches. Whether it reached any.</summary>
 	public static bool Apply(TerrainEdit edit)
 	{
@@ -180,10 +200,12 @@ public static unsafe class Terrain
 			Amount = edit.Amount,
 			To = edit.To,
 		};
-		var surface = Encoding.UTF8.GetBytes(edit.Surface.Reference);
-		fixed (byte* named = surface)
+		// A stamp names its picture or mesh where other edits name a surface.
+		var named = edit.Kind == TerrainEditKind.Stamp ? edit.Stamped : edit.Surface.Reference;
+		var surface = Encoding.UTF8.GetBytes(named);
+		fixed (byte* text = surface)
 		{
-			return Native.Api->TerrainEdit(&data, named, surface.Length) > 0;
+			return Native.Api->TerrainEdit(&data, text, surface.Length) > 0;
 		}
 	}
 

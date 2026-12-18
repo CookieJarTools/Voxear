@@ -62,10 +62,14 @@ pub enum LayerKind {
     /// metres from the terrain's corner, turned `rotation` degrees, `size`
     /// metres across and along and `height` metres high (below for less
     /// than nothing), its edges eased in over `falloff`, a share of its
-    /// half-width.
+    /// half-width. With a `mesh`, the mesh's top in place of the picture:
+    /// its highest point `height` metres up, and only the ground under it
+    /// changed.
     Stamp {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         picture: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        mesh: Option<String>,
         position: [f32; 2],
         #[serde(default)]
         rotation: f32,

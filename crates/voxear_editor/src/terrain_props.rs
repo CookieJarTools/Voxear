@@ -100,6 +100,10 @@ pub struct TerrainUi {
     pub brush: Brush,
     /// The surface the Dig brush lays on what it bares, by its number.
     pub bares: Option<usize>,
+    /// What the Stamp brush stamps: a picture, or a mesh's top in its
+    /// place, by reference; a rounded hill with neither.
+    pub stamp_picture: Option<String>,
+    pub stamp_mesh: Option<String>,
 }
 
 /// The editor's terrain tools as they are.
@@ -157,6 +161,8 @@ pub enum TerrainField {
     RiverWidth,
     RiverDepth,
     Picture,
+    /// A Stamp layer's mesh, whose top it lays in place of a picture.
+    StampMesh,
     Height,
     Position,
     Rotation,
@@ -181,6 +187,10 @@ pub enum TerrainField {
     BrushHeight,
     BrushStep,
     BumpSize,
+    /// The Stamp brush's picture or mesh, and how far it is turned.
+    BrushPicture,
+    BrushMesh,
+    BrushTurn,
     /// The Dig brush's surface laid on what it bares.
     DigBares,
     /// A Spline layer's trench: whether it is dug, how deep, how its walls
@@ -211,6 +221,9 @@ pub enum TerrainField {
     BreakupSize,
     /// Add Surface's picker: a new surface of the material picked.
     NewSurface,
+    /// What a picture or mesh dropped on the list of layers is taken by: a
+    /// new Stamp layer of it.
+    NewStamp,
     /// The picked kind of grass's: its mesh and material, how many to a
     /// square metre, its sizes, how far it is drawn, where it grows, the
     /// surface it grows on, the steepest ground it grows on, and how soon it
@@ -346,6 +359,7 @@ pub fn props(world: &World, entity: Entity) -> Vec<Prop> {
                 fields.push(F::DigBares);
             }
             match brush.kind {
+                BrushKind::Stamp => fields.extend([F::BrushHeight, F::BrushTurn, F::BrushPicture, F::BrushMesh]),
                 BrushKind::SetHeight => fields.push(F::BrushHeight),
                 BrushKind::Terrace => fields.push(F::BrushStep),
                 BrushKind::Noise => fields.push(F::BumpSize),
@@ -385,7 +399,9 @@ fn layer_fields(layer: &Layer) -> Vec<TerrainField> {
     fields.push(F::Opacity);
     fields.extend(match layer.kind {
         LayerKind::Import { .. } => vec![F::Picture, F::Height],
-        LayerKind::Stamp { .. } => vec![F::Picture, F::Position, F::Rotation, F::StampSize, F::Height, F::Falloff],
+        LayerKind::Stamp { .. } => {
+            vec![F::Picture, F::StampMesh, F::Position, F::Rotation, F::StampSize, F::Height, F::Falloff]
+        }
         LayerKind::Generate { .. } => vec![F::World, F::Offset],
         LayerKind::Noise { .. } => vec![F::Style, F::Scale, F::Height, F::Octaves, F::Seed],
         LayerKind::Sculpt { .. } => vec![],
@@ -416,7 +432,10 @@ pub fn label(field: TerrainField) -> &'static str {
         F::LayerName => "Name",
         F::Blend => "Blend",
         F::Opacity => "Opacity",
-        F::Picture => "Picture",
+        F::Picture | F::BrushPicture => "Picture",
+        F::StampMesh | F::BrushMesh => "Mesh",
+        F::NewStamp => "Stamp",
+        F::BrushTurn => "Turn",
         F::World => "Generator",
         F::Offset => "Offset",
         F::Rain => "Rain",
@@ -516,7 +535,7 @@ pub fn unit(world: &World, entity: Entity, field: TerrainField) -> Option<&'stat
         F::RiverSource => Some("ha"),
         F::RiverWidth | F::RiverDepth => Some("m"),
         F::SlumpAngle => Some("°"),
-        F::Rotation | F::Slopes => Some("°"),
+        F::Rotation | F::Slopes | F::BrushTurn => Some("°"),
         F::Temperatures => Some("°C"),
         F::Falloff => match picked(world, entity) {
             Some((_, Layer { kind: LayerKind::Spline { .. }, .. })) => Some("m"),
@@ -613,7 +632,7 @@ pub fn get(game: &Game, entity: Entity, field: TerrainField) -> Option<Value> {
         F::Slopes => Value::Vector(mask()?.slope?.to_vec()),
         F::Feather => Value::Number(mask()?.feather),
         F::SurfaceMaterial => Value::Asset(path_of(game, surface()?.material.as_deref())),
-        F::NewSurface => Value::Asset(String::new()),
+        F::NewSurface | F::NewStamp => Value::Asset(String::new()),
         F::TileSize => Value::Number(surface()?.size),
         F::HeightBlend => Value::Number(surface()?.sharpness),
         F::Triplanar => Value::Toggle(surface()?.triplanar),
@@ -678,10 +697,18 @@ pub fn get(game: &Game, entity: Entity, field: TerrainField) -> Option<Value> {
         F::BrushHeight => Value::Number(brush.height),
         F::BrushStep => Value::Number(brush.step),
         F::BumpSize => Value::Number(brush.noise_size),
+        F::BrushTurn => Value::Number(brush.turn),
+        F::BrushPicture => Value::Asset(path_of(game, ui(world).stamp_picture.as_deref())),
+        F::BrushMesh => {
+            Value::Asset(ui(world).stamp_mesh.map_or("None".into(), |r| crate::props::mesh_label(game, &r)))
+        }
         F::DigBares => surface_choice(game, entity, ui(world).bares)?,
         _ => match (field, layer()?.kind) {
             (F::Picture, LayerKind::Import { picture, .. } | LayerKind::Stamp { picture, .. }) => {
                 Value::Asset(path_of(game, picture.as_deref()))
+            }
+            (F::StampMesh, LayerKind::Stamp { mesh, .. }) => {
+                Value::Asset(mesh.map_or("None".into(), |r| crate::props::mesh_label(game, &r)))
             }
             (F::World, LayerKind::Generate { world, .. }) => Value::Asset(path_of(game, world.as_deref())),
             (F::Rain, LayerKind::Erosion { weather, .. }) => Value::Number(weather.rain),
@@ -812,7 +839,7 @@ pub fn set(game: &mut Game, entity: Entity, field: TerrainField, value: Value) -
             let bares = (at > 0).then(|| at - 1);
             return std::mem::replace(&mut ui_mut(world).bares, bares) != bares;
         }
-        F::Brush | F::BrushSize | F::Strength | F::BrushHeight | F::BrushStep | F::BumpSize => {
+        F::Brush | F::BrushSize | F::Strength | F::BrushHeight | F::BrushStep | F::BumpSize | F::BrushTurn => {
             let brush = &mut ui_mut(world).brush;
             let before = *brush;
             match (field, &value) {
@@ -822,6 +849,7 @@ pub fn set(game: &mut Game, entity: Entity, field: TerrainField, value: Value) -
                 (F::BrushHeight, v) => brush.height = number(v).unwrap_or(brush.height),
                 (F::BrushStep, v) => brush.step = number(v).unwrap_or(brush.step).max(0.01),
                 (F::BumpSize, v) => brush.noise_size = number(v).unwrap_or(brush.noise_size).max(0.1),
+                (F::BrushTurn, v) => brush.turn = number(v).unwrap_or(brush.turn).rem_euclid(360.0),
                 _ => {}
             }
             return *brush != before;
@@ -1239,7 +1267,15 @@ fn reshape(game: &mut Game, entity: Entity, how: impl FnOnce(&mut TerrainFile)) 
 pub fn choices(game: &Game, field: TerrainField) -> Vec<(String, Pick)> {
     match field {
         F::Data => fields::assets_of(game, Some(AssetKind::Terrain)),
-        F::Picture => fields::assets_of(game, Some(AssetKind::Texture)),
+        F::Picture | F::BrushPicture => fields::assets_of(game, Some(AssetKind::Texture)),
+        F::StampMesh | F::BrushMesh => crate::props::mesh_choices(game),
+        // A new stamp is of a picture or a mesh.
+        F::NewStamp => {
+            let mut found = fields::assets_of(game, Some(AssetKind::Texture));
+            found.extend(crate::props::mesh_choices(game));
+            found.retain(|(_, pick)| *pick != Pick::Asset(None));
+            found
+        }
         F::World => fields::assets_of(game, Some(AssetKind::WorldGen)),
         F::SurfaceMaterial | F::GrassMaterial => fields::assets_of(game, Some(AssetKind::Material)),
         F::GrassMesh | F::NewGrass => crate::props::mesh_choices(game),
@@ -1269,6 +1305,10 @@ pub fn is_picked(field: TerrainField) -> bool {
         field,
         F::Data
             | F::Picture
+            | F::StampMesh
+            | F::NewStamp
+            | F::BrushPicture
+            | F::BrushMesh
             | F::World
             | F::Material
             | F::SurfaceMaterial
@@ -1319,6 +1359,30 @@ pub fn pick(
                     *picture = written;
                 }
             })
+        }
+        F::NewStamp => {
+            let Some(reference) = reference else { return false };
+            let picture = reference.guid().and_then(|guid| game.content.db().get(guid)).map(|entry| entry.kind);
+            let written = reference.to_string();
+            let of = match picture {
+                Some(AssetKind::Texture) => StampOf::Picture(written),
+                _ => StampOf::Mesh(written),
+            };
+            add_stamp(game, entity, of)
+        }
+        F::StampMesh => {
+            let written = reference.map(|r| r.to_string());
+            change_layer(game, entity, |layer| {
+                if let LayerKind::Stamp { mesh, .. } = &mut layer.kind {
+                    *mesh = written;
+                }
+            })
+        }
+        F::BrushPicture | F::BrushMesh => {
+            let written = reference.map(|r| r.to_string());
+            let state = ui_mut(&mut game.engine.world);
+            let held = if field == F::BrushPicture { &mut state.stamp_picture } else { &mut state.stamp_mesh };
+            std::mem::replace(held, written.clone()) != written
         }
         F::World => {
             let written = reference.map(|r| r.to_string());
@@ -1602,6 +1666,7 @@ pub fn new_layer(choice: usize, file: &TerrainFile, rasters: &Rasters) -> Layer 
             let across = (size / 8.0).max(4.0);
             LayerKind::Stamp {
                 picture: None,
+                mesh: None,
                 position: [middle, middle],
                 rotation: 0.0,
                 size: [across; 2],
@@ -1637,6 +1702,68 @@ pub fn add_layer(game: &mut Game, entity: Entity, choice: usize) -> bool {
     let (at, rasters) = (file.layers.len() - 1, asset.rasters.clone());
     ui_mut(&mut game.engine.world).layer = at;
     remake(game, entity, file, rasters, &dirty)
+}
+
+/// What can be dropped onto a terrain's list of layers to stamp it.
+#[derive(Clone, Debug, PartialEq)]
+pub enum StampOf {
+    Picture(String),
+    Mesh(String),
+}
+
+/// Adds a Stamp layer of a picture or a mesh dropped onto the list of
+/// layers, on top, and picks it: in the middle of the terrain (of the
+/// window round the Scene view for one without end), a picture an eighth of
+/// the terrain across and as it is proportioned, a mesh as large as it is
+/// and its highest point as high.
+pub fn add_stamp(game: &mut Game, entity: Entity, stamp: StampOf) -> bool {
+    let Some(asset) = game.engine.world.get::<TerrainAsset>(entity) else { return false };
+    let mut file = asset.file.clone();
+    let rasters = asset.rasters.clone();
+    let middle = match game.engine.world.get::<Terrain>(entity) {
+        Some(terrain) => {
+            let [x, z] = terrain.heights.size();
+            let offset = terrain.offset();
+            [offset.x + x * 0.5, offset.z + z * 0.5]
+        }
+        None => [file.size * 0.5; 2],
+    };
+    let across = (file.size / 8.0).max(4.0);
+    let (picture, mesh, size, height, name) = match &stamp {
+        StampOf::Picture(reference) => {
+            let Ok(parsed) = game.content.parse(reference) else { return false };
+            let greys = game.content.terrain_greys(reference);
+            let longer = greys.as_ref().map_or(1.0, |g| g.width.max(g.height).max(1) as f32);
+            let size =
+                greys.map_or([across; 2], |g| [across * g.width as f32 / longer, across * g.height as f32 / longer]);
+            (Some(parsed.to_string()), None, size, across * 0.25, path_stem(game, reference))
+        }
+        StampOf::Mesh(reference) => {
+            let Ok(parsed) = game.content.parse(reference) else { return false };
+            let Some((_, [x, y, z])) = game.content.terrain_mesh_top(reference) else { return false };
+            (None, Some(parsed.to_string()), [x, z], y, crate::props::mesh_label(game, reference))
+        }
+    };
+    let mut layer = Layer::new(LayerKind::Stamp {
+        picture,
+        mesh,
+        position: middle,
+        rotation: 0.0,
+        size,
+        height,
+        falloff: if matches!(stamp, StampOf::Mesh(_)) { 0.0 } else { 0.25 },
+    });
+    layer.name = name;
+    let dirty = dirty_between(None, Some(&layer));
+    file.layers.push(layer);
+    ui_mut(&mut game.engine.world).layer = file.layers.len() - 1;
+    remake(game, entity, file, rasters, &dirty)
+}
+
+/// A project file's name without its folders or extension.
+fn path_stem(game: &Game, reference: &str) -> String {
+    let path = path_of(game, Some(reference));
+    std::path::Path::new(&path).file_stem().map_or(path.clone(), |stem| stem.to_string_lossy().into())
 }
 
 /// A hash of the ground the layers below layer `at` make and, where it is

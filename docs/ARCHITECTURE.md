@@ -4388,6 +4388,13 @@ sizes in metres. Compositing runs on the CPU across worker threads, over the dir
 contribution is cached by a hash of what changes it, with checkpoints every few layers, so editing layer *k*
 replays only *k* to *n*. Derived per tile: normals, slope, curvature, flow, lowest and highest heights for culling
 and rays, and a basemap of average colour.
+A mesh stamp reads the mesh's top as greys from above (`Greys::from_triangles`: each triangle rasterised at
+256 pixels along the mesh's longer side, the highest kept), with a cover a pixel so that only the ground under the
+mesh changes; the engine finds meshes as it finds pictures, by the reference the layer holds, and keeps their tops
+until the model is imported again. A picture or mesh dropped on the editor's list of layers becomes a Stamp layer
+sized from it; the Stamp brush lays the same into a Sculpt layer's raster once a click. The **ceiling**
+(`heights::CEILING`, 15,625 m) is where a float stops holding heights in whole 1/1024 m steps, which runtime edits and
+their saves rely on; layers may make ground past it, and the editor warns under the list when they do.
 
 **Erosion.** A world generator's gullies, per point (stripes down the slope octave by octave, each following the
 last), suit endless chunked worlds. The Erosion layer wears finished ground on the GPU once, in the editor
@@ -4929,7 +4936,7 @@ all, leaves and vines too, and a try is kept within reach of one of the rule's b
 alone. The ground to grow on looks through leaves and vines (`is_canopy`: a vine, or a block that is bushy, seen
 through or swaying), so plants stand under a tree of blocks and never on its crown.
 
-**Runtime editing.** A script's edit (raise, crater, flatten, paint, holes, grass: `voxear_terrain::runtime`) is a
+**Runtime editing.** A script's edit (raise, crater, flatten, paint, holes, grass, stamp: `voxear_terrain::runtime`) is a
 small command applied straight to the tiles it reaches, the layer stack left alone, with nothing but sums, products,
 square roots and smoothsteps, and heights set to whole steps of 1/1024 m: the same edits make the same ground on
 every machine, so a networked game sends the edit rather than the ground. Physics and drawing follow the new tiles
@@ -4938,6 +4945,10 @@ by pointer, as they follow the editor's. Each edited terrain keeps the ground as
 (about 20 bytes each) or each changed tile as how it differs from the one built (heights as steps from what their
 neighbours foretell, shares and grass XORed, split into byte planes, then zstd). Still to come: choosing the form a
 tile at a time, voxels dug in the same record, LZ4 for streaming from disk, and joiners sent the nearest first.
+A stamp edit names its picture or mesh by a `StampKey` (the asset's GUID, and a mesh's name within its model
+hashed), which every machine's content resolves alike; the engine gives the terrain the key's greys before it applies
+the edit, and before loading saved edits it lists the keys they name (`runtime::stamps_in`). Its turn travels as a
+cosine and sine made from a facing with one square root, so no machine works out a sine of its own.
 
 ```csharp
 Terrain.HeightAt(position);                                   // asking

@@ -302,7 +302,9 @@ fn apply(layer: &Layer, padded: &mut [f32], (tx, tz): (i64, i64), spacing: f32, 
         LayerKind::Import { picture: reference, .. } => picture(reference),
         _ => None,
     };
+    // A mesh's top in place of the picture, where the stamp has one.
     let stamp = match &layer.kind {
+        LayerKind::Stamp { mesh: Some(reference), .. } => (sources.pictures)(reference),
         LayerKind::Stamp { picture: reference, .. } => picture(reference),
         _ => None,
     };
@@ -332,6 +334,8 @@ fn apply(layer: &Layer, padded: &mut [f32], (tx, tz): (i64, i64), spacing: f32, 
                     Some(greys) => (greys.at(x / terrain_size, 1.0 - z / terrain_size) * height, 1.0),
                     None => (0.0, 0.0),
                 },
+                // A mesh not found yet stamps nothing, rather than a hill in its place.
+                LayerKind::Stamp { mesh: Some(_), .. } if stamp.is_none() => (0.0, 0.0),
                 LayerKind::Stamp { position, rotation, size, height, falloff, .. } => {
                     stamp_at((x, z), *position, *rotation, *size, *falloff, stamp.as_deref())
                         .map_or((0.0, 0.0), |(grey, weight)| (grey * height, weight))
@@ -363,8 +367,8 @@ fn apply(layer: &Layer, padded: &mut [f32], (tx, tz): (i64, i64), spacing: f32, 
 }
 
 /// A stamp at `(x, z)`: its grey there, 0 to 1, and how much of it counts,
-/// past its edge none.
-fn stamp_at(
+/// past its edge none, and none where a mesh's top does not reach.
+pub(crate) fn stamp_at(
     (x, z): (f32, f32),
     position: [f32; 2],
     rotation: f32,
@@ -373,6 +377,28 @@ fn stamp_at(
     picture: Option<&Greys>,
 ) -> Option<(f32, f32)> {
     let (sin, cos) = rotation.to_radians().sin_cos();
+    stamp_turned((x, z), position, [cos, sin], size, falloff, picture)
+}
+
+/// How wide and long a stamp `radius` metres from its middle to its
+/// longer side is: square for a rounded hill, as its picture or mesh is
+/// proportioned otherwise.
+pub(crate) fn stamp_size(radius: f32, picture: Option<&Greys>) -> [f32; 2] {
+    let Some(greys) = picture else { return [radius * 2.0; 2] };
+    let longer = greys.width.max(greys.height).max(1) as f32;
+    [radius * 2.0 * greys.width as f32 / longer, radius * 2.0 * greys.height as f32 / longer]
+}
+
+/// A stamp at `(x, z)` as [`stamp_at`] has it, turned by its cosine and
+/// sine.
+pub(crate) fn stamp_turned(
+    (x, z): (f32, f32),
+    position: [f32; 2],
+    [cos, sin]: [f32; 2],
+    size: [f32; 2],
+    falloff: f32,
+    picture: Option<&Greys>,
+) -> Option<(f32, f32)> {
     let (dx, dz) = (x - position[0], z - position[1]);
     // Into the stamp's own frame, turned back by its rotation.
     let (lx, lz) = (dx * cos - dz * sin, dx * sin + dz * cos);
@@ -384,7 +410,7 @@ fn stamp_at(
     let weight = smoothstep(0.0, falloff.clamp(0.0, 1.0), edge);
     let grey = match picture {
         // The picture's top is the stamp's far side, along +z, as from above.
-        Some(greys) => greys.at(u, 1.0 - v),
+        Some(greys) => return Some((greys.at(u, 1.0 - v), weight * greys.cover_at(u, 1.0 - v))),
         None => {
             let r = ((u - 0.5).powi(2) + (v - 0.5).powi(2)).sqrt() * 2.0;
             1.0 - smoothstep(0.0, 1.0, r)
@@ -512,6 +538,7 @@ mod tests {
     fn layers_stack_from_the_base_up_each_by_its_blend_and_opacity() {
         let mut stamp = Layer::new(LayerKind::Stamp {
             picture: None,
+            mesh: None,
             position: [128.0, 128.0],
             rotation: 0.0,
             size: [40.0, 40.0],
@@ -534,6 +561,33 @@ mod tests {
         // Switched off, as though it were not there.
         stamp.enabled = false;
         assert_eq!(make(&file(vec![stamp]), &rasters).height_at(128.0, 128.0), 0.0);
+    }
+
+    #[test]
+    fn a_mesh_stamp_lays_the_meshs_top_and_only_under_it() {
+        // A wedge seen from above: a triangle 40 m a side, rising from 0 on its left to 1 on its right.
+        let top = Greys::from_triangles(&[[0.0, 0.0, 0.0], [40.0, 1.0, 0.0], [0.0, 0.0, 40.0]], &[0, 1, 2], 128);
+        let top = Arc::new(top.expect("a top").greys);
+        let find = move |reference: &str| (reference == "wedge").then(|| top.clone());
+        let stamp = Layer::new(LayerKind::Stamp {
+            picture: None,
+            mesh: Some("wedge".into()),
+            position: [128.0, 128.0],
+            rotation: 0.0,
+            size: [40.0, 40.0],
+            height: 8.0,
+            falloff: 0.0,
+        });
+        let terrain = file(vec![stamp.clone()]);
+        let rasters = Rasters::default();
+        let sources = Sources { pictures: &find, worlds: &no_worlds, rasters: &rasters };
+        let ground = Compositor::default().composite(&terrain, &sources, None, &Dirty::All);
+        // Under the wedge, near its high corner and its low; past its long side the ground is left alone.
+        assert!((ground.height_at(108.0 + 30.0, 108.0 + 4.0) - 6.0).abs() < 0.3, "{}", ground.height_at(138.0, 112.0));
+        assert!(ground.height_at(108.0 + 2.0, 108.0 + 20.0) < 0.6);
+        assert_eq!(ground.height_at(108.0 + 35.0, 108.0 + 35.0), 0.0, "past the triangle's long side");
+        // With its mesh not found, nothing: not a hill in its place.
+        assert_eq!(make(&terrain, &rasters).height_at(128.0, 128.0), 0.0);
     }
 
     #[test]
@@ -564,6 +618,7 @@ mod tests {
         });
         let mut raise = Layer::new(LayerKind::Stamp {
             picture: None,
+            mesh: None,
             position: [128.0, 128.0],
             rotation: 0.0,
             size: [1000.0, 1000.0],
@@ -598,6 +653,7 @@ mod tests {
         let stamp = |x: f32| {
             Layer::new(LayerKind::Stamp {
                 picture: None,
+                mesh: None,
                 position: [x, 64.0],
                 rotation: 0.0,
                 size: [20.0, 20.0],
@@ -638,9 +694,28 @@ mod timing {
     #[test]
     #[ignore]
     fn a_large_terrain_is_made_quickly() {
-        let hills = Layer::new(LayerKind::Noise { style: crate::noise::NoiseStyle::Ridged, scale: 600.0, height: 120.0, octaves: 7, seed: 3 });
-        let crater = Layer::new(LayerKind::Stamp { picture: None, position: [900.0, 900.0], rotation: 0.0, size: [60.0, 60.0], height: -8.0, falloff: 0.3 });
-        let mut road = Layer::new(LayerKind::Spline { points: vec![[100.0, 20.0, 100.0], [1500.0, 30.0, 1800.0]], width: 10.0, falloff: 6.0, dig: None });
+        let hills = Layer::new(LayerKind::Noise {
+            style: crate::noise::NoiseStyle::Ridged,
+            scale: 600.0,
+            height: 120.0,
+            octaves: 7,
+            seed: 3,
+        });
+        let crater = Layer::new(LayerKind::Stamp {
+            picture: None,
+            mesh: None,
+            position: [900.0, 900.0],
+            rotation: 0.0,
+            size: [60.0, 60.0],
+            height: -8.0,
+            falloff: 0.3,
+        });
+        let mut road = Layer::new(LayerKind::Spline {
+            points: vec![[100.0, 20.0, 100.0], [1500.0, 30.0, 1800.0]],
+            width: 10.0,
+            falloff: 6.0,
+            dig: None,
+        });
         road.blend = Blend::Set;
         let smooth = Layer::new(LayerKind::Smooth { radius: 2.0 });
         let file = TerrainFile { size: 2048.0, resolution: 4097, layers: vec![hills, crater, road, smooth], ..TerrainFile::default() };

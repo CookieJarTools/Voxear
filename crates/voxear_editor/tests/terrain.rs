@@ -43,6 +43,18 @@ fn hello_with_a_field() -> tempfile::TempDir {
     std::fs::create_dir_all(dir.path().join("Materials")).unwrap();
     std::fs::write(dir.path().join("Materials/Mud.material"), "color = [0.35, 0.25, 0.15]\n").unwrap();
     std::fs::write(dir.path().join("Materials/Snow.material"), "color = [0.95, 0.95, 0.97]\n").unwrap();
+    // A 16-bit picture of a round hill for stamps: white in the middle, black at its edge.
+    std::fs::create_dir_all(dir.path().join("Textures")).unwrap();
+    let file = std::fs::File::create(dir.path().join("Textures/Hill.png")).unwrap();
+    let mut png = png::Encoder::new(std::io::BufWriter::new(file), 64, 64);
+    png.set_color(png::ColorType::Grayscale);
+    png.set_depth(png::BitDepth::Sixteen);
+    let grey = |x: u32, y: u32| {
+        let r = ((x as f32 - 31.5).hypot(y as f32 - 31.5) / 32.0).min(1.0);
+        ((1.0 - r * r) * 65535.0) as u16
+    };
+    let bytes: Vec<u8> = (0..64 * 64).flat_map(|i| grey(i % 64, i / 64).to_be_bytes()).collect();
+    png.write_header().unwrap().write_image_data(&bytes).unwrap();
     // No background build of the scripts outliving the test.
     let toml = dir.path().join("voxear.toml");
     let text = std::fs::read_to_string(&toml).unwrap();
@@ -3451,4 +3463,97 @@ fn the_starter_biomes_put_snow_on_a_world_of_mountains_heights_and_none_on_its_l
     let anywhere = |_: f32, _: f32| true;
     starter_biomes_on(Preset::RollingHills, (8.0, 256), anywhere, "starter-biomes-hills-8m.png");
     starter_biomes_on(Preset::RollingHills, (1.0, 448), anywhere, "starter-biomes-hills-1m.png");
+}
+
+/// Asks the editor `call` as `vox editor call` does, and waits for it.
+fn ask(
+    editor: &mut voxear_editor::Editor,
+    renderer: &mut Renderer,
+    call: &str,
+    args: serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    let answer = editor.call(call, args);
+    for _ in 0..600 {
+        frame(editor, renderer);
+        if let Ok(answered) = answer.try_recv() {
+            return answered.map_err(|error| format!("{call}: {error}"));
+        }
+    }
+    panic!("{call} was not answered");
+}
+
+#[test]
+fn pictures_and_meshes_stamp_as_layers_and_the_stamp_brush_and_the_ceiling_warning_from_calls() {
+    use serde_json::json;
+    use voxear_terrain::layers::LayerKind;
+    let Some((_dir, mut renderer, mut editor, field)) = editor_with_a_terrain() else { return };
+    let obj = voxear_editor::link::obj_ref(&editor.game, field);
+    let layers = |editor: &voxear_editor::Editor| {
+        editor.game.engine.world.get::<TerrainAsset>(field).unwrap().file.layers.clone()
+    };
+
+    // A picture dropped on the list: a Stamp layer in the middle, a hill where it is white, flat past its edge.
+    let got =
+        ask(&mut editor, &mut renderer, "terrain.layer.add", json!({ "obj": obj, "picture": "Textures/Hill.png" }))
+            .unwrap();
+    assert_eq!(got["layers"][0]["kind"], "Stamp", "{got}");
+    let hill = height(&editor, field, 256.0, 256.0);
+    assert!(hill > 1.0, "a hill in the middle: {hill}");
+    assert_eq!(height(&editor, field, 20.0, 20.0), 0.0, "flat far from it");
+
+    // A mesh: its top laid as a second stamp.
+    let got =
+        ask(&mut editor, &mut renderer, "terrain.layer.add", json!({ "obj": obj, "mesh": "Models/Pyramid.gltf" }))
+            .unwrap();
+    assert_eq!(got["layers"].as_array().map(Vec::len), Some(2), "{got}");
+    assert!(
+        matches!(&layers(&editor)[1].kind, LayerKind::Stamp { mesh: Some(_), picture: None, .. }),
+        "a stamp of the mesh: {:?}",
+        layers(&editor)[1]
+    );
+    editor.undo(&mut renderer);
+    frame(&mut editor, &mut renderer);
+    assert_eq!(layers(&editor).len(), 1, "the mesh stamp undone");
+
+    // The picture's stamp raised past the ceiling: a warning under the list, and terrain.get says how high.
+    ask(&mut editor, &mut renderer, "terrain.pick", json!({ "obj": obj, "tool": "layers", "layer": 0 })).unwrap();
+    let fields = ask(&mut editor, &mut renderer, "obj.get", json!({ "obj": obj })).unwrap();
+    let terrain_fields = fields.to_string();
+    let set = |editor: &mut voxear_editor::Editor, renderer: &mut Renderer, name: &str, value: serde_json::Value| {
+        let args = json!({ "obj": obj, "component": "terrain", "field": name, "value": value });
+        ask(editor, renderer, "field.set", args).unwrap_or_else(|error| panic!("{error}\n{terrain_fields}"))
+    };
+    set(&mut editor, &mut renderer, "height", json!(20000.0));
+    frame(&mut editor, &mut renderer);
+    let got = ask(&mut editor, &mut renderer, "terrain.get", json!({ "obj": obj })).unwrap();
+    assert!(got["past_ceiling"].as_f64().is_some_and(|h| h > 15625.0), "{got}");
+    let warning = first_with(&editor.ui, editor.ui.root(), "terrain-ceiling").expect("the ceiling warning");
+    assert!(editor.ui.is_visible(warning));
+    editor.undo(&mut renderer);
+    frame(&mut editor, &mut renderer);
+    frame(&mut editor, &mut renderer);
+    assert!(first_with(&editor.ui, editor.ui.root(), "terrain-ceiling").is_none(), "gone with the height undone");
+    editor.undo(&mut renderer);
+    frame(&mut editor, &mut renderer);
+    assert!(layers(&editor).is_empty() && height(&editor, field, 256.0, 256.0) == 0.0, "the stamp undone");
+
+    // The Stamp brush: a click lays the picture once, a hill round where it lands; Shift a hollow.
+    ask(&mut editor, &mut renderer, "terrain.pick", json!({ "obj": obj, "tool": "sculpt" })).unwrap();
+    set(&mut editor, &mut renderer, "brush", json!("Stamp"));
+    set(&mut editor, &mut renderer, "picture", json!("Textures/Hill.png"));
+    // Held a whole second, it still stamps once.
+    let brush = json!({ "obj": obj, "at": [100.0, 100.0], "seconds": 1.0 });
+    let got = ask(&mut editor, &mut renderer, "terrain.brush", brush).unwrap();
+    let stamped = height(&editor, field, 100.0, 100.0);
+    assert!(stamped > 0.5 && got["height"].as_f64().is_some_and(|h| (h as f32 - stamped).abs() < 0.01), "{got}");
+    let once = height(&editor, field, 100.0, 100.0);
+    let hollow = json!({ "obj": obj, "at": [100.0, 100.0], "shift": true });
+    ask(&mut editor, &mut renderer, "terrain.brush", hollow).unwrap();
+    assert!(height(&editor, field, 100.0, 100.0).abs() < 0.01, "Shift took the same hill away");
+    editor.undo(&mut renderer);
+    frame(&mut editor, &mut renderer);
+    assert_eq!(height(&editor, field, 100.0, 100.0), once, "a click a step to undo");
+    editor.undo(&mut renderer);
+    frame(&mut editor, &mut renderer);
+    assert_eq!(height(&editor, field, 100.0, 100.0), 0.0, "the stamp undone");
 }

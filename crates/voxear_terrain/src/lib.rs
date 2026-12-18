@@ -66,6 +66,9 @@ pub struct Terrain {
     /// from its Obj along x and z either way (see `endless`); `None` for a
     /// terrain of a set size, whose heights start at its Obj.
     pub origin: Option<[i32; 2]>,
+    /// The pictures and meshes' tops its stamp edits lay (see
+    /// `runtime::Edit::Stamp`); none until one names any.
+    pub stamps: Option<Arc<runtime::Stamps>>,
 }
 
 impl Component for Terrain {}
@@ -103,6 +106,7 @@ impl Terrain {
             detail_distance: Self::DEFAULT_DETAIL_DISTANCE,
             cast_shadows: true,
             origin: None,
+            stamps: None,
         }
     }
 

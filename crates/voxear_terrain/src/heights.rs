@@ -42,6 +42,13 @@ pub const LEAVES: u32 = TILE_QUADS / LEAF_QUADS;
 
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 
+/// The highest ground stands, and the lowest below nothing, for its heights
+/// to keep whole steps of 1/1024 m as a float holds them: past it, edits
+/// from scripts round heights unevenly, and saves and players joining keep
+/// the tiles there whole rather than as steps. Layers can make ground past
+/// it; the editor warns when they do (see [`Heightmap::past_ceiling`]).
+pub const CEILING: f32 = 1.6e7 / 1024.0;
+
 /// How many 32-bit words a tile's holes are kept in, a bit a sample.
 pub const HOLE_WORDS: usize = TILE_LEN.div_ceil(32);
 
@@ -256,6 +263,16 @@ impl Heightmap {
             .fold([f32::MAX, f32::MIN], |[low, high], [a, b]| [low.min(a), high.max(b)])
     }
 
+    /// The height furthest past [`CEILING`], above it or below its
+    /// negative, if any ground is: what the editor warns of.
+    pub fn past_ceiling(&self) -> Option<f32> {
+        let [low, high] = self.range();
+        if high > CEILING {
+            return Some(high);
+        }
+        (low < -CEILING).then_some(low)
+    }
+
     /// The height at sample `(x, z)` of the whole terrain, each clamped to
     /// its edges.
     pub fn sample(&self, x: i64, z: i64) -> f32 {
@@ -433,5 +450,15 @@ mod tests {
         assert_ne!(finer.id(), map.id());
         assert_eq!(finer.size(), map.size());
         assert!((finer.height_at(100.3, 77.7) - map.height_at(100.3, 77.7)).abs() < 1e-3);
+    }
+
+    #[test]
+    fn ground_past_the_ceiling_is_found_above_and_below() {
+        assert_eq!(Heightmap::flat(1, 1, 1.0, 100.0).past_ceiling(), None);
+        assert_eq!(Heightmap::flat(1, 1, 1.0, 20_000.0).past_ceiling(), Some(20_000.0));
+        assert_eq!(Heightmap::flat(1, 1, 1.0, -16_000.0).past_ceiling(), Some(-16_000.0));
+        // Below it, a height keeps its steps of 1/1024 m; past it, it does not.
+        assert_eq!((CEILING - 1.0) + 1.0 / 1024.0 - (CEILING - 1.0), 1.0 / 1024.0);
+        assert_ne!((CEILING * 1.2) + 1.0 / 1024.0 - CEILING * 1.2, 1.0 / 1024.0);
     }
 }

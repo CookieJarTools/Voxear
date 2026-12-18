@@ -187,6 +187,7 @@ An error has a `kind` a script can test for: `no_such_obj`, `no_such_component`,
 | `view.get`, `view.set` | Read and set where the Scene view's camera is and which way it looks |
 | `blocks.get`, `blocks.set`, `blocks.fill`, `blocks.restore`, `paint.map` | Read and change a Block World's blocks, at points in the world, and put a box of them back as the ground was generated; paint land, height, biomes and World Areas into a world's generator (see [[Painting Land]]) |
 | `block_world.write_land` | Write the land a Block World lays into its generator into the generator's graph |
+| `terrain.get`, `terrain.pick`, `terrain.layer.add`, `terrain.surface.add`, `terrain.brush` | Read a Terrain's layers, surfaces and grass and how high its ground stands; pick the one whose rows `field.set` reaches; add layers, stamps of pictures and meshes, and surfaces; paint with the tool's brush (see [[Layers]], [[Sculpting]]) |
 | `dungeon.starter`, `dungeon.layouts`, `dungeon.open` | Make the starter temple dungeon for a Block World, read the dungeons its generator lays out near a point, and open a dungeon's own dimension to look round |
 | `towns.near` | Read the towns a Block World's generator lays out near a point, with each building's structure, floor, facing and door, none of their ground made (see [[Structures]]) |
 | `dimension.list`, `dimension.show`, `dimension.create`, `dimension.make`, `dimension.let_go`, `obj.move_to_dimension` | List the dimensions made, show one in the Scene view, make a `.dimension` file of a kind, open or let go of one, and move an Obj into another |
@@ -324,6 +325,19 @@ vox editor call graph.comment.add asset=Worlds/Island.worldgen title="Coast" tex
 `graph.comment.set` changes a comment's title, text, place or size, and `graph.comment.remove` takes it out. Where the graph is open in its panel, each call is a step of the panel's undo and is saved as the panel saves; otherwise the file is written. Comments make no difference to the ground or the shader.
 
 `block_world.write_land obj=…` writes the levels and biome land a Block World lays into its generator into the generator's graph, each part in a comment, as **Write Land into Generator** does (see [[Block Worlds#Writing the land into the generator]]).
+
+## Terrains
+
+`terrain.get obj=…` lists a Terrain's layers, surfaces and kinds of grass, which of them are picked, and how high its ground stands; `past_ceiling` gives the height when layers raised it past the ceiling (see [[Layers#The ceiling]]). `terrain.pick` shows a tool and picks a layer, surface or kind of grass, counted from 0 at the bottom, and `field.set` with `component=terrain` then sets the picked one's rows. A picture or a mesh is stamped as a new layer, as one dropped on the list is:
+
+```bash
+vox editor call terrain.layer.add obj=… mesh=Models/Pyramid.gltf
+vox editor call terrain.pick obj=… tool=sculpt
+vox editor call field.set obj=… component=terrain field=brush value=Stamp
+vox editor call terrain.brush obj=… at=[120,80]
+```
+
+`terrain.brush` paints with the brush the Sculpt, Paint or Grass tool has, held for `seconds` (a quarter of a second unless given) at `at`, metres from the terrain's corner, and `shift=true` as Shift. Each call is one step to undo.
 
 ## Dimensions
 

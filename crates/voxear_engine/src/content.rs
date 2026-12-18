@@ -550,6 +550,9 @@ pub struct Content {
     plant_woods: Option<std::collections::HashSet<AssetGuid>>,
     /// Heightmap pictures terrains' layers read, by GUID.
     terrain_greys: HashMap<AssetGuid, Option<Arc<voxear_terrain::import::Greys>>>,
+    /// Meshes' tops terrains' stamps lay, and how large each mesh is, by
+    /// the mesh's reference.
+    terrain_tops: HashMap<AssetRef, Option<(Arc<voxear_terrain::import::Greys>, [f32; 3])>>,
     /// World generators terrains' Generate layers read, by GUID.
     world_gens: HashMap<AssetGuid, Option<Arc<voxear_terrain::generate::WorldGen>>>,
     /// Pictures materials read, by GUID and whether they are read as sRGB.
@@ -756,6 +759,7 @@ impl Content {
             voxel_prints: HashMap::new(),
             plant_woods: None,
             terrain_greys: HashMap::new(),
+            terrain_tops: HashMap::new(),
             world_gens: HashMap::new(),
             handlings_version: 0,
             pictures: HashMap::new(),
@@ -1687,9 +1691,19 @@ impl Content {
         file: &voxear_terrain::file::TerrainFile,
     ) -> HashMap<String, Arc<voxear_terrain::import::Greys>> {
         let mut found = HashMap::new();
+        use voxear_terrain::layers::LayerKind;
         for layer in &file.layers {
-            let (voxear_terrain::layers::LayerKind::Import { picture: Some(reference), .. }
-            | voxear_terrain::layers::LayerKind::Stamp { picture: Some(reference), .. }) = &layer.kind
+            // A stamp's mesh is found by its reference as a picture is, its top in place of the picture.
+            if let LayerKind::Stamp { mesh: Some(reference), .. } = &layer.kind {
+                if !found.contains_key(reference)
+                    && let Some((top, _)) = self.terrain_mesh_top(reference)
+                {
+                    found.insert(reference.clone(), top);
+                }
+                continue;
+            }
+            let (LayerKind::Import { picture: Some(reference), .. }
+            | LayerKind::Stamp { picture: Some(reference), .. }) = &layer.kind
             else {
                 continue;
             };
@@ -1701,6 +1715,73 @@ impl Content {
             }
         }
         found
+    }
+
+    /// A mesh's top as a stamp lays it, seen from above (see
+    /// `Greys::from_triangles`), and how large the mesh is in metres, across,
+    /// up and along; read once. `None` for a reference that is not a mesh,
+    /// or one with nothing to see from above.
+    pub fn terrain_mesh_top(&mut self, reference: &str) -> Option<(Arc<voxear_terrain::import::Greys>, [f32; 3])> {
+        let parsed = self.parse(reference).ok()?;
+        if let Some(kept) = self.terrain_tops.get(&parsed) {
+            return kept.clone();
+        }
+        let top = self.triangles_of(&parsed).and_then(|triangles| {
+            let points: Vec<[f32; 3]> = triangles.points.iter().map(|p| p.to_array()).collect();
+            let side = voxear_terrain::import::MESH_TOP_SIDE;
+            let top = voxear_terrain::import::Greys::from_triangles(&points, &triangles.indices, side)?;
+            Some((Arc::new(top.greys), top.size))
+        });
+        self.terrain_tops.insert(parsed, top.clone());
+        top
+    }
+
+    /// The key every machine knows a picture or a mesh by in a terrain's
+    /// stamp edits (`voxear_terrain::runtime::StampKey`): a picture's GUID,
+    /// a model's GUID and its mesh's name hashed, a built-in mesh's name
+    /// hashed. `None` for a reference to anything else.
+    pub fn stamp_key(&self, reference: &str) -> Option<voxear_terrain::runtime::StampKey> {
+        use voxear_terrain::runtime::StampKey;
+        match self.parse(reference).ok()? {
+            AssetRef::Builtin(name) => {
+                primitive(&name).ok().map(|_| StampKey { guid: 0, part: StampKey::part_of(&name) })
+            }
+            AssetRef::Asset { guid, part } => {
+                let kind = self.db.get(guid)?.kind;
+                let part = match (kind, part) {
+                    (AssetKind::Texture, _) | (AssetKind::Model, None) => 0,
+                    (AssetKind::Model, Some(part)) => StampKey::part_of(&part),
+                    _ => return None,
+                };
+                Some(StampKey { guid: guid.to_u128(), part })
+            }
+        }
+    }
+
+    /// The picture or mesh's top a stamp edit's key names, as
+    /// [`stamp_key`](Self::stamp_key) made it; read once.
+    pub fn stamp_greys(
+        &mut self,
+        key: voxear_terrain::runtime::StampKey,
+    ) -> Option<Arc<voxear_terrain::import::Greys>> {
+        use voxear_terrain::runtime::StampKey;
+        if key.guid == 0 {
+            let name = ["cube", "sphere", "plane"].into_iter().find(|name| StampKey::part_of(name) == key.part)?;
+            return self.terrain_mesh_top(&format!("builtin:{name}")).map(|(top, _)| top);
+        }
+        let guid = AssetGuid::from_u128(key.guid);
+        match self.db.get(guid)?.kind {
+            AssetKind::Texture => self.terrain_picture(&guid.to_string()),
+            AssetKind::Model if key.part == 0 => self.terrain_mesh_top(&guid.to_string()).map(|(top, _)| top),
+            AssetKind::Model => {
+                // A model's meshes are named for where they are in it, `mesh0.0` on.
+                let name = (0..256)
+                    .flat_map(|mesh| (0..32).map(move |primitive| format!("mesh{mesh}.{primitive}")))
+                    .find(|name| StampKey::part_of(name) == key.part)?;
+                self.terrain_mesh_top(&format!("{guid}#{name}")).map(|(top, _)| top)
+            }
+            _ => None,
+        }
     }
 
     /// A hash of what makes `file`'s ground: its own shape (see
@@ -1791,6 +1872,12 @@ impl Content {
             return false;
         }
         true
+    }
+
+    /// The greys of the picture `reference` names, as a terrain's layers
+    /// and its Stamp brush read it; read once.
+    pub fn terrain_greys(&mut self, reference: &str) -> Option<Arc<voxear_terrain::import::Greys>> {
+        self.terrain_picture(reference)
     }
 
     /// The greys of the picture `reference` names, read once.
@@ -2315,6 +2402,7 @@ impl Content {
         let path = self.db.get(guid).with_context(|| format!("no asset with GUID {guid}"))?.path.clone();
         // Its colliders take the new triangles, under new keys, so their bodies are made again.
         self.triangles.retain(|reference, _| !matches!(reference, AssetRef::Asset { guid: of, .. } if *of == guid));
+        self.terrain_tops.retain(|reference, _| !matches!(reference, AssetRef::Asset { guid: of, .. } if *of == guid));
         let reader = self.reader();
         let prepared = voxear_render::prepare_model(&path, &mut |file| reader.read(file))?;
         let old = &self.models[&guid];

@@ -34,6 +34,8 @@ Every call takes a point in the world and a radius in metres, and changes every 
 | `Terrain.Fill(point, radius)` | Puts a ball of ground back |
 | `Terrain.Tunnel(from, to, radius, walls)` | Digs a tunnel from one point to another: a trench along the ground, a way under it |
 | `Terrain.Explode(point, radius, walls)` | Blows a crater out of the ground, its lip thrown up |
+| `Terrain.Stamp(point, radius, height, picture)` | Stamps a grey picture into the ground, `radius` metres from its middle to its longer side, its white `height` metres up; less than nothing presses it in. A rounded hill without a picture |
+| `Terrain.Stamp(point, radius, height, mesh)` | Stamps a mesh's top, as it looks from above, its highest point `height` metres up: only the ground under the mesh changes |
 
 A terrain's surfaces are named by their materials: give a behaviour a `MaterialAsset` field and pick the material in the Inspector, the same one the surface has in the Terrain's list (see [[Surfaces]]). A crater whose `walls` the terrain has no surface for leaves the ground's surfaces as they were, and a paint of one does nothing and returns false.
 
@@ -60,12 +62,15 @@ Terrain.Apply(blast);
 | Fill | `TerrainEdit.Fill(point, radius)` |
 | Tunnel | `TerrainEdit.Tunnel(from, to, radius, walls)` |
 | Explode | `TerrainEdit.Explode(point, radius, walls)` |
+| Stamp | `TerrainEdit.Stamp(point, radius, height, picture, facing)` or with a `mesh`; its top faces along `facing` on the ground |
 
 A `TerrainEdit` is a record: its `Kind`, `Point`, `Radius`, `Amount`, `Surface`, `Cut` and `To` can be read, and `with` makes another from it, as `blast with { Radius = 6f }`.
 
 ## The same ground on every machine
 
 The same edits, applied in the same order to the same terrain, give exactly the same ground on every machine, down to the last bit of every height. Nothing in them depends on the machine: no random numbers, no time, and none of the maths that can come out differently on another processor. So a networked game sends what makes an edit and lets every player make it, rather than sending the ground.
+
+A stamp names its picture or mesh by the asset, and every player's game holds the same assets, so it lays the same ground everywhere; a stamp edit is about 45 bytes. Give a stamp's turn as the way it faces, as `facing`, rather than as an angle: the way is turned with a square root alone, which every machine works out alike.
 
 Send the edit's parts in a [[RPCs|client RPC]], which a host runs for its own player too. A dedicated server has no player, so it makes the edit itself as well, for its physics:
 

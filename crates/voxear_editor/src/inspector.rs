@@ -2346,6 +2346,10 @@ impl Inspector {
         if let Some(add) = self.terrain_panel.as_ref().and_then(|panel| panel.add_grass_clicked(ui)) {
             return Some(RowAction::Browse(Prop::Terrain(crate::terrain_props::TerrainField::NewGrass), add));
         }
+        // A picture or mesh dropped on the layers is stamped; a material on the surfaces, a mesh on the grass, added.
+        if let Some((field, source)) = self.terrain_panel.as_ref().and_then(|panel| panel.dropped(ui)) {
+            return Some(RowAction::Dropped(Prop::Terrain(field), source));
+        }
         // Add Biome picks the biome to list, and one dropped on the list is listed.
         let new_biome = Prop::BlockWorld(crate::block_props::BlockField::NewBiome);
         if let Some(add) = self.block_panel.as_ref().and_then(|panel| panel.add_biome_clicked(ui)) {

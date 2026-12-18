@@ -17,6 +17,9 @@ namespace Voxear;
 /// </summary>
 public readonly record struct TerrainEdit(TerrainEditKind Kind, Vector3 Point, float Radius, float Amount, MaterialAsset Surface = default, bool Cut = false, Vector3 To = default)
 {
+	/// <summary>The picture or mesh a <see cref="TerrainEditKind.Stamp"/> lays, as files name it; empty for a rounded hill.</summary>
+	internal string Stamped { get; init; } = string.Empty;
+
 	/// <summary>Raises the ground within <paramref name="radius"/> metres by <paramref name="height"/> at the middle; less than nothing lowers it.</summary>
 	public static TerrainEdit Raise(Vector3 point, float radius, float height)
 	{
@@ -79,5 +82,27 @@ public readonly record struct TerrainEdit(TerrainEditKind Kind, Vector3 Point, f
 	public static TerrainEdit Explode(Vector3 point, float radius, MaterialAsset walls = default)
 	{
 		return new TerrainEdit(TerrainEditKind.Explode, point, radius, 0f, walls);
+	}
+
+	/// <summary>
+	/// Stamps <paramref name="picture"/> into the ground at <paramref name="point"/>: a square <paramref name="radius"/>
+	/// metres from its middle to its sides, raising the ground by its grey, white <paramref name="height"/> metres up
+	/// (less than nothing presses it in), its top facing along <paramref name="facing"/>, or +Z where that is none.
+	/// A rounded hill without a picture.
+	/// </summary>
+	public static TerrainEdit Stamp(Vector3 point, float radius, float height, Texture picture = default, Vector3 facing = default)
+	{
+		return new TerrainEdit(TerrainEditKind.Stamp, point, radius, height, default, false, facing) { Stamped = picture.Reference };
+	}
+
+	/// <summary>
+	/// Stamps the top of <paramref name="mesh"/>, as it looks from above, into the ground at <paramref name="point"/>:
+	/// its longer side <paramref name="radius"/> metres from the middle, its highest point <paramref name="height"/>
+	/// metres up, its far side facing along <paramref name="facing"/>; the ground beside it is left alone. The pad a
+	/// building stands on, or the print of something heavy that fell.
+	/// </summary>
+	public static TerrainEdit Stamp(Vector3 point, float radius, float height, MeshAsset mesh, Vector3 facing = default)
+	{
+		return new TerrainEdit(TerrainEditKind.Stamp, point, radius, height, default, false, facing) { Stamped = mesh.Reference };
 	}
 }

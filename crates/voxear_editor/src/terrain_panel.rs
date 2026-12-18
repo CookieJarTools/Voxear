@@ -9,7 +9,10 @@
 //! Surface opens the picker of materials for a new one. Under Sculpt, Paint
 //! and Grass, a picture of the brush: as wide as it is against the largest,
 //! as strong as it is, fading out to its edge, with what it is beside it.
-//! Each change to
+//! A picture or a mesh dragged from the Project panel and dropped on the
+//! list of layers is stamped as a new layer; a material dropped on the
+//! list of surfaces is a new surface. Ground any layer raises past
+//! `heights::CEILING` is warned of under the list. Each change to
 //! either list is a step to undo; picking a tool, a layer or a surface is
 //! not.
 
@@ -18,7 +21,7 @@ use std::hash::{Hash, Hasher};
 use voxear_ecs::{Entity, World};
 use voxear_engine::{Game, terrain::TerrainAsset};
 use voxear_terrain::{layers::LayerKind, surfaces::Surface};
-use voxear_ui::{Color, NodeId, Shape, Style, Ui};
+use voxear_ui::{Color, DragSource, NodeId, Shape, Style, Ui};
 
 use crate::{
     collection::{self, Collection},
@@ -87,6 +90,7 @@ fn signature(world: &World, entity: Entity) -> u64 {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     (ui.tool, ui.layer, ui.surface, ui.grass).hash(&mut hasher);
     terrain_props::worked_stale(world, entity).hash(&mut hasher);
+    past_ceiling(world, entity).map(f32::to_bits).hash(&mut hasher);
     if let Some(asset) = world.get::<TerrainAsset>(entity) {
         for layer in &asset.file.layers {
             (&layer.name, layer.kind.title(), layer.enabled).hash(&mut hasher);
@@ -99,6 +103,22 @@ fn signature(world: &World, entity: Entity) -> u64 {
         }
     }
     hasher.finish()
+}
+
+/// How high the ground stands past the ceiling, above it or below it, if
+/// it does anywhere.
+fn past_ceiling(world: &World, entity: Entity) -> Option<f32> {
+    world.get::<voxear_terrain::Terrain>(entity)?.heights.past_ceiling()
+}
+
+/// The warning under the list of layers where the ground they make stands
+/// past the ceiling: short, with why in its tooltip.
+fn ceiling_warning(height: f32) -> (String, &'static str) {
+    let ceiling = voxear_terrain::heights::CEILING;
+    let text = format!("Ground at {height:.0} m, past the {ceiling:.0} m ceiling");
+    let why = "Past the ceiling, heights lose their 1/1024 m steps: scripts' edits there are saved and sent as whole \
+               tiles, and stand unevenly";
+    (text, why)
 }
 
 /// What a surface's row is called: its material's file name, without its
@@ -134,6 +154,7 @@ impl TerrainPanel {
                 let list = collection::collection(ui, rows, layers.len(), true, Some("Add Layer"));
                 ui.add_class(list.frame, "terrain-layers");
                 ui.set_text(list.empty, "No layers: flat ground at its base height");
+                ui.accept_drops(list.frame, true);
                 // The top layer first.
                 for (place, layer_at) in (0..layers.len()).rev().enumerate() {
                     let layer = &layers[layer_at];
@@ -153,6 +174,18 @@ impl TerrainPanel {
                     ui.set_tooltip(toggle, "On", None);
                     shown.push(Row { place: layer_at, body: line, toggle: Some(toggle), remove: item.remove });
                 }
+                if let Some(height) = past_ceiling(world, entity) {
+                    let (text, why) = ceiling_warning(height);
+                    let frame = ui.panel(rows, Style::row());
+                    ui.add_class(frame, "info-box");
+                    ui.add_class(frame, "warning");
+                    ui.add_class(frame, "terrain-ceiling");
+                    let mark = ui.icon(frame, "alert");
+                    ui.add_class(mark, "info-icon");
+                    let words = ui.add_label(frame, &text);
+                    ui.add_class(words, "info-text");
+                    ui.set_tooltip(frame, why, None);
+                }
                 Some((Listing::Layers, list))
             }
             (TerrainTool::Paint, Some(file)) => {
@@ -160,6 +193,7 @@ impl TerrainPanel {
                 let list = collection::collection(ui, rows, surfaces.len(), true, Some("Add Surface"));
                 ui.add_class(list.frame, "terrain-layers");
                 ui.set_text(list.empty, "No surfaces: drawn with its material");
+                ui.accept_drops(list.frame, true);
                 for (place, surface_at) in (0..surfaces.len()).rev().enumerate() {
                     let surface = &surfaces[surface_at];
                     let item = collection::item(ui, list.items, place, true);
@@ -183,6 +217,7 @@ impl TerrainPanel {
                 let list = collection::collection(ui, rows, grass.len(), true, Some("Add Grass"));
                 ui.add_class(list.frame, "terrain-layers");
                 ui.set_text(list.empty, "No grass");
+                ui.accept_drops(list.frame, true);
                 for (place, kind_at) in (0..grass.len()).rev().enumerate() {
                     let kind = &grass[kind_at];
                     let item = collection::item(ui, list.items, place, true);
@@ -305,6 +340,19 @@ impl TerrainPanel {
             format!(" · {:.0}%", brush.strength * 100.0)
         };
         ui.set_text(*words, &format!("{name} · {} m{strength}", trim(brush.radius)));
+    }
+
+    /// What was dropped onto the list showing, and the field that takes it:
+    /// a picture or mesh onto the layers, stamped as a new layer, or a
+    /// material onto the surfaces, a new surface.
+    pub fn dropped(&self, ui: &Ui) -> Option<(terrain_props::TerrainField, DragSource)> {
+        let (listing, list) = self.list.as_ref()?;
+        let field = match listing {
+            Listing::Layers => terrain_props::TerrainField::NewStamp,
+            Listing::Surfaces => terrain_props::TerrainField::NewSurface,
+            Listing::Grass => terrain_props::TerrainField::NewGrass,
+        };
+        Some((field, ui.dropped_onto(list.frame)?))
     }
 
     /// Whether the Erode or Carve button was clicked.

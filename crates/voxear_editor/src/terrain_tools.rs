@@ -254,6 +254,37 @@ impl TerrainTools {
             self.hold = Some(Hold { entity, layer, grip, level: at.y, offset: [at.x - hit[0], at.z - hit[1]] });
             return true;
         }
+        self.begin_stroke(game, entity, (shift, control))
+    }
+
+    /// One stroke of the tool showing at `at`, metres from the terrain's
+    /// corner, held `held` seconds, as a stroke in the Scene view without
+    /// moving would be: how `vox editor call terrain.brush` paints. Whether
+    /// it painted.
+    pub fn brush_at(&mut self, game: &mut Game, entity: Entity, at: [f32; 2], shift: bool, held: f32) -> bool {
+        let Some(terrain) = game.engine.world.get::<Terrain>(entity) else { return false };
+        let local = at;
+        let height = terrain.heights.height_at(local[0], local[1]);
+        self.hovered = None;
+        self.under = Some((entity, Vec3::new(local[0], height, local[1])));
+        if !self.begin_stroke(game, entity, (shift, false)) {
+            return false;
+        }
+        let once = terrain_props::ui(&game.engine.world).brush.kind.once_a_click();
+        let first = 1.0 / 60.0;
+        if held > first
+            && !once
+            && let Some(stroke) = &mut self.stroke
+        {
+            stroke.at = Instant::now();
+            self.paint(game, local, held - first, shift);
+        }
+        self.end();
+        true
+    }
+
+    /// Starts a stroke where the pointer is over the ground (`under`).
+    fn begin_stroke(&mut self, game: &mut Game, entity: Entity, (shift, control): (bool, bool)) -> bool {
         let Some((_, at)) = self.under else { return false };
         let ui = terrain_props::ui(&game.engine.world);
         let brush = ui.brush;
@@ -319,6 +350,11 @@ impl TerrainTools {
             return;
         }
         let Some(stroke) = &mut self.stroke else { return };
+        // A stamp is laid once a click, where it was pressed.
+        let kind = terrain_props::ui(&game.engine.world).brush.kind;
+        if kind.once_a_click() && matches!(stroke.paints, Paints::Sculpt(_)) {
+            return;
+        }
         let now = Instant::now();
         let held = now.duration_since(stroke.at).as_secs_f32().min(LONGEST_FRAME);
         stroke.at = now;
@@ -389,6 +425,15 @@ impl TerrainTools {
             let at = [stroke.last[0] + (to[0] - stroke.last[0]) * t, stroke.last[1] + (to[1] - stroke.last[1]) * t];
             let amount = held / steps as f32;
             let area = match stroke.paints {
+                Paints::Sculpt(raster) if brush.kind == BrushKind::Stamp => {
+                    let state = terrain_props::ui(&game.engine.world);
+                    let picture = match (&state.stamp_mesh, &state.stamp_picture) {
+                        (Some(mesh), _) => game.content.terrain_mesh_top(mesh).map(|(top, _)| top),
+                        (None, Some(picture)) => game.content.terrain_greys(picture),
+                        (None, None) => None,
+                    };
+                    brush::stamp(&brush, at, lower, picture.as_deref(), &file, (&mut rasters, raster))
+                }
                 Paints::Sculpt(raster) => brush::dab(
                     &brush,
                     at,

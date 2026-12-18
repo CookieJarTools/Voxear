@@ -290,6 +290,25 @@ pub trait ScriptServices {
         None
     }
 
+    /// The key every machine knows a picture or mesh by in a terrain's stamp
+    /// edits, from its project path or GUID, and its greys (a mesh's top);
+    /// none for anything else.
+    fn terrain_stamp(
+        &mut self,
+        _reference: &str,
+    ) -> Option<(voxear_terrain::runtime::StampKey, std::sync::Arc<voxear_terrain::import::Greys>)> {
+        None
+    }
+
+    /// The greys of the picture or mesh a stamp edit's key names, for edits
+    /// loaded from a save or sent by another machine.
+    fn terrain_stamp_greys(
+        &mut self,
+        _key: voxear_terrain::runtime::StampKey,
+    ) -> Option<std::sync::Arc<voxear_terrain::import::Greys>> {
+        None
+    }
+
     /// A data asset (an `.asset` file) by project path or GUID, for
     /// `Definition.Load`, as JSON: its GUID, its path, its type and its fields.
     fn asset_fields(&mut self, reference: &str) -> Result<String> {

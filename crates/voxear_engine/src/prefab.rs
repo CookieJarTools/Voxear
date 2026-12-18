@@ -1225,6 +1225,7 @@ pub fn terrain(content: &mut Content, renderer: Option<&mut Renderer>, data: &Te
         detail_distance: data.detail_distance.max(1.0),
         cast_shadows: data.cast_shadows,
         origin,
+        stamps: None,
     };
     let look = match renderer {
         Some(renderer) => Some(terrain_look(content, renderer, data, asset.as_ref().map(|asset| &asset.file))?),

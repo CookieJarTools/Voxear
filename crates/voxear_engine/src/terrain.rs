@@ -10,7 +10,9 @@
 //!
 //! A terrain without end is made round the camera as it goes ([`stream`]),
 //! a tile at a time on the terrain's background threads, and keeps no
-//! heights.
+//! heights. One with a Far distance has a far ring too: an Obj of the
+//! engine's own under it holding the same ground four times coarser out to
+//! that distance (`voxear_terrain::FarGround`), streamed alongside.
 
 use std::{collections::HashMap, path::Path};
 
@@ -20,8 +22,8 @@ use voxear_core::math::Vec3;
 use voxear_ecs::{Component, Entity, World};
 use voxear_scene::{Destroying, Transform, WorldTransform};
 use voxear_terrain::{
-    Terrain,
-    endless::{Making, Streamer},
+    FarGround, Terrain,
+    endless::{Making, Streamer, far_file},
     file::TerrainFile,
 };
 
@@ -95,9 +97,10 @@ pub fn save(content: &mut Content, project: &Path) -> Result<Vec<String>> {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TerrainViewer(pub Vec3);
 
-/// Each terrain without end's streamer, by its Obj.
+/// Each terrain without end's streamer, by its Obj, its far ring's among
+/// them; and each far ring, by its terrain's Obj.
 #[derive(Default)]
-struct Streams(HashMap<Entity, Streamer>);
+struct Streams(HashMap<Entity, Streamer>, HashMap<Entity, Entity>);
 
 /// Where ground made round the camera is made round: the
 /// [`TerrainViewer`] where there is one, or else the game's camera.
@@ -128,13 +131,27 @@ pub fn stream(world: &mut World, content: &mut Content) {
         .map(|(entity, _, asset, local, placed)| (entity, asset.clone(), voxear_terrain::corner(local, placed)))
         .collect();
     if endless.is_empty() {
-        world.remove_resource::<Streams>();
+        if let Some(streams) = world.remove_resource::<Streams>() {
+            despawn_rings(world, streams.1.values().copied());
+        }
         return;
     }
     let viewer = world.resource::<TerrainViewer>().map(|viewer| viewer.0).or_else(|| camera_position(world));
     let Some(viewer) = viewer else { return };
     let mut streams = world.remove_resource::<Streams>().unwrap_or_default();
-    streams.0.retain(|entity, _| endless.iter().any(|(e, ..)| e == entity));
+    // Rings of terrains gone, or whose far distance no longer passes their own.
+    let unwanted: Vec<(Entity, Entity)> = streams
+        .1
+        .iter()
+        .filter(|(near, _)| !endless.iter().any(|(e, asset, _)| e == *near && far_file(&asset.file).is_some()))
+        .map(|(near, ring)| (*near, *ring))
+        .collect();
+    for (near, ring) in unwanted {
+        streams.1.remove(&near);
+        despawn_rings(world, [ring]);
+    }
+    let rings: Vec<Entity> = streams.1.values().copied().collect();
+    streams.0.retain(|entity, _| endless.iter().any(|(e, ..)| e == entity) || rings.contains(entity));
     let seen = crate::dimensions::seen_from(world);
     for (entity, asset, corner) in endless {
         // A terrain of a dimension not seen is left as it is.
@@ -148,11 +165,66 @@ pub fn stream(world: &mut World, content: &mut Content) {
             rasters: asset.rasters,
             file: asset.file,
         };
-        let Some(terrain) = world.get_mut::<Terrain>(entity) else { continue };
         let local = [viewer.x - corner.x, viewer.z - corner.z];
+        let far = far_file(&making.file);
+        // Its own ground is the same however far its ring reaches: a change to that alone remakes none of it.
+        let mut making = making;
+        if let Some(endless) = &mut making.file.endless {
+            endless.far = 0.0;
+        }
+        if let Some(far) = far {
+            let ring = *streams.1.entry(entity).or_insert_with(|| spawn_ring(world, entity, &far));
+            ring_follows(world, entity, ring);
+            let making = Making { file: far, ..making.clone() };
+            if let Some(terrain) = world.get_mut::<Terrain>(ring) {
+                streams.0.entry(ring).or_default().update(terrain, making, local);
+            }
+        }
+        let Some(terrain) = world.get_mut::<Terrain>(entity) else { continue };
         streams.0.entry(entity).or_default().update(terrain, making, local);
     }
     world.insert_resource(streams);
+}
+
+/// A far ring for terrain `near`, its ground `far` holes till made.
+fn spawn_ring(world: &mut World, near: Entity, far: &TerrainFile) -> Entity {
+    let (heights, origin) = voxear_terrain::endless::unmade_window(far).expect("a far ring is without end");
+    let terrain = Terrain { origin: Some(origin), cast_shadows: false, ..Terrain::new(heights) };
+    let placed =
+        world.get::<WorldTransform>(near).copied().unwrap_or(WorldTransform(voxear_core::math::Mat4::IDENTITY));
+    let parent = voxear_scene::Parent(near);
+    world.spawn((Transform::IDENTITY, placed, parent, voxear_scene::EditorOnly, FarGround { near }, terrain))
+}
+
+/// Ring `ring` drawn as its terrain is: with its look, where it stands.
+fn ring_follows(world: &mut World, near: Entity, ring: Entity) {
+    let look = world.get::<voxear_render::TerrainLook>(near).cloned();
+    let placed = world.get::<WorldTransform>(near).copied();
+    if let Some(placed) = placed
+        && let Some(own) = world.get_mut::<WorldTransform>(ring)
+    {
+        *own = placed;
+    }
+    match look {
+        Some(look) if world.get::<voxear_render::TerrainLook>(ring) != Some(&look) => {
+            world.insert(ring, (look,));
+        }
+        None => {
+            world.remove::<voxear_render::TerrainLook>(ring);
+        }
+        _ => {}
+    }
+}
+
+fn despawn_rings(world: &mut World, rings: impl IntoIterator<Item = Entity>) {
+    for ring in rings {
+        world.despawn(ring);
+    }
+}
+
+/// Terrain `near`'s far ring, where it has one.
+pub fn far_ring(world: &World, near: Entity) -> Option<Entity> {
+    world.resource::<Streams>()?.1.get(&near).copied()
 }
 
 /// Whether every terrain without end has made all the ground round where

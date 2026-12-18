@@ -2090,7 +2090,9 @@ struct Terrain
     // terrain.slang), and how many.
     FarGrass* farGrass;
     uint farGrassCount;
-    uint _farPad;
+    // For a far ring, its terrain's number among the view's and 1: it is cut away where that terrain's ground is
+    // made (terrainCut). 0 for others.
+    uint inner;
 };
 
 // One kind of a terrain's grass as the ground takes its look past where its blades reach (src/terrain.rs,

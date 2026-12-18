@@ -12,6 +12,7 @@ Under **Settings**, tick **Endless**. Its **Size** and **Resolution** give way t
 | --- | --- |
 | Spacing | How many metres apart its heights are: 0.25 to 4 |
 | View distance | How far round the camera its ground is made, in metres |
+| Far distance | How far its far ring reaches, coarser, past the View distance, in metres. 0, or no further than the View distance, for none |
 
 Give it a **Generate** layer (see [[Generating Terrain]]), and its generator's world goes on wherever you look, mountains, coasts and climate with it. Untick **Endless** and it is a terrain of a set size again, made from its Obj. Each change is one step to undo.
 
@@ -26,6 +27,25 @@ Each tile is made alone, from where its heights are, so tiles made apart meet ex
 A change to a layer makes the ground again, showing the old until the new is made. A stamp moved makes only the ground it reaches again, and a surface's rules changed only the shares over the ground as it is.
 
 Each tile takes about a megabyte, its heights, shares and grass, on the CPU and again on the GPU: a **View distance** of 1500 m at a metre's spacing keeps 13 tiles each way, 169 in all.
+
+## Far off
+
+Mountains far away need far less detail than the ground underfoot. Give the terrain a **Far distance** past its View distance, and past the ground it makes it draws a far ring: the same ground made with its heights four times as far apart, out to the Far distance, so far hills and ranges show for a sixteenth of the heights.
+
+- The ring is drawn only where the terrain's own ground is not made, so up close the full ground shows, and a tile not made yet shows the ring's in its place in the meantime.
+- It is made round the camera the same way, tile by tile, nearest first, with its surfaces and its grass's colour (see [[Grass#How grass is drawn]]).
+- It is only drawn: nothing stands on it or collides with it, it casts no shadows, no grass blades or plants grow on it, and rays meet the terrain's own ground alone.
+- It belongs to the engine: an Obj of its own under the terrain, hidden and never saved, and made again from the terrain's file.
+- A Far distance of 20 km at a metre's spacing keeps 11 of its tiles each way, as the View distance's own do.
+
+From a terminal, `field.set` with `far_distance` changes it as the row does. In the terrain's file it is `far` under `[endless]`:
+
+```toml
+[endless]
+distance = 1500.0
+spacing = 1.0
+far = 20000.0   # a ring four times coarser out to 20 km
+```
 
 ## What makes its ground
 

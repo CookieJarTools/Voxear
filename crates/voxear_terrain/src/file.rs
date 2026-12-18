@@ -72,17 +72,21 @@ pub struct TerrainFile {
 }
 
 /// How a terrain without end is made: out to how far round the camera, in
-/// metres, and how many metres apart its samples are, one of `SPACINGS`.
+/// metres, and how many metres apart its samples are, one of `SPACINGS`;
+/// and out to how far its far ring, coarser, reaches past that (0 for none;
+/// see `endless::far_file`).
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Endless {
     pub distance: f32,
     pub spacing: f32,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub far: f32,
 }
 
 impl Default for Endless {
     fn default() -> Self {
-        Self { distance: 1500.0, spacing: 1.0 }
+        Self { distance: 1500.0, spacing: 1.0, far: 0.0 }
     }
 }
 
@@ -181,6 +185,7 @@ impl TerrainFile {
         if let Some(endless) = &file.endless {
             ensure!(SPACINGS.contains(&endless.spacing), "an endless terrain's spacing is one of {SPACINGS:?}");
             ensure!(endless.distance > 0.0 && endless.distance.is_finite(), "an endless terrain reaches some way");
+            ensure!(endless.far >= 0.0 && endless.far.is_finite(), "an endless terrain's far ring reaches some way");
         }
         Ok(file)
     }

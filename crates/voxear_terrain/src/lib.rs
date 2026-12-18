@@ -137,9 +137,33 @@ pub struct Ground {
     pub surface: usize,
 }
 
+/// A terrain without end's far ring, its terrain's own ground coarser out
+/// past its window (see `endless::far_file`): drawn where `near`'s ground
+/// is not made, and nothing else. Nothing stands on it, it is not in
+/// `terrains`, and it is the engine's own, made again from its terrain.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FarGround {
+    pub near: Entity,
+}
+
+impl Component for FarGround {}
+
 /// Every terrain in `world`, with its heights' corner: its Obj's, or for
-/// a terrain without end its window's.
+/// a terrain without end its window's. Far rings (`FarGround`) are left out:
+/// they are only drawn (`terrains_drawn`).
 pub fn terrains(world: &World) -> Vec<(Entity, &Terrain, Vec3)> {
+    world
+        .query_ref::<(Entity, &Terrain, &Transform, Option<&WorldTransform>)>()
+        .without::<Destroying>()
+        .without::<FarGround>()
+        .into_iter()
+        .map(|(entity, terrain, transform, placed)| (entity, terrain, corner(transform, placed) + terrain.offset()))
+        .collect()
+}
+
+/// Every terrain in `world` that is drawn, far rings among them, with its
+/// heights' corner.
+pub fn terrains_drawn(world: &World) -> Vec<(Entity, &Terrain, Vec3)> {
     world
         .query_ref::<(Entity, &Terrain, &Transform, Option<&WorldTransform>)>()
         .without::<Destroying>()

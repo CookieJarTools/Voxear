@@ -3844,8 +3844,17 @@ is worked out on the CPU, the same on every machine; drawing, culling and erosio
   `.heights` is kept, builds carry what its layers name. Brushes, Import, Erosion, Rivers, holes, digging and
   script edits stay with terrains of a set size. Tests: tiles meet and match a set-size terrain, slots, the window
   following and keeping tiles, what a change remakes, physics as the window moves, the engine round a camera and
-  saving, the editor's Endless setting, the GPU drawing the same ground after a move. Manual: Endless Worlds. Not
-  done: coarser far tiles, rivers along valleys without end.
+  saving, the editor's Endless setting, the GPU drawing the same ground after a move. Manual: Endless Worlds.
+  Coarser far tiles done: a **Far distance** (`Endless::far`) streams a far ring of the same ground with samples
+  four times as far apart out to it (`endless::far_file`, `FarGround`), on a hidden Obj under the terrain, drawn
+  only where the terrain's own ground is not made (`GpuTerrain::inner`, `terrainCut`) with its surfaces and its
+  grass's far colour; not in physics, ground queries or navigation, no blades, plants, shadows or ray meshes;
+  patches inside the window skipped. Editor row Far distance (`far_distance` by `field.set`); changing it remakes
+  none of the near ground. Tests: the ring's heights meet the ground's at shared samples; the engine (a ring of
+  16 m samples out to 20 km, the generator's hills 12 km out, not stood on, gone with its distance, the near
+  ground kept); the GPU (the ring in a hole and round the terrain, never over its ground). Blocks version: a
+  Block World's far rings already do this. Not done: rivers along valleys without end, cracks where the ring
+  meets the window's edge filled (the ring's coarser edge can leave thin gaps against hills).
 - **More terrain generation:** feeding the layer stack so it can be painted and stamped over afterwards:
   - ~~trees and other plants scattered by surface and biome~~ done, with the scatter layers by rule for placed
     plants: a Foliage on a heightmap Terrain's Obj or under it grows by the Block Worlds' rule

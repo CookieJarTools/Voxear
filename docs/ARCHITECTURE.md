@@ -4623,7 +4623,14 @@ and humidity fields, cooling with height) feeds surfaces' rules, so biomes choos
 A terrain without end (`voxear_terrain::endless`) keeps a window of tiles round the camera, each made alone on
 background threads from the layers worked out from where each sample is, with its shares and grass from its padded
 ground; renderer and physics keep each tile in a slot by where it is in the world, so a moving window copies in
-only the tiles that came into it. The editor's Generator panel (`voxear_editor::generator_panel`) edits a
+only the tiles that came into it. Past its window, a Far distance gives it a far ring (`endless::far_file`): the
+same file with samples four times as far apart out to that distance, streamed by a streamer of its own into a
+hidden Obj under the terrain (`FarGround`, engine `terrain::stream`), which `terrains` leaves out so physics,
+ground queries and navigation never see it; `terrains_drawn` gives it to the renderer, which skips its grass
+blades and ray meshes and leaves out its patches inside the window, and its record names its terrain
+(`GpuTerrain::inner`) so `terrainCut` discards it wherever that terrain's own ground is made, holes and tiles
+not yet made showing the ring in their place. The near streamer is handed its file without the far distance,
+so changing that remakes none of the near ground. The editor's Generator panel (`voxear_editor::generator_panel`) edits a
 generator's graph on a canvas that knows nothing of generators (`graph_canvas`): its owner describes the graph
 each frame as nodes, ports and wires, and carries out the events it hears back (nodes moved, a wire drawn or
 pulled off, a search asked for), deciding itself which wires may be. Voxear UI cannot scale a subtree, so the

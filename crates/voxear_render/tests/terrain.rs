@@ -368,6 +368,57 @@ fn a_hole_shows_the_ground_below_it_and_lets_the_sun_through() {
 }
 
 #[test]
+fn a_far_ring_shows_round_its_terrain_and_in_its_holes_and_never_over_its_ground() {
+    use std::sync::Arc;
+    let Some(mut renderer) = renderer() else { return };
+    let mut world = World::new();
+    // Grey ground 128 m across with a hole 12 m across in its middle, a tile not made yet as it were.
+    let side = voxear_terrain::TILE_SAMPLES;
+    let mut bits = vec![0u32; voxear_terrain::heights::HOLE_WORDS];
+    for z in 0..side {
+        for x in 0..side {
+            let (dx, dz) = (x as f32 * 0.5 - 64.0, z as f32 * 0.5 - 64.0);
+            if dx * dx + dz * dz <= 36.0 {
+                let index = (z * side + x) as usize;
+                bits[index / 32] |= 1 << (index % 32);
+            }
+        }
+    }
+    let holed = voxear_terrain::HeightTile::flat(0.0).with_holes(Some(bits.into()));
+    let ground = Heightmap::from_tiles(1, 1, 0.5, vec![Arc::new(holed)]);
+    let grey = renderer.add_material(&MaterialDesc::default()).unwrap();
+    let green = MaterialDesc { base_color: [0.1, 0.9, 0.1, 1.0], ..MaterialDesc::default() };
+    let green = renderer.add_material(&green).unwrap();
+    let near = world.spawn((Terrain::new(ground), TerrainLook::new(grey, 4.0), Transform::default()));
+    // Its far ring, green, 512 m across at 2 m, over the same height: under all of it and round it.
+    let ring = Terrain { cast_shadows: false, ..Terrain::new(Heightmap::flat(1, 1, 2.0, 0.0)) };
+    let placed = Transform::from_position(Vec3::new(-192.0, 0.0, -192.0));
+    world.spawn((ring, TerrainLook::new(green, 4.0), placed, voxear_terrain::FarGround { near }));
+    look_down(&mut world, 80.0);
+    renderer.set_view_options(ViewOptions { debug_view: voxear_render::DEBUG_VIEW_UNLIT, ..ViewOptions::default() });
+    let pixels = render(&mut renderer, &world, 3);
+    keep_image("terrain far ring.png", &pixels);
+    let is_green = |[r, g, b]: [i32; 3]| g > r + 60 && g > b + 60;
+    let is_grey = |[r, g, b]: [i32; 3]| (r - g).abs() < 20 && (g - b).abs() < 20;
+    let at = |x: f32, z: f32| {
+        let (px, py) = from_above(80.0, x, z);
+        rgb_at(&pixels, px, py)
+    };
+    assert!(is_green(at(64.0, 64.0)), "the ring in the hole: {:?}", at(64.0, 64.0));
+    assert!(is_green(at(140.0, 64.0)) && is_green(at(-10.0, 64.0)), "the ring round it");
+    // Over its own ground, grey everywhere: the ring drawn nowhere there, not even a pixel of it.
+    let mut ring_over_ground = 0;
+    for step in 0..60 {
+        for (x, z) in [(10.0 + step as f32 * 0.8, 30.0), (80.0 + step as f32 * 0.7, 100.0), (30.0, 25.0 + step as f32)] {
+            let c = at(x, z);
+            assert!(is_grey(c) || is_green(c), "({x}, {z}) is {c:?}");
+            ring_over_ground += usize::from(is_green(c));
+        }
+    }
+    assert_eq!(ring_over_ground, 0, "the ring over the terrain's own ground");
+}
+
+#[test]
 fn grass_grows_thickly_where_its_densities_say_more_blades_than_the_scene_has_room_for() {
     use std::sync::Arc;
     use voxear_render::{GrassLook, Primitive};

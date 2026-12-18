@@ -129,6 +129,8 @@ pub enum TerrainField {
     Endless,
     Spacing,
     ViewDistance,
+    /// How far its far ring reaches, coarser, past its view distance.
+    FarDistance,
     Size,
     Resolution,
     Base,
@@ -369,7 +371,7 @@ pub fn props(world: &World, entity: Entity) -> Vec<Prop> {
             if let Some(asset) = world.get::<TerrainAsset>(entity) {
                 fields.push(F::Endless);
                 match asset.file.endless {
-                    Some(_) => fields.extend([F::Spacing, F::ViewDistance, F::Base]),
+                    Some(_) => fields.extend([F::Spacing, F::ViewDistance, F::FarDistance, F::Base]),
                     None => fields.extend([F::Size, F::Resolution, F::Base]),
                 }
             }
@@ -460,6 +462,7 @@ pub fn label(field: TerrainField) -> &'static str {
         F::Endless => "Endless",
         F::Spacing => "Spacing",
         F::ViewDistance => "View distance",
+        F::FarDistance => "Far distance",
         F::Size => "Size",
         F::Resolution => "Resolution",
         F::Base => "Base height",
@@ -575,7 +578,7 @@ pub fn key(field: TerrainField) -> &'static str {
 pub fn unit(world: &World, entity: Entity, field: TerrainField) -> Option<&'static str> {
     match field {
         F::Size | F::Base | F::TextureSize | F::Detail | F::Height | F::Position | F::StampSize | F::Scale => Some("m"),
-        F::ViewDistance => Some("m"),
+        F::ViewDistance | F::FarDistance => Some("m"),
         F::TrenchDepth | F::StepHeight | F::StepWidth | F::Parapet => Some("m"),
         F::Width | F::Step | F::Radius | F::Heights | F::BrushSize | F::BrushHeight | F::BrushStep | F::BumpSize => {
             Some("m")
@@ -655,6 +658,7 @@ pub fn get(game: &Game, entity: Entity, field: TerrainField) -> Option<Value> {
             Value::Choice(at, SPACINGS.iter().map(|s| format!("{s} m")).collect())
         }
         F::ViewDistance => Value::Number(asset()?.file.endless?.distance),
+        F::FarDistance => Value::Number(asset()?.file.endless?.far),
         F::Size => Value::Number(asset()?.file.size),
         F::Resolution => {
             let resolution = asset()?.file.resolution;
@@ -896,6 +900,15 @@ pub fn set(game: &mut Game, entity: Entity, field: TerrainField, value: Value) -
             return reshape(game, entity, |file| {
                 if let Some(endless) = &mut file.endless {
                     endless.distance = distance.clamp(10.0, 100_000.0);
+                }
+            });
+        }
+        // 0 for none; a ring as near as the view distance or nearer is none too.
+        F::FarDistance => {
+            let Some(far) = number(&value) else { return false };
+            return reshape(game, entity, |file| {
+                if let Some(endless) = &mut file.endless {
+                    endless.far = far.clamp(0.0, 400_000.0);
                 }
             });
         }

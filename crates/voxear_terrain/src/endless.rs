@@ -507,6 +507,24 @@ impl Streamer {
     }
 }
 
+/// How many times as far apart a far ring's samples are as its terrain's.
+pub const FAR_COARSER: f32 = 4.0;
+
+/// What a terrain without end's far ring is made from: the same ground
+/// with its samples `FAR_COARSER` times as far apart, out to its Far
+/// distance. None for one whose far distance does not pass its own. The
+/// ring is drawn where its terrain's own ground is not made, so far hills
+/// show past the window for a quarter of the samples a side (see
+/// `FarGround`).
+pub fn far_file(file: &TerrainFile) -> Option<TerrainFile> {
+    let endless = file.endless?;
+    if endless.far <= endless.distance {
+        return None;
+    }
+    let far = Endless { distance: endless.far, spacing: endless.spacing * FAR_COARSER, far: 0.0 };
+    Some(TerrainFile { endless: Some(far), ..file.clone() })
+}
+
 /// Holes where nothing is made yet, for a terrain without end before its
 /// first tile is: a window of `file`'s round its Obj, with its corner tile.
 pub fn unmade_window(file: &TerrainFile) -> Option<(Heightmap, [i32; 2])> {
@@ -534,12 +552,32 @@ mod tests {
         let file = TerrainFile {
             layers: vec![generate],
             surfaces: vec![Surface::new(None), rock],
-            endless: Some(Endless { distance, spacing }),
+            endless: Some(Endless { distance, spacing, far: 0.0 }),
             ..TerrainFile::default()
         };
         let mut worlds = HashMap::new();
         worlds.insert("hills".to_string(), Arc::new(Preset::Alpine.world()));
         Making { file, worlds, ..Making::default() }
+    }
+
+    #[test]
+    fn a_far_ring_makes_the_same_ground_four_times_coarser_out_to_its_far_distance() {
+        let mut near = endless_file(1.0, 600.0);
+        assert!(far_file(&near.file).is_none(), "none without a far distance");
+        near.file.endless = Some(Endless { far: 6000.0, ..near.file.endless.unwrap() });
+        let far = Making { file: far_file(&near.file).expect("a far ring"), ..near.clone() };
+        let ring = far.file.endless.unwrap();
+        assert_eq!((ring.spacing, ring.distance, ring.far), (4.0, 6000.0, 0.0));
+        assert_eq!(window_tiles(&ring), 13, "six tiles of 1024 m each way");
+        // Tile (0, 0) of the ring covers the near tiles (0, 0) to (3, 3): their samples every fourth meet its own.
+        let coarse = make_tile(&far, [0, 0]).heights;
+        let fine = make_tile(&near, [1, 2]).heights;
+        for (i, j) in [(0, 0), (64, 0), (0, 64), (32, 16), (64, 64)] {
+            let (x, z) = (256 + i * 4, 512 + j * 4);
+            let at = coarse.get(x as u32 / 4, z as u32 / 4);
+            let fine_at = fine.get((x - 256) as u32, (z - 512) as u32);
+            assert!((at - fine_at).abs() < 0.05, "({x}, {z}): {at} against {fine_at}");
+        }
     }
 
     #[test]
@@ -554,10 +592,10 @@ mod tests {
 
     #[test]
     fn a_window_reaches_as_far_as_its_distance_round_the_cameras_tile() {
-        let endless = Endless { distance: 1500.0, spacing: 1.0 };
+        let endless = Endless { distance: 1500.0, spacing: 1.0, far: 0.0 };
         assert_eq!(window_tiles(&endless), 13, "six tiles of 256 m each way, and the camera's");
-        assert_eq!(window_tiles(&Endless { distance: 100.0, spacing: 1.0 }), 3);
-        assert_eq!(window_tiles(&Endless { distance: 100_000.0, spacing: 0.25 }), MOST_TILES);
+        assert_eq!(window_tiles(&Endless { distance: 100.0, spacing: 1.0, far: 0.0 }), 3);
+        assert_eq!(window_tiles(&Endless { distance: 100_000.0, spacing: 0.25, far: 0.0 }), MOST_TILES);
         assert_eq!(tile_at(1.0, [-0.5, 256.0]), [-1, 1]);
         assert_eq!(origin_round(&endless, [10.0, -10.0]), [-6, -7]);
     }

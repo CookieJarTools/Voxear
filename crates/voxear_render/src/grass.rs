@@ -264,7 +264,8 @@ pub(crate) fn gather(
     let camera = Vec3::from(frame.cull.position);
     let mut wanted: Vec<(Source, GrassLook)> = Vec::new();
     for (number, terrain) in drawn.iter().enumerate().take(crate::terrain::MAX_TERRAINS) {
-        if terrain.grass.is_none() {
+        // A far ring's ground is past where any blade reaches: it takes its grass's look alone.
+        if terrain.grass.is_none() || terrain.far.is_some() {
             continue;
         }
         for (kind, look) in terrain.look.grass.iter().enumerate().take(voxear_terrain::grass::MAX_GRASS) {

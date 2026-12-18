@@ -35,9 +35,9 @@ bool terrainHoleAt(Terrain terrain, int2 sample)
     return ((word >> (inside % 32)) & 1) != 0;
 }
 
-// Whether the ground at `local`, metres from the terrain's corner, is cut away: the triangle there has a corner on
-// a hole's sample.
-bool terrainCut(Terrain terrain, float2 local)
+// Whether the ground at `local`, metres from the terrain's corner, has a hole: the triangle there has a corner on a
+// hole's sample.
+bool terrainHoled(Terrain terrain, float2 local)
 {
     if ((terrain.flags & TERRAIN_HOLES) == 0)
     {
@@ -49,6 +49,23 @@ bool terrainCut(Terrain terrain, float2 local)
     float2 t = f - float2(i);
     int2 third = t.y > t.x ? i + int2(0, 1) : i + int2(1, 0);
     return terrainHoleAt(terrain, i) || terrainHoleAt(terrain, i + int2(1, 1)) || terrainHoleAt(terrain, third);
+}
+
+// Whether the ground at `local`, metres from the terrain's corner, is cut away: where it has a hole, or for a far ring
+// (src/terrain.rs, GpuTerrain::inner) where its terrain's own ground is made.
+bool terrainCut(Terrain terrain, float2 local)
+{
+    if (terrain.inner != 0)
+    {
+        Terrain near = buffers()->terrains[terrain.inner - 1];
+        float2 inside = local + terrain.corner.xz - near.corner.xz;
+        float2 size = float2(near.tiles * TERRAIN_TILE_QUADS) * near.spacing;
+        if (all(inside >= 0.0) && all(inside <= size) && !terrainHoled(near, inside))
+        {
+            return true;
+        }
+    }
+    return terrainHoled(terrain, local);
 }
 
 // The height of sample `sample` of the whole terrain, clamped to its edges.

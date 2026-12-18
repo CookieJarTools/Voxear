@@ -229,7 +229,7 @@ fn endless_project() -> tempfile::TempDir {
     let generate = LayerKind::Generate { world: Some("Worlds/Hills.worldgen".into()), position: [100.0, 0.0] };
     let file = TerrainFile {
         layers: vec![Layer::new(generate)],
-        endless: Some(Endless { distance: 900.0, spacing: 4.0 }),
+        endless: Some(Endless { distance: 900.0, spacing: 4.0, far: 0.0 }),
         ..TerrainFile::default()
     };
     std::fs::write(dir.path().join("Scenes/Field.scene"), ENDLESS).unwrap();
@@ -263,6 +263,68 @@ fn a_generator_changed_stays_the_one_it_was_while_its_ground_is_the_same() {
     let second = game.content.world_gen(reference).unwrap();
     assert_eq!((second.seed(), WorldGen::clone(&second)), (9, first.with_seed(9)));
     assert_ne!(game.content.terrain_shape(&terrain), shape);
+}
+
+#[test]
+fn a_far_distance_streams_a_ring_of_the_same_ground_four_times_coarser_that_nothing_stands_on() {
+    use voxear_terrain::{
+        FarGround,
+        file::Endless,
+        generate::{Preset, WorldGen},
+    };
+    let dir = endless_project();
+    // 900 m round the camera, and a ring of 16 m samples out to 20 km.
+    let path = dir.path().join("Terrains/World.terrain");
+    let mut file = TerrainFile::parse(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    file.endless = Some(Endless { far: 20_000.0, ..file.endless.unwrap() });
+    std::fs::write(&path, file.to_text()).unwrap();
+    let mut game = Game::new(Project::open(dir.path()).unwrap(), Engine::new()).unwrap();
+    game.start(None).unwrap();
+    let hills = WorldGen::parse(&Preset::RollingHills.world().to_text()).unwrap();
+    let near = {
+        let found = game.engine.world.query_ref::<(voxear_ecs::Entity, &voxear_scene::Name)>().into_iter();
+        found.into_iter().find(|(_, name)| name.0 == "World").unwrap().0
+    };
+    for _ in 0..2000 {
+        game.tick(1.0 / 60.0, None);
+        if voxear_engine::terrain::streamed(&game.engine.world) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert!(voxear_engine::terrain::streamed(&game.engine.world), "the ring made");
+    let world = &game.engine.world;
+    let ring = voxear_engine::terrain::far_ring(world, near).expect("a far ring");
+    assert_eq!(world.get::<FarGround>(ring), Some(&FarGround { near }));
+    assert!(world.has::<voxear_scene::EditorOnly>(ring), "the engine's own, never saved");
+    assert_eq!(world.get::<voxear_scene::Parent>(ring).map(|parent| parent.0), Some(near));
+    assert!(world.get::<voxear_render::TerrainLook>(ring) == world.get::<voxear_render::TerrainLook>(near), "drawn as it");
+    let terrain = world.get::<Terrain>(ring).unwrap();
+    assert_eq!(terrain.heights.spacing(), 16.0);
+    assert_eq!(terrain.heights.tiles_x(), 11, "20 km each way of 4096 m tiles: the camera's and five each side");
+    assert!(!terrain.cast_shadows);
+    // 12 km out, past the ground's own window, the generator's hills.
+    let corner = voxear_terrain::corner(world.get::<voxear_scene::Transform>(ring).unwrap(), None) + terrain.offset();
+    for (x, z) in [(17_000.0, -3000.0), (5000.0, 9000.0)] {
+        let at = terrain.heights.height_at(x - corner.x, z - corner.z);
+        let made = hills.height_at(x + 100.0, z);
+        assert!((at - made).abs() < 2.0, "({x}, {z}): {at} on the ring against {made}");
+    }
+    // Nothing stands on it: under the camera, the terrain's own ground; past its window, none.
+    assert!(voxear_terrain::terrains(world).iter().all(|(entity, ..)| *entity != ring));
+    assert_eq!(voxear_terrain::ground_at(world, 5000.0, -3000.0).map(|ground| ground.terrain), Some(near));
+    assert!(voxear_terrain::ground_at(world, 17_000.0, -3000.0).is_none());
+
+    // Its far distance taken away: the ring goes, the ground stays as made.
+    let made = world.get::<Terrain>(near).unwrap().heights.tiles().to_vec();
+    let mut asset = world.get::<voxear_engine::terrain::TerrainAsset>(near).unwrap().clone();
+    asset.file.endless = Some(Endless { far: 0.0, ..asset.file.endless.unwrap() });
+    game.engine.world.insert(near, (asset,));
+    game.tick(1.0 / 60.0, None);
+    assert!(voxear_engine::terrain::far_ring(&game.engine.world, near).is_none());
+    assert!(!game.engine.world.is_alive(ring));
+    let now = game.engine.world.get::<Terrain>(near).unwrap().heights.tiles().to_vec();
+    assert!(made.iter().zip(&now).all(|(a, b)| std::sync::Arc::ptr_eq(a, b)), "none of its own made again");
 }
 
 #[test]

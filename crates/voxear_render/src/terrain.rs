@@ -24,7 +24,7 @@
 use std::{collections::HashMap, sync::Arc};
 
 use anyhow::Result;
-use voxear_core::math::{Mat3, Mat4, Vec3, Vec4};
+use voxear_core::math::{Mat3, Mat4, Vec2, Vec3, Vec4};
 use voxear_ecs::{Component, Entity, World};
 use voxear_rhi::{Buffer, Frames, Gpu, KeptBatch, MemoryLocation, Retired, vk};
 use voxear_terrain::{
@@ -178,7 +178,9 @@ pub struct GpuTerrain {
     /// blades are drawn (`GpuFarGrass`), and how many.
     pub far_grass: u64,
     pub far_grass_count: u32,
-    pub _pad: u32,
+    /// For a far ring, its terrain's number among the view's and 1: where
+    /// that terrain's ground is made, the ring is not drawn. 0 for others.
+    pub inner: u32,
 }
 
 /// One kind of a terrain's grass as the ground takes its look past where its
@@ -368,6 +370,9 @@ pub(crate) struct Drawn {
     pub dug_id: Option<BufferId>,
     /// The patch grid's indices, which every terrain draws with.
     pub grid: vk::Buffer,
+    /// For a far ring, the terrain whose ground it is drawn round (see
+    /// `voxear_terrain::FarGround`).
+    pub far: Option<Entity>,
     key: u64,
 }
 
@@ -439,7 +444,7 @@ impl Terrains {
             }
         }
         let features = world.resource::<crate::RenderFeatures>().copied().unwrap_or_default();
-        let found = if features.terrain { voxear_terrain::terrains(world) } else { Vec::new() };
+        let found = if features.terrain { voxear_terrain::terrains_drawn(world) } else { Vec::new() };
         let any_hidden = world.query_ref::<&voxear_scene::Hidden>().into_iter().next().is_some();
         let mut staged: Vec<u8> = Vec::new();
         let mut proxies_left = PROXIES_A_FRAME;
@@ -566,7 +571,10 @@ impl Terrains {
             };
             let width = TILE_QUADS as f32 * map.spacing();
             let mut placed_proxies = Vec::new();
-            for index in 0..map.tiles().len() {
+            // A far ring has none: rays meet its terrain's own ground, and nothing so far off.
+            let far = world.get::<voxear_terrain::FarGround>(entity).map(|far| far.near);
+            let proxied = if far.is_some() { 0 } else { map.tiles().len() };
+            for index in 0..proxied {
                 let tile = &map.tiles()[index];
                 let slot = voxear_terrain::endless::slot_of(map, origin, index);
                 let (tx, tz) = (index as u32 % map.tiles_x(), index as u32 / map.tiles_x());
@@ -644,6 +652,7 @@ impl Terrains {
                     .map(|pool| (pool.buffer.address, pool.draws(), pool.columns().unwrap_or((0, 0)))),
                 dug_id: None,
                 grid,
+                far,
                 key,
             });
         }
@@ -973,6 +982,24 @@ pub(crate) fn gather(
             far_grass_count += 1;
         }
         let far_grass_at = (FAR_GRASS_AT + number * MAX_GRASS * size_of::<GpuFarGrass>()) as u64;
+        // A far ring's terrain, drawn in the same view, and the part of the ring its window covers, in the ring's own
+        // metres, less a tile of the terrain's on each side, which may not be made yet.
+        let near = terrain.far.and_then(|near| drawn.iter().take(MAX_TERRAINS).position(|other| other.entity == near));
+        let inner = near.map_or(0, |near| near as u32 + 1);
+        let covered = near.map(|near| {
+            let near = &drawn[near];
+            let width = TILE_QUADS as f32 * near.spacing;
+            let from = near.corner - terrain.corner;
+            let low = Vec2::new(from.x, from.z) + Vec2::splat(width);
+            let size = Vec2::new(near.tiles[0] as f32, near.tiles[1] as f32) * width - Vec2::splat(2.0 * width);
+            (low, low + size.max(Vec2::ZERO))
+        });
+        let outside = |patch: &Patch| {
+            covered.is_none_or(|(low, high)| {
+                let (from, to) = (Vec2::from(patch.origin), Vec2::from(patch.origin) + Vec2::splat(patch.size));
+                from.x < low.x || from.y < low.y || to.x > high.x || to.y > high.y
+            })
+        };
         records.push(GpuTerrain {
             corner: terrain.corner.into(),
             spacing: terrain.spacing,
@@ -987,7 +1014,8 @@ pub(crate) fn gather(
             holes: terrain.holes,
             surfaces: buffer.address + surfaces_at,
             surface_count: looks.len() as u32,
-            flags: if terrain.has_holes { TERRAIN_HOLES } else { 0 }
+            // A far ring is cut away where its terrain's ground is made, as holes are.
+            flags: if terrain.has_holes || inner != 0 { TERRAIN_HOLES } else { 0 }
                 | if looks.iter().any(|look| look.tracks > 0.0) { TERRAIN_TRACKS } else { 0 },
             grass: terrain.grass.map_or(0, |(address, _)| address),
             grass_words: terrain.grass.map_or(0, |(_, words)| words),
@@ -998,7 +1026,7 @@ pub(crate) fn gather(
             ring_z: terrain.ring[1],
             far_grass: buffer.address + far_grass_at,
             far_grass_count,
-            _pad: 0,
+            inner,
         });
         let local = camera - terrain.corner;
         let pack = |patch: &Patch| GpuTerrainPatch {
@@ -1009,6 +1037,7 @@ pub(crate) fn gather(
         let planes = voxear_terrain::lod::planes_from(&frame.cull.planes, terrain.corner);
         patches.clear();
         voxear_terrain::lod::select(&terrain.tree, local, &terrain.ranges, &planes, &mut patches);
+        patches.retain(outside);
         lists[LIST_EARLY as usize].extend(patches.iter().map(pack));
         // Its dug chunks each list sees, coarser where the ground round them is drawn coarser.
         let ends: Vec<f32> = (0..voxear_terrain::dig::MESH_LEVELS - 1).map(|level| terrain.ranges.end(level)).collect();
@@ -1021,6 +1050,7 @@ pub(crate) fn gather(
                 let planes = voxear_terrain::lod::planes_from(&frame.cascade_planes[cascade], terrain.corner);
                 patches.clear();
                 voxear_terrain::lod::select(&terrain.tree, local, &terrain.ranges, &planes, &mut patches);
+                patches.retain(outside);
                 lists[LIST_SHADOW as usize + cascade].extend(patches.iter().map(pack));
                 if let Some((_, draws, _)) = &terrain.dug {
                     dug_lists[LIST_SHADOW as usize + cascade] = crate::dug::pick(draws, local, &planes, &ends).into();
@@ -1031,6 +1061,7 @@ pub(crate) fn gather(
             let planes = voxear_terrain::lod::planes_from(planes, terrain.corner);
             patches.clear();
             voxear_terrain::lod::select(&terrain.tree, local, &terrain.ranges, &planes, &mut patches);
+            patches.retain(outside);
             lists[VSM_LIST as usize + level].extend(patches.iter().map(pack));
             if let Some((_, draws, _)) = &terrain.dug {
                 dug_lists[VSM_LIST as usize + level] = crate::dug::pick(draws, local, &planes, &ends).into();
@@ -1044,6 +1075,7 @@ pub(crate) fn gather(
             let from = at - terrain.corner;
             patches.clear();
             voxear_terrain::lod::select(&terrain.tree, from, &terrain.ranges, &planes, &mut patches);
+            patches.retain(outside);
             lists[LIST_LOCAL_SHADOW as usize + slot].extend(patches.iter().map(pack));
             if let Some((_, draws, _)) = &terrain.dug {
                 dug_lists[LIST_LOCAL_SHADOW as usize + slot] = crate::dug::pick(draws, from, &planes, &ends).into();

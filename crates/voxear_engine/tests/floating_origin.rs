@@ -97,7 +97,7 @@ fn endless_terrain() -> tempfile::TempDir {
     let generate = LayerKind::Generate { world: Some("Worlds/Hills.worldgen".into()), position: [100.0, 0.0] };
     let file = TerrainFile {
         layers: vec![Layer::new(generate)],
-        endless: Some(Endless { distance: 900.0, spacing: 4.0 }),
+        endless: Some(Endless { distance: 900.0, spacing: 4.0, far: 0.0 }),
         ..TerrainFile::default()
     };
     let scene = "format = 1\n\n[[obj]]\nid = 1\nname = \"World\"\n[obj.terrain]\ndata = \"Terrains/World.terrain\"\n\n\

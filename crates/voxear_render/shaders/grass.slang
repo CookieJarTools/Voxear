@@ -205,7 +205,9 @@ void groundCoverGrow(GrassJob job, Frame* frame, Mesh mesh, BlockWorld world, in
         float3 foot = world.corner + (float3(block) + float3(sixteenths.x, float(height), sixteenths.y) / 16.0) * world.blockSize;
         float away = distance(foot, frame->cull.position);
         float thinned = float((number >> 16) & 0xFF) / 255.0;
-        if (away > job.drawDistance || thinned < smoothstep(job.drawDistance * 0.8, job.drawDistance, away))
+        // They thin out over the last two fifths, a wide band, as the ground past them takes their look
+        // (grown_plants::covers, blockCovered in blocks.slang).
+        if (away > job.drawDistance || thinned < smoothstep(job.drawDistance * 0.6, job.drawDistance, away))
         {
             continue;
         }

@@ -158,7 +158,7 @@ impl GrowRule {
 /// and `amount`, how much of their side the plants show for each square
 /// metre of ground, their width by their height by how many stand there.
 /// How much of the ground they hide comes of that and how low it is seen
-/// from: from above little, along the ground most of it.
+/// from: from above their footprint, along the ground most of it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Cover {
     pub rule: GrowRule,

@@ -643,12 +643,13 @@ pub fn far_built(world: &World, content: &mut Content, entity: Entity) -> Vec<Ar
 /// What grows under the Block World on `entity` thick enough to colour its
 /// grass where its plants are too far off to be drawn (see
 /// `voxear_terrain::blocks::grow::Cover`), and how far from the camera
-/// they stop being drawn: where the nearest begin to fade, and over how far
-/// the furthest are gone; and the surfaces they colour, a bit each: the
-/// tops of the blocks they grow on, and those surfaces' twins. A Foliage's
-/// plants show their model's colour, a box model's; those of any other
-/// model colour nothing, nor do those that keep near to others or grow
-/// under water.
+/// they stop being drawn: where they begin to fade and over how far, each
+/// as much as it covers, so the thickest cover's fade is the ground's and a
+/// few plants drawn far off do not hold its colour back; and the surfaces
+/// they colour, a bit each: the tops of the blocks they grow on, and those
+/// surfaces' twins. A Foliage's plants show their model's colour, a box
+/// model's; those of any other model colour nothing, nor do those that keep
+/// near to others or grow under water.
 pub fn covers(world: &World, content: &mut Content, entity: Entity) -> Covers {
     let (Some(asset), Some(blocks)) = (world.get::<BlockWorldAsset>(entity), world.get::<BlockWorld>(entity)) else {
         return (Vec::new(), [0.0; 2], [0; 8]);
@@ -661,7 +662,8 @@ pub fn covers(world: &World, content: &mut Content, entity: Entity) -> Covers {
     };
     let boxes = world.resource::<crate::mesh_boxes::MeshBoxes>();
     let mut covers = Vec::new();
-    let (mut from, mut to) = (f32::MAX, 0.0f32);
+    // Where each begins to fade, where it is gone, and how much it covers.
+    let mut fades = Vec::new();
     for grower in growers(world).into_iter().filter(|grower| grower.world == entity) {
         let Some(foliage) = grower.look.foliage.as_ref() else { continue };
         let rule = grower.data.rule(|block| {
@@ -682,8 +684,7 @@ pub fn covers(world: &World, content: &mut Content, entity: Entity) -> Covers {
             continue;
         }
         let draw = grower.draw_distance.max(0.0);
-        from = from.min((draw - foliage.fade_distance.max(0.0)).max(0.0));
-        to = to.max(draw);
+        fades.push(((draw - foliage.fade_distance.max(0.0)).max(0.0), draw, amount));
         // The tops of the blocks it grows on; of every block where it grows on any.
         match rule.on.is_empty() {
             true => blocks.faces.iter().for_each(|faces| colours(faces.top)),
@@ -694,7 +695,7 @@ pub fn covers(world: &World, content: &mut Content, entity: Entity) -> Covers {
         covers.push(voxear_terrain::blocks::grow::Cover { rule, color, amount });
     }
     // The plants its blocks grow on their tops, as many to a block as they say, wherever those blocks are: they thin
-    // out over the last fifth of their draw distance.
+    // out over the last two fifths of their draw distance (groundCoverGrow in grass.slang).
     let ground_cover = world.get::<voxear_render::BlockLook>(entity).map(|look| look.ground_cover.clone());
     let block = asset.file.block_size.max(0.01);
     for cover in ground_cover.iter().flat_map(|kinds| kinds.iter()) {
@@ -707,16 +708,24 @@ pub fn covers(world: &World, content: &mut Content, entity: Entity) -> Covers {
             continue;
         }
         let draw = cover.draw_distance.max(0.0);
-        from = from.min(draw * 0.8);
-        to = to.max(draw);
+        fades.push((draw * 0.6, draw, amount));
         surfaces.iter_mut().zip(cover.surfaces).for_each(|(word, bits)| *word |= bits);
         let rule = voxear_terrain::blocks::grow::GrowRule { slope: 89.0, ..Default::default() };
         covers.push(voxear_terrain::blocks::grow::Cover { rule, color, amount });
     }
     match covers.is_empty() {
         true => (covers, [0.0; 2], [0; 8]),
-        false => (covers, [from, (to - from).max(1.0)], surfaces),
+        false => (covers, cover_fade(&fades), surfaces),
     }
+}
+
+/// Where covers that fade `(from, to, amount)` fade together, from where
+/// they begin over how far, as one: each as much as it covers.
+fn cover_fade(fades: &[(f32, f32, f32)]) -> [f32; 2] {
+    let weight = fades.iter().map(|&(.., amount)| amount).sum::<f32>().max(f32::EPSILON);
+    let from = fades.iter().map(|&(from, _, amount)| from * amount).sum::<f32>() / weight;
+    let to = fades.iter().map(|&(_, to, amount)| to * amount).sum::<f32>() / weight;
+    [from, (to - from).max(1.0)]
 }
 
 /// What covers a world's grass far off (see [`covers`]): the plants, how
@@ -1204,4 +1213,22 @@ pub fn standing(world: &World, source: Entity) -> Vec<Plant> {
 /// engine's own holding a column's plants.
 pub fn source_of(world: &World, entity: Entity) -> Option<Entity> {
     world.get::<GrownColumn>(entity).map(|grown| grown.source)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::cover_fade;
+
+    #[test]
+    fn a_thick_cover_fades_the_ground_where_its_plants_do_however_far_a_few_others_are_drawn() {
+        // Grass on every block fading from 48 to 60 metres, a few rocks and bushes drawn to 120.
+        let [from, over] = cover_fade(&[(48.0, 60.0, 0.6), (110.0, 120.0, 0.01), (90.0, 100.0, 0.02)]);
+        assert!((from - 50.0).abs() < 2.5 && (from + over - 62.0).abs() < 2.5, "{from} over {over}");
+        // Alone, its own fade; and never over less than a metre.
+        let near = |[from, over]: [f32; 2], [want_from, want_over]: [f32; 2]| {
+            (from - want_from).abs() < 1e-3 && (over - want_over).abs() < 1e-3
+        };
+        assert!(near(cover_fade(&[(48.0, 60.0, 0.6)]), [48.0, 12.0]));
+        assert!(near(cover_fade(&[(10.0, 10.0, 1.0)]), [10.0, 1.0]));
+    }
 }

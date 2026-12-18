@@ -118,7 +118,7 @@ A block can grow plants on its top: grass tufts on a meadow's grass, flowers amo
 | Plant | The model that grows, a [[Box Models\|box model]] of cubes such as the starter Grass Tuft, so the meadow stays made of cubes |
 | Density | How many grow on a block, on average, up to 8: 0.5 is one block in two, 3 is three to every block |
 | Size | The smallest and largest each grows, as a share of the model's size |
-| Draw Distance | How far from the camera they show, in metres; they thin out over the last fifth of it |
+| Draw Distance | How far from the camera they show, in metres; they thin out over the last two fifths of it |
 
 The plants are grown on the GPU round the camera every frame, from the faces of the world's blocks drawn there, so they cost nothing to keep:
 

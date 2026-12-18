@@ -122,9 +122,28 @@ static const float BLOCK_COVER_SHADE = 0.35;
 // The share of the small cubes of a top under the thickest cover that stand as grass, far off.
 static const float BLOCK_GRASS_CUBES = 0.55;
 
+// How much lighter grass far off is than its plants' colour on average: they are seen lit through and from above,
+// as they were where they faded out.
+static const float BLOCK_GRASS_LIT = 1.3;
+
+// How wide a patch of grass far off is, as a share of a block, and how much lighter or darker one is than another.
+static const float BLOCK_GRASS_PATCH = 0.5;
+static const float BLOCK_GRASS_PATCHY = 0.3;
+
 // How many cells of grass a block's top is split into along each side, far off, where there are no small cubes to
 // stand as grass.
 static const float BLOCK_GRASS_CELLS = 8.0;
+
+// How light the patch of grass a plant's size under `place` on top `index` is, as much as `faded` of the plants
+// there are no longer drawn: some lighter and some darker, as the plants were, till the patches are too small to see.
+float blockGrassPatch(BlockWorld world, uint index, TerrainSpot spot, float faded)
+{
+    float patch = world.blockSize * BLOCK_GRASS_PATCH;
+    float shown = 1.0 - smoothstep(0.4, 0.8, max(length(spot.dx), length(spot.dy)) / patch);
+    int3 key = int3(int(floor(spot.place.x / patch)), 0, int(floor(spot.place.z / patch)));
+    float grain = blockGrain(key + int3(int(index) * 7919, 4243, 0));
+    return lerp(1.0, 1.0 + BLOCK_GRASS_PATCHY * (grain * 2.0 - 1.0), shown * faded);
+}
 
 // Whether the cell of grass under `place` on top `index` stands, where `grass` of them do, its own number, and how
 // much the pixel takes of it, less as the cells shrink under a pixel: grass far off where the small cubes are too
@@ -139,8 +158,8 @@ bool blockGrassCell(BlockWorld world, uint index, TerrainSpot spot, float grass,
 }
 
 // The top of a block plants grow on, at `position` in the world, with `cover` on it (blockCoverAt), its colour
-// `base`, as it looks once the plants on it are too far off to be drawn: as much their colour as they would
-// hide of it seen from the camera, little from above and most of it along the ground, from where they begin to fade.
+// `base`, as it looks once the plants on it are too far off to be drawn: as much their colour as they would hide of
+// it seen from the camera, their footprint from above and most of it along the ground, from where they begin to fade.
 float3 blockCovered(BlockWorld world, float4 cover, float3 position, float3 base)
 {
     float3 view = position - push.frame->cameraPosition;
@@ -149,9 +168,10 @@ float3 blockCovered(BlockWorld world, float4 cover, float3 position, float3 base
     {
         return base;
     }
+    // From above they still hide the ground under them, about as much as they show of their side.
     float steep = abs(view.y) / max(length(view.xz), 1e-3);
-    float hidden = 1.0 - exp(-cover.a / max(steep, 0.03));
-    return lerp(base, cover.rgb / cover.a, hidden * gone);
+    float hidden = 1.0 - exp(-cover.a * (1.0 + 1.0 / max(steep, 0.03)));
+    return lerp(base, cover.rgb / cover.a * BLOCK_GRASS_LIT, hidden * gone);
 }
 
 // A number from 0 to 1 for a corner of the world's blocks, from whole numbers alone.
@@ -1008,10 +1028,11 @@ bool terrainShading(
             // The ground under plants is in their shade, near or far; far off it takes their colour as they would
             // hide it, or, where the small cubes show, its standing cubes do.
             float3 under = layer.base.rgb * (1.0 - BLOCK_COVER_SHADE * thick);
-            float3 far = blockCovered(world, cover, input.worldPosition, under);
+            float3 far = blockCovered(world, cover, input.worldPosition, under) *
+                         blockGrassPatch(world, index, spot, thick * blockCoverGone(world, input.worldPosition));
             // Where the small cubes are too small to show, or the world has none, cells of grass about their size
             // stand in their colour alone.
-            float3 color = cover.rgb / max(cover.a, 1e-4);
+            float3 color = cover.rgb / max(cover.a, 1e-4) * BLOCK_GRASS_LIT;
             float cellGrain = 0.5;
             float cellShown = 0.0;
             bool cell = grass > 0.0 && blockGrassCell(world, index, spot, grass, cellGrain, cellShown);

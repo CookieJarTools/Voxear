@@ -2165,15 +2165,19 @@ Foliage shading (wrap lighting, light through the leaves, a rim of the sun's col
     (least 0.03), the same with no budget, as under 4,096 cast there. In the infinite-world template the swaying
     leaves' block shadows are traced in the blocks' shading, not drawn: still leaves (`bend = 0`) take 0.33 ms off the
     flight's block shading (6.79 → 6.46 ms) and nothing off its shadow passes.
-  - [ ] Far grass from the ground's small-cube relief. Done: a world's ground cover colours its blocks' tops past
-    its draw distance as a Foliage's grown plants do (its model's colour, density by its mesh's side, thinning over
-    the last fifth); as the clumps fade, that share of a top's small cubes (0.55 at the thickest) stand at the face
-    in the plant's colour and the rest sink, and where the small cubes are too small or the world has none, cells an
-    eighth of a block across stand in the same share. Tested on the GPU in a meadow with and without small cubes.
-    Block shading in the template's views costs 0.03–0.05 ms more. Left: in a low flight over the template's
-    meadow the clump edge is softer but still shows in enlarged crops, the flat ground past it a little lighter than
-    the clumps over it. The tuft's cover worked out from its density and its mesh's side may be too thin to tint
-    the ground as dark as the clumps; to check.
+  - [x] Far grass from the ground's small-cube relief. A world's ground cover colours its blocks' tops past its draw
+    distance as a Foliage's grown plants do (its model's colour, density by its mesh's side); as the clumps fade, that
+    share of a top's small cubes (0.55 at the thickest) stand at the face in the plant's colour and the rest sink, and
+    where the small cubes are too small or the world has none, cells an eighth of a block across stand in the same
+    share. The clump edge in the template's meadow came from its Flower, Bush and Rock growers: the ground took the
+    covers' colour from the nearest fade's start to the furthest draw distance, 48 to 120 m, so where the tufts ended
+    at 60 m it had a sixth of it. Each cover's fade now counts as much as it covers (`grown_plants::cover_fade`), so
+    the tufts' sets it; the ground cover thins over the last two fifths of its draw distance, not the last fifth; the
+    plants hide the ground from above as much as they show of their side; their colour far off is 1.3 times their
+    model's, as they are seen lit; and patches half a block across are up to 30% lighter or darker till they shrink
+    under a pixel. Just inside the edge the far colour, drawn alone, is (51, 83, 34) against the clumps' (50, 83, 28);
+    it was (50, 75, 35). In enlarged crops of the meadow, still and flown over low, the clumps thin into the ground
+    with no edge. Tested on the GPU in a meadow with and without small cubes.
   - [x] A vegetation stress scene and `foliage.stats`/`foliage.set`. `samples/Stress`'s Vegetation level: a meadow
     (tufts 3 a square metre over 160 m, flowers, daisies, tall grass), a field of 60,000 crops in 150 rows, and a
     forest (trees, pines, bushes, ferns, undergrowth), each 500 m from the next, with a camera over each and one that

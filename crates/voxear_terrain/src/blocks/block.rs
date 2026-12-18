@@ -646,7 +646,7 @@ pub struct GroundCover {
     /// The smallest and largest each grows, as a share of the model's size.
     pub scale: [f32; 2],
     /// How far from the camera they are drawn, in metres; they thin out over
-    /// the last fifth of it.
+    /// the last two fifths of it.
     pub draw_distance: f32,
 }
 

@@ -36,6 +36,8 @@ Where two kinds of ground meet, they blend across the triangles between them, so
 
 The surface takes the way the ground faces from the blocks round it, so light runs smoothly over hills. It casts the sun's shadows, the GI's rays see it, and physics stands things on it and rays meet it where it is drawn. Chunks meet without gaps.
 
+[[Blocks#Blocks of parts|Blocks of parts]], slabs, stairs, fences, doors and the rest, are drawn as their boxes on the smooth ground, which runs round them as round air. They stand as they rest and do not swing.
+
 Water is smooth in a Voxel Terrain too, its surface meeting the ground at the shore: a generated sea lies flat at its sea level. It flows as it does in a Block World (see [[Block Worlds#Water|Water]]).
 
 ## Building

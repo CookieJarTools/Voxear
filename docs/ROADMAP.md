@@ -4140,8 +4140,13 @@ is worked out on the CPU, the same on every machine; drawing, culling and erosio
       over parts. Tests: a slab put in water feeding the floor round it, drawn, swum, then dried; a C# script with
       the wet stair coming back from its edits.
       - Not done: smooth worlds; a wet part's water is a whole block's, even round a slab's empty half.
-    - Later: part shapes in Voxel Terrain, small-cube faces on parts, a box model's own pictures and clips as a
-      block.
+    - **Part shapes in Voxel Terrain:** done: a smooth world's surface passes its blocks of parts as air (each
+      taken as far out as the ground beside it, so the ground under a slab stays flat), and each is drawn as its
+      boxes at rest, triangles of their own at every level of its chunk (`smooth::part_triangles`), so the smooth
+      pipeline, shadows, the GI's rays and collision (those that collide) take them with no change of their own.
+      Tests: a slab and a lever on smooth ground, the ground unmoved, the slab alone collides.
+      - Not done: parts in a smooth world do not swing as they are used: a door used shows open at once.
+    - Later: small-cube faces on parts, a box model's own pictures and clips as a block.
 - **Smooth voxel terrain**, in parts: smooth ground you can see, stand on, generate and build on; a floating
   origin. Planets (ground all round a middle, with gravity towards it) were built here and taken out again.
   - ~~**Voxel Terrain:**~~ done: a Block World drawn smooth (`BlockFile::smooth`, `BlockWorld::smooth`). Each chunk

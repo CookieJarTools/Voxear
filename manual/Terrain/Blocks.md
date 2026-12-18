@@ -234,7 +234,7 @@ How they join what is round them is read from the blocks beside them as their fa
 - **Block Mobs** stand on slabs and stairs, go no further than a fence, a wall or a shut door, and walk through open doors and gates. One whose **Opens Doors** is on opens a shut door as it comes to it.
 - **Their faces** are drawn as the block's materials say, with its pictures. They are not cut into small cubes (see [[Block Worlds#Faces of small cubes|Faces of small cubes]]).
 
-A [[Voxel Terrain]] draws a block of parts as a whole block.
+A [[Voxel Terrain]] draws a block of parts as its boxes, as a world of cubes does, its smooth ground running round it: a slab lies on a hillside, a fence stands along it. Its faces take the block's top, sides and bottom as they face. Parts there show as they rest, a door used open at once, with no swing; those that collide do, those walked through are walked through.
 
 ### How a placed block stands
 

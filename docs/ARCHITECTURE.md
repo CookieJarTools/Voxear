@@ -4983,6 +4983,9 @@ own, by surface nets over how deep into water or ground each block's middle is, 
 where its surface lies in their fill; the water round the camera is one more body among the Pools for the view under it,
 found only where a view starts (`waterSurface`'s `seen`) and flat as its faces are drawn: it is no water to light or wet
 the ground under it, which would change where that body ends.
+Blocks of parts in a world drawn smooth are left out of its surface, as water is, and their boxes are added to the
+chunk as flat-faced triangles of their own (`smooth::part_triangles`), so the smooth pipeline draws them and its
+triangles collide; their motions are not drawn there.
 A world's blocks can change size with the world staying as it is in metres: its ground is counted again and what was
 built read again in the new blocks (`blocks::edits::resized`). Far out, the world's middle follows the camera (see the
 floating origin, under the Obj model), and chunk keys count from the world's Obj, so none is made again.

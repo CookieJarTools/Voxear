@@ -31,6 +31,12 @@
 //! their corners shared, are kept for collision; the GI's rays meet a
 //! coarser level's, as its corners are drawn ([`level_triangles`]).
 //!
+//! Blocks of parts are not ground either: the surface runs round a slab,
+//! a stair or a fence as round air, and each is drawn as its boxes, in
+//! triangles of their own whose corners face the way their faces do, added
+//! to every level of the chunk ([`part_triangles`]); those that collide are
+//! kept for collision too.
+//!
 //! Water is not ground: the surface runs between the ground and the water
 //! as it does the air, each block of water taken as far out of the ground as
 //! the ground beside it says. The water has a smooth surface of its own,
@@ -45,13 +51,13 @@
 //! side there and its surface runs on flat.
 
 use super::{
-    BlockFaces, BlockMap,
+    BlockFaces, BlockMap, PART_SOLID,
     block::BlockShape,
-    shape::BlockState,
     chunk::{AIR, BlockId, CHUNK, FULL, Fill, depth_of, fill_of},
     flow::{UP, beside, smooth_surface},
-    is_ground, is_water,
-    mesh::{ChunkMesh, FACINGS},
+    is_ground, is_part, is_water,
+    mesh::{ChunkMesh, FACINGS, around_of},
+    shape::{BlockState, part_boxes, posed_box},
 };
 
 /// How far into a chunk a block reaches the faces of the chunks beside it:
@@ -122,6 +128,7 @@ impl Padded {
     fn of(map: &BlockMap, key: [i32; 3], faces: &[BlockFaces]) -> Self {
         let mut blocks = vec![AIR; SPAN * SPAN * SPAN];
         let mut depths = vec![-1.0; SPAN * SPAN * SPAN];
+        let mut parted = vec![false; SPAN * SPAN * SPAN];
         let base = key.map(|v| v * CHUNK as i32 - BEFORE);
         let mut kept: Option<([i32; 3], Option<&std::sync::Arc<super::chunk::Chunk>>)> = None;
         let mut index = 0;
@@ -132,22 +139,29 @@ impl Padded {
                     if kept.is_none_or(|(k, _)| k != chunk_key) {
                         kept = Some((chunk_key, map.chunk(chunk_key)));
                     }
+                    // A block of parts is drawn as its boxes, and the surface passes it as air.
                     if let Some((_, Some(chunk))) = kept {
-                        blocks[index] = chunk.get(lx, ly, lz);
-                        depths[index] = depth_of(chunk.fill(lx, ly, lz));
+                        match is_part(faces, chunk.get(lx, ly, lz)) {
+                            true => parted[index] = true,
+                            false => {
+                                blocks[index] = chunk.get(lx, ly, lz);
+                                depths[index] = depth_of(chunk.fill(lx, ly, lz));
+                            }
+                        }
                     }
                     index += 1;
                 }
             }
         }
-        // Water keeps no fill of its own: a block further out than the ground beside it, or a block out of it.
+        // Water and blocks of parts keep no fill of their own: a block further out than the ground beside it, or a
+        // block out of it.
         let span = SPAN as i32;
         let at = |x: i32, y: i32, z: i32| ((y * span + z) * span + x) as usize;
         let mut estimated = Vec::new();
         for y in 0..span {
             for z in 0..span {
                 for x in 0..span {
-                    if !is_water(faces, blocks[at(x, y, z)]) {
+                    if !is_water(faces, blocks[at(x, y, z)]) && !parted[at(x, y, z)] {
                         continue;
                     }
                     let beside = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
@@ -469,6 +483,24 @@ fn mesh_levels(
         out.indices.extend(triangle);
         out.quads.extend(corners(&out.positions, &ways, triangle));
     }
+    // Its blocks of parts, drawn at every level, those that collide kept for collision.
+    let parts = part_triangles(map, key, faces);
+    for (points, _, solid) in &parts {
+        let first = out.positions.len() as u32;
+        if *solid {
+            out.positions.extend(points);
+            out.indices.extend((0..points.len() as u32 / 4).flat_map(|f| QUAD.map(|i| first + f * 4 + i)));
+        }
+    }
+    let parts_corners: Vec<[u32; 2]> = parts
+        .iter()
+        .flat_map(|(points, ways, _)| {
+            (0..points.len() as u32 / 4).flat_map(move |f| {
+                [[0, 1, 2], [0, 2, 3]].into_iter().flat_map(move |t| corners(points, ways, t.map(|i| f * 4 + i)))
+            })
+        })
+        .collect();
+    out.quads.extend(&parts_corners);
     // Its skirts, drawn alone: their points are not among those kept for collision.
     let skirted = |points: &[[f32; 3]], ways: &[([f32; 3], [u8; 3])], triangles: &[[u32; 3]]| {
         let (mut points, mut ways) = (points.to_vec(), ways.to_vec());
@@ -486,6 +518,7 @@ fn mesh_levels(
             for &triangle in &coarse {
                 out.quads.extend(corners(&points, &ways, triangle));
             }
+            out.quads.extend(&parts_corners);
             if skirt > 0.0 {
                 out.quads.extend(skirted(&points, &ways, &coarse));
             }
@@ -499,6 +532,72 @@ fn mesh_levels(
         out.quads.extend(water_surface(map, key, faces, &padded, made));
     }
     out
+}
+
+/// A quad's corners, 0 to 3 round it, as two triangles.
+const QUAD: [u32; 6] = [0, 1, 2, 0, 2, 3];
+
+/// The faces of chunk `key`'s blocks of parts as they rest, each block's as
+/// four points a face, in blocks from the chunk's corner, round it facing
+/// out: the points, the way each faces and the block's surfaces, and
+/// whether the block collides.
+#[allow(clippy::type_complexity)]
+fn part_triangles(
+    map: &BlockMap,
+    key: [i32; 3],
+    faces: &[BlockFaces],
+) -> Vec<(Vec<[f32; 3]>, Vec<([f32; 3], [u8; 3])>, bool)> {
+    let Some(chunk) = map.chunk(key).filter(|chunk| chunk.may_hold(|block| is_part(faces, block))) else {
+        return Vec::new();
+    };
+    let corner = key.map(|v| v * CHUNK as i32);
+    let block = |p: [i32; 3]| map.get([corner[0] + p[0], corner[1] + p[1], corner[2] + p[2]]);
+    let mut found = Vec::new();
+    let side = CHUNK as i32;
+    for y in 0..side {
+        for z in 0..side {
+            for x in 0..side {
+                let id = chunk.get(x as u32, y as u32, z as u32);
+                if !is_part(faces, id) {
+                    continue;
+                }
+                let kind = faces[usize::from(id)];
+                let state = BlockState::from_byte(kind.state);
+                let around = around_of(faces, &block, [x, y, z], &kind);
+                let (turn, shift) = (f32::from(kind.rest[0]) / 10.0, f32::from(kind.rest[1]) / 4.0);
+                let surfaces = [kind.top, kind.sides, kind.bottom];
+                let (mut points, mut ways) = (Vec::new(), Vec::new());
+                for part in part_boxes(kind.shape, state, around, kind.custom.as_ref()) {
+                    let [low, high] = posed_box(&part, turn, shift).map(|c| c.map(|v| v / 16.0));
+                    if (0..3).any(|i| low[i] >= high[i]) {
+                        continue;
+                    }
+                    let at = |c: [usize; 3]| {
+                        [0, 1, 2].map(|i| [x, y, z][i] as f32 + if c[i] == 0 { low[i] } else { high[i] })
+                    };
+                    // Each face's corners round it, facing out.
+                    for facing in 0..FACINGS {
+                        let (axis, out) = (facing / 2, facing % 2 == 0);
+                        let (u, v) = ((axis + 1) % 3, (axis + 2) % 3);
+                        let mut quad = [[0, 0], [1, 0], [1, 1], [0, 1]].map(|[a, b]| {
+                            let mut c = [usize::from(out); 3];
+                            (c[u], c[v]) = (a, b);
+                            at(c)
+                        });
+                        if !out {
+                            quad.reverse();
+                        }
+                        let mut normal = [0.0; 3];
+                        normal[axis] = if out { 1.0 } else { -1.0 };
+                        points.extend(quad);
+                        ways.extend([(normal, surfaces); 4]);
+                    }
+                }
+                found.push((points, ways, kind.part & PART_SOLID != 0));
+            }
+        }
+    }
+    found
 }
 
 /// The cone the ways `indices`' triangles over `points` face lie within:
@@ -930,6 +1029,43 @@ mod tests {
             }
         }
         map
+    }
+
+    #[test]
+    fn a_slab_and_a_lever_on_smooth_ground_are_drawn_as_their_boxes_and_the_slab_alone_collides() {
+        use crate::blocks::file::{BlockFile, BlockKind};
+        let mut file = BlockFile::default();
+        file.blocks.push(BlockKind { shape: BlockShape::Slab, ..BlockKind::colored("Slab", [0.6; 3]) });
+        file.blocks.push(BlockKind { shape: BlockShape::Lever, ..BlockKind::colored("Lever", [0.4; 3]) });
+        let faces = file.faces().1;
+        let (slab, lever) = (4, 5);
+        // Flat ground 4 blocks up, a slab lying on it and a lever on it further along.
+        let mut map = ground([16, 16], |_, _| 4.0);
+        let bare = mesh_chunk(&map, [0, 0, 0], &faces);
+        map.set([5, 4, 5], slab);
+        let with_slab = mesh_chunk(&map, [0, 0, 0], &faces);
+        map.set([9, 4, 5], lever);
+        let both = mesh_chunk(&map, [0, 0, 0], &faces);
+        // The slab's box: 6 faces of 4 points kept for collision, within its block, standing on the ground.
+        assert_eq!(with_slab.positions.len(), bare.positions.len() + 24);
+        let ys = || with_slab.positions[bare.positions.len()..].iter().map(|p| p[1]);
+        let (low, high) = (ys().fold(f32::MAX, f32::min), ys().fold(f32::MIN, f32::max));
+        assert!((low - 4.0).abs() < 1e-5 && high <= 5.0 && high > 4.0, "from {low} to {high}");
+        assert_eq!(with_slab.indices.len(), bare.indices.len() + 36);
+        // The lever is drawn, at every level, but not kept for collision.
+        assert_eq!(both.positions.len(), with_slab.positions.len());
+        let drawn = |mesh: &ChunkMesh, level: usize| mesh.buckets[level + 1] - mesh.buckets[level];
+        for level in 0..LEVELS {
+            assert!(drawn(&both, level) > drawn(&with_slab, level), "level {level}");
+            assert!(drawn(&with_slab, level) >= drawn(&bare, level) + 36 * 2, "level {level}");
+        }
+        // The ground under them is drawn as it was, flat.
+        let sorted = |points: &[[f32; 3]]| {
+            let mut kept: Vec<[u32; 3]> = points.iter().map(|p| p.map(f32::to_bits)).collect();
+            kept.sort_unstable();
+            kept
+        };
+        assert!(sorted(&both.positions[..bare.positions.len()]) == sorted(&bare.positions), "the ground moved");
     }
 
     #[test]

@@ -4415,3 +4415,97 @@ fn ground_cover_grows_on_the_tops_of_the_blocks_that_say_and_nowhere_a_block_lie
     let (bare, _, none) = flowers_on_grass(&mut renderer, false);
     assert!(bare + none < 20, "no flowers on grass that grows none: {bare} red pixels");
 }
+
+#[test]
+fn blocks_of_parts_on_smooth_ground_are_drawn_as_their_boxes_the_ground_running_flat_round_them() {
+    use voxear_terrain::blocks::{
+        BlockMap,
+        block::BlockShape,
+        chunk::{AIR, fill_of},
+        file::BlockKind,
+        shape::BlockState,
+    };
+    let Some(mut renderer) = renderer() else { return };
+    // Green ground; red stone parts: a slab lying low, stairs and a row of fence.
+    let mut file = BlockFile { smooth: true, ..BlockFile::default() };
+    let ground = BlockKind { material: Some("Ground".into()), ..BlockKind::default() };
+    let stone = BlockKind { material: Some("Stone".into()), ..BlockKind::default() };
+    let slab = BlockKind::slab_of(&stone);
+    let stairs = BlockKind { shape: BlockShape::Stairs, state: BlockState::default().to_byte(), ..stone.clone() };
+    let fence = BlockKind { shape: BlockShape::Fence, ..stone.clone() };
+    file.blocks = vec![ground, slab, stairs, fence];
+    let mut blocks = BlockMap::default();
+    for z in 0..64 {
+        for x in 0..64 {
+            for y in 0..5 {
+                let depth = 4.0 - (y as f32 + 0.5);
+                blocks.set_cell([x, y, z], if depth > 0.0 { 1 } else { AIR }, fill_of(depth, depth > 0.0));
+            }
+        }
+    }
+    blocks.set([28, 4, 32], 2);
+    blocks.set([32, 4, 32], 3);
+    for x in 35..39 {
+        blocks.set([x, 4, 32], 4);
+    }
+    let (looks, faces) = file.faces();
+    let surfaces: Vec<SurfaceLook> = looks
+        .iter()
+        .map(|look| {
+            let color = if look.material.as_deref() == Some("Stone") { [0.7, 0.15, 0.1] } else { [0.2, 0.6, 0.15] };
+            let [r, g, b] = color;
+            let material =
+                renderer.add_material(&MaterialDesc { base_color: [r, g, b, 1.0], ..MaterialDesc::default() });
+            SurfaceLook {
+                material: material.unwrap(),
+                size: 1.0,
+                sharpness: 0.0,
+                triplanar: true,
+                tracks: 0.0,
+                fills_in: 0.0,
+                liquid: Default::default(),
+                glitter: false,
+                leafy: false,
+                mixed: false,
+                tint: 0,
+                repeats: Default::default(),
+            }
+        })
+        .collect();
+    let default = renderer.add_material(&MaterialDesc::default()).unwrap();
+    let mut world = World::new();
+    let look = BlockLook {
+        material: default,
+        surfaces: Arc::from(surfaces),
+        voxels: Default::default(),
+        motions: Arc::from([]),
+        light: Default::default(),
+        ground_cover: Default::default(),
+    };
+    world.spawn((BlockWorld::made(blocks, &faces, 1.0, true), look, Transform::default()));
+    let down = Quat::from_rotation_x(std::f32::consts::FRAC_PI_2);
+    world.spawn((Camera::default(), Transform::new(Vec3::new(32.0, 14.0, 32.0), down, Vec3::ONE)));
+    let towards_sun = Vec3::new(-40f32.to_radians().cos(), 50f32.to_radians().sin(), 0.3);
+    let sun = Quat::from_rotation_arc(Vec3::Z, -towards_sun.normalize());
+    world.spawn((Light::directional(Vec3::ONE, 3.0), Transform::new(Vec3::ZERO, sun, Vec3::ONE)));
+    world.insert_resource(Sky { ambient: 0.3, ..Sky::default() });
+    let anti_aliasing = AntiAliasing { mode: AntiAliasingMode::Off, ..AntiAliasing::default() };
+    world.insert_resource(PostProcess { anti_aliasing, ..PostProcess::neutral() });
+    let pixels = render(&mut renderer, &world, 4);
+    keep_image("blocks smooth parts.png", &pixels);
+    // Seen from 14 m, a point on a top `top` metres up.
+    let at = |x: f32, z: f32, top: f32| {
+        let (px, py) = from_above(14.0 - top, x, z);
+        rgb_at(&pixels, px, py)
+    };
+    let red = |[r, g, b]: [i32; 3]| r > g + 30 && r > b + 30;
+    let green = |[r, g, b]: [i32; 3]| g > r + 10 && g > b;
+    assert!(red(at(28.5, 32.5, 4.5)), "the slab's top: {:?}", at(28.5, 32.5, 4.5));
+    assert!(red(at(32.5, 32.5, 5.0)), "the stairs: {:?}", at(32.5, 32.5, 5.0));
+    assert!(red(at(36.5, 32.5, 5.5)), "a fence post's top: {:?}", at(36.5, 32.5, 5.5));
+    // The ground round and between them, flat and green, with no hole where they stand.
+    for x in [26.5, 30.5, 34.0] {
+        assert!(green(at(x, 32.5, 4.0)), "ground at {x}: {:?}", at(x, 32.5, 4.0));
+    }
+    assert!(green(at(36.1, 34.5, 4.0)), "beside the fence: {:?}", at(36.1, 34.5, 4.0));
+}

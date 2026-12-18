@@ -151,13 +151,20 @@ fn a_voxshade_is_opened_wired_set_saved_compiled_and_undone() {
     let sample = drawn.nodes.iter().find(|n| n.title == "Sample picture").unwrap();
     assert!(sample.detail.contains("1 picture"), "its cost on it: {}", sample.detail);
 
-    // A context click on the canvas opens the search; Time picked is added where it was asked for.
+    // A context click on the canvas opens its menu, whose Add Node opens the search; Time picked is added where
+    // it was asked for.
     let canvas = first_with(&editor.ui, panel, "graph-canvas").expect("the canvas");
     let [left, top, _, tall] = editor.ui.rect(canvas);
     editor.ui.pointer_move(left + 80.0, top + tall - 60.0);
     editor.ui.pointer_secondary(true);
     editor.ui.pointer_secondary(false);
     frames(&mut editor, &mut renderer, 2);
+    let menu = first_with(&editor.ui, editor.ui.root(), "menu-popup").expect("the canvas's menu");
+    let rows = editor.ui.children(menu);
+    let add = rows.into_iter().find(|&row| editor.ui.has_class(row, "menu-item")).expect("Add Node");
+    let [x, y, w, h] = editor.ui.rect(add);
+    click_at(&mut editor, &mut renderer, (x + w / 2.0, y + h / 2.0));
+    frame(&mut editor, &mut renderer);
     assert!(editor.picker_open(), "the search for a node to add");
     for folder in ["Inputs", "Math", "Properties", "Outputs"] {
         assert!(picker_row(&editor.ui, folder).is_some(), "{folder} in the search");
@@ -215,4 +222,110 @@ fn a_voxshade_is_opened_wired_set_saved_compiled_and_undone() {
     editor.redo(&mut renderer);
     frames(&mut editor, &mut renderer, 3);
     assert!(saved(&dir).links.iter().any(|l| l.to == out && l.input == 5), "and made again");
+}
+
+/// Asks the editor's link for a call and runs frames until it answers.
+fn call(
+    editor: &mut voxear_editor::Editor,
+    renderer: &mut Renderer,
+    name: &str,
+    args: serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    let answer = editor.call(name, args);
+    for _ in 0..600 {
+        frame(editor, renderer);
+        if let Ok(answered) = answer.try_recv() {
+            return answered.map_err(|error| error.to_string());
+        }
+    }
+    panic!("{name} was not answered");
+}
+
+fn ok(
+    editor: &mut voxear_editor::Editor,
+    renderer: &mut Renderer,
+    name: &str,
+    args: serde_json::Value,
+) -> serde_json::Value {
+    call(editor, renderer, name, args).unwrap_or_else(|error| panic!("{name}: {error}"))
+}
+
+#[test]
+fn a_tool_builds_a_voxshade_node_by_node_and_it_compiles() {
+    use serde_json::json;
+    let Ok(mut renderer) = Renderer::new_offscreen(SIZE.0, SIZE.1, &RendererSettings::default()) else {
+        return eprintln!("skipping: no usable GPU");
+    };
+    let dir = hello_with_a_graph();
+    let project = Project::open(dir.path()).unwrap();
+    let mut editor = voxear_editor::Editor::open_without_memory(project, &mut renderer, LogCapture::default()).unwrap();
+    frame(&mut editor, &mut renderer);
+    let (editor, renderer) = (&mut editor, &mut renderer);
+    let asset = json!({ "path": PATH });
+    let id = |node: &voxear_voxshade::Node| u64::from(node.id.0);
+
+    let read = ok(editor, renderer, "voxshade.read", json!({ "asset": asset }));
+    assert_eq!(read["compiled"], true, "{read}");
+    let ports = read["ports"].as_array().unwrap();
+    let output = ports.iter().find(|node| node["title"] == "Surface Output").unwrap()["node"].as_u64().unwrap();
+    assert!(ok(editor, renderer, "voxshade.kinds", json!({}))["kinds"].as_array().unwrap().len() > 10);
+
+    // A glow that pulses with time, as fast as a property says: time times the property, its sine, into Emission.
+    let property = json!({ "asset": asset, "name": "pulse", "default": 2.0, "range": [0.0, 8.0] });
+    let added = ok(editor, renderer, "voxshade.property.set", property);
+    assert_eq!(added["added"], true);
+    let pulse = added["property"].clone();
+    let add = |editor: &mut voxear_editor::Editor, renderer: &mut Renderer, node: serde_json::Value| {
+        ok(editor, renderer, "voxshade.node.add", json!({ "asset": asset, "node": node }))["node"].as_u64().unwrap()
+    };
+    let time = add(editor, renderer, json!({ "kind": "input", "input": "time" }));
+    let speed = add(editor, renderer, json!({ "kind": "property", "property": pulse }));
+    let times = add(editor, renderer, json!({ "kind": "math", "op": "multiply" }));
+    let sine = add(editor, renderer, json!({ "kind": "math", "op": "sine" }));
+    let wires = [
+        (time, json!(0), times, json!("A")),
+        (speed, json!(0), times, json!("b")),
+        (times, json!(0), sine, json!(0)),
+        (sine, json!(0), output, json!("Emission")),
+    ];
+    for (from, output, to, input) in wires {
+        let wire = json!({ "asset": asset, "from": from, "output": output, "to": to, "input": input });
+        assert_eq!(ok(editor, renderer, "voxshade.wire", wire)["wired"], true);
+    }
+    // Round in a loop, or into an input it has not: refused.
+    let looped = json!({ "asset": asset, "from": sine, "output": 0, "to": times, "input": "B" });
+    assert!(call(editor, renderer, "voxshade.wire", looped).is_err());
+    let nowhere = json!({ "asset": asset, "from": sine, "output": 0, "to": output, "input": "Sparkle" });
+    assert!(call(editor, renderer, "voxshade.wire", nowhere).is_err());
+
+    // Written into its file, and it compiles, reading the property.
+    let graph = saved(&dir);
+    let emission = graph.link_into(voxear_voxshade::NodeId(output as u32), 5).map(|link| u64::from(link.from.0));
+    assert_eq!(emission, Some(sine));
+    let read = ok(editor, renderer, "voxshade.read", json!({ "asset": asset, "slang": true }));
+    assert_eq!(read["compiled"], true, "{read}");
+    assert!(read["slang"].as_str().unwrap().contains("pulse"), "{}", read["slang"]);
+
+    // Its own numbers, a new kind, and taken out with the property it read.
+    ok(editor, renderer, "voxshade.node.set", json!({ "asset": asset, "node": times, "values": { "B": [3.0] } }));
+    let cosine = json!({ "asset": asset, "node": sine, "kind": { "kind": "math", "op": "cosine" } });
+    ok(editor, renderer, "voxshade.node.set", cosine);
+    let graph = saved(&dir);
+    let changed = graph.nodes.iter().find(|node| id(node) == sine).unwrap();
+    assert_eq!(changed.kind, NodeKind::Math { op: voxear_voxshade::MathOp::Cosine });
+    let unwire = json!({ "asset": asset, "to": times, "input": 1 });
+    assert_eq!(ok(editor, renderer, "voxshade.unwire", unwire)["unwired"], true);
+    let gone = ok(editor, renderer, "voxshade.property.remove", json!({ "asset": asset, "name": "pulse" }));
+    assert_eq!(gone["nodes_removed"], 1);
+    ok(editor, renderer, "voxshade.node.remove", json!({ "asset": asset, "node": time }));
+    let graph = saved(&dir);
+    assert!(graph.nodes.iter().all(|node| id(node) != time && id(node) != speed));
+
+    // Open in its panel: changed there, and saved as the panel saves.
+    assert!(editor.open_path(PATH, renderer));
+    frames(editor, renderer, 3);
+    let random = add(editor, renderer, json!({ "kind": "random" }));
+    frames(editor, renderer, 3);
+    assert!(editor.voxshade().graph().unwrap().nodes.iter().any(|node| id(node) == random));
+    assert!(saved(&dir).nodes.iter().any(|node| id(node) == random), "saved");
 }

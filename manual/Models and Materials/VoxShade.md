@@ -97,6 +97,20 @@ To read a property in the graph, add it from the search's Properties folder, or 
 - **Unlit**: drawn with its surface's colour and emission alone, without light, as a hologram is.
 - **Max Offset**: how far its Vertex Output moves a vertex at most, in metres, so nothing that sways out of its usual bounds is culled while still in view.
 
+## From a terminal or an assistant
+
+Everything the panel does to a graph can be done with `vox editor call`, and so by an AI assistant through `vox mcp`. `voxshade.read` shows a graph: its properties, nodes and wires, each node's ports by number and label, and whether it compiles, with each error at its node. `voxshade.kinds` lists the nodes there are. The rest change it, each saved and compiled as a change in the panel is, and a step to undo where the graph is open there:
+
+- `voxshade.node.add`, `voxshade.node.set` and `voxshade.node.remove`: a node, its kind, its place, and the numbers its unwired inputs take.
+- `voxshade.wire` and `voxshade.unwire`: a wire from an output into an input, each by number or label. A wire the panel would refuse is refused.
+- `voxshade.property.set` and `voxshade.property.remove`: a property, by name.
+- `voxshade.write`: a whole graph at once, as `voxshade.read` gives it.
+
+```
+vox editor call voxshade.node.add asset=Shaders/Glow.voxshade 'node={"kind":"math","op":"sine"}'
+vox editor call voxshade.wire asset=Shaders/Glow.voxshade from=4 output=0 to=1 input=Emission
+```
+
 ## The Slang it makes
 
 Select a `.voxshade` file in the Project panel to see what the Inspector makes of it: its properties, its functions, whether it compiles, and under **Code** the Slang the graph turns into, read only. The values worked out once a material are at the end of its properties struct, named `worked0`, `worked1` and on. To change that Slang by hand, copy it into a `.shader` file of your own; the engine does not fill those values for a `.shader` file, so work them out in the Slang again.

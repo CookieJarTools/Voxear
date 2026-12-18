@@ -2844,7 +2844,15 @@ plain C# in a package (see Packages). They build on input and physics (M4) and, 
   (`particleGraphPicture`). The panel: Picture as an input's type, a picture pick, Sample in the search, picture
   wires only between picture ports. Tests: wires, sub-graph pictures the same work as read in place, errors at the
   node; on a GPU, particles coloured by their graph's picture, white before it is loaded.
-- VoxShade to come: a particle graph's properties set for each system, material variants, the graph from `vox`, and work moved
+- **VoxShade from `vox` ✅.** A tool builds a shader node by node: `voxshade.read` (the graph as its file holds it,
+  each node's ports by number and label, whether it compiles and each error at its node, its Slang on asking),
+  `voxshade.kinds`, `voxshade.node.add`, `.set` and `.remove`, `voxshade.wire` and `voxshade.unwire` (refused
+  where the panel refuses the drag), `voxshade.property.set` and `.remove`, and `voxshade.write` for a whole
+  graph; through `vox mcp` alike. In its panel where it is open there, as a step to undo; saved and compiled
+  either way. Manual: VoxShade's From a terminal. Tests: a pulsing glow built, wired and compiled through the
+  calls, a loop and a missing port refused, a node's kind and numbers changed, a property taken out with its node,
+  and a node added to a graph open in its panel.
+- VoxShade to come: a particle graph's properties set for each system, material variants, and work moved
   to the vertex stage: the shader interface hands nothing from `vertex` to `surface` yet, and the vertex output
   every pass shares (mesh shaders included) would need values of the graph's own first (see
   [ARCHITECTURE.md](ARCHITECTURE.md#materials-and-voxshade)).

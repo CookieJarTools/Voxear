@@ -19,6 +19,7 @@ mod drawer;
 mod flipbook_calls;
 mod framing;
 mod graph_calls;
+mod voxshade_calls;
 mod gun_handlings;
 mod world_gens;
 mod generators;

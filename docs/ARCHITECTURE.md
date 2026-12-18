@@ -2067,6 +2067,15 @@ renderer's compile follows each save on its own thread, as any shader's does. Ch
 panel's own for a node's values over the Inspector the generator graphs use: a VoxShade shader's nodes have few
 values, mostly the numbers an unwired input takes, and the properties belong beside the graph they are read in.
 
+A tool builds a graph through the editor's calls (`editor/voxshade_calls.rs`): `voxshade.read` gives the file's
+graph as JSON with each node's ports and what the compiler says of it, `voxshade.kinds` the nodes it can hold, and
+`voxshade.node.add`, `.set`, `.remove`, `voxshade.wire`, `voxshade.unwire` and `voxshade.property.set`, `.remove`
+change it a step at a time, or `voxshade.write` whole. A port is named by its number or its label; a wire is
+refused where the panel refuses the drag (`voxshade_panel::allows`). A graph open in its panel is changed there,
+as a step to undo, and one that is not is written to its file; either way the save compiles it, as an edit in the
+panel does. Chose the same JSON the file holds over a language of its own for nodes: what `read` gives,
+`write` takes back.
+
 **Compilation.** Permutations are tracked and compiled in parallel in the background. A pipeline cache persists
 across runs, and the build pipeline pre-compiles the permutations used by shipped content.
 

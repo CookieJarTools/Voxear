@@ -1565,7 +1565,7 @@ fn choose(graph: &mut Graph, node: Option<&mut Node>, field: Field, at: usize, c
 
 /// Whether a wire may run from output `from` into input `to`: true or
 /// false only into a condition and nowhere else, and never round in a loop.
-fn allows(graph: &Graph, from: (GraphNode, usize), to: (GraphNode, usize)) -> bool {
+pub(crate) fn allows(graph: &Graph, from: (GraphNode, usize), to: (GraphNode, usize)) -> bool {
     let (Some(out), Some(into)) = (graph.node(from.0), graph.node(to.0)) else { return false };
     if from.0 == to.0 {
         return false;
@@ -1641,7 +1641,7 @@ fn port_color(ty: PortTy) -> Color {
 }
 
 /// A node's title as its box shows it: a Property or Sample Picture node by its property's name.
-fn title(graph: &Graph, kind: &NodeKind) -> String {
+pub(crate) fn title(graph: &Graph, kind: &NodeKind) -> String {
     let name = |id: PropertyId| graph.property(id).map_or("?".to_string(), |p| p.name.clone());
     match kind {
         NodeKind::Property { property } => name(*property),

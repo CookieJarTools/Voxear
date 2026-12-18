@@ -380,6 +380,19 @@ impl Editor {
             }
             "paint.map" => self.paint_map(args),
             "graph.comments" => self.graph_comments(args),
+            "voxshade.read" => self.voxshade_read(args),
+            "voxshade.kinds" => self.voxshade_kinds(),
+            "voxshade.write"
+            | "voxshade.node.add"
+            | "voxshade.node.set"
+            | "voxshade.node.remove"
+            | "voxshade.wire"
+            | "voxshade.unwire"
+            | "voxshade.property.set"
+            | "voxshade.property.remove" => {
+                self.refuse_while_playing("change a shader")?;
+                self.voxshade_change(call, args, renderer)
+            }
             "graph.comment.add" | "graph.comment.set" | "graph.comment.remove" => {
                 self.refuse_while_playing("change a graph")?;
                 self.graph_comment(call, args, renderer)

@@ -668,3 +668,62 @@ float4 reflectionsFragment(AoOut input) : SV_Target
     float3 surroundings = reflectionFallback(frame, position, end, -worldRay, worldRay, roughness, around, atmosphere, true);
     return float4(lerp(surroundings, colour, sure), sure);
 }
+
+// The far shading's map (src/far_shading.rs, far_shading.slang), worked out from the far geometry's depth drawn from
+// straight above (push.textures.x), a texel of each for a texel of the other. Red: how high a point of the column must
+// stand to see the sun over the ground towards it, less the map's base. Green: how open to the sky the ground is,
+// from how high the ground round it stands, eight ways out to 32 texels.
+
+// The height of the ground at a texel of the far map's depth, or far below where nothing was drawn.
+float farGroundAt(Frame* frame, Texture2D depth, int2 texel, int texels)
+{
+    float found = depth.Load(int3(clamp(texel, 0, texels - 1), 0)).r;
+    return found >= 1.0 ? frame->far.base - 30000.0 : frame->far.top - found * frame->far.range;
+}
+
+[shader("fragment")]
+float2 farShadingBakeFragment(AoOut input) : SV_Target
+{
+    Frame* frame = push.frame;
+    Texture2D depth = textures[push.textures.x];
+    int texels = int(frame->far.size / frame->far.texel + 0.5);
+    int2 texel = int2(input.position.xy);
+    float ground = farGroundAt(frame, depth, texel, texels);
+
+    // Towards the sun across the map: the ground ahead, less how far a ray to the sun climbs to there, a texel a step
+    // near and a growing share of the way on further out, as far ground casts a long shadow only when it is high.
+    float3 toSun = -frame->sunDirection;
+    float across = length(toSun.xz);
+    float2 way = across > 1e-4 ? toSun.xz / across : float2(1.0, 0.0);
+    float climb = max(toSun.y, 0.01) / max(across, 1e-4) * frame->far.texel;
+    float needed = -30000.0;
+    float along = 1.0;
+    for (uint i = 0; i < 112; i++)
+    {
+        float2 at = float2(texel) + 0.5 + way * along;
+        if (any(at < 0.0) || any(at >= float(texels)))
+        {
+            break;
+        }
+        needed = max(needed, farGroundAt(frame, depth, int2(at), texels) - along * climb);
+        along += max(1.0, along * 0.06);
+    }
+
+    // The ground's highest rise round it, eight ways out to 32 texels, as the sine of its angle up from the texel.
+    float risen = 0.0;
+    for (uint k = 0; k < 8; k++)
+    {
+        float angle = float(k) * (PI / 4.0) + 0.3;
+        float2 outward = float2(cos(angle), sin(angle));
+        float highest = 0.0;
+        for (uint r = 1; r <= 32; r *= 2)
+        {
+            float rise = farGroundAt(frame, depth, texel + int2(round(outward * float(r))), texels) - ground;
+            float metres = float(r) * frame->far.texel;
+            highest = max(highest, rise / sqrt(rise * rise + metres * metres));
+        }
+        risen += highest;
+    }
+    float open = 1.0 - risen / 8.0;
+    return float2(max(needed - frame->far.base, -30000.0), open);
+}

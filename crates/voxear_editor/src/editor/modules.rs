@@ -236,6 +236,7 @@ impl Editor {
             "portals" => file.portals.put(world),
             "water_trails" => file.water_trails.put(world),
             "far_lights" => file.far_lights.put(world),
+            "far_shading" => file.far_shading.put(world),
             "navigation" => file.navigation.put(world),
             "crowds" => file.crowds.put(world),
             "foliage" => world.insert_resource(file.foliage.bounded()),

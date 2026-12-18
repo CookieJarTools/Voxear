@@ -278,12 +278,17 @@ pub struct GpuTerrainPatch {
 }
 
 /// The lists a view's patches are picked into: those the GPU fills, then
-/// one for each level of the sun's virtual shadow maps (`VSM_LIST`).
-const TERRAIN_LISTS: usize = LIST_COUNT as usize + crate::vsm::LEVELS;
+/// one for each level of the sun's virtual shadow maps (`VSM_LIST`), then
+/// the far shading's map (`FAR_LIST`).
+const TERRAIN_LISTS: usize = LIST_COUNT as usize + crate::vsm::LEVELS + 1;
 /// The first list of the sun's virtual shadow levels' patches.
 const VSM_LIST: u32 = LIST_COUNT;
-/// Where each draw list's patches start, then how many it has.
-const LISTS_SIZE: usize = 2 * TERRAIN_LISTS * 4;
+/// The list of the patches the far shading's map is drawn from (see
+/// `far_shading`).
+const FAR_LIST: u32 = VSM_LIST + crate::vsm::LEVELS as u32;
+/// Where each draw list's patches start, then how many it has, on whole
+/// sixteen bytes.
+const LISTS_SIZE: usize = (2 * TERRAIN_LISTS * 4).next_multiple_of(16);
 const TERRAINS_AT: usize = LISTS_SIZE;
 /// Each terrain's surfaces, `MAX_SURFACES` places each.
 const SURFACES_AT: usize = TERRAINS_AT + MAX_TERRAINS * size_of::<GpuTerrain>();
@@ -946,7 +951,8 @@ pub(crate) fn add_proxies(drawn: &[Drawn], extracted: &mut ExtractedFrame) {
 /// its anchor among its meshes for rays.
 ///
 /// Each level of the sun's virtual shadow maps with pages drawn this frame
-/// takes the patches within the planes round them, `sun_pages`.
+/// takes the patches within the planes round them, `sun_pages`; and the far
+/// shading's map, when drawn this frame, those within `far`.
 ///
 /// Each lamp casting a shadow takes the patches in its reach, as fine as
 /// its distance from them says, so its shadow is the same wherever the
@@ -959,7 +965,7 @@ pub(crate) fn gather(
     has_sun: bool,
     buffer: &Buffer,
     lamps: &crate::shadow_cache::Lamps,
-    sun_pages: &[(usize, [[f32; 4]; 6])],
+    (sun_pages, far): (&[(usize, [[f32; 4]; 6])], Option<&[[f32; 4]; 6]>),
 ) -> Option<ViewTerrains> {
     if drawn.is_empty() {
         // An empty record first, so models blending into the ground find none.
@@ -1101,6 +1107,16 @@ pub(crate) fn gather(
                 dug_lists[VSM_LIST as usize + level] = crate::dug::pick(draws, local, &planes, &ends).into();
             }
         }
+        for planes in far.iter().filter(|_| terrain.cast_shadows) {
+            let planes = voxear_terrain::lod::planes_from(&planes[..], terrain.corner);
+            patches.clear();
+            voxear_terrain::lod::select(&terrain.tree, local, &terrain.ranges, &planes, &mut patches);
+            patches.retain(outside);
+            lists[FAR_LIST as usize].extend(patches.iter().map(pack));
+            if let Some((_, draws, _)) = &terrain.dug {
+                dug_lists[FAR_LIST as usize] = crate::dug::pick(draws, local, &planes, &ends).into();
+            }
+        }
         let lit = lamps.slots.iter().enumerate().filter_map(|(slot, lamp)| Some((slot, (*lamp)?)));
         let drawn_now = |slot: usize| !lamps.is_cached(slot) || lamps.redraws(slot);
         for (slot, (at, reach)) in lit.filter(|&(slot, _)| terrain.cast_shadows && drawn_now(slot)) {
@@ -1204,6 +1220,14 @@ pub(crate) fn draw_sun_page(ctx: &PassContext, terrains: &ViewTerrains, push: &P
     let page = Push { source: view, ..*push };
     draw_list(ctx, terrains, &page, list);
     draw_dug(ctx, terrains, &page, list);
+}
+
+/// The patches and dug chunks the far shading's map is drawn from, drawn
+/// as its page `view` (see `far_shading`).
+pub(crate) fn draw_far(ctx: &PassContext, terrains: &ViewTerrains, push: &Push, view: u32) {
+    let far = Push { source: view, ..*push };
+    draw_list(ctx, terrains, &far, FAR_LIST);
+    draw_dug(ctx, terrains, &far, FAR_LIST);
 }
 
 /// Whether any terrain draws anything into a lamp's views this frame.

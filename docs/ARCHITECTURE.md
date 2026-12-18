@@ -1366,6 +1366,32 @@ Settings: `[far_lights]` in Project Settings (`FarLightSettings`, `ProjectSettin
 `far_lights` section of the editor's project settings calls) and each Light's `far_glow` (`Light.FarGlow`, the Far
 glow row, `far_glow` through `vox editor call`).
 
+**Far shading** *(implemented)*. Past the reach of the sun's real-time shadows (the virtual shadow maps' coarsest
+square of pages, about 4 km each way, or the cascades' distance), far hills keep their shadows and their valleys stay
+darker, from a map kept round the camera (`src/far_shading.rs`, `shaders/far_shading.slang`):
+- **The map:** `[far_shading] distance` each way (8 km) at `resolution` texels a side (2048, about 8 m a texel). What
+  stands still and casts the sun's shadow is drawn from straight above into a depth image through the sun's own
+  shadow pipelines, as one more page of the virtual shadow maps (`VSM_FAR_PAGE`, level `VSM_FAR_LEVEL`): the meshes
+  through the sun's first list, culled to the map's box and its texels (none under two across, coarse LODs), the
+  terrains' patches (`terrain::draw_far`) and the worlds of blocks' faces turned up (`blocks::draw_far`), in lists of
+  their own picked on the CPU. The **Far shading map** pass then works out, for each texel, the height a point of its
+  column needs to see the sun over the ground towards it (up to 112 steps, a texel each near and 6% further each one
+  on) and how open it is to the sky (the ground's highest rise eight ways out to 32 texels), into an `R16G16_SFLOAT`
+  picture the view keeps (`farShadingBakeFragment` in `ambient_occlusion.slang`).
+- **When:** drawn again only when the sun turns by more than a degree, the camera moves an eighth of the map from its
+  middle, the settings or the world's middle change, or the far geometry changes (`far_shading::stamp`), at most every
+  120 frames. Every other frame reads the map as it is.
+- **Shading:** `engineSunShadow` blends the real shadow (`nearSunShadow`) towards the map's over the last part of
+  their reach (70% to 90% of the virtual shadow maps' square, measured across the ground; 80% to 100% of the cascades'
+  distance, along the view), and takes the map's alone wherever `sunShadowsReach` is false; five taps, each softened
+  over a texel of height. Every surface reading the sun's shadow takes it: meshes, terrain, blocks and their rings,
+  water and voxels' surfaces. Its ambient occlusion multiplies the sky's light (`farOcclusion`) from 32 to 64 texels
+  off, past where the screen's own finds anything.
+- **Not:** what moves, small things far off, and overhangs (one height a column); a Voxel Volume's horizon keeps its
+  own traced shadow.
+Settings: `[far_shading]` in Project Settings (`FarShadingSettings`, `ProjectSettings.ChangeFarShading` in C#, the
+`far_shading` keys of `project.set` through `vox editor call`).
+
 **Distance haze** *(implemented)*. Everything drawn far off is hazed through one function, `hazeOver` in
 `shaders/atmosphere.slang` (and `hazed`, which lays it over a colour): lit and unlit meshes, worlds of blocks and
 their rings, terrain, voxels, water, ice, glass and particles. Under the atmosphere it is the aerial perspective table

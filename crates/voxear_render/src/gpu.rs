@@ -520,6 +520,36 @@ pub struct GpuFrame {
     /// rays worked out from it keep their way far from the world's middle,
     /// where two points of the world a few centimetres apart lose it.
     pub eye_rays: Mat4Cols,
+    /// The far shading's map round the camera (see `far_shading`).
+    pub far: GpuFarShading,
+}
+
+/// The far shading's map as the shaders read it (`FarShading` in
+/// `shaders/common.slang`, see `far_shading`): what draws the far geometry
+/// into its depth from above and the planes round it; its low corner across
+/// the ground, how wide it is and its texture; the height its heights are
+/// kept from, the top of its depth and how deep it reaches, and `on` once it
+/// is drawn; where the real shadows give way to it and where its ambient
+/// occlusion comes in, from the camera; a texel's metres, how soft the sun's
+/// edge is, in metres of height, and how strong its occlusion is.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct GpuFarShading {
+    pub view_proj: Mat4Cols,
+    pub planes: [[f32; 4]; 6],
+    pub origin: [f32; 2],
+    pub size: f32,
+    pub texture: u32,
+    pub base: f32,
+    pub top: f32,
+    pub range: f32,
+    pub on: u32,
+    pub fade: [f32; 2],
+    pub ao_fade: [f32; 2],
+    pub texel: f32,
+    pub soft: f32,
+    pub ao_strength: f32,
+    pub _pad: f32,
 }
 
 /// The camera a view culls and picks LODs from. Its own, as
@@ -738,6 +768,11 @@ pub const VSM_PAGE_VIEW: u32 = 0x10000;
 pub const VSM_CULL: u32 = 2;
 /// The same for what moves, drawn over the copies of the pages it stands in.
 pub const VSM_CULL_MOVING: u32 = 3;
+/// The far shading's map is drawn as one more page of a level past the
+/// last (see `far_shading`): its page, and its level, as a cull's byte of
+/// `Push::output` names it.
+pub const VSM_FAR_PAGE: u32 = 0xFFFF;
+pub const VSM_FAR_LEVEL: u32 = crate::vsm::LEVELS as u32 + 1;
 
 /// The plane in `GpuFrame::cut` that cuts nothing.
 pub const NO_CUT: [f32; 4] = [0.0, 0.0, 0.0, 1.0];
@@ -2189,7 +2224,9 @@ mod tests {
                 + 192
                 + 16
                 + 64
+                + size_of::<GpuFarShading>()
         );
+        assert_eq!(size_of::<GpuFarShading>(), 64 + 96 + 16 * 4);
         assert_eq!(size_of::<GpuCull>(), 192);
         assert_eq!(size_of::<GpuBake>(), 32 + 8 + 16 + 16);
         assert_eq!(size_of::<GpuOcean>(), 352);

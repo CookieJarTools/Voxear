@@ -37,7 +37,7 @@ pub const CATEGORIES: &[Category] = &[
     },
     Category {
         name: "Graphics",
-        about: "Vsync, HDR, the GPU's features, far lights, Portals and trails on water",
+        about: "Vsync, HDR, the GPU's features, far lights, far shading, Portals and trails on water",
         manual: "Objs and Levels/Portals",
     },
     Category {
@@ -413,6 +413,29 @@ const FIXED: &[Setting] = &[
         "Distance",
         number(0.0, 100000.0, "m"),
         "How far off lights still glow; they fade out over the last fifth.",
+    )
+    .advanced(),
+    Setting::new(
+        ("Graphics", "Far Shading"),
+        "far_shading.enabled",
+        "Far shading",
+        Kind::Toggle,
+        "Far hills keep their shape past the sun's real-time shadows: they cast shadows on the ground beyond them, and valleys are darker than open ground. Drawn again only when the sun turns or the camera moves well on.",
+    ),
+    Setting::new(
+        ("Graphics", "Far Shading"),
+        "far_shading.distance",
+        "Distance",
+        number(1000.0, 32000.0, "m"),
+        "How far from the camera far ground is shaded, each way.",
+    )
+    .advanced(),
+    Setting::new(
+        ("Graphics", "Far Shading"),
+        "far_shading.resolution",
+        "Resolution",
+        whole(256.0, 4096.0, "px"),
+        "How many texels a side its map has. Twice the distance over this is a texel's size: finer shadows cost more memory and time when it is drawn.",
     )
     .advanced(),
     Setting::new(

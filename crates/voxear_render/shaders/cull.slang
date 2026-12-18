@@ -222,7 +222,7 @@ void cullVirtualShadow(Frame* frame, uint list, uint level, uint instance, Mesh 
     {
         return;
     }
-    float texel = frame->vsm.finestTexel * float(1u << level);
+    float texel = level == VSM_FAR_LEVEL ? frame->far.texel : frame->vsm.finestTexel * float(1u << level);
     if (!insideVsmLevel(frame, level, moving, center, radius) || radius < texel * 2.0)
     {
         return;
@@ -237,7 +237,7 @@ void cullVirtualShadow(Frame* frame, uint list, uint level, uint instance, Mesh 
 void cullShadow(Frame* frame, uint cascade, uint instance, Mesh mesh, float3 center, float radius, float scale)
 {
     uint vsmLevel = vsmCullLevel(frame, LIST_SHADOW + cascade, push.level, push.output);
-    if (vsmLevel < VSM_LEVELS)
+    if (vsmPaged(vsmLevel))
     {
         cullVirtualShadow(frame, LIST_SHADOW + cascade, vsmLevel, instance, mesh, center, radius, scale);
         return;

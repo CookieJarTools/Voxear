@@ -169,6 +169,7 @@ pub use previews::{AssetPreviews, ScriptPreviews, preview_parts};
 pub use project::{
     ContentSettings, ENGINE_FILE, GraphicsSettings, HdrName, InputSettings, PROJECT_FILE, PhysicsSettings,
     PortalSettings, Project, ProjectFile, QualitySettings, StartingGravity, TimeSettings, WaterTrailSettings, FarLightSettings,
+    FarShadingSettings,
     core_assembly, engine_root, engine_version, is_install, manual_folder,
 };
 pub use stats_overlay::StatsOverlay;

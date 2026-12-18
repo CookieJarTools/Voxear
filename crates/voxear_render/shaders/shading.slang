@@ -9,6 +9,7 @@
 #include "common.slang"
 #include "custom.slang"
 #include "ddgi_sample.slang"
+#include "far_shading.slang"
 #include "glow.slang"
 #include "impostor.slang"
 #include "lights.slang"
@@ -574,8 +575,8 @@ float vsmShadowSoft(Frame* frame, float3 position, float3 normal, float tanHalfA
 // farther they are above it, the wider the filter, so shadows stay sharp
 // where things touch and soften away from them. Without a softness it is
 // the hard shadow. A worn shader pack's shadow filter reads it as
-// `light.engine` (sunShadow, below).
-float engineSunShadow(Frame* frame, float3 position, float3 normal)
+// `light.engine` (sunShadow, below), with the far map past their reach (engineSunShadow).
+float nearSunShadow(Frame* frame, float3 position, float3 normal)
 {
     float tanHalfAngle = frame->lighting.sunSoftness;
     if (tanHalfAngle <= 0.0)
@@ -856,6 +857,22 @@ bool sunShadowsReach(Frame* frame, float3 position)
         return vsmTap(frame, vsmAcross(frame, position), vsmLevelFor(frame, position)).found;
     }
     return frame->shadowTexture != NO_TEXTURE && cascadeAt(frame, position) < CASCADES;
+}
+
+// The sun's shadow with the far shading's map past where the real shadows reach (src/far_shading.rs): blended in
+// across the edge of their reach, so no seam shows, and in their place past it, where they say nothing is in the way.
+float engineSunShadow(Frame* frame, float3 position, float3 normal)
+{
+    float near = nearSunShadow(frame, position, normal);
+    float share = farShadowShare(frame, position);
+    // Well within their reach, as most of a view is, the real shadows alone, with nothing more looked up.
+    if (share <= 0.0)
+    {
+        return near;
+    }
+    share = sunShadowsReach(frame, position) ? share : 1.0;
+    float far = farSunLit(frame, position, normal) * cloudShadowAt(frame, position);
+    return lerp(near, far, share);
 }
 
 // The shadow atlas's cascades, each this many texels across (src/shadows.rs).
@@ -1729,6 +1746,8 @@ FragmentOut shadeSurface(VertexOut input, bool frontFacing)
     float nv = saturate(dot(s.normal, s.view));
     float3 ambientFresnel = s.f0 + (max(float3(1.0 - s.roughness), s.f0) - s.f0) * pow(1.0 - nv, 5.0);
     Occlusion occlusion = ambientOcclusion(frame, input.position.xy, nv, s.roughness);
+    // Far off, the far map's: valleys and the feet of hills darker than the open ground round them.
+    occlusion.diffuse *= farOcclusion(frame, input.worldPosition);
 #ifdef TERRAIN_SHADING
     occlusion.diffuse = min(occlusion.diffuse, terrainOcclusion);
 #endif

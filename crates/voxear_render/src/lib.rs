@@ -26,6 +26,7 @@ mod debug_pass;
 pub mod decals;
 pub mod far_lights;
 pub mod far_meshes;
+pub mod far_shading;
 pub mod sprites;
 pub mod sprite_frames;
 mod fbx_import;
@@ -3682,6 +3683,8 @@ struct View {
     vsm: vsm::VirtualShadows,
     /// The lamps' virtual shadow pages it keeps (see `lamp_vsm`).
     lamp_pages: lamp_vsm::LampPages,
+    /// The far shading's map it keeps (see `far_shading`).
+    far_map: far_shading::FarMap,
     /// The dimension it saw last frame: what it keeps of that one's shadows,
     /// sky and bounced light is let go once it sees another.
     dimension: voxear_scene::DimensionId,
@@ -3952,6 +3955,7 @@ impl View {
             fsr3_retired: Default::default(),
             vsm: vsm::VirtualShadows::default(),
             lamp_pages: lamp_vsm::LampPages::default(),
+            far_map: far_shading::FarMap::default(),
             dimension: voxear_scene::DimensionId::LEVEL,
         })
     }
@@ -4757,6 +4761,50 @@ impl View {
             }
         };
         drop(paging);
+        // The far shading's map round the camera, drawn again only when the sun turns or the camera moves well on.
+        let far_settings = world.resource::<far_shading::FarShading>().copied().unwrap_or_default().bounded();
+        let far_shading = match extracted.has_sun && portal.is_none() && far_settings.enabled {
+            true => {
+                let side = far_settings.resolution;
+                let usage = vk::ImageUsageFlags::COLOR_ATTACHMENT | vk::ImageUsageFlags::SAMPLED;
+                let desc = ImageDesc::new(side, side, far_shading::FORMAT, usage);
+                let map = fg.history_image(gpu, bindless, "far shading", desc)?;
+                // Where the real shadows give way to it: over the last part of the virtual shadow maps' square of
+                // pages round the camera, or of the cascades' distance.
+                let reach = match virtual_shadows.is_some() {
+                    true => vsm::page_metres(vsm::LEVELS - 1) * vsm::WINDOW as f32 * 0.5,
+                    false => extracted.frame.cascade_far[shadows::CASCADES - 1],
+                };
+                let fade = match virtual_shadows.is_some() {
+                    true => [reach * 0.7, reach * 0.9],
+                    false => [reach * 0.8, reach],
+                };
+                let input = far_shading::FarInput {
+                    settings: far_settings,
+                    camera: voxear_core::math::Vec3::from(extracted.frame.camera_position),
+                    sun: Some(voxear_core::math::Vec3::from(extracted.frame.sun_direction)),
+                    origin: extracted.origin,
+                    stamp: far_shading::stamp(&seen_terrains, &seen_blocks, &setup.far_meshes),
+                    fade,
+                    fresh: fg.is_new(map),
+                };
+                let planned = self.far_map.plan(input).expect("on, with a sun");
+                extracted.frame.far = gpu::GpuFarShading { texture: fg.texture(map).0, ..planned.gpu };
+                let depth = match planned.redraw {
+                    true => {
+                        let desc = ImageDesc::new(side, side, DEPTH_FORMAT, depth_usage);
+                        Some(fg.create_image(gpu, bindless, "far shading depth", desc)?)
+                    }
+                    false => None,
+                };
+                Some(passes::FarTargets { map, depth })
+            }
+            false => {
+                self.far_map.forget();
+                None
+            }
+        };
+        let far_planes = far_shading.and_then(|far| far.depth).map(|_| extracted.frame.far.planes);
         let taa = extracted.post.anti_aliasing.mode == AntiAliasingMode::Taa;
         let taa_reset = self.taa_history != Some(extent);
         self.taa_history = taa.then_some(extent);
@@ -4851,7 +4899,7 @@ impl View {
             extracted.has_sun && cascades,
             &buffers.terrain,
             &lamps,
-            &sun_pages,
+            (&sun_pages, far_planes.as_ref()),
         )
         .map(|drawn| terrain::ViewTerrains { tracks: Some(tracks_id), ..drawn });
         let sun_shadows = portal.is_none_or(|pass| pass.shadows);
@@ -4867,7 +4915,7 @@ impl View {
             &buffers.blocks,
             (offset, Some(through.map_or(culled_from, |t| t.window)), cascade_lists, portal.is_none()),
             (&lamps, &self.block_sight),
-            &sun_pages,
+            (&sun_pages, far_planes.as_ref()),
         );
         // Each list a world draws, one indirect call however many runs it has.
         if let Some(view_blocks) = &mut view_blocks {
@@ -5944,6 +5992,7 @@ impl View {
             }),
             glass_shadows,
             leaf_light: leaf_light.clone(),
+            far_shading,
         };
         let draws = passes::Draws {
             draws: fg.import_buffer(&buffers.draws),

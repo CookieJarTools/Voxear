@@ -1123,6 +1123,16 @@ static const uint VSM_MOVING_SLOTS = VSM_MOVING_POOL_SLOTS * VSM_MOVING_POOL_SLO
 static const uint VSM_PAGE_VIEW = 0x10000;
 static const uint VSM_CULL = 2;
 static const uint VSM_CULL_MOVING = 3;
+// The far shading's map (src/far_shading.rs) is drawn as one more page of a level past the last, VSM_LEVELS standing
+// for a cascade's: its draw's page is VSM_FAR_PAGE, its level VSM_FAR_LEVEL, its projection and box the frame's far.
+static const uint VSM_FAR_LEVEL = VSM_LEVELS + 1;
+static const uint VSM_FAR_PAGE = 0xFFFF;
+
+// Whether a sun list's level (vsmCullLevel) is drawn as pages are: a virtual shadow level's, or the far map's.
+bool vsmPaged(uint level)
+{
+    return level < VSM_LEVELS || level == VSM_FAR_LEVEL;
+}
 
 struct VirtualShadows
 {
@@ -1214,6 +1224,33 @@ struct CullCamera
     float ortho;
 };
 
+// The far shading's map round the camera (src/far_shading.rs, far_shading.slang); mirrors GpuFarShading in
+// src/gpu.rs. Drawn from above, its texels hold, for their column, how high a point must stand to see the sun, less
+// `base`, and how open the ground there is to the sky.
+struct FarShading
+{
+    // What draws the far geometry into its depth from above, and the planes round it.
+    Mat4 viewProj;
+    float4 planes[6];
+    // Its low corner across the ground (x and z), how many metres it is across, and its texture.
+    float2 origin;
+    float size;
+    uint texture;
+    // The height its heights are kept from; the top of its depth and how many metres deep it reaches; 1 when drawn.
+    float base;
+    float top;
+    float range;
+    uint on;
+    // Where the real shadows give way to it, from the camera, and where its ambient occlusion comes in.
+    float2 fade;
+    float2 aoFade;
+    // A texel's metres; how many metres of height the sun's edge is softened over; its strength in the sky light.
+    float texel;
+    float soft;
+    float aoStrength;
+    float pad;
+};
+
 struct Frame
 {
     Mat4 viewProj;
@@ -1301,6 +1338,7 @@ struct Frame
     // As invViewProj, but to a place from the camera's: a ray's way worked out from two places in the world a few
     // centimetres apart is lost far from the world's middle.
     Mat4 eyeRays;
+    FarShading far;
 };
 
 // How much of a gradient sky's colours is its light from all round.
@@ -1533,6 +1571,10 @@ uint frameMeshletCapacity(Frame* frame, uint list)
 // border: across and up the sun's view onto the slot, along its light into depth (src/vsm.rs).
 Mat4 vsmPageViewProj(Frame* frame, uint page)
 {
+    if (page == VSM_FAR_PAGE)
+    {
+        return frame->far.viewProj;
+    }
     int4 drawn = frame->vsm.pages[page];
     float metres = frame->vsm.finestTexel * float(VSM_PAGE) * float(1u << uint(drawn.x));
     float border = metres / float(VSM_PAGE) * float(VSM_BORDER);
@@ -1602,6 +1644,12 @@ Mat4 shadowViewProj(Frame* frame, uint list, uint view)
     return list >= LIST_LOCAL_SHADOW ? frame->localShadows.viewProj[view] : frame->cascadeViewProj[list - LIST_SHADOW];
 }
 
+// The level of a page drawn this frame: the far map's for VSM_FAR_PAGE.
+uint vsmPageLevel(Frame* frame, uint page)
+{
+    return page == VSM_FAR_PAGE ? VSM_FAR_LEVEL : uint(frame->vsm.pages[page].x);
+}
+
 // The virtual shadow level a sun list culls for: in a virtual shadow page's draw its page's, in a cull or meshlet
 // pass for pages the level in the list's byte of `output`; VSM_LEVELS for a cascade's.
 uint vsmCullLevel(Frame* frame, uint list, uint level, uint output)
@@ -1612,7 +1660,7 @@ uint vsmCullLevel(Frame* frame, uint list, uint level, uint output)
     }
     if (level >= VSM_PAGE_VIEW)
     {
-        return uint(frame->vsm.pages[level - VSM_PAGE_VIEW].x);
+        return vsmPageLevel(frame, level - VSM_PAGE_VIEW);
     }
     return level == VSM_CULL || level == VSM_CULL_MOVING ? (output >> (8 * (list - LIST_SHADOW))) & 0xFF : VSM_LEVELS;
 }
@@ -1623,6 +1671,15 @@ bool insideVsmLevel(Frame* frame, uint level, bool moving, float3 center, float 
 {
     for (uint i = 0; i < 4; i++)
     {
+        if (level == VSM_FAR_LEVEL)
+        {
+            float4 side = frame->far.planes[i];
+            if (dot(side.xyz, center) + side.w < -radius)
+            {
+                return false;
+            }
+            continue;
+        }
         float4 plane = moving ? frame->vsm.movingPlanes[level * 6 + i] : frame->vsm.planes[level * 6 + i];
         if (dot(plane.xyz, center) + plane.w < -radius)
         {
@@ -1635,6 +1692,10 @@ bool insideVsmLevel(Frame* frame, uint level, bool moving, float3 center, float 
 // Whether a sphere lies across a virtual shadow page drawn this frame, with its border.
 bool insideVsmPage(Frame* frame, uint page, float3 center, float radius)
 {
+    if (page == VSM_FAR_PAGE)
+    {
+        return insideVsmLevel(frame, VSM_FAR_LEVEL, false, center, radius);
+    }
     int4 drawn = frame->vsm.pages[page];
     float metres = frame->vsm.finestTexel * float(VSM_PAGE) * float(1u << uint(drawn.x));
     float border = metres / float(VSM_PAGE) * float(VSM_BORDER);

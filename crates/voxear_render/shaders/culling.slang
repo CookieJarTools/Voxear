@@ -178,7 +178,7 @@ uint cullMeshletIn(Frame* frame, MeshletCuller culler, Meshlet meshlet, uint vie
         {
             inside = insideVsmPage(frame, view - VSM_PAGE_VIEW, center, radius);
         }
-        else if (level < VSM_LEVELS)
+        else if (vsmPaged(level))
         {
             inside = insideVsmLevel(frame, level, view == VSM_CULL_MOVING, center, radius);
         }
@@ -186,7 +186,9 @@ uint cullMeshletIn(Frame* frame, MeshletCuller culler, Meshlet meshlet, uint vie
         {
             inside = insidePlanes(frame->cascadePlanes[list - LIST_SHADOW], center, radius);
         }
-        toCenter = (level < VSM_LEVELS ? frame->vsm.direction : frame->sunDirection) * 1.0e5;
+        // The far map is seen from straight above.
+        float3 along = level == VSM_FAR_LEVEL ? float3(0.0, -1.0, 0.0) : level < VSM_LEVELS ? frame->vsm.direction : frame->sunDirection;
+        toCenter = along * 1.0e5;
     }
     else
     {
@@ -248,7 +250,7 @@ uint cullForAllPages(Frame* frame, uint list, uint2 entry, MeshLod lod, bool mov
     {
         // The page's level, for whichever of the four lists of a round this is.
         view = moving ? VSM_CULL_MOVING : VSM_CULL;
-        output = uint(frame->vsm.pages[push.level - VSM_PAGE_VIEW].x) * 0x01010101u;
+        output = vsmPageLevel(frame, push.level - VSM_PAGE_VIEW) * 0x01010101u;
     }
     return cullMeshletIn(frame, meshletCuller(frame, instance, list), meshlet, view, output);
 }

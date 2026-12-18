@@ -45,6 +45,10 @@ pub struct ProjectFile {
     /// How lights far off glow (see [`FarLightSettings`]).
     #[serde(default)]
     pub far_lights: FarLightSettings,
+    /// How far ground is shaded past the sun's shadows (see
+    /// [`FarShadingSettings`]).
+    #[serde(default)]
+    pub far_shading: FarShadingSettings,
     /// How plants move in the wind and when pushed (see
     /// `voxear_render::FoliageMotion`).
     ///
@@ -100,6 +104,7 @@ impl ProjectFile {
             portals: PortalSettings::default(),
             water_trails: WaterTrailSettings::default(),
             far_lights: FarLightSettings::default(),
+            far_shading: FarShadingSettings::default(),
             foliage: voxear_render::FoliageMotion::default(),
             time: TimeSettings::default(),
             input: InputSettings::default(),
@@ -430,6 +435,44 @@ impl FarLightSettings {
             size: self.size.clamp(0.5, 16.0),
             distance: self.distance.max(0.0),
         });
+    }
+}
+
+/// How far ground keeps its shape past the reach of the sun's real-time
+/// shadows, from a map kept round the camera (see
+/// `voxear_render::far_shading`): whether it does at all, how far the map
+/// reaches each way in metres, and how many texels a side it has.
+///
+/// ```toml
+/// [far_shading]
+/// enabled = true
+/// distance = 8000.0
+/// resolution = 2048
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct FarShadingSettings {
+    pub enabled: bool,
+    pub distance: f32,
+    pub resolution: u32,
+}
+
+impl Default for FarShadingSettings {
+    fn default() -> Self {
+        let far = voxear_render::far_shading::FarShading::default();
+        Self { enabled: far.enabled, distance: far.distance, resolution: far.resolution }
+    }
+}
+
+impl FarShadingSettings {
+    /// Puts the project's settings where the renderer reads them.
+    pub fn put(&self, world: &mut voxear_ecs::World) {
+        let far = voxear_render::far_shading::FarShading {
+            enabled: self.enabled,
+            distance: self.distance,
+            resolution: self.resolution,
+        };
+        world.insert_resource(far.bounded());
     }
 }
 
@@ -1136,6 +1179,24 @@ mod tests {
             written.starts_with("# Orbit\n") && !written.contains("[world]"),
             "High again, the section goes: {written}"
         );
+    }
+
+    #[test]
+    fn far_shading_is_on_by_default_set_by_its_keys_and_put_in_bounds() {
+        use toml::Value;
+        let folder = tempfile::tempdir().unwrap();
+        std::fs::write(folder.path().join(PROJECT_FILE), "[project]\nname = \"Hills\"\n").unwrap();
+        let mut project = Project::open(folder.path()).unwrap();
+        assert_eq!(project.setting("far_shading.enabled"), Some(Value::Boolean(true)));
+        assert_eq!(project.setting("far_shading.resolution"), Some(Value::Integer(2048)));
+        project.set_setting("far_shading.enabled", Some(Value::Boolean(false))).unwrap();
+        project.set_setting("far_shading.distance", Some(Value::Float(50000.0))).unwrap();
+        let read = Project::open(folder.path()).unwrap().file.far_shading;
+        assert!(!read.enabled && read.distance == 50000.0, "read back: {read:?}");
+        let mut world = voxear_ecs::World::new();
+        read.put(&mut world);
+        let put = *world.resource::<voxear_render::far_shading::FarShading>().unwrap();
+        assert!(!put.enabled && put.distance == 32000.0, "the renderer takes it within bounds: {put:?}");
     }
 
     #[test]

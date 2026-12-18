@@ -147,6 +147,9 @@ pub struct Pipelines {
     pub ao_temporal: vk::Pipeline,
     /// Contact shadows' march towards the sun through the depth buffer.
     pub contact_shadows: vk::Pipeline,
+    /// The far shading's map, from the far geometry's depth drawn from
+    /// above (see `far_shading`).
+    pub far_shading_map: vk::Pipeline,
     /// Screen-space reflections' march through the depth buffer.
     pub reflections: vk::Pipeline,
     pub fog: vk::Pipeline,
@@ -950,6 +953,11 @@ impl Pipelines {
             ao_denoise: occlusion_pass("AO denoise", c"aoDenoiseFragment", &[AO_FORMAT])?,
             ao_temporal: occlusion_pass("AO temporal", c"aoTemporalFragment", &[AO_HISTORY_FORMAT])?,
             contact_shadows: occlusion_pass("Contact shadows", c"contactShadowFragment", &[AO_FORMAT])?,
+            far_shading_map: occlusion_pass(
+                "Far shading map",
+                c"farShadingBakeFragment",
+                &[crate::far_shading::FORMAT],
+            )?,
             reflections: occlusion_pass("Reflections", c"reflectionsFragment", &[HDR_FORMAT])?,
             fog: fullscreen("Fog", c"fogFragment", hdr, Blend::Alpha)?,
             volume_scatter: volume("Fog volume", c"volumeScatterFragment")?,
@@ -1889,6 +1897,7 @@ impl Pipelines {
             self.ao_denoise,
             self.ao_temporal,
             self.contact_shadows,
+            self.far_shading_map,
             self.reflections,
             self.fog,
             self.volume_scatter,

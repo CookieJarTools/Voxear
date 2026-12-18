@@ -46,6 +46,9 @@ public static class ProjectSettings
 	/// <summary>How lights far off glow. A copy: changing it changes nothing until it goes to ChangeFarLights.</summary>
 	public static FarLightSettings FarLights => FarLightSettings.Read(Section("far_lights"));
 
+	/// <summary>How far ground is shaded past the sun's shadows. A copy: changing it changes nothing until it goes to ChangeFarShading.</summary>
+	public static FarShadingSettings FarShading => FarShadingSettings.Read(Section("far_shading"));
+
 	/// <summary>What each area of ground costs to walk. A copy: changing it changes nothing until it goes to ChangeNavigationCosts.</summary>
 	public static NavigationCosts NavigationCosts => NavigationCosts.Read(Section("navigation"));
 
@@ -71,6 +74,14 @@ public static class ProjectSettings
 		var settings = FarLights;
 		change(settings);
 		Change("far_lights", settings.ToNode());
+	}
+
+	/// <summary>Changes how far ground is shaded past the sun's shadows, from the next frame, as a game's graphics options would.</summary>
+	public static void ChangeFarShading(Action<FarShadingSettings> change)
+	{
+		var settings = FarShading;
+		change(settings);
+		Change("far_shading", settings.ToNode());
 	}
 
 	/// <summary>Changes how input actions read buttons and sticks, from the next frame.</summary>

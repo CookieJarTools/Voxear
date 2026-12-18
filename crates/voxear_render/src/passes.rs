@@ -31,8 +31,8 @@ use crate::{
     gpu::{
         CLUSTER_COUNT, DRAW_COMMAND_SIZE, DRAWS_AGAIN, DRAWS_INSTANCES, DRAWS_MESHLETS, DRAWS_MOVING, LAMP_PAGE_VIEW,
         LIST_EARLY, LIST_LATE, LIST_LOCAL_SHADOW, LIST_SHADOW, LIST_TWO_SIDED, LOCAL_SHADOW_COLUMNS, LOCAL_SHADOW_TILE,
-        Push, VSM_CULL, VSM_CULL_MOVING, VSM_PAGE_VIEW, cleared_draw_counts, draw_count_offset, meshlet_count_offset,
-        meshlet_list, stat, two_sided_shadow,
+        Push, VSM_CULL, VSM_CULL_MOVING, VSM_FAR_LEVEL, VSM_FAR_PAGE, VSM_PAGE_VIEW, cleared_draw_counts,
+        draw_count_offset, meshlet_count_offset, meshlet_list, stat, two_sided_shadow,
     },
     graph::{BufferAccess, BufferId, FrameGraph, ImageAccess, ImageId, PassContext},
     pipelines::Pipelines,
@@ -67,6 +67,17 @@ pub struct Targets {
     /// The colour the sun takes through leaves, from its cascades, and the
     /// blocks drawn into it, for a shader pack that lets the sun through.
     pub leaf_light: Option<(ImageId, crate::blocks::ViewBlocks)>,
+    /// The far shading's map, and the depth it is drawn from when it is
+    /// drawn again this frame (see `far_shading`).
+    pub far_shading: Option<FarTargets>,
+}
+
+/// What a view's far shading draws into and reads (see `far_shading`).
+#[derive(Clone, Copy)]
+pub struct FarTargets {
+    pub map: ImageId,
+    /// The far geometry's depth from above, when the map is drawn this frame.
+    pub depth: Option<ImageId>,
 }
 
 /// What a view's virtual shadow maps draw into and read (see `vsm`): the
@@ -421,6 +432,9 @@ pub fn record(
         }
     };
 
+    if let Some(FarTargets { map, depth: Some(depth) }) = targets.far_shading {
+        record_far_shading(fg, frame, (map, depth), (&culling, &meshlet_culling, &drawing), draws, indirect);
+    }
     if let Some(atlas) = targets.shadows {
         fg.add_pass("Shadow cull", &[], &culling, move |ctx| {
             cull(ctx, pipelines.cull, &push, LIST_SHADOW, instances, CASCADES as u32);
@@ -640,6 +654,7 @@ pub fn record(
         .chain(moving_pool)
         .chain(glass_maps.into_iter().flatten())
         .chain(leaf_light)
+        .chain(targets.far_shading.map(|far| far.map))
         .collect();
 
     let ambient_occlusion = frame.ambient_occlusion;
@@ -1634,6 +1649,88 @@ fn record_lamp_pages(
     // The lamps' lists empty again, for what moves.
     fg.add_pass("Lamp shadow lists reset", &[], &[(draws.count, BufferAccess::TransferWrite)], move |ctx| {
         reset_lists(ctx, count_handle, LIST_LOCAL_SHADOW, count);
+    });
+}
+
+/// **Far shading** (see `far_shading`): what stands still and casts the
+/// sun's shadow over the far map, drawn from straight above into `depth` as
+/// one more page of the sun's virtual shadow maps, through the sun's first
+/// list, emptied again after for the shadows; then the terrains' patches and
+/// the worlds of blocks' faces turned up; then the map worked out from it.
+/// Drawn before the sun's own shadows, which start from empty lists.
+fn record_far_shading(
+    fg: &mut FrameGraph<'_>,
+    frame: &Frame,
+    (map, depth): (ImageId, ImageId),
+    (culling, meshlet_culling, drawing): (
+        &[(BufferId, BufferAccess)],
+        &[(BufferId, BufferAccess)],
+        &[(BufferId, BufferAccess)],
+    ),
+    draws: &Draws,
+    indirect: Indirect,
+) {
+    let (push, pipelines, instances) = (frame.push, frame.pipelines, frame.instance_count);
+    let two_sided = indirect.two_sided_shadows;
+    let draw_push = Push { source: if indirect.meshlets.is_some() { DRAWS_MESHLETS } else { DRAWS_INSTANCES }, ..push };
+    let count_handle = draws.count_handle;
+    let mesh = if indirect.tasks { pipelines.mesh } else { None };
+    let shadow = mesh.map_or(pipelines.sun_pages, |mesh| mesh.sun_pages);
+    // The far map's level in the first list's byte, as a round of pages has each list's level.
+    let cull_push = Push { level: VSM_CULL, output: VSM_FAR_LEVEL, ..push };
+    fg.add_pass("Far shading cull", &[], culling, move |ctx| {
+        cull(ctx, pipelines.cull, &cull_push, LIST_SHADOW, instances, 1);
+    });
+    if indirect.meshlets.is_some() && !indirect.tasks {
+        fg.add_pass("Far shading meshlets", &[], meshlet_culling, move |ctx| {
+            let lists = LIST_SHADOW..LIST_SHADOW + 1;
+            cull_shadow_meshlets(ctx, pipelines.meshlet_cull, &cull_push, count_handle, lists, two_sided);
+        });
+    }
+    let (blocks, terrains) = (frame.blocks.clone(), frame.terrain.clone());
+    let mut far_drawing = drawing.to_vec();
+    let pools = blocks.iter().flat_map(|blocks| blocks.pools.iter());
+    let grounds = terrains.iter().flat_map(|terrains| terrains.heights.iter());
+    far_drawing.extend(pools.chain(grounds).map(|&id| (id, BufferAccess::ShaderRead)));
+    fg.add_pass("Far shading depth", &[(depth, ImageAccess::DepthAttachment)], &far_drawing, move |ctx| {
+        let target = attachment(ctx.view(depth), vk::ImageLayout::DEPTH_ATTACHMENT_OPTIMAL, Some(clear_depth(1.0)));
+        let extent = ctx.extent(depth);
+        begin_rendering(ctx, extent, &[], Some(&target));
+        set_viewport(ctx, vk::Offset2D::default(), extent);
+        let view = VSM_PAGE_VIEW + VSM_FAR_PAGE;
+        bind(ctx, shadow, vk::PipelineBindPoint::GRAPHICS, &draw_push);
+        let source = PagesCounted::new(mesh.is_some(), false).source(draw_push.source, LIST_SHADOW);
+        ctx.bindless.push(ctx.gpu, ctx.cmd, &Push { list: LIST_SHADOW, level: view, source, ..draw_push });
+        indirect.draw(ctx, LIST_SHADOW);
+        if two_sided {
+            let pipeline = mesh.map_or(pipelines.shadow_two_sided, |mesh| mesh.shadow_two_sided);
+            bind(ctx, pipeline, vk::PipelineBindPoint::GRAPHICS, &draw_push);
+            let source = PagesCounted::new(mesh.is_some(), false).source(draw_push.source, LIST_SHADOW);
+            indirect.draw_two_sided_shadow(ctx, LIST_SHADOW, &Push { level: view, source, ..draw_push });
+        }
+        if let Some(terrains) = &terrains {
+            bind(ctx, pipelines.terrain_shadow, vk::PipelineBindPoint::GRAPHICS, &push);
+            crate::terrain::draw_far(ctx, terrains, &push, view);
+        }
+        if let Some(blocks) = &blocks {
+            bind(ctx, pipelines.block_shadow, vk::PipelineBindPoint::GRAPHICS, &push);
+            crate::blocks::draw_far(ctx, blocks, &push, view);
+        }
+        unsafe { ctx.gpu.device.cmd_end_rendering(ctx.cmd) };
+    });
+    fg.add_pass("Far shading lists reset", &[], &[(draws.count, BufferAccess::TransferWrite)], move |ctx| {
+        reset_lists(ctx, count_handle, LIST_SHADOW, 1);
+    });
+    let bake = Push { textures: [fg.texture(depth).0, 0, 0, 0], ..push };
+    let images = [(depth, ImageAccess::Sampled), (map, ImageAccess::ColorAttachment)];
+    fg.add_pass("Far shading map", &images, &[], move |ctx| {
+        let color = [vk::RenderingAttachmentInfo::default()
+            .image_view(ctx.view(map))
+            .image_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
+            .load_op(vk::AttachmentLoadOp::DONT_CARE)
+            .store_op(vk::AttachmentStoreOp::STORE)];
+        begin_rendering(ctx, ctx.extent(map), &color, None);
+        fullscreen(ctx, pipelines.far_shading_map, &bake);
     });
 }
 

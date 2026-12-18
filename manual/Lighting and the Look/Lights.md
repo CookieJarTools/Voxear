@@ -234,6 +234,30 @@ thickness = 0.15  # how thick things count as, in metres
 
 Contact shadows work beyond the 80 metres shadows reach, so distant things still sit on the ground. They cost about a quarter of a millisecond at 1440p.
 
+### Shadows far off
+
+Past where the sun's shadows reach, about four kilometres with virtual shadow maps and the shadow distance with cascades, far hills still cast their shadows and valleys are darker than the open ground round them, so a far landscape keeps its shape rather than lying flat. This is **far shading**: a map of the far ground round the camera, drawn from above, from which each point far off finds whether higher ground stands between it and the sun, and how much of the sky the ground round it hides. It blends in over the last part of the real shadows' reach, so no line shows where one gives way to the other.
+
+It is drawn from heightmap terrain, worlds of blocks and their far rings, far meshes and any other model that stands still and casts a shadow, if it is at least a couple of the map's texels across. The map is drawn again only when the sun turns by more than a degree, the camera moves more than an eighth of the way across it, or the far ground changes, at most every two seconds or so; never every frame.
+
+It is on by default. **Project Settings → Graphics → Far Shading** sets it for the whole project:
+
+| Setting | What it does |
+| --- | --- |
+| Far shading | Whether far ground is shaded from the map. On by default |
+| Distance | How far from the camera the map reaches each way, 8 km by default (advanced) |
+| Resolution | How many texels a side the map has, 2048 by default (advanced). Twice the distance over this is a texel's size, about 8 metres by default: finer shadows cost more memory and more time each time it is drawn |
+
+```toml
+[far_shading]
+distance = 12000.0
+resolution = 4096
+```
+
+A script reads them from `ProjectSettings.FarShading` and changes them while the game runs, as a game's graphics options would: `ProjectSettings.ChangeFarShading(far => far.Enabled = false)`. Its cost is small: see the roadmap for timings.
+
+Small things far off, such as single trees and houses, are too small for the map and cast no shadow there; neither do things that move. A world drawn from small voxels has a far shadow of its own.
+
 ## Lights from scripts
 
 A script reaches an Obj's Light through `Obj.Light`, and gives an Obj one with `Obj.AddLight()`:

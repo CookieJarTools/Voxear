@@ -2495,7 +2495,7 @@ pub(crate) fn gather(
     buffer: &Buffer,
     (offset, sights, shadows, rings): (Vec3, Option<Vec3>, bool, bool),
     (lamps, sight): (&crate::shadow_cache::Lamps, &BlockSight),
-    sun_pages: &[(usize, [[f32; 4]; 6])],
+    (sun_pages, far_map): (&[(usize, [[f32; 4]; 6])], Option<&[[f32; 4]; 6]>),
 ) -> Option<ViewBlocks> {
     // The light round the camera of the world lit by its blocks' light it is in, or the first: or none.
     let camera_at = Vec3::from(extracted.frame.camera_position) + offset;
@@ -2720,6 +2720,13 @@ pub(crate) fn gather(
                 pick_grouped(grouped, &planes, (sunlit, detail), (None, shown), Parts::With, None);
         }
         drop(sun_chunks);
+        // The faces turned up within the far shading's map, when it is drawn this frame: it is seen from above.
+        for planes in far_map.iter().filter(|_| blocks.cast_shadows) {
+            let above = Facing::Light(back * Vec3::NEG_Y);
+            let planes = turned_planes(&planes[..], corner, back);
+            lists[FAR_LIST as usize] =
+                pick_grouped(grouped, &planes, (above, detail), (None, shown), Parts::With, None);
+        }
         let lit = lamps.slots.iter().enumerate().filter_map(|(slot, lamp)| Some((slot, (*lamp)?)));
         for (slot, (at, reach)) in lit.filter(|_| blocks.cast_shadows) {
             let planes = turned_planes(&crate::shadow_cache::reach_planes(at, reach), corner, back);
@@ -2807,8 +2814,12 @@ impl BlockSight {
 /// hidden behind it (see [`record_late_cull`]); after the sun's levels.
 const BLOCK_LATE: u32 = VSM_LIST + crate::vsm::LEVELS as u32;
 
+/// A world's list of the faces the far shading's map is drawn from (see
+/// `far_shading`), after the late list.
+const FAR_LIST: u32 = BLOCK_LATE + 1;
+
 /// How many lists each world has.
-const LISTS: usize = BLOCK_LATE as usize + 1;
+const LISTS: usize = FAR_LIST as usize + 1;
 
 /// How many chunks' sides from the camera a chunk's box may lie and still be
 /// drawn early, before the depth pyramid: those near, which hide the rest.
@@ -2843,6 +2854,14 @@ pub(crate) fn draw_sun_page(ctx: &PassContext, view: &ViewBlocks, push: &Push, l
     let list = VSM_LIST + level as u32;
     for (world, (number, _, _)) in view.runs.iter().enumerate() {
         view.draw_list(ctx, &Push { list, level: number + 1, source: page, ..*push }, world, list);
+    }
+}
+
+/// Each world's quads the far shading's map is drawn from, drawn as its
+/// page `view` (see `far_shading`).
+pub(crate) fn draw_far(ctx: &PassContext, view: &ViewBlocks, push: &Push, page: u32) {
+    for (world, (number, _, _)) in view.runs.iter().enumerate() {
+        view.draw_list(ctx, &Push { list: FAR_LIST, level: number + 1, source: page, ..*push }, world, FAR_LIST);
     }
 }
 

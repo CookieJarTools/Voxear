@@ -1555,6 +1555,7 @@ impl Game {
             crate::trees::update(&mut self.engine.world, &mut self.content, delta);
             crate::saplings::update(&mut self.engine.world, &mut self.content, delta);
             crate::withering::update(&mut self.engine.world, &mut self.content, delta);
+            crate::held_items::update(&mut self.engine.world);
             crate::item_drops::update(&mut self.engine.world, &mut self.content, renderer.as_deref_mut(), delta);
             if let Some(renderer) = renderer.as_deref_mut() {
                 crate::voxel_debris::give_looks(&mut self.engine.world, &mut self.content, renderer);
@@ -2106,6 +2107,23 @@ impl ScriptServices for GameServices<'_> {
 
     fn item_drop(&mut self, world: &mut World, reference: &str, count: u32, at: [f32; 3], velocity: [f32; 3]) -> u64 {
         crate::item_drops::drop_item(world, reference, count, Vec3::from(at), Vec3::from(velocity)).to_bits()
+    }
+
+    fn block_hold(
+        &mut self,
+        world: &mut World,
+        entity: Entity,
+        at: [i32; 3],
+        what: i32,
+        item: &str,
+        count: u32,
+    ) -> u64 {
+        use crate::held_items;
+        match what {
+            0 => held_items::hold(world, entity, at, item, count).map_or(0, Entity::to_bits),
+            1 => held_items::held_at(world, entity, at).map_or(0, Entity::to_bits),
+            _ => u64::from(held_items::holds(world, entity, at)),
+        }
     }
 
     fn item_drops_near(&mut self, world: &World, at: [f32; 3], radius: f32) -> Vec<u64> {

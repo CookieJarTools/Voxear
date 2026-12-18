@@ -168,6 +168,10 @@ pub struct BlockDef {
     /// climbed is no ground to navigation, though bodies still meet it.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub climbable: bool,
+    /// Whether it holds an item, shown standing on it: a shelf, a stand, a
+    /// pot. A game puts the item there (see `engine::held_items`).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub holds: bool,
     /// Whether its colour takes the biome it is in: grass and leaves green
     /// in a forest and yellowed on a savanna, fading from one to the other
     /// where biomes meet (see `generate::tints`).
@@ -629,6 +633,7 @@ impl Default for BlockDef {
             light: 0,
             nav_area: BlockNavArea::Auto,
             climbable: false,
+            holds: false,
             tint: BlockTint::None,
             usable: false,
             press_time: None,
@@ -768,6 +773,7 @@ impl BlockDef {
         kind.light = self.light.min(MOST_BLOCK_LIGHT);
         kind.nav_area = self.nav_area.number();
         kind.climbable = self.climbable;
+        kind.holds = self.holds;
         // A cube made a slab is one still.
         kind.shaped();
     }

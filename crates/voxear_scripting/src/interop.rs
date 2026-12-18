@@ -43,7 +43,7 @@ use crate::ui::{
     ui_style, ui_text, ui_value, ui_visible,
 };
 
-pub(crate) const API_VERSION: u32 = 110;
+pub(crate) const API_VERSION: u32 = 111;
 
 /// Engine functions scripts call.
 #[repr(C)]
@@ -742,6 +742,8 @@ pub(crate) struct NativeApi {
         unsafe extern "C" fn(print: *const u8, len: i32, at: *const [f32; 3], rotation: *const [f32; 3]) -> i32,
     /// `Lobby` and `Lobbies`: what `what` asks, given JSON, answered in JSON.
     pub lobby_call: unsafe extern "C" fn(what: i32, text: *const u8, len: i32, out: *mut u8, capacity: i32) -> i32,
+    /// `Blocks.Hold`, `Blocks.HeldAt` and `Blocks.Holds`: an item a block holds.
+    pub block_hold: unsafe extern "C" fn(what: i32, at: *const [f32; 3], item: *const u8, len: i32, count: i32) -> u64,
 }
 
 /// What scripts asked of shader packs, for the engine to do after the frame.
@@ -2524,6 +2526,7 @@ pub(crate) fn native_api(time: *const Time) -> NativeApi {
         voxel_print_ghost: crate::voxels::voxel_print_ghost,
         voxel_print_fits: crate::voxels::voxel_print_fits,
         lobby_call: crate::lobby::lobby_call,
+        block_hold: crate::blocks::block_hold,
     }
 }
 

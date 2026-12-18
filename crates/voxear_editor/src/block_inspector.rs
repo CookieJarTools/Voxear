@@ -216,6 +216,7 @@ pub struct BlockFields {
     /// What ground it makes for navigation, and whether it is climbed.
     nav_area: NodeId,
     climbable: NodeId,
+    holds: NodeId,
     /// How far up the order of blocks that meet it lies; none for a liquid.
     overlap: Option<NodeId>,
     /// How much light it gives.
@@ -320,6 +321,9 @@ impl BlockFields {
                    are climbed whatever this says";
         ui.set_tooltip(row, tip, None);
         let climbable = ui.toggle(row, "", block.climbable);
+        let row = prop(ui, rows, "Holds");
+        ui.set_tooltip(row, "Whether it holds an item a game puts on it, shown standing there: a shelf, a stand", None);
+        let holds = ui.toggle(row, "", block.holds);
         if block.liquid.is_none() {
             field(ui, rows, BlockRef::Covered, "Covered");
         }
@@ -444,6 +448,7 @@ impl BlockFields {
             tint,
             nav_area,
             climbable,
+            holds,
             overlap,
             light,
             shape,
@@ -566,6 +571,9 @@ impl BlockFields {
         }
         if ui.changed(self.climbable) {
             (block.climbable, typed) = (ui.is_checked(self.climbable), true);
+        }
+        if ui.changed(self.holds) {
+            (block.holds, typed) = (ui.is_checked(self.holds), true);
         }
         if let Some(tint) = self.tint.filter(|&tint| ui.changed(tint)) {
             (block.tint, typed) = (BlockTint::ALL[ui.selected_option(tint).min(BlockTint::ALL.len() - 1)], true);

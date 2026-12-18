@@ -248,4 +248,5 @@ internal unsafe struct NativeApi
 	public delegate* unmanaged[Cdecl]<byte*, int, Vector3*, Vector3*, float*, int> VoxelPrintGhost;
 	public delegate* unmanaged[Cdecl]<byte*, int, Vector3*, Vector3*, int> VoxelPrintFits;
 	public delegate* unmanaged[Cdecl]<int, byte*, int, byte*, int, int> LobbyCall;
+	public delegate* unmanaged[Cdecl]<int, Vector3*, byte*, int, int, ulong> BlockHold;
 }

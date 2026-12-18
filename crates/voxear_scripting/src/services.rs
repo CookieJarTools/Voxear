@@ -542,6 +542,22 @@ pub trait ScriptServices {
         0
     }
 
+    /// Items held by blocks, the block at `at` of the world of blocks on
+    /// `entity`: with `what` 0 `count` of `item` put there, its Obj's bits;
+    /// 1 the item held there, its bits; 2 whether it holds items. 0 for
+    /// none, or no.
+    fn block_hold(
+        &mut self,
+        _world: &mut World,
+        _entity: Entity,
+        _at: [i32; 3],
+        _what: i32,
+        _item: &str,
+        _count: u32,
+    ) -> u64 {
+        0
+    }
+
     /// The items lying within `radius` metres of `at` that can be taken
     /// up, nearest first, each its Obj's bits.
     fn item_drops_near(&mut self, _world: &World, _at: [f32; 3], _radius: f32) -> Vec<u64> {

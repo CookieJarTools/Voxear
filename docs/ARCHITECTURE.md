@@ -5021,6 +5021,11 @@ placed state does not face. A door is driven by a circuit only where a part past
 levers are linked to keep their old toggling. Waits are the moment's, not saved: a world loaded mid-delay settles
 again from the next change.
 
+**Items blocks hold.** A held item is an ordinary `ItemDrop` Obj with a `Held` component naming its world of blocks
+and block (`voxear_engine::held_items`), so it is drawn, read and taken as any drop; the drops' update and `near`
+skip it, and `held_items::update` takes `Held` off once its block no longer holds, after which it falls. Saves keep
+the place with the drop (`loose_saves`, version 2).
+
 **Links in structures.** A structure's `[[model.links]]` are numbered with it (`WorldStructures::links`, centred
 like its pieces). Generation runs on worker threads and gives back only chunks, so `build_site` hands each link, turned
 with its site, to a thread-local collector (`structure::collecting_links`) where its driving block lies in the column

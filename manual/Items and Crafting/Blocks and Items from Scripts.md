@@ -90,6 +90,23 @@ GetBehaviour<ItemPickup>().PickedUp += stack => inventory.Add(stack);
 
 A drop can be taken up half a second after it falls, and goes after five minutes. A save of the scene keeps the drops lying in each world of blocks with that world's changes, and so does `Blocks.CaptureEdits`, so a player who joins sees them too (see [[Block Worlds#Trees that come down|Trees that come down]]).
 
+## Items a block holds
+
+A block with **Holds** on in its settings holds one item at a time, standing on its top: a book on a shelf, a sword on a stand. Put one there with `Blocks.Hold(position, item, count)`, find what a block holds with `Blocks.HeldAt(position)`, and take it with `ItemDrops.Take`:
+
+```csharp
+if (Blocks.HeldAt(hit.Middle) is { IsValid: true } held)
+{
+    inventory.Add(ItemDrops.Take(held));
+}
+else if (Blocks.Holds(hit.Middle))
+{
+    Blocks.Hold(hit.Middle, inventory.Selected.Item, 1);
+}
+```
+
+An item a block holds stays as long as it is there: it does not go after five minutes, and an Item Pickup does not take it up. Break the block, and the item falls and lies as any drop. A save keeps it held, with the world's changes.
+
 ## Saplings
 
 A [[Blocks#Saplings|sapling]] item put down with `Blocks.Place` takes root only where its plant can grow, and is false where it cannot. For the rest:

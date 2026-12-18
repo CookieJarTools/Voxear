@@ -9,7 +9,8 @@
 //! and the Item Pickup behaviour of Voxear.Core, which takes up those in
 //! its reach), and it goes by itself after a while ([`LASTS`]).
 //!
-//! Drops are the moment's: a save of the scene keeps none of them.
+//! A block that holds items shows the one it holds as a drop that stays
+//! where it is put (see `held_items`).
 
 use std::collections::HashMap;
 
@@ -112,6 +113,7 @@ pub fn near(world: &World, at: Vec3, radius: f32) -> Vec<Entity> {
     let mut found: Vec<(f32, Entity)> = world
         .query_ref::<(Entity, &ItemDrop, &Transform)>()
         .without::<Destroying>()
+        .without::<crate::held_items::Held>()
         .into_iter()
         .filter(|(_, drop, _)| drop.age >= TAKEN_AFTER)
         .map(|(entity, _, transform)| (transform.position.distance(at), entity))
@@ -149,13 +151,18 @@ fn ground_at(worlds: &[(Vec3, &BlockWorld)], at: Vec3) -> Option<f32> {
 /// each other; lets those go that have lain long enough; and gives those
 /// not yet drawn their look where there is a renderer.
 pub fn update(world: &mut World, content: &mut Content, renderer: Option<&mut Renderer>, delta: f32) {
+    // Those blocks hold stay as they are put.
     let drops: Vec<(Entity, ItemDrop, Transform)> = world
         .query_ref::<(Entity, &ItemDrop, &Transform)>()
         .without::<Destroying>()
+        .without::<crate::held_items::Held>()
         .into_iter()
         .map(|(entity, drop, transform)| (entity, drop.clone(), *transform))
         .collect();
     if drops.is_empty() {
+        if let Some(renderer) = renderer {
+            give_looks(world, content, renderer);
+        }
         return;
     }
     let worlds: Vec<(Vec3, BlockWorld, voxear_scene::DimensionId)> = world

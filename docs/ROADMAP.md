@@ -4124,8 +4124,16 @@ is worked out on the CPU, the same on every machine; drawing, culling and erosio
       generated huts' levers linked to their doors and opening them.
       - Not done: a town's houses' own links; a built link taken away comes back at load while its lever has no
         other.
-    - Later: water inside part blocks, part shapes in Voxel Terrain, small-cube faces on parts, blocks holding
-      things, a box model's own pictures and clips as a block.
+    - **Blocks holding things:** done: a block whose **Holds** is on (`BlockDef::holds`) holds one item, shown
+      standing on its top as a drop is (`voxear_engine::held_items`: an `ItemDrop` with `Held`, which stays put,
+      never goes by itself and is not picked up), until taken, or let fall once its block is broken. Kept with
+      what lies loose in a save and in `Blocks.CaptureEdits` (that format's version 2). C# `Blocks.Hold`,
+      `HeldAt`, `Holds`; the Blocks Inspector's Holds. Tests: a shelf holding a book through a save, then dropping
+      it when broken; a C# script.
+      - Not done: an item held is drawn as a drop is, a small turning-free block, not laid or hung as its block
+        would show it (a sword on a rack, a picture on a wall).
+    - Later: water inside part blocks, part shapes in Voxel Terrain, small-cube faces on parts, a box model's own
+      pictures and clips as a block.
 - **Smooth voxel terrain**, in parts: smooth ground you can see, stand on, generate and build on; a floating
   origin. Planets (ground all round a middle, with gravity towards it) were built here and taken out again.
   - ~~**Voxel Terrain:**~~ done: a Block World drawn smooth (`BlockFile::smooth`, `BlockWorld::smooth`). Each chunk

@@ -418,3 +418,55 @@ fn a_character_walking_into_a_ladder_climbs_it_slips_holding_still_and_steps_off
         assert!((top.y - 9.0).abs() < 0.1 && top.x > 9.0, "on the platform: {top}");
     }
 }
+
+#[test]
+fn a_shelf_holds_an_item_on_its_top_keeps_it_in_a_save_and_lets_it_fall_once_broken() {
+    use voxear_core::math::Vec3;
+    use voxear_engine::{
+        held_items::{Held, held_at, hold},
+        item_drops::{ItemDrop, SIZE, near},
+        loose_saves,
+    };
+    use voxear_scene::Transform;
+    let mut file = BlockFile::default();
+    file.ground.size = [16, 16];
+    file.ground.height = 6;
+    let dir = project(&file);
+    std::fs::write(dir.path().join("Blocks/Shelf.block"), "color = [0.6, 0.45, 0.3]\nshape = \"slab\"\nholds = true\n")
+        .unwrap();
+    let mut game = Game::new(Project::open(dir.path()).unwrap(), Engine::new()).unwrap();
+    game.start(None).unwrap();
+    let shelf = [4, 6, 4];
+    let low = BlockState::default_for(voxear_terrain::blocks::block::BlockShape::Slab);
+    put(&mut game, shelf, "Blocks/Shelf.block", low);
+    put(&mut game, [8, 6, 4], "Blocks/Planks.block", BlockState::default());
+    let blocks = field(&game);
+    let world = &mut game.engine.world;
+    // Planks hold nothing; the shelf one item.
+    assert_eq!(hold(world, blocks, [8, 6, 4], "Items/Stone.item", 1), None);
+    let book = hold(world, blocks, shelf, "Items/Book.item", 2).expect("the shelf holds it");
+    assert_eq!(hold(world, blocks, shelf, "Items/Stone.item", 1), None, "one at a time");
+    assert_eq!(held_at(world, blocks, shelf), Some(book));
+    // It stands on the slab's top, half a block down, and stays there: no pickup takes it up.
+    for _ in 0..120 {
+        game.tick(1.0 / 60.0, None);
+    }
+    let place = game.engine.world.get::<Transform>(book).unwrap().position;
+    assert!((place - Vec3::new(4.5, 6.5 + SIZE * 0.5, 4.5)).length() < 1e-3, "on the shelf: {place}");
+    assert!(near(&game.engine.world, place, 2.0).is_empty(), "not lying loose");
+    // A save keeps it held by its shelf.
+    let saved = loose_saves::capture(&game.engine.world, blocks);
+    assert_eq!(loose_saves::put_back(&mut game.engine.world, blocks, &saved).unwrap(), 1);
+    game.tick(1.0 / 60.0, None);
+    let back = held_at(&game.engine.world, blocks, shelf).expect("held again");
+    let kept = game.engine.world.get::<ItemDrop>(back).map(|drop| (drop.item.clone(), drop.count));
+    assert_eq!(kept, Some(("Items/Book.item".to_string(), 2)));
+    // The shelf broken, it falls to the ground under it.
+    game.engine.world.get_mut::<BlockWorld>(blocks).unwrap().set_blocks(vec![(shelf, 0)]);
+    for _ in 0..120 {
+        game.tick(1.0 / 60.0, None);
+    }
+    assert!(!game.engine.world.has::<Held>(back));
+    let fallen = game.engine.world.get::<Transform>(back).unwrap().position;
+    assert!((fallen.y - SIZE * 0.5 - 6.0).abs() < 1e-3, "on the ground: {fallen}");
+}

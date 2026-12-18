@@ -40,6 +40,7 @@ Pick a block, and the Inspector shows:
 | Overlap | Where it lies in the order of blocks that meet: its picture creeps over the edge of a block beside it with a lower Overlap. 0 keeps to itself (see [Blocks that meet](#blocks-that-meet)) |
 | Light | How much light it gives, from 0 for none to 15: a torch 14, lava 15. It floods out through the blocks round it that let light pass, a step less each block (see [[Block Light]]) |
 | Climbable | Whether things that find their way climb it as a ladder, up and down (see [[Climbing]]). Vines, ropes and chains are climbed whatever this says |
+| Holds | Whether it holds an item a game puts on it, shown standing on its top: a shelf, a stand, a pot (see [[Blocks and Items from Scripts#Items a block holds|Items a block holds]]) |
 | Covered | The block it shows as while a block lies on it: Dirt, for grass, so grass is grass only on top (see [Grass under a block](#grass-under-a-block)). None shows as itself always |
 | Liquid | **None**, or **Water**: see-through, flowing, and nothing stands on it (see [[Block Worlds#Water|Water]]) |
 

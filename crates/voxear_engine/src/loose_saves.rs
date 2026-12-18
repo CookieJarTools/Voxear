@@ -11,7 +11,8 @@
 //! The bytes, after a version: the items' names, each once; then each
 //! item, as the place of its name among those, how many, where it is from
 //! its world's corner in metres, how fast it moves, whether it rests and
-//! how long it has lain; then each tree, as the way it falls, how far it
+//! how long it has lain, and whether a block holds it and which (version 2
+//! on; see `held_items`); then each tree, as the way it falls, how far it
 //! has turned and how fast, how high its middle stands, where it was cut,
 //! how long it has lain, and its blocks, each from the cut and its number
 //! in its world. A world with nothing loose keeps no bytes.
@@ -22,9 +23,9 @@ use voxear_ecs::{Entity, World};
 use voxear_scene::{Destroying, Transform, WorldTransform};
 use voxear_terrain::blocks::{BlockWorld, chunk::BlockId};
 
-use crate::{item_drops::ItemDrop, trees::FallingTree};
+use crate::{held_items::Held, item_drops::ItemDrop, trees::FallingTree};
 
-const VERSION: u8 = 1;
+const VERSION: u8 = 2;
 
 /// How far under an item a world's ground is looked for, in blocks.
 const LOOKED_UNDER: i32 = 64;
@@ -61,12 +62,19 @@ fn push_f32s(out: &mut Vec<u8>, values: &[f32]) {
 /// where nothing does.
 pub fn capture(world: &World, entity: Entity) -> Vec<u8> {
     let Some(corner) = corner_of(world, entity) else { return Vec::new() };
-    let mut items: Vec<(ItemDrop, Vec3)> = world
+    // An item a block holds belongs to that block's world.
+    let belongs = |item: Entity, at: Vec3| match world.get::<Held>(item) {
+        Some(held) => held.world == entity,
+        None => home(world, item, at) == Some(entity),
+    };
+    let mut items: Vec<(ItemDrop, Vec3, Option<[i32; 3]>)> = world
         .query_ref::<(Entity, &ItemDrop, &Transform)>()
         .without::<Destroying>()
         .into_iter()
-        .filter(|(item, _, transform)| home(world, *item, transform.position) == Some(entity))
-        .map(|(_, drop, transform)| (drop.clone(), transform.position - corner))
+        .filter(|(item, _, transform)| belongs(*item, transform.position))
+        .map(|(item, drop, transform)| {
+            (drop.clone(), transform.position - corner, world.get::<Held>(item).map(|held| held.at))
+        })
         .collect();
     items.sort_by(|a, b| a.1.to_array().partial_cmp(&b.1.to_array()).unwrap_or(std::cmp::Ordering::Equal));
     let trees: Vec<FallingTree> = world
@@ -81,7 +89,7 @@ pub fn capture(world: &World, entity: Entity) -> Vec<u8> {
     }
     let mut out = vec![VERSION];
     let mut names: Vec<&str> = Vec::new();
-    for (drop, _) in &items {
+    for (drop, ..) in &items {
         if !names.contains(&drop.item.as_str()) {
             names.push(&drop.item);
         }
@@ -92,7 +100,7 @@ pub fn capture(world: &World, entity: Entity) -> Vec<u8> {
         out.extend_from_slice(name.as_bytes());
     }
     out.extend_from_slice(&(items.len() as u32).to_le_bytes());
-    for (drop, at) in &items {
+    for (drop, at, held) in &items {
         let name = names.iter().position(|name| *name == drop.item).unwrap_or(0) as u16;
         out.extend_from_slice(&name.to_le_bytes());
         out.extend_from_slice(&drop.count.to_le_bytes());
@@ -100,6 +108,10 @@ pub fn capture(world: &World, entity: Entity) -> Vec<u8> {
         push_f32s(&mut out, &drop.velocity.to_array());
         out.push(u8::from(drop.resting));
         push_f32s(&mut out, &[drop.age]);
+        out.push(u8::from(held.is_some()));
+        if let Some(place) = held {
+            place.iter().for_each(|v| out.extend_from_slice(&v.to_le_bytes()));
+        }
     }
     out.extend_from_slice(&(trees.len() as u32).to_le_bytes());
     for tree in &trees {
@@ -161,7 +173,8 @@ pub fn put_back(world: &mut World, entity: Entity, bytes: &[u8]) -> Result<usize
         .map(|(item, _, transform)| (item, transform.position))
         .collect();
     for (item, at) in items {
-        if home(world, item, at) == Some(entity) {
+        let held = world.get::<Held>(item).map(|held| held.world);
+        if held.map_or_else(|| home(world, item, at) == Some(entity), |held| held == entity) {
             world.insert(item, Destroying);
         }
     }
@@ -180,7 +193,7 @@ pub fn put_back(world: &mut World, entity: Entity, bytes: &[u8]) -> Result<usize
     }
     let mut read = Reader { bytes, at: 0 };
     let version = read.take(1)?[0];
-    ensure!(version == VERSION, "what lies loose, from a newer Voxear (version {version})");
+    ensure!(version <= VERSION, "what lies loose, from a newer Voxear (version {version})");
     let mut names = Vec::new();
     for _ in 0..read.u16()? {
         let len = usize::from(read.u16()?);
@@ -194,8 +207,15 @@ pub fn put_back(world: &mut World, entity: Entity, bytes: &[u8]) -> Result<usize
         let (at, velocity) = (read.vec3()?, read.vec3()?);
         let resting = read.take(1)?[0] != 0;
         let age = read.f32()?;
+        let held = match version >= 2 && read.take(1)?[0] != 0 {
+            true => Some([read.u32()? as i32, read.u32()? as i32, read.u32()? as i32]),
+            false => None,
+        };
         let obj = crate::item_drops::drop_item(world, &name, count, corner + at, velocity);
-        let turned = Quat::from_rotation_y(age * 1.2);
+        if let Some(at) = held {
+            world.insert(obj, Held { world: entity, at });
+        }
+        let turned = if held.is_some() { Quat::IDENTITY } else { Quat::from_rotation_y(age * 1.2) };
         if let Some(transform) = world.get_mut::<Transform>(obj) {
             transform.rotation = turned;
         }

@@ -437,6 +437,30 @@ pub(crate) unsafe extern "C" fn block_link(what: i32, from: *const [f32; 3], to:
     .unwrap_or(0)
 }
 
+/// `Blocks.Hold` (`what` 0): puts `count` of the item a data asset names on
+/// the block at `at`, a point in metres, where it holds items and holds none
+/// yet: the item's Obj, its bits. `Blocks.HeldAt` (`what` 1): the item the
+/// block at `at` holds, its Obj's bits. `Blocks.Holds` (`what` 2): 1 where
+/// the block at `at` holds items. 0 for none, or no.
+pub(crate) unsafe extern "C" fn block_hold(
+    what: i32,
+    at: *const [f32; 3],
+    item: *const u8,
+    len: i32,
+    count: i32,
+) -> u64 {
+    if at.is_null() || (what == 0 && (item.is_null() || len <= 0 || count <= 0)) {
+        return 0;
+    }
+    let at = Vec3::from(unsafe { *at });
+    let named = if what == 0 { unsafe { crate::interop::utf8(item, len) }.into_owned() } else { String::new() };
+    with_world(|world| {
+        let (entity, place) = block_place(world, at)?;
+        with_services(|services| services.block_hold(world, entity, place, what, &named, count.max(0) as u32))
+    })
+    .unwrap_or(0)
+}
+
 /// `Blocks.LinksFrom`: the middles, in metres, of the blocks the lever or
 /// button at `from` drives, written into `out` as many as fit in
 /// `capacity`: how many there are.

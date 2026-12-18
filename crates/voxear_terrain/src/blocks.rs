@@ -136,6 +136,8 @@ pub struct BlockFaces {
     /// `block::BlockDef::climbable`); vines, ropes and chains are climbed
     /// by their shape.
     pub climbable: bool,
+    /// Whether it holds an item (see `block::BlockDef::holds`).
+    pub holds: bool,
     /// What part of a circuit it is (see [`signals`]).
     pub signal: signals::Signal,
 }
@@ -185,6 +187,7 @@ impl BlockFaces {
             light: 0,
             nav_area: 0,
             climbable: false,
+            holds: false,
             signal: signals::Signal::None,
         }
     }

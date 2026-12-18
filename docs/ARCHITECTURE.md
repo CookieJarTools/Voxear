@@ -1367,7 +1367,9 @@ PCSS, and contact shadows cover small detail.
   they are kept. A caster under two texels of a level neither is drawn into it nor makes its pages stale. Shading
   reads a page table (each level's window, a slot each) once for a filter's middle, walking to the next coarser level
   where no page is drawn, and every tap from that page's slot, whose border holds them: soft shadows search and
-  filter at the level whose texels spread their reach over no more than 7.
+  filter at the level whose texels spread their reach over no more than 7; where a texel of the point's own level,
+  about its pixel, is wider than the widest soft edge, one filtered tap (`vsmShadowTap`). Whether a point is in the
+  pages at all (`sunShadowsReach`) is looked up once a pixel, and not where it is shaded.
 - **Local lights** that ask for shadows share an atlas: each of the nearest eight a slot of six views it keeps from
   frame to frame (a spot light uses one), a cube's faces for any but a spot light. A second, kept atlas holds what
   stands still in each light's reach (`src/shadow_cache.rs`): Objs still for 16 frames (`INSTANCE_STILL`), worlds of

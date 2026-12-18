@@ -509,6 +509,12 @@ float vsmShadowSoft(Frame* frame, float3 position, float3 normal, float tanHalfA
     angle += float(frame->frameIndex % 64) * 2.39996323;
 
     float searchMetres = min(PCSS_SEARCH_METRES * tanHalfAngle, PCSS_MAX_METRES);
+    // Where a texel of the point's own level, about its pixel, is wider than the widest soft edge round it, the edge
+    // falls within a pixel: one filtered tap there reads what the search and filter would.
+    if (vsmPageMetres(frame, finest) / float(VSM_PAGE) >= searchMetres)
+    {
+        return vsmShadowTap(frame, position, normal);
+    }
     uint searchLevel = vsmLevelForWidth(frame, searchMetres, VSM_SOFT_TEXELS, finest);
     VsmTap centre = vsmTap(frame, vsmAcross(frame, position), searchLevel);
     if (!centre.found)
@@ -1583,10 +1589,13 @@ FragmentOut shadeSurface(VertexOut input, bool frontFacing)
 #endif
     float3 shadowAt = input.worldPosition - (frame->vsm.pool != NO_TEXTURE ? swayed : 0.0);
     float shadow = facingSun ? min(sunShadow(frame, shadowAt, s.normal), contactShadow(frame, input.position.xy)) : 0.0;
+    // Whether the sun's shadows reach it, looked for once and only where some sun is left to share out: a lookup in
+    // the shadow pages' table for every level past the point's.
+    bool shadowsReach = shadow > 0.0 && sunShadowsReach(frame, input.worldPosition);
 #ifdef TERRAIN_SHADING
     // Past where the sun's shadows reach, a face of leaves takes a crown's share of the sun; within them, its shadow
     // says how much, as the leaves of a crown shade each other in them.
-    if (!sunShadowsReach(frame, input.worldPosition))
+    if (!shadowsReach)
     {
         shadow *= terrainSunShare;
     }
@@ -1609,7 +1618,7 @@ FragmentOut shadeSurface(VertexOut input, bool frontFacing)
     }
     if (blockLitHere)
     {
-        shadow *= blockSunShare(blockLit.x, sunShadowsReach(frame, input.worldPosition));
+        shadow *= blockSunShare(blockLit.x, shadowsReach);
     }
     // Else by the light kept round the camera for the voxels, where they are: the voxels' traced shadows keep the sun
     // out wherever they stand in its way, so only the sky's light and their glow are taken from it.

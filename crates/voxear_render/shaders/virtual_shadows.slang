@@ -140,6 +140,19 @@ float vsmLit(VsmTap centre, float2 across, float depth)
     return pool.SampleCmpLevelZero(comparisonSamplers[COMPARISON_SAMPLER_SHADOW], vsmUvIn(centre, across), depth);
 }
 
+// The sun's shadow in one tap of hardware 2x2 filtering at the finest level drawn round the point, pushed off its
+// surface as vsmShadowHard's is, for a soft edge narrower than the pixel. Lit beyond every page.
+float vsmShadowTap(Frame* frame, float3 position, float3 normal)
+{
+    VsmTap one = vsmTap(frame, vsmAcross(frame, position), vsmLevelFor(frame, position));
+    if (!one.found)
+    {
+        return 1.0;
+    }
+    float3 pushed = position + normal * one.texel * 1.5;
+    return vsmLit(one, vsmAcross(frame, pushed), vsmDepth(frame, pushed));
+}
+
 // The sun's shadow with a hard edge: 3x3 taps of hardware 2x2 filtering at the finest level drawn round the point,
 // which is pushed off its surface by a texel and a half of it against acne. Lit beyond every page.
 float vsmShadowHard(Frame* frame, float3 position, float3 normal)

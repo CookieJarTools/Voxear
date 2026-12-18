@@ -408,16 +408,32 @@ pub fn sea_top(file: &BlockFile, generate: &BlockGenerate, world: &WorldGen) -> 
 /// The ground `generate` makes for `file` with generator `world`: its
 /// ground's size of chunk columns, each on every core.
 pub fn generate(file: &BlockFile, generate: &BlockGenerate, world: &WorldGen) -> BlockMap {
+    generate_linked(file, generate, world).0
+}
+
+/// [`generate`], and the links of the structures built into it (see
+/// `structure::collecting_links`).
+pub fn generate_linked(
+    file: &BlockFile,
+    generate: &BlockGenerate,
+    world: &WorldGen,
+) -> (BlockMap, Vec<super::structure::BuiltLink>) {
     let ground = &file.ground;
     let columns_x = ground.size[0].div_ceil(CHUNK) as i32;
     let columns_z = ground.size[1].div_ceil(CHUNK) as i32;
     let keys: Vec<[i32; 2]> = (0..columns_z).flat_map(|z| (0..columns_x).map(move |x| [x, z])).collect();
-    let made = crate::workers::each(&keys, |&key| column_chunks(file, generate, world, 0, key, Some(ground.size)));
+    let made = crate::workers::each(&keys, |&key| {
+        super::structure::collecting_links(|| column_chunks(file, generate, world, 0, key, Some(ground.size)))
+    });
     let mut map = BlockMap::default();
-    for (key, chunk) in made.into_iter().flatten() {
-        map.put_chunk(key, chunk);
+    let mut links = Vec::new();
+    for (chunks, built) in made {
+        links.extend(built);
+        for (key, chunk) in chunks {
+            map.put_chunk(key, chunk);
+        }
     }
-    map
+    (map, links)
 }
 
 #[cfg(test)]

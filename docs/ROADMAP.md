@@ -4115,8 +4115,17 @@ is worked out on the CPU, the same on every machine; drawing, culling and erosio
       on, `climb_speed` 2 m/s) then climbs as it moves (`CharacterController::climbing`: moving goes up, still slips
       down, a jump lets go), and reads as grounded to scripts. C# `Climbs`, `ClimbSpeed`, `IsClimbing`; the
       Inspector. Tests: a character up a ladder face, slipping held still, onto the top; one that does not climb.
-    - Later: water inside part blocks, part shapes in Voxel Terrain, small-cube faces on parts, links in structures,
-      blocks holding things, a box model's own pictures and clips as a block.
+    - **Links in structures:** done: a model's `[[model.links]]` (`structure::ModelLink`, from the model's corner)
+      are centred into `WorldStructures::links` and, as a structure is built into a chunk column, turned with it
+      and handed to `structure::collecting_links` where their driving block lies in that column; a bounded world
+      takes them at load (`generate_linked`, `make_ground_linked`, `engine::blocks::ground_linked`), an endless one
+      with each column of its own blocks as it comes (`Finished::Made::links`; columns read back from the far
+      cache are worked out again for theirs). Tests: links collected turned from the column they are built in;
+      generated huts' levers linked to their doors and opening them.
+      - Not done: a town's houses' own links; a built link taken away comes back at load while its lever has no
+        other.
+    - Later: water inside part blocks, part shapes in Voxel Terrain, small-cube faces on parts, blocks holding
+      things, a box model's own pictures and clips as a block.
 - **Smooth voxel terrain**, in parts: smooth ground you can see, stand on, generate and build on; a floating
   origin. Planets (ground all round a middle, with gravity towards it) were built here and taken out again.
   - ~~**Voxel Terrain:**~~ done: a Block World drawn smooth (`BlockFile::smooth`, `BlockWorld::smooth`). Each chunk

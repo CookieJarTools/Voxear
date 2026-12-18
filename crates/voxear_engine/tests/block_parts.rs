@@ -108,23 +108,30 @@ fn a_lever_and_a_button_drive_the_doors_they_are_linked_to_and_the_links_are_sav
 }
 
 #[test]
-fn a_structure_puts_its_doors_down_turned_as_it_stands() {
+fn a_structure_puts_its_doors_down_turned_as_it_stands_and_links_its_lever_to_its_door() {
     use voxear_terrain::{
         blocks::{
             generate::BlockGenerate,
-            structure::{GroundFit, PaletteState, StructureDef, StructureModel},
+            structure::{GroundFit, ModelLink, PaletteState, StructureDef, StructureModel},
         },
         generate::{Preset, structures::Placement},
     };
-    // A hut 3 by 3 by 3 of planks, hollow, with a door in its north wall.
+    // A hut 3 by 3 by 3 of planks, hollow, with a door in its north wall and a lever in its south wall linked to it.
     let mut blocks = vec![1u16; 27];
     let index = |x: usize, y: usize, z: usize| (y * 3 + z) * 3 + x;
     blocks[index(1, 1, 1)] = 0;
     blocks[index(1, 2, 1)] = 0;
     blocks[index(1, 1, 0)] = 2;
     blocks[index(1, 2, 0)] = 3;
-    let palette = vec!["Blocks/Planks.block".into(), "Blocks/Door.block".into(), "Blocks/Door.block".into()];
+    blocks[index(1, 1, 2)] = 4;
+    let palette = vec![
+        "Blocks/Planks.block".into(),
+        "Blocks/Door.block".into(),
+        "Blocks/Door.block".into(),
+        "Blocks/Lever.block".into(),
+    ];
     let mut model = StructureModel::of([3, 3, 3], palette, &blocks);
+    model.links = vec![ModelLink { from: [1, 1, 2], to: [1, 1, 0] }];
     model.states = vec![
         PaletteState { entry: 2, state: BlockState { facing: BlockFacing::North, ..BlockState::default() } },
         PaletteState { entry: 3, state: BlockState { facing: BlockFacing::North, half: BlockHalf::Upper, ..BlockState::default() } },
@@ -171,6 +178,24 @@ fn a_structure_puts_its_doors_down_turned_as_it_stands() {
     ways.sort_by_key(|way| way.index());
     ways.dedup();
     assert!(ways.len() >= 2, "turned as their huts are: {ways:?}");
+    // Each hut's lever is linked to its door, two blocks across the hut, turned as the hut is.
+    let lever = |at: [i32; 3]| {
+        let kind = world.faces.get(usize::from(world.blocks.get(at)));
+        kind.is_some_and(|kind| kind.shape == voxear_terrain::blocks::block::BlockShape::Lever)
+    };
+    for (door, _) in &lower {
+        let from = world.links.iter().find(|(_, to)| to.contains(door)).map(|(from, _)| *from);
+        let from = from.unwrap_or_else(|| panic!("the door at {door:?} is driven: {:?}", world.links));
+        assert!(lever(from), "by its hut's lever at {from:?}");
+        let across = (0..3).map(|axis| (from[axis] - door[axis]).abs()).collect::<Vec<_>>();
+        assert!(across.contains(&2) && across.iter().sum::<i32>() == 2, "{from:?} to {door:?}");
+    }
+    // The lever opens the door.
+    let (door, _) = lower[0];
+    let from = *world.links.iter().find(|(_, to)| to.contains(door)).unwrap().0;
+    let entity = field(&game);
+    voxear_engine::blocks::use_block(&mut game.engine.world, &mut game.content, entity, from).unwrap();
+    assert!(state_at(&game, *door).open, "the lever opened its hut's door");
 }
 
 #[test]

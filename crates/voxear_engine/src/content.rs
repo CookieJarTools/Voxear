@@ -2020,8 +2020,13 @@ impl Content {
                 world.set_links(&pending.links);
                 return Ok(Arc::new(LoadedBlockWorld { world, base: Arc::default(), pending, file, derived }));
             }
-            let base = Arc::new(crate::blocks::ground(self, &file));
-            let world = crate::blocks::make(&drawn, &base, edits.as_ref());
+            let (base, links) = crate::blocks::ground_linked(self, &file);
+            let base = Arc::new(base);
+            let mut world = crate::blocks::make(&drawn, &base, edits.as_ref());
+            // The links of its structures, beside those saved.
+            for (from, to) in links {
+                world.link(from, to);
+            }
             Ok(Arc::new(LoadedBlockWorld { world, base, pending: Arc::default(), file, derived }))
         });
         let found = found.map_err(|error| tracing::warn!("could not read the world of blocks {guid}: {error:#}")).ok();

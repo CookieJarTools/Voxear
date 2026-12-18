@@ -25,7 +25,14 @@
 //! entry = 2
 //! facing = "east"
 //! half = "upper"
+//!
+//! [[model.links]]                                     # a lever or a part of a circuit driving a block, from its corner
+//! from = [1, 1, 0]
+//! to = [2, 1, 0]
 //! ```
+//!
+//! A model's links are added to the world's as each structure is built
+//! into its chunks (see [`collecting_links`]), turned with it.
 //!
 //! A structure placed turned turns each block's state with it (see
 //! [`WorldStructures::turns`]): a door facing east in a house turned a
@@ -36,7 +43,7 @@
 //! else, so a chunk made alone builds the part of a structure that reaches
 //! it exactly as it is built among its neighbours.
 
-use std::sync::Arc;
+use std::{cell::RefCell, sync::Arc};
 
 use serde::{Deserialize, Serialize};
 
@@ -99,6 +106,60 @@ pub struct StructureModel {
     /// its place in the palette from 1: a door's way and half, a stair's.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub states: Vec<PaletteState>,
+    /// What its levers, buttons and circuit parts drive, from one of its
+    /// blocks to another, counted from its corner as its blocks are.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub links: Vec<ModelLink>,
+}
+
+/// A link in a structure's model: the block at `from` drives the block at
+/// `to`, each counted from the model's corner along x, up and along z.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ModelLink {
+    pub from: [u32; 3],
+    pub to: [u32; 3],
+}
+
+impl ModelLink {
+    /// Its two ends from the model's middle, as its blocks are built (see
+    /// [`model_pieces`]); none where either lies outside `size`.
+    pub fn centred(&self, size: [u32; 3]) -> Option<([i32; 3], [i32; 3])> {
+        let inside = |at: [u32; 3]| (0..3).all(|axis| at[axis] < size[axis]);
+        if !inside(self.from) || !inside(self.to) {
+            return None;
+        }
+        let [sx, _, sz] = size.map(|v| v as i32);
+        let centre = |at: [u32; 3]| [at[0] as i32 - sx / 2, at[1] as i32, at[2] as i32 - sz / 2];
+        Some((centre(self.from), centre(self.to)))
+    }
+}
+
+/// A link between two blocks of a world, from the one that drives.
+pub type BuiltLink = ([i32; 3], [i32; 3]);
+
+thread_local! {
+    /// The links of the structures built on this thread, while they are
+    /// being collected.
+    static BUILT_LINKS: RefCell<Option<Vec<BuiltLink>>> = const { RefCell::new(None) };
+}
+
+/// Runs `make` and gives back, beside what it made, the links of every
+/// structure it built into chunks on this thread whose driving block lies
+/// in those chunks: what a world's links take in as its chunks are made.
+pub fn collecting_links<R>(make: impl FnOnce() -> R) -> (R, Vec<BuiltLink>) {
+    let outer = BUILT_LINKS.with(|links| links.replace(Some(Vec::new())));
+    let made = make();
+    let links = BUILT_LINKS.with(|links| links.replace(outer)).unwrap_or_default();
+    (made, links)
+}
+
+fn built_link(link: BuiltLink) {
+    BUILT_LINKS.with(|links| {
+        if let Some(links) = links.borrow_mut().as_mut() {
+            links.push(link);
+        }
+    });
 }
 
 /// The state a structure's palette entry is placed in (see
@@ -126,7 +187,7 @@ impl StructureModel {
             runs.push_str(&format!("{count}:{entry}"));
             at += count;
         }
-        Self { size, palette, runs, states: Vec::new() }
+        Self { size, palette, runs, states: Vec::new(), links: Vec::new() }
     }
 
     /// The state its palette entry `entry` (from 1) is placed in, where it
@@ -403,6 +464,9 @@ pub struct WorldStructures {
     /// What each structure of the list was read from, in the same order,
     /// where whoever read them says: for scripts to name them.
     pub sources: Vec<StructureSource>,
+    /// The links of each structure of the list, in the same order, from
+    /// its model's middle (see [`ModelLink::centred`]): none past the end.
+    pub links: Vec<Vec<BuiltLink>>,
 }
 
 /// The files a structure of a world was read from: its `.structure`'s
@@ -1812,7 +1876,9 @@ fn build_in_regions(
                     continue;
                 }
                 let kept = (site, *block, layout.as_deref());
-                build_site(&mut set, structures, structure, &ground, kept, (first, end), (bottom, under), feet);
+                let links = structures.links.get(which).map_or(&[][..], Vec::as_slice);
+                let sites = (structure, links);
+                build_site(&mut set, structures, sites, &ground, kept, (first, end), (bottom, under), feet);
             }
         }
     }
@@ -1825,7 +1891,7 @@ fn build_in_regions(
 fn build_site(
     set: &mut dyn FnMut([i32; 3], BlockId),
     structures: &WorldStructures,
-    structure: &PlacedStructure,
+    (structure, links): (&PlacedStructure, &[BuiltLink]),
     ground: &Ground,
     (site, block, layout): (&Site, [i32; 2], Option<&(Vec<Part>, Vec<[i32; 2]>)>),
     (first, end): ([i32; 2], [i32; 2]),
@@ -1886,6 +1952,19 @@ fn build_site(
         if !structures.turns.is_empty() && (part.turns % 4 != 0 || part.mirrored) {
             for (_, block) in &mut part.pieces {
                 *block = structures.turned_block(*block, part.turns, part.mirrored);
+            }
+        }
+        // A model's links, turned as it is, where what drives lies in these columns.
+        if part.house.is_none() {
+            let base = foot + 1 - part.sink;
+            for &(from, to) in links {
+                let [from, to] = [from, to].map(|at| {
+                    let [x, y, z] = turned(vec![(at, AIR)], part.turns, part.mirrored)[0].0;
+                    [part.at[0] + x, base + y, part.at[1] + z]
+                });
+                if within(from[0], from[2]) && from[1] >= bottom {
+                    built_link((from, to));
+                }
             }
         }
         build_part(&mut put, ground, &part, foot, under);
@@ -2130,9 +2209,10 @@ mod tests {
         assert_eq!(StructureDef::parse("").unwrap(), StructureDef::default());
         assert!(StructureDef::parse("grond = \"leave\"").is_err());
         // Runs that do not fill its size, or name an entry it has not, are no model.
-        let short = StructureModel { size: [2, 2, 2], palette: vec!["a".into()], runs: "7:1".into(), states: Vec::new() };
+        let short = StructureModel { size: [2, 2, 2], palette: vec!["a".into()], runs: "7:1".into(), ..Default::default() };
         assert_eq!(short.blocks(), None);
-        let unknown = StructureModel { size: [2, 2, 2], palette: vec!["a".into()], runs: "8:2".into(), states: Vec::new() };
+        let unknown =
+            StructureModel { size: [2, 2, 2], palette: vec!["a".into()], runs: "8:2".into(), ..Default::default() };
         assert_eq!(unknown.blocks(), None);
     }
 
@@ -2301,6 +2381,53 @@ mod tests {
         assert!(kept.iter().any(|at| at[0] < 112), "trees within the town");
         assert!(!kept.iter().any(|at| at[0] > 140), "none out of it");
         assert!(trees(vec![town], Vec::new()).is_empty(), "within a tag no area has: none");
+    }
+
+    #[test]
+    fn a_models_links_are_collected_turned_with_it_from_the_column_its_driving_block_is_built_in() {
+        // The hut's links, from a block of its wall on each of two sides to the opposite wall, from its corner.
+        let mut structures = hut_and_trees();
+        let links = [ModelLink { from: [0, 1, 2], to: [4, 1, 2] }, ModelLink { from: [2, 2, 0], to: [2, 2, 4] }];
+        let text = StructureModel { links: links.to_vec(), ..StructureModel::default() };
+        let read: StructureModel = toml::from_str(&toml::to_string(&text).unwrap()).unwrap();
+        assert_eq!(read.links, links, "written and read back");
+        assert_eq!(ModelLink { from: [5, 0, 0], to: [0, 0, 0] }.centred([5, 4, 5]), None, "past its size");
+        structures.links = vec![links.iter().filter_map(|link| link.centred([5, 4, 5])).collect()];
+        let world = Preset::RollingHills.world();
+        let at = (1.0, [0.0, 0.0], -4, false);
+        let mut all: Vec<(BuiltLink, [i32; 2], Vec<([i32; 3], Chunk)>)> = Vec::new();
+        let mut columns = Vec::new();
+        for i in 0..16 {
+            let column = [i % 4 - 2, i / 4 - 2];
+            let (chunks, links) = collecting_links(|| {
+                let mut chunks = Vec::new();
+                build(&mut chunks, &structures, &world, None, at, column, 2, None);
+                chunks
+            });
+            columns.push((column, chunks.clone()));
+            all.extend(links.into_iter().map(|link| (link, column, chunks.clone())));
+        }
+        assert!(all.len() >= 4, "two for each hut: {}", all.len());
+        let block_at = |at: [i32; 3]| {
+            let column = [at[0].div_euclid(32), at[2].div_euclid(32)];
+            let chunks = &columns.iter().find(|(c, _)| *c == column)?.1;
+            let key = [column[0], at[1].div_euclid(32), column[1]];
+            let chunk = &chunks.iter().find(|(k, _)| *k == key)?.1;
+            Some(chunk.get(at[0].rem_euclid(32) as u32, at[1].rem_euclid(32) as u32, at[2].rem_euclid(32) as u32))
+        };
+        for ((from, to), column, _) in &all {
+            // From the column it was built in, a wall block to a wall block four across, level or a block up.
+            assert_eq!([from[0].div_euclid(32), from[2].div_euclid(32)], *column);
+            assert_eq!(block_at(*from), Some(5), "{from:?} is the hut's wall");
+            if let Some(block) = block_at(*to) {
+                assert_eq!(block, 5, "{to:?} too");
+            }
+            let across: Vec<i32> = (0..3).map(|axis| (to[axis] - from[axis]).abs()).collect();
+            assert!(across[1] == 0 && across.iter().sum::<i32>() == 4, "{from:?} to {to:?}");
+        }
+        // Not collected, nothing is kept.
+        let (_, none) = collecting_links(|| ());
+        assert!(none.is_empty());
     }
 
     #[test]

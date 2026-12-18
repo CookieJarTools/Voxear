@@ -418,6 +418,9 @@ enum Finished {
         chunks: Vec<([i32; 3], Chunk)>,
         meshes: Vec<([i32; 3], ChunkMesh)>,
         built: u64,
+        /// The links of the structures built into a column of its own
+        /// blocks, from a block in it.
+        links: Vec<super::structure::BuiltLink>,
     },
     /// A near column's chunks' faces and light, a world of cubes', and the
     /// chunks round it they were made from.
@@ -957,8 +960,11 @@ impl BlockStreamer {
                     self.fine.insert(at, meshes);
                     changed = true;
                 }
-                Finished::Made { level: 0, at, chunks, built, .. } => {
+                Finished::Made { level: 0, at, chunks, built, links, .. } => {
                     self.asked.remove(&(0, at));
+                    for (from, to) in links {
+                        world.link(from, to);
+                    }
                     let remade = self.stale.remove(&(0, at));
                     // Made under world layers other than those now: kept, and made again.
                     if made.contains(at) && self.making.as_ref().is_some_and(|making| making.made_stamp(0) != built) {
@@ -1514,8 +1520,12 @@ impl BlockStreamer {
                 built.chunks.extend(pending.chunks.iter().filter(|(key, _)| under(key)).map(|(k, c)| (*k, c.clone())));
             }
             let stamp = making.made_stamp(if fine { FINE } else { level });
+            // A column of its own blocks takes in the links of the structures built into it.
+            let built_links = making.generate.built.as_ref().is_some_and(|built| built.links.iter().any(|l| !l.is_empty()));
+            let linked = level == 0 && !fine && built_links;
             let job = move || {
                 if latest.load(Ordering::Acquire) == number {
+                    let mut links = Vec::new();
                     // As it was made before, with what is built on it, where it was kept made from the same things.
                     let kept = far_tiles.as_deref().map(|folder| (folder, making.kept_stamp(level, at)));
                     let read = kept.and_then(|(folder, stamp)| {
@@ -1539,6 +1549,14 @@ impl BlockStreamer {
                         };
                         far_chunks(&tile, making.file.smooth)
                     } else if let Some(chunks) = read.and_then(|bytes| super::kept::chunks_from_bytes(&bytes).ok()) {
+                        // Kept chunks hold no links: those of the structures built into them are found again.
+                        if linked {
+                            let (file, generate, world) = (&making.file, &making.generate, &making.world);
+                            links = super::structure::collecting_links(|| {
+                                column_chunks_asking(file, generate, world, 0, at, None)
+                            })
+                            .1;
+                        }
                         chunks
                     } else {
                         // What is built into a ring this near is built into the tile its ground would be, and put
@@ -1546,8 +1564,12 @@ impl BlockStreamer {
                         let builds = level > 0 && making.built_from().is_some_and(|first| first <= level);
                         let (file, generate, world) = (&making.file, &making.generate, &making.world);
                         let mut asked = None;
-                        let mut chunks =
-                            column_chunks_asking(file, generate, world, level, at, builds.then_some(&mut asked));
+                        let (mut chunks, built_links) = super::structure::collecting_links(|| {
+                            column_chunks_asking(file, generate, world, level, at, builds.then_some(&mut asked))
+                        });
+                        if linked {
+                            links = built_links;
+                        }
                         if builds {
                             let bare = far_tile_from(file, generate, world, level, at, asked);
                             let mut built = bare.clone();
@@ -1591,7 +1613,7 @@ impl BlockStreamer {
                             .collect()
                     };
                     let level = if fine { FINE } else { level };
-                    let _ = send.send(Finished::Made { number, level, at, chunks, meshes, built: stamp });
+                    let _ = send.send(Finished::Made { number, level, at, chunks, meshes, built: stamp, links });
                 }
                 for count in counts {
                     count.fetch_sub(1, Ordering::AcqRel);

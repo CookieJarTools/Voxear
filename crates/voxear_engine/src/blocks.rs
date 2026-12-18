@@ -90,8 +90,17 @@ pub fn generator(content: &mut Content, file: &BlockFile) -> Option<Arc<WorldGen
 
 /// The ground `file` makes, by its generator where it has one.
 pub fn ground(content: &mut Content, file: &BlockFile) -> BlockMap {
+    ground_linked(content, file).0
+}
+
+/// [`ground`], and the links of the structures built into it, from the
+/// block that drives to the block it drives.
+pub fn ground_linked(
+    content: &mut Content,
+    file: &BlockFile,
+) -> (BlockMap, Vec<voxear_terrain::blocks::structure::BuiltLink>) {
     let generator = generator(content, file);
-    file.make_ground(generator.as_deref())
+    file.make_ground_linked(generator.as_deref())
 }
 
 /// A world of blocks' file with every entry naming a block given that
@@ -653,8 +662,10 @@ pub fn with_structures(content: &mut Content, file: &BlockFile) -> BlockFile {
         biomes.iter().map(|reference| content.biome(reference).map(|(guid, _)| guid)).collect();
     let mut list = Vec::new();
     let mut sources = Vec::new();
+    let mut links = Vec::new();
     let mut turns = Turns::new();
     for reference in &references {
+        let mut linked = Vec::new();
         // Each file named by its GUID where the project knows it, so scripts compare them as their fields hold them.
         let guid_of = |content: &Content, named: &str| match content.parse(named).ok().and_then(|found| found.guid()) {
             Some(guid) => guid.to_string(),
@@ -674,6 +685,7 @@ pub fn with_structures(content: &mut Content, file: &BlockFile) -> BlockFile {
                 let numbers = number_model(content, &mut file, reference, model, &mut turns);
                 let blocks =
                     entries.iter().map(|&entry| if entry == 0 { 0 } else { numbers[usize::from(entry) - 1] }).collect();
+                linked = model.links.iter().filter_map(|link| link.centred(model.size)).collect();
                 StructureBlocks::Model { size: model.size, blocks }
             }
             (None, Some(plant)) => {
@@ -850,9 +862,10 @@ pub fn with_structures(content: &mut Content, file: &BlockFile) -> BlockFile {
             blocks,
             biomes: in_biomes,
         });
+        links.push(linked);
     }
     if let Some(generate) = file.generate.as_mut() {
-        generate.built = Some(Arc::new(WorldStructures { list, turns, sources }));
+        generate.built = Some(Arc::new(WorldStructures { list, turns, sources, links }));
     }
     // And what those blocks show as while covered.
     with_covered(content, &mut file);

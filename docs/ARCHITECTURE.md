@@ -5021,6 +5021,13 @@ placed state does not face. A door is driven by a circuit only where a part past
 levers are linked to keep their old toggling. Waits are the moment's, not saved: a world loaded mid-delay settles
 again from the next change.
 
+**Links in structures.** A structure's `[[model.links]]` are numbered with it (`WorldStructures::links`, centred
+like its pieces). Generation runs on worker threads and gives back only chunks, so `build_site` hands each link, turned
+with its site, to a thread-local collector (`structure::collecting_links`) where its driving block lies in the column
+being built; whoever makes columns of a world's own blocks wraps the call and adds what it collects with
+`BlockWorld::link`: `generate_linked` for a bounded world at load, the streamer's level-0 jobs for an endless one
+(a column read from the far cache is generated again for its links alone, only where the world's structures have any).
+
 **Climbing.** Physics knows nothing of blocks, so before each step `voxear_engine::climbing::hold` looks at the
 blocks round each Character Controller but those Nav Agents and Block Mobs walk, which climb by their ways (its
 feet, its middle, and a little past each side) and says through

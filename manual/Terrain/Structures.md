@@ -336,9 +336,22 @@ half = "upper"
 
 A structure placed turned, as a town turns each house to face its street, turns each block's way with it, and one placed mirrored hangs its doors on the other side.
 
+## Levers and circuits in a structure
+
+A structure's levers, buttons, pressure plates and other [[Blocks#Signals|circuit parts]] can drive its doors and trap doors as soon as it stands. Under `[[model.links]]`, give the block that drives and the block it drives, each counted from the model's corner along x, up and along z, as its blocks are:
+
+```toml
+[[model.links]]
+from = [1, 1, 4]   # the lever in the back wall
+to = [1, 1, 0]     # the door in the front
+```
+
+Each link is turned and mirrored with the structure, and added to the world's own links as the structure is built, so a lever in a generated house opens its door. Links reach as far as any: 64 blocks each way, 64 from one block. They are kept with the world's links once it is saved.
+
 ## Not yet
 
-- A structure's levers and buttons are not linked to its doors. Link them from a script once it stands.
+- A house of a town keeps no links of its own model yet; a lone structure does.
+- A link of a structure taken away comes back when the world is loaded again, while its lever has no other link.
 
 - A dungeon in its own dimension keeps no changes once its dimension is let go: dig in it, walk away, and it is whole again. It does not grow deeper yet, and does not break into caves.
 

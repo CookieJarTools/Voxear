@@ -805,10 +805,19 @@ impl BlockFile {
     /// generated and the generator could be found, else flat. Blocks naming
     /// no kind it has are left out.
     pub fn make_ground(&self, generator: Option<&crate::generate::WorldGen>) -> BlockMap {
+        self.make_ground_linked(generator).0
+    }
+
+    /// [`BlockFile::make_ground`], and the links of the structures its
+    /// generator built into it.
+    pub fn make_ground_linked(
+        &self,
+        generator: Option<&crate::generate::WorldGen>,
+    ) -> (BlockMap, Vec<super::structure::BuiltLink>) {
         if let (Some(generate), Some(world)) = (&self.generate, generator) {
-            return super::generate::generate(self, generate, world);
+            return super::generate::generate_linked(self, generate, world);
         }
-        self.flat_ground()
+        (self.flat_ground(), Vec::new())
     }
 
     /// Its flat ground's blocks.

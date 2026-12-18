@@ -417,6 +417,12 @@ float3 particleHeat(float temperature)
 [shader("fragment")]
 float4 particleFragment(ParticleOut input) : SV_Target0
 {
+    return particleShade(input);
+}
+
+// What particleFragment draws, premultiplied by its alpha, which is 0 for one that adds its light.
+float4 particleShade(ParticleOut input)
+{
     Frame* frame = push.frame;
     float edge = dot(input.corner, input.corner);
     float3 tint = 1.0;

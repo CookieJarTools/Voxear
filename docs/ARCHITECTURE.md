@@ -4208,6 +4208,19 @@ are already drawn the farthest first, a sort the size of one system fits in a wo
 between, and what costs is only what needs it. Particles of two systems that overlap still draw a system at a
 time. `ParticleSorting(false)` turns it off, for comparing.
 
+**Blending in any order** *(implemented)*. Sorting is right within a system of up to 2,048 particles, but not
+across systems that overlap, nor for bigger ones. A flat Alpha system with **Any Order** is neither sorted nor
+halved: after the half-size particles and before the rest, its particles are drawn into two targets of their own,
+with the same vertex shaders and `particleAnyOrderFragment`. The first (RGBA32F, so many bright puffs cannot
+overflow it) adds up each one's premultiplied colour and alpha times a weight; the second (R16F, cleared to 1)
+is multiplied by one less each alpha, the light let through. `Blend::WeightedSum` sets the two attachments'
+blending. A pass then lays them over the scene: the weighted colour, sum over its alpha, as much as all but the
+light let through. The weight falls with the fourth power of the view's depth over 50 m, within 0.01 to 3,000, so
+a near puff counts for more than many far ones. Chose the weighted sum over per-pixel lists or depth peeling: one
+pass and fixed memory, and for soft smoke the softer look where a near puff stands over a far one hardly shows.
+Puffs metres apart in a crowd show that softening most. `ParticleAnyOrder(true)` puts every Alpha system in any
+order, `false` none, for comparing.
+
 **Fast particles and TAA** *(implemented)*. Flat particles write no motion and no depth, so TAA reprojects the
 history behind a spark from where the scene was, without it: a fast spark fades to a faint dot, or with the camera
 moving leaves a smear along its way. After the step, when TAA is on, a compute pass (`particles.slang`'s `motionMain`,

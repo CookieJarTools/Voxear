@@ -665,6 +665,8 @@ pub enum Prop {
     /// far one takes a coarser LOD.
     ParticleCastShadows,
     ParticleMeshLodBias,
+    /// Flat Alpha particles blended in any order rather than sorted.
+    ParticleAnyOrder,
     /// Drawn flat: how dark a shadow its particles cast in the sun.
     ParticleShadowDensity,
     ParticleTrails,
@@ -1433,6 +1435,7 @@ impl Prop {
             | Prop::ParticleLightRange
             | Prop::ParticleMesh
             | Prop::ParticleCastShadows
+            | Prop::ParticleAnyOrder
             | Prop::ParticleMeshLodBias
             | Prop::ParticleShadowDensity
             | Prop::ParticleTrails
@@ -1946,6 +1949,7 @@ impl Prop {
             Prop::ParticleLightRange => "light_range",
             Prop::ParticleMesh => "mesh",
             Prop::ParticleCastShadows => "cast_shadows",
+            Prop::ParticleAnyOrder => "any_order",
             Prop::ParticleMeshLodBias => "mesh_lod_bias",
             Prop::ParticleShadowDensity => "shadow_density",
             Prop::ParticleTrails => "trails",
@@ -2953,6 +2957,10 @@ pub fn props(world: &World, entity: Entity, part: &Part, types: &ScriptTypes) ->
                 Prop::ParticleLit,
                 Prop::ParticleMesh,
             ];
+            if system.blend == ParticleBlend::Alpha && system.mesh.is_none() {
+                let after_blend = props.iter().position(|row| *row == Prop::ParticleBlend).map_or(0, |at| at + 1);
+                props.insert(after_blend, Prop::ParticleAnyOrder);
+            }
             if system.mesh.is_some() {
                 props.extend([Prop::ParticleCastShadows, Prop::ParticleMeshLodBias]);
             } else if system.blend != ParticleBlend::Distortion {
@@ -3472,6 +3480,7 @@ pub fn label(prop: &Prop) -> String {
         Prop::ParticleLightRange => "Light Range",
         Prop::ParticleMesh => "Mesh",
         Prop::ParticleCastShadows => "Cast Shadows",
+        Prop::ParticleAnyOrder => "Any Order",
         Prop::ParticleMeshLodBias => "Mesh LOD Bias",
         Prop::ParticleShadowDensity => "Shadow Density",
         Prop::ParticleTrails => "Trails",
@@ -4719,6 +4728,7 @@ pub fn get(game: &Game, types: &ScriptTypes, entity: Entity, prop: &Prop) -> Opt
         | Prop::ParticleMotionVectors
         | Prop::ParticleMotionStrength
         | Prop::ParticleCastShadows
+        | Prop::ParticleAnyOrder
         | Prop::ParticleMeshLodBias
         | Prop::ParticleShadowDensity
         | Prop::ParticleStretch
@@ -7555,6 +7565,7 @@ fn particle_value(system: &ParticleSystem, prop: &Prop) -> Option<Value> {
         Prop::ParticleMotionVectors => Value::Toggle(system.motion_vectors),
         Prop::ParticleMotionStrength => Value::Number(system.motion_strength),
         Prop::ParticleCastShadows => Value::Toggle(system.cast_shadows),
+        Prop::ParticleAnyOrder => Value::Toggle(system.any_order),
         Prop::ParticleMeshLodBias => Value::Number(system.mesh_lod_bias),
         Prop::ParticleShadowDensity => Value::Number(system.shadow_density),
         Prop::ParticleStretch => Value::Number(system.stretch),
@@ -7664,6 +7675,7 @@ fn set_particle(system: &mut ParticleSystem, prop: &Prop, value: Value) {
         (Prop::ParticleMotionVectors, Value::Toggle(on)) => system.motion_vectors = on,
         (Prop::ParticleMotionStrength, Value::Number(n)) => system.motion_strength = n.clamp(0.0, 4.0),
         (Prop::ParticleCastShadows, Value::Toggle(on)) => system.cast_shadows = on,
+        (Prop::ParticleAnyOrder, Value::Toggle(on)) => system.any_order = on,
         (Prop::ParticleMeshLodBias, Value::Number(n)) => system.mesh_lod_bias = n.clamp(0.0, 8.0),
         (Prop::ParticleShadowDensity, Value::Number(n)) => system.shadow_density = n.clamp(0.0, 1.0),
         (Prop::ParticleStretch, Value::Number(n)) => system.stretch = n.max(0.0),
@@ -8325,6 +8337,10 @@ mod tests {
         assert!(set_component(&mut world, entity, &Prop::ParticleTrailTime, Value::Number(-2.0)));
         assert_eq!(world.get::<ParticleSystem>(entity).unwrap().trail_time, 0.01);
         assert!(world.get::<ParticleSystem>(entity).unwrap().simulated_for().contains(&"Trails"));
+        // Alpha and flat, blended in any order if asked.
+        assert!(shown(&world).contains(&Prop::ParticleAnyOrder));
+        assert!(set_component(&mut world, entity, &Prop::ParticleAnyOrder, Value::Toggle(true)));
+        assert!(world.get::<ParticleSystem>(entity).unwrap().blends_in_any_order());
         // Flat, its shadow's density, 0 to 1.
         assert!(shown(&world).contains(&Prop::ParticleShadowDensity));
         assert!(set_component(&mut world, entity, &Prop::ParticleShadowDensity, Value::Number(3.0)));
@@ -8338,6 +8354,7 @@ mod tests {
         let system = world.get::<ParticleSystem>(entity).unwrap();
         assert!(!system.cast_shadows && system.mesh_lod_bias == 0.0, "no shadows, and the whole mesh however far");
         assert!(!rows.contains(&Prop::ParticleShadowDensity), "a mesh casts whole or not at all");
+        assert!(!rows.contains(&Prop::ParticleAnyOrder), "meshes hide one another by depth");
         assert!(![Prop::ParticleTexture, Prop::ParticleTiles, Prop::ParticleStretch, Prop::ParticleSoftness].iter().any(|row| rows.contains(row)));
         world.get_mut::<ParticleSystem>(entity).unwrap().effect = Some(EffectRef::Builtin(Starter::Explosion));
         assert_eq!(shown(&world), [Prop::ParticleEffect], "its own settings are not used");

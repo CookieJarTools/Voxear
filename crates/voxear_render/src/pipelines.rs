@@ -13,6 +13,9 @@ use voxear_rhi::{Bindless, Blend, Gpu, GraphicsPipelineDesc, PipelineJob, Shader
 
 use crate::{atmosphere::TABLE_FORMAT, hot_reload::ShaderSet, volumetric::VOLUME_FORMAT};
 
+/// The fragment shader of particles blended in any order.
+const ANY_ORDER: &std::ffi::CStr = c"particleAnyOrderFragment";
+
 pub const HDR_FORMAT: vk::Format = vk::Format::R16G16B16A16_SFLOAT;
 pub const DEPTH_FORMAT: vk::Format = vk::Format::D32_SFLOAT;
 pub const PYRAMID_FORMAT: vk::Format = vk::Format::R32_SFLOAT;
@@ -229,6 +232,13 @@ pub struct Pipelines {
     pub decal_glow: vk::Pipeline,
     /// Lays the particles drawn at half size over the scene.
     pub particle_composite: vk::Pipeline,
+    /// Alpha particles blended in any order: quads, tails and ribbons, into
+    /// a weighted sum and what light gets through, and that laid over the
+    /// scene.
+    pub particles_any_order: vk::Pipeline,
+    pub particle_trails_any_order: vk::Pipeline,
+    pub particle_ribbon_any_order: vk::Pipeline,
+    pub particle_any_order_composite: vk::Pipeline,
     /// Particles drawn as Distortion, and the world's Distortions, each
     /// adding to the frame's distortion image (see `distortion`).
     pub particle_distortion: vk::Pipeline,
@@ -1549,6 +1559,35 @@ impl Pipelines {
                 )
             })?,
             // The sea's spray: particles that read the waves and the foam, so with the sea's shaders.
+            particles_any_order: graphics(&GraphicsPipelineDesc {
+                color_formats: &crate::particles::ANY_ORDER_FORMATS,
+                cull: vk::CullModeFlags::NONE,
+                blend: Blend::WeightedSum,
+                ..GraphicsPipelineDesc::new("Particles (any order)", particles, c"particleVertex", ANY_ORDER)
+            })?,
+            particle_trails_any_order: graphics(&GraphicsPipelineDesc {
+                color_formats: &crate::particles::ANY_ORDER_FORMATS,
+                cull: vk::CullModeFlags::NONE,
+                blend: Blend::WeightedSum,
+                ..GraphicsPipelineDesc::new("Particle trails (any order)", particles, c"trailVertex", ANY_ORDER)
+            })?,
+            particle_ribbon_any_order: graphics(&GraphicsPipelineDesc {
+                color_formats: &crate::particles::ANY_ORDER_FORMATS,
+                cull: vk::CullModeFlags::NONE,
+                blend: Blend::WeightedSum,
+                ..GraphicsPipelineDesc::new("Particle ribbon (any order)", particles, c"ribbonVertex", ANY_ORDER)
+            })?,
+            particle_any_order_composite: graphics(&GraphicsPipelineDesc {
+                color_formats: hdr,
+                cull: vk::CullModeFlags::NONE,
+                blend: Blend::Premultiplied,
+                ..GraphicsPipelineDesc::new(
+                    "Particles (any order) over the scene",
+                    particles,
+                    c"particleScreenVertex",
+                    c"particleAnyOrderCompositeFragment",
+                )
+            })?,
             particle_composite: graphics(&GraphicsPipelineDesc {
                 color_formats: hdr,
                 cull: vk::CullModeFlags::NONE,
@@ -1855,6 +1894,10 @@ impl Pipelines {
             self.decals,
             self.decal_glow,
             self.particle_composite,
+            self.particles_any_order,
+            self.particle_trails_any_order,
+            self.particle_ribbon_any_order,
+            self.particle_any_order_composite,
             self.particle_distortion,
             self.distortion,
             self.sea_spray,

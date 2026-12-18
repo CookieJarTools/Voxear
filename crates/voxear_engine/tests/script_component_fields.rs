@@ -51,6 +51,7 @@ public sealed class Reaching : SystemBase
 			sparks.CastShadows = false;
 			sparks.MeshLodBias = 2f;
 			sparks.ShadowDensity = 0.6f;
+			sparks.AnyOrder = true;
 			sparks.HitDecal = new HitDecal { Picture = DecalPicture.Hole, Size = new Vector2(0.1f, 0.2f), Glow = 3f };
 			var mark = Obj.Instantiate(lamp).AddDecal();
 			mark.Picture = DecalPicture.Splat;
@@ -195,7 +196,7 @@ fn a_script_sets_the_fields_the_inspector_has() {
     );
     assert_eq!(sparks.map(|system| (system.motion_vectors, system.motion_strength)), Some((true, 2.5)));
     assert_eq!(sparks.map(|system| (system.cast_shadows, system.mesh_lod_bias)), Some((false, 2.0)));
-    assert_eq!(sparks.map(|system| system.shadow_density), Some(0.6));
+    assert_eq!(sparks.map(|system| (system.shadow_density, system.any_order)), Some((0.6, true)));
     let hit = sparks.and_then(|system| system.hit_decal).expect("a hit decal");
     let builtin = |decal| voxear_render::DecalPicture::Builtin(decal);
     assert_eq!((hit.picture, hit.size, hit.glow), (builtin(voxear_render::BuiltinDecal::Hole), [0.1, 0.2], 3.0));

@@ -6962,6 +6962,68 @@ fn mesh_particles_cast_the_suns_shadows_in_pages_and_cascades() {
     }
 }
 
+/// A red puff and a blue one, the red `red_near` the camera and the blue
+/// behind it or the other way round, over the sky; blended in any order if
+/// `any_order`.
+fn any_order_render(red_near: bool, any_order: bool) -> Option<Vec<u8>> {
+    use voxear_render::{EmitShape, ParticlePlayback, ParticleSystem};
+    let mut renderer = renderer()?;
+    let mut world = World::new();
+    world.spawn((Camera::default(), Transform::from_position(Vec3::new(0.0, 0.0, -6.0))));
+    let puff = |color: [f32; 4]| ParticleSystem {
+        shape: EmitShape::Point,
+        rate: 0.0,
+        burst: 1,
+        looping: false,
+        duration: 100.0,
+        lifetime: [100.0, 100.0],
+        speed: [0.0, 0.0],
+        size: [3.0, 3.0],
+        gravity: 0.0,
+        spin: 0.0,
+        lit: false,
+        color,
+        color_end: color,
+        any_order,
+        ..ParticleSystem::default()
+    };
+    let mut time = 10.0;
+    let (red_z, blue_z) = if red_near { (0.0, 2.0) } else { (2.0, 0.0) };
+    for (color, z) in [([1.0, 0.05, 0.05, 0.9], red_z), ([0.05, 0.05, 1.0, 0.9], blue_z)] {
+        let at = Transform::from_position(Vec3::new(0.0, 0.0, z));
+        world.spawn((puff(color), ParticlePlayback { started: time, stopped: None }, at));
+    }
+    world.insert_resource(steady_post());
+    run(&mut renderer, &world, &mut time, 6);
+    Some(renderer.read_pixels().unwrap().2)
+}
+
+#[test]
+fn alpha_particles_blended_in_any_order_show_the_nearest_most() {
+    let Some(sorted) = any_order_render(true, false) else { return };
+    let red_near = any_order_render(true, true).unwrap();
+    let blue_near = any_order_render(false, true).unwrap();
+    keep_image("any order red near.png", &red_near);
+    keep_image("any order blue near.png", &blue_near);
+    keep_image("any order sorted.png", &sorted);
+    // The middle of the picture, where both puffs lie over each other.
+    let middle = |pixels: &[u8]| {
+        let at = (180 * 640 + 320) * 4;
+        [pixels[at], pixels[at + 1], pixels[at + 2]].map(i32::from)
+    };
+    let [r, _, b] = middle(&red_near);
+    assert!(r > b + 40, "the red puff in front shows most: {:?}", middle(&red_near));
+    let [r, _, b] = middle(&blue_near);
+    assert!(b > r + 40, "the blue puff in front shows most: {:?}", middle(&blue_near));
+    // About as the same two drawn the farthest first look.
+    let [sr, _, sb] = middle(&sorted);
+    let [r, _, b] = middle(&red_near);
+    let close = (sr - r).abs() < 70 && (sb - b).abs() < 70;
+    assert!(close, "{:?} against sorted {:?}", middle(&red_near), middle(&sorted));
+    // Nothing drawn round them, where the sky shows.
+    assert_eq!(red_near[..640 * 4 * 10], sorted[..640 * 4 * 10], "the sky above them as it was");
+}
+
 /// The floor of `mesh_shadow_render`'s scene under a few flat smoke puffs
 /// over it, with `density` their Shadow Density; with TAA if `taa`.
 fn flat_shadow_render(sun: voxear_render::SunShadows, density: f32, taa: bool) -> Option<Vec<u8>> {

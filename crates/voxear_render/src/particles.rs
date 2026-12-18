@@ -456,6 +456,12 @@ pub struct ParticleSystem {
     /// Drawn as a mesh, whether its particles cast the sun's shadows.
     #[serde(skip_serializing_if = "is_true")]
     pub cast_shadows: bool,
+    /// Alpha particles blended in any order, rather than the farthest
+    /// first: right however many there are and however they cross one
+    /// another or other systems drawn so, though a little softer where a
+    /// near one stands over far ones.
+    #[serde(skip_serializing_if = "is_false")]
+    pub any_order: bool,
     /// Drawn flat, how dark a shadow its particles cast in the sun, as a
     /// share of how much they cover: 0 casts none, 1 as dark as they look.
     #[serde(skip_serializing_if = "is_zero")]
@@ -1133,6 +1139,7 @@ impl Default for ParticleSystem {
             mesh: None,
             cast_shadows: true,
             shadow_density: 0.0,
+            any_order: false,
             mesh_lod_bias: 1.0,
             effect: None,
             graph: None,
@@ -1275,6 +1282,12 @@ impl ParticleSystem {
         }
     }
 
+    /// Whether its particles are blended in any order: Any Order on, for
+    /// flat Alpha particles.
+    pub fn blends_in_any_order(&self) -> bool {
+        self.any_order && self.blend == ParticleBlend::Alpha && self.mesh.is_none()
+    }
+
     pub fn largest(&self) -> f32 {
         let grown = match self.size_curve.keys() {
             [] => self.size_end.max(1.0),
@@ -1346,8 +1359,11 @@ pub struct Drawn {
     /// Marked where it moves fast across the screen, for TAA (see
     /// [`record_motion`]).
     pub hinted: bool,
-    /// Drawn as meshes that cast the sun's shadows.
+    /// Casting the sun's shadows.
     pub shadows: bool,
+    /// Blended in any order, into targets of their own laid over the scene
+    /// (see [`ParticleSystem::any_order`]); never sorted nor halved.
+    pub any_order: bool,
 }
 
 /// The most particles a system has for them to be sorted, and the most
@@ -1362,7 +1378,7 @@ pub const SORTED_SYSTEMS: u32 = 32;
 /// particles were sent out.
 pub fn sorts(drawn: &Drawn, additive: bool) -> bool {
     let flat = drawn.mesh.is_none() && drawn.trails != ParticleTrails::Ribbon && !drawn.distorts;
-    flat && !additive && (2..=MOST_SORTED).contains(&drawn.count)
+    flat && !additive && !drawn.any_order && (2..=MOST_SORTED).contains(&drawn.count)
 }
 
 /// Whether soft particles large on screen are drawn at half size: a
@@ -1375,6 +1391,12 @@ pub struct ParticleHalfSize(pub bool);
 /// they do.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ParticleSorting(pub bool);
+
+/// Every Alpha system's flat particles blended in any order, or none, in
+/// place of each system's own Any Order: a resource of the world, for
+/// comparing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ParticleAnyOrder(pub bool);
 
 /// Whether TAA is told where flat particles move fast across the screen,
 /// so it keeps less of its history there and they leave no smear behind
@@ -1549,7 +1571,9 @@ pub(crate) fn gather(
             let distorts = system.blend == ParticleBlend::Distortion && mesh.is_none();
             let shadows = system.casts_shadows() && (system.mesh.is_none() || mesh.is_some());
             let flat = mesh.is_none() && system.trails == ParticleTrails::Off && system.softness > 0.0;
-            let half = halving && flat && !distorts && system.largest() > HALF_SIZE_FROM * distance.sqrt().max(1.0);
+            let any_order = system.blends_in_any_order();
+            let large = system.largest() > HALF_SIZE_FROM * distance.sqrt().max(1.0);
+            let half = halving && flat && !distorts && !any_order && large;
             let fog = system.fog_volume && system.blend == ParticleBlend::Alpha && flat;
             if !simulated {
                 if system.slots() > 0 {
@@ -1563,6 +1587,7 @@ pub(crate) fn gather(
                         fog,
                         hinted: false,
                         shadows,
+                        any_order,
                     };
                     systems.push((distance, drawn, how));
                 }
@@ -1580,6 +1605,7 @@ pub(crate) fn gather(
                 fog,
                 hinted: false,
                 shadows,
+                any_order,
             };
             systems.push((distance, drawn, how));
         }
@@ -1601,6 +1627,7 @@ pub(crate) fn gather(
                 fog: false,
                 hinted: false,
                 shadows: false,
+                any_order: false,
             };
             let drawn = gpu(&system, Mat4::from_translation(foot.at), time, None);
             systems.push((distance, GpuParticleSystem { flags: drawn.flags & !SIMULATED, ..drawn }, how));
@@ -1612,6 +1639,14 @@ pub(crate) fn gather(
     systems.drain(..over);
     let (mut gpus, mut counts): (Vec<GpuParticleSystem>, Vec<Drawn>) =
         systems.into_iter().map(|(_, gpu, drawn)| (gpu, drawn)).unzip();
+    // Every Alpha system in any order, or none, for comparing.
+    if let Some(ParticleAnyOrder(all)) = world.resource::<ParticleAnyOrder>().copied() {
+        for (gpu, drawn) in gpus.iter().zip(&mut counts) {
+            let alpha = gpu.flags & ADDITIVE == 0 && drawn.mesh.is_none() && !drawn.distorts;
+            drawn.any_order = all && alpha;
+            drawn.half &= !drawn.any_order;
+        }
+    }
     // Those whose blending needs it sorted, the nearest first while the order list has room.
     let sorting = world.resource::<ParticleSorting>().is_none_or(|sorting| sorting.0);
     let mut room = 0..if sorting { SORTED_SYSTEMS } else { 0 };
@@ -1887,8 +1922,10 @@ pub(crate) fn record(
     // after, over them.
     // Those put into the fog volume are not drawn, where there is one (`record_fog`).
     let fogged = |drawn: &Drawn| drawn.fog && fog_volume.is_some();
-    let listed: Vec<(u32, Drawn)> =
-        (0..).zip(counts.iter().copied()).filter(|(_, drawn)| !drawn.distorts && !fogged(drawn)).collect();
+    let (any_order, listed): (Vec<(u32, Drawn)>, Vec<(u32, Drawn)>) = (0..)
+        .zip(counts.iter().copied())
+        .filter(|(_, drawn)| !drawn.distorts && !fogged(drawn))
+        .partition(|(_, drawn)| drawn.any_order);
     let (behind, rest) = listed.split_at(listed.iter().position(|(_, drawn)| drawn.half).unwrap_or(0));
     let halved: Vec<(u32, Drawn)> = rest.iter().filter(|(_, drawn)| drawn.half).copied().collect();
     let front: Vec<(u32, Drawn)> = rest.iter().filter(|(_, drawn)| !drawn.half).copied().collect();
@@ -1900,7 +1937,7 @@ pub(crate) fn record(
         fg.add_pass("Particles (far)", &images, &buffers, move |ctx| {
             let color = [attachment(ctx.view(hdr), vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL, None)];
             begin_rendering(ctx, extent, &color, None);
-            draw_flat(ctx, pipelines, &push, &behind);
+            draw_flat(ctx, Flat::of(pipelines), &push, &behind);
             unsafe { ctx.gpu.device.cmd_end_rendering(ctx.cmd) };
         });
     }
@@ -1917,7 +1954,7 @@ pub(crate) fn record(
             let nothing = vk::ClearValue { color: vk::ClearColorValue { float32: [0.0; 4] } };
             let color = [attachment(ctx.view(target), vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL, Some(nothing))];
             begin_rendering(ctx, half, &color, None);
-            draw_flat(ctx, pipelines, &halving, &halved);
+            draw_flat(ctx, Flat::of(pipelines), &halving, &halved);
             unsafe { ctx.gpu.device.cmd_end_rendering(ctx.cmd) };
         });
         let laid = [(hdr, ImageAccess::ColorAttachment), (target, ImageAccess::Sampled), (depth, ImageAccess::Sampled)];
@@ -1927,10 +1964,13 @@ pub(crate) fn record(
             crate::post_passes::draw(ctx, pipelines.particle_composite, &lay, hdr, true);
         });
     }
+    if !any_order.is_empty() {
+        record_any_order(fg, (gpu, bindless), (pipelines, push), (&any_order, &images, &buffers), (hdr, extent))?;
+    }
     fg.add_pass("Particles", &images, &buffers, move |ctx| {
         let color = [attachment(ctx.view(hdr), vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL, None)];
         begin_rendering(ctx, extent, &color, None);
-        draw_flat(ctx, pipelines, &push, &front);
+        draw_flat(ctx, Flat::of(pipelines), &push, &front);
         if let Some(drops) = spray {
             bind(ctx, pipelines.sea_spray, vk::PipelineBindPoint::GRAPHICS, &push);
             ctx.bindless.push(ctx.gpu, ctx.cmd, &Push { source: counts.len() as u32, ..push });
@@ -2163,7 +2203,68 @@ pub(crate) fn record_motion(
 
 /// Draws the flat particles of `systems`, each its place among the frame's and how it is drawn: its tail or
 /// their ribbon, then a quad a particle. Those drawn as meshes have a pass of their own.
-fn draw_flat(ctx: &crate::graph::PassContext, pipelines: Pipelines, push: &Push, systems: &[(u32, Drawn)]) {
+/// The formats of the targets particles blended in any order are drawn
+/// into: their weighted colours and alphas added up, wide enough not to
+/// overflow; and how much light gets through them.
+pub(crate) const ANY_ORDER_FORMATS: [vk::Format; 2] = [vk::Format::R32G32B32A32_SFLOAT, vk::Format::R16_SFLOAT];
+
+/// **Particles (any order)**: `systems`, Alpha particles blended in any
+/// order, into a sum of their weighted colours and what light gets through
+/// them, then laid over the scene by how much they cover (see
+/// `shaders/particles.slang`'s `particleAnyOrderFragment`).
+fn record_any_order(
+    fg: &mut FrameGraph<'_>,
+    (gpu, bindless): (&voxear_rhi::Gpu, &mut voxear_rhi::Bindless),
+    (pipelines, push): (Pipelines, Push),
+    (systems, images, buffers): (&[(u32, Drawn)], &[(ImageId, ImageAccess)], &[(BufferId, BufferAccess)]),
+    (hdr, extent): (ImageId, vk::Extent2D),
+) -> anyhow::Result<()> {
+    let usage = vk::ImageUsageFlags::COLOR_ATTACHMENT | vk::ImageUsageFlags::SAMPLED;
+    let [sum_format, through_format] = ANY_ORDER_FORMATS;
+    let desc = |format| voxear_rhi::ImageDesc::new(extent.width, extent.height, format, usage);
+    let sum = fg.create_image(gpu, bindless, "particles in any order", desc(sum_format))?;
+    let through = fg.create_image(gpu, bindless, "light through particles in any order", desc(through_format))?;
+    let mut drawn = vec![(sum, ImageAccess::ColorAttachment), (through, ImageAccess::ColorAttachment)];
+    drawn.extend(images.iter().filter(|(image, _)| *image != hdr));
+    let systems = systems.to_vec();
+    fg.add_pass("Particles (any order)", &drawn, buffers, move |ctx| {
+        let layout = vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL;
+        let clear = |value: f32| vk::ClearValue { color: vk::ClearColorValue { float32: [value; 4] } };
+        let sum_attachment = attachment(ctx.view(sum), layout, Some(clear(0.0)));
+        let color = [sum_attachment, attachment(ctx.view(through), layout, Some(clear(1.0)))];
+        begin_rendering(ctx, extent, &color, None);
+        let flat = Flat {
+            quads: pipelines.particles_any_order,
+            trails: pipelines.particle_trails_any_order,
+            ribbon: pipelines.particle_ribbon_any_order,
+        };
+        draw_flat(ctx, flat, &push, &systems);
+        unsafe { ctx.gpu.device.cmd_end_rendering(ctx.cmd) };
+    });
+    let laid = [(hdr, ImageAccess::ColorAttachment), (sum, ImageAccess::Sampled), (through, ImageAccess::Sampled)];
+    let lay = Push { texture: fg.texture(sum).0, textures: [0, fg.texture(through).0, 0, 0], ..push };
+    fg.add_pass("Particles (any order) over the scene", &laid, &[], move |ctx| {
+        crate::post_passes::draw(ctx, pipelines.particle_any_order_composite, &lay, hdr, true);
+    });
+    Ok(())
+}
+
+/// The pipelines flat particles are drawn with: a quad a particle, their
+/// tails, and a system's ribbon.
+#[derive(Clone, Copy)]
+struct Flat {
+    quads: vk::Pipeline,
+    trails: vk::Pipeline,
+    ribbon: vk::Pipeline,
+}
+
+impl Flat {
+    fn of(pipelines: Pipelines) -> Self {
+        Self { quads: pipelines.particles, trails: pipelines.particle_trails, ribbon: pipelines.particle_ribbon }
+    }
+}
+
+fn draw_flat(ctx: &crate::graph::PassContext, pipelines: Flat, push: &Push, systems: &[(u32, Drawn)]) {
     // Each system with the pipeline for what it draws, bound again only when it changes.
     let mut bound = vk::Pipeline::null();
     let mut draw = |pipeline: vk::Pipeline, system: u32, vertices: u32| {
@@ -2176,15 +2277,15 @@ fn draw_flat(ctx: &crate::graph::PassContext, pipelines: Pipelines, push: &Push,
     for &(system, drawn) in systems {
         match drawn.trails {
             ParticleTrails::Off => {}
-            ParticleTrails::Particles => draw(pipelines.particle_trails, system, drawn.count * TRAIL_POINTS * 6),
+            ParticleTrails::Particles => draw(pipelines.trails, system, drawn.count * TRAIL_POINTS * 6),
             // The ribbon in place of the particles it joins.
             ParticleTrails::Ribbon => {
-                draw(pipelines.particle_ribbon, system, drawn.count * 6);
+                draw(pipelines.ribbon, system, drawn.count * 6);
                 continue;
             }
         }
         if drawn.mesh.is_none() {
-            draw(pipelines.particles, system, drawn.count * 6);
+            draw(pipelines.quads, system, drawn.count * 6);
         }
     }
 }
@@ -2595,6 +2696,7 @@ mod tests {
             fog: false,
             hinted: false,
             shadows: false,
+            any_order: false,
         };
         assert!(sorts(&smoke, false), "smoke, at half size or not");
         assert!(!sorts(&smoke, true), "added light comes out the same in any order");
@@ -2603,6 +2705,7 @@ mod tests {
         assert!(!sorts(&Drawn { mesh: Some((0, 36)), ..smoke }, false), "meshes hide one another by depth");
         assert!(!sorts(&Drawn { distorts: true, ..smoke }, false));
         assert!(!sorts(&Drawn { count: 1, ..smoke }, false), "one has no order");
+        assert!(!sorts(&Drawn { any_order: true, ..smoke }, false), "blended in any order, needing none");
         assert!(!sorts(&Drawn { count: MOST_SORTED + 1, ..smoke }, false), "more than a workgroup sorts");
     }
 

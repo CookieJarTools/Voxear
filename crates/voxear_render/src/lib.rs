@@ -230,7 +230,8 @@ pub use particle_ground::{MAX_COLLIDERS as MAX_PARTICLE_COLLIDERS, ParticleColli
 pub use particle_sim::{DEFAULT_PARTICLE_BUDGET, MAX_HITS as MAX_PARTICLE_HITS, MAX_PARTICLE_BUDGET, MAX_RAYS as MAX_PARTICLE_RAYS, ParticleBudget, ParticleCounts, ParticleHit, ParticleSystemReport, SystemState as ParticleSystemState};
 pub use particles::{
     MAX_PARTICLE_LIGHTS, EmitShape, ParticleBlend, ParticleCollision, ParticleGraphInfo, ParticleGraphs, ParticleGraphValue, OffScreen, GraphValueKind, GraphValue, GraphValues, PARTICLE_GRAPH_VALUES, ParticlePlayback, ParticleSpace, ParticleSystem, ParticleTime, ParticleEffectOpen, ParticleEmit, ParticleEmits, MAX_PLACED as MAX_PARTICLES_PLACED, played_by as particles_played_by, ParticleEvent, SubEmitter, MAX_SUB_COUNT, EffectValue, EffectValueKind, ShownValues, EffectValues, EffectSetting, MAX_EFFECT_VALUES,
-    ParticleDistortion, ParticleHalfSize, ParticleMotionHints, ParticleSorting, ParticleTrails, RibbonPicture, MOST_SORTED, SORTED_SYSTEMS,
+    ParticleAnyOrder, ParticleDistortion, ParticleHalfSize, ParticleMotionHints, ParticleSorting, ParticleTrails,
+    RibbonPicture, MOST_SORTED, SORTED_SYSTEMS,
 };
 pub use decals::{BuiltinDecal, Decal, DecalPicture, HitDecal, HitMark, HitMarks, MAX_DECALS, MAX_HIT_MARKS};
 pub use mist::{MAX_MIST_POINTS, MIST_RISE, Mist, MistTrail};

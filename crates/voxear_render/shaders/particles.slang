@@ -718,6 +718,44 @@ float4 particleCompositeFragment(ParticleScreenOut input) : SV_Target0
     return total / max(weights, 1e-6);
 }
 
+// Alpha particles blended in any order (src/particles.rs's record, a system's Any Order): each adds its colour and
+// alpha into the first target, weighted to count for more the nearer and more opaque it is, and multiplies the
+// second by how much light it lets through. Weighted so a near puff is not drowned by many far ones, within what the
+// first target holds; the depth is the view's, in metres.
+struct AnyOrderOut
+{
+    float4 sum : SV_Target0;
+    float4 through : SV_Target1;
+};
+
+[shader("fragment")]
+AnyOrderOut particleAnyOrderFragment(ParticleOut input)
+{
+    float4 shade = particleShade(input);
+    float near = input.depth / 50.0;
+    float weight = clamp(0.03 / (1e-5 + near * near * near * near), 0.01, 3000.0) * max(shade.a, 0.0);
+    AnyOrderOut output;
+    output.sum = shade * weight;
+    output.through = shade.a;
+    return output;
+}
+
+// The particles blended in any order laid over the scene: their weighted colour, as much as they cover, which is
+// all the light they did not let through (push.texture the sum, push.textures.y what gets through).
+[shader("fragment")]
+float4 particleAnyOrderCompositeFragment(ParticleScreenOut input) : SV_Target0
+{
+    int3 pixel = int3(int2(input.position.xy), 0);
+    float through = textures[NonUniformResourceIndex(push.textures.y)].Load(pixel).r;
+    if (through >= 1.0)
+    {
+        discard;
+    }
+    float4 sum = textures[NonUniformResourceIndex(push.texture)].Load(pixel);
+    float covered = 1.0 - through;
+    return float4(sum.rgb / max(sum.a, 1e-5) * covered, covered);
+}
+
 // A particle of a system drawn as Distortion (src/particles.rs's record_distortion): its pixel of the frame's
 // distortion image, added to what is there, how far it moves the picture (rg) and splits its colours (ba), in uv, by
 // its system's distortion settings, as much as it is opaque here: its colour's alpha over its life, its picture's

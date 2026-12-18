@@ -446,6 +446,16 @@ public readonly struct ParticleSystem : IEquatable<ParticleSystem>, IObjComponen
 		set { ChangeWhole("mesh", value.IsSet ? JsonValue.Create(value.Key) : null); }
 	}
 
+	/// <summary>
+	/// Alpha particles blended in any order rather than the farthest first: right however many there are and however
+	/// they cross other systems blended so, a little softer where a near one stands over far ones.
+	/// </summary>
+	public bool AnyOrder
+	{
+		get { return Whole()?["any_order"]?.GetValue<bool>() ?? false; }
+		set { ChangeWhole("any_order", value); }
+	}
+
 	/// <summary>Drawn as a mesh, whether its particles cast the sun's shadows. On unless turned off.</summary>
 	public bool CastShadows
 	{

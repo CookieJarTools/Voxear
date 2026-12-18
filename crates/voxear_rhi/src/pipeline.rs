@@ -45,6 +45,10 @@ pub enum Blend {
     Max,
     /// The lesser of what is drawn and what is there, in each channel.
     Min,
+    /// Transparency in any order, over two attachments: the first adds up
+    /// what is drawn, colour and alpha; the second keeps how much light gets
+    /// through, multiplied by one less the red drawn into it each time.
+    WeightedSum,
 }
 
 pub struct GraphicsPipelineDesc<'a> {
@@ -337,6 +341,9 @@ impl PipelineMaker {
         if desc.blend == Blend::Filter {
             attachments.iter_mut().skip(1).for_each(|rest| *rest = blend_state(Blend::Opaque));
         }
+        if desc.blend == Blend::WeightedSum {
+            attachments.iter_mut().skip(1).for_each(|rest| *rest = let_through());
+        }
         let blend = vk::PipelineColorBlendStateCreateInfo::default().attachments(&attachments);
         let dynamic_states = [vk::DynamicState::VIEWPORT, vk::DynamicState::SCISSOR];
         let dynamic = vk::PipelineDynamicStateCreateInfo::default().dynamic_states(&dynamic_states);
@@ -498,7 +505,22 @@ fn blend_state(blend: Blend) -> vk::PipelineColorBlendAttachmentState {
             .src_alpha_blend_factor(vk::BlendFactor::ONE)
             .dst_alpha_blend_factor(vk::BlendFactor::ONE)
             .alpha_blend_op(vk::BlendOp::MIN),
+        Blend::WeightedSum => blend_state(Blend::Additive),
     }
+}
+
+/// [`Blend::WeightedSum`]'s second attachment: what is there times one less
+/// what is drawn.
+fn let_through() -> vk::PipelineColorBlendAttachmentState {
+    vk::PipelineColorBlendAttachmentState::default()
+        .color_write_mask(vk::ColorComponentFlags::RGBA)
+        .blend_enable(true)
+        .src_color_blend_factor(vk::BlendFactor::ZERO)
+        .dst_color_blend_factor(vk::BlendFactor::ONE_MINUS_SRC_COLOR)
+        .color_blend_op(vk::BlendOp::ADD)
+        .src_alpha_blend_factor(vk::BlendFactor::ZERO)
+        .dst_alpha_blend_factor(vk::BlendFactor::ONE_MINUS_SRC_ALPHA)
+        .alpha_blend_op(vk::BlendOp::ADD)
 }
 
 /// The size of a pipeline cache's header: its size, its version, the

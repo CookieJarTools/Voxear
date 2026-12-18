@@ -3146,8 +3146,11 @@ plain C# in a package (see Packages). They build on input and physics (M4) and, 
   particles in the sun, by how much each covers, with virtual shadow maps or cascades; puffs over each other add
   up. `system.ShadowDensity` in C#; `shadow_density` from `vox editor call`. Tests: the Inspector's rows; the C#
   field; on a GPU, smoke puffs shading the floor, darker the denser, in pages and in cascades.
-- Particles, still to come, in this order (the design is in [ARCHITECTURE.md](ARCHITECTURE.md#particles)):
-  - blending in any order
+- **Blending in any order ✅.** A Particle System's **Any Order** blends its Alpha particles in any order, into a
+  weighted sum laid over the scene: right however many particles there are and where systems that use it cross.
+  `system.AnyOrder` in C#; `any_order` from `vox editor call`; `ParticleAnyOrder` as a resource puts every Alpha
+  system in any order or none. Tests: which systems are still sorted; the Inspector's rows; the C# field; on a GPU,
+  a red and a blue puff showing whichever is nearer, as the sorted pair does, the sky round them untouched.
 
 ## M8 — Terrain (in progress)
 

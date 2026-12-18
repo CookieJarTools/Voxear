@@ -375,35 +375,12 @@ float3 grassLaid(float3 v, float over)
     return float3(v.x, v.y * c - v.z * s, v.y * s + v.z * c);
 }
 
-// A whole-number cell's hash, 0 to 1.
-float grassCellHash(int2 cell)
-{
-    uint h = uint(cell.x) * 0x8da6b343u ^ uint(cell.y) * 0xd8163841u;
-    h = (h ^ (h >> 15)) * 0x2c1b3c6du;
-    h = (h ^ (h >> 12)) * 0x297a2d39u;
-    return float(h ^ (h >> 15)) / 4294967295.0;
-}
-
-// Smooth value noise, 0 to 1, over cells a unit across, hashed from whole-number cells so no seam runs along their
-// edges.
-float grassNoise(float2 at)
-{
-    int2 cell = int2(floor(at));
-    float2 f = at - floor(at);
-    f = f * f * (3.0 - 2.0 * f);
-    float low = lerp(grassCellHash(cell), grassCellHash(cell + int2(1, 0)), f.x);
-    float high = lerp(grassCellHash(cell + int2(0, 1)), grassCellHash(cell + int2(1, 1)), f.x);
-    return lerp(low, high, f.y);
-}
-
 // The tint of a blade standing at `foot`, RGBA8 as a vertex carries it: between its kind's healthy and dry colours by
 // noise over the level, read from the level's middle so its patches stay put as the world's middle moves. A finer
 // octave turned against the first breaks up the cells' square grid.
 uint grassTint(Frame* frame, GrassJob job, float3 foot)
 {
-    float2 at = levelPosition(frame, foot, 4096.0).xz / job.spread;
-    float2 turned = float2(at.x * 0.8 - at.y * 0.6, at.x * 0.6 + at.y * 0.8) * 2.3 + 17.0;
-    float dry = smoothstep(0.25, 0.75, grassNoise(at) * 0.65 + grassNoise(turned) * 0.35);
+    float dry = grassDryness(frame, foot, job.spread);
     uint3 color = uint3(round(saturate(lerp(job.healthy, job.dry, dry)) * 255.0));
     return color.r | color.g << 8 | color.b << 16 | 255u << 24;
 }

@@ -2086,6 +2086,26 @@ struct Terrain
     uint* dugColumns;
     uint dugColumnsX;
     uint ringZ;
+    // Its kinds of grass as the ground takes their look past where their blades reach (terrainFarGrass in
+    // terrain.slang), and how many.
+    FarGrass* farGrass;
+    uint farGrassCount;
+    uint _farPad;
+};
+
+// One kind of a terrain's grass as the ground takes its look past where its blades reach (src/terrain.rs,
+// GpuFarGrass): its tint's colours and patches' size (0 for none), its reach, its material, how much of the ground
+// it hides growing fully, and its number among the terrain's densities.
+struct FarGrass
+{
+    float3 healthy;
+    float spread;
+    float3 dry;
+    float reach;
+    uint material;
+    float cover;
+    uint kind;
+    uint _pad;
 };
 
 // One of a terrain's surfaces: its material, one over its pictures' size in metres, how sharply it meets the

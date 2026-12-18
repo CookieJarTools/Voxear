@@ -485,6 +485,51 @@ float3 terrainLiquid(Frame* frame, Terrain terrain, TerrainSurface surface, floa
     return light;
 }
 
+// Past where each kind of grass's blades reach, the ground takes their look by how thickly they grow, as a basemap
+// of them would show it: their material's average colour, tinted between their healthy and dry colours in the same
+// patches as their blades, over as much of the ground as they would hide, its bumps smoothed under them. It comes in
+// over the last fifth of their reach as the blades thin out, so no bare ring shows between.
+void terrainFarGrass(Terrain terrain, float2 local, float3 world, float3 up, inout float4 base, inout float roughness, inout float3 normal)
+{
+    // Measured along the ground from the camera the blades are scattered round, as they measure their reach.
+    float distance = length(world.xz - push.frame->cull.position.xz);
+    float covered = 0.0;
+    float3 colour = float3(0.0);
+    float rough = 0.0;
+    for (uint k = 0; k < terrain.farGrassCount; k++)
+    {
+        FarGrass grass = terrain.farGrass[k];
+        float far = smoothstep(grass.reach * 0.8, grass.reach, distance);
+        if (far <= 0.0)
+        {
+            continue;
+        }
+        float share = terrainGrass(terrain, local, grass.kind) * grass.cover * far;
+        if (share < 0.004)
+        {
+            continue;
+        }
+        Material material = buffers()->materials[grass.material];
+        float4 picture = textures[NonUniformResourceIndex(material.baseColorTexture)].SampleLevel(samplers[SAMPLER_LINEAR_REPEAT], float2(0.5), 16.0);
+        float3 average = material.baseColor.rgb * picture.rgb;
+        if (grass.spread > 0.0)
+        {
+            average *= lerp(grass.healthy, grass.dry, grassDryness(push.frame, world, grass.spread));
+        }
+        colour += average * share;
+        rough += material.roughness * share;
+        covered += share;
+    }
+    if (covered <= 0.0)
+    {
+        return;
+    }
+    float amount = min(covered, 1.0);
+    base.rgb = lerp(base.rgb, colour / covered, amount);
+    roughness = lerp(roughness, max(rough / covered, 0.6), amount);
+    normal = normalizeOr(lerp(normal, up, amount * 0.7), up);
+}
+
 // The terrain's own look at the pixel, for shading.slang's fragment shaders (TERRAIN_SHADING): cuts away holes,
 // then for a terrain with surfaces gives their colour, metallic, roughness and normal blended, and true.
 bool terrainShading(VertexOut input, inout float4 base, inout float metallic, inout float roughness, out float3 normal, inout float3 emission)
@@ -505,6 +550,9 @@ bool terrainShading(VertexOut input, inout float4 base, inout float metallic, in
     }
     if (terrain.surfaceCount == 0)
     {
+        // The material's own colour, under any grass far off.
+        float3 flat = normal;
+        terrainFarGrass(terrain, local, input.worldPosition, normal, base, roughness, flat);
         return false;
     }
     uint4 ids;
@@ -593,6 +641,7 @@ bool terrainShading(VertexOut input, inout float4 base, inout float metallic, in
     roughness = blendedRoughness / used;
     normal = normalizeOr(blendedNormal, normal);
     emission += blendedLight / used;
+    terrainFarGrass(terrain, local, input.worldPosition, normalize(input.normal), base, roughness, normal);
     // Ground pressed down is packed tighter: a little darker and smoother.
     float packed = saturate(pressed / 0.1);
     base.rgb *= 1.0 - 0.18 * packed;

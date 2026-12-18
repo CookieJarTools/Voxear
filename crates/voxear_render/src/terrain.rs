@@ -174,6 +174,29 @@ pub struct GpuTerrain {
     pub dug_columns: u64,
     pub dug_columns_x: u32,
     pub ring_z: u32,
+    /// Its kinds of grass as the ground takes their look past where their
+    /// blades are drawn (`GpuFarGrass`), and how many.
+    pub far_grass: u64,
+    pub far_grass_count: u32,
+    pub _pad: u32,
+}
+
+/// One kind of a terrain's grass as the ground takes its look past where its
+/// blades reach (`terrainFarGrass` in terrain.slang): its tint's colours,
+/// linear, and patches' size (0 for none), its reach, its material, how
+/// much of the ground it hides growing fully, and its number among the
+/// terrain's densities.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct GpuFarGrass {
+    pub healthy: [f32; 3],
+    pub spread: f32,
+    pub dry: [f32; 3],
+    pub reach: f32,
+    pub material: u32,
+    pub cover: f32,
+    pub kind: u32,
+    pub _pad: u32,
 }
 
 /// A terrain's flag for having holes, so the shaders look for them.
@@ -256,7 +279,10 @@ const LISTS_SIZE: usize = 2 * TERRAIN_LISTS * 4;
 const TERRAINS_AT: usize = LISTS_SIZE;
 /// Each terrain's surfaces, `MAX_SURFACES` places each.
 const SURFACES_AT: usize = TERRAINS_AT + MAX_TERRAINS * size_of::<GpuTerrain>();
-const PATCHES_AT: usize = SURFACES_AT + MAX_TERRAINS * MAX_SURFACES * size_of::<GpuTerrainSurface>();
+/// Each terrain's kinds of grass as the ground far off takes their look, `MAX_GRASS` places each.
+const FAR_GRASS_AT: usize = SURFACES_AT + MAX_TERRAINS * MAX_SURFACES * size_of::<GpuTerrainSurface>();
+const PATCHES_AT: usize = FAR_GRASS_AT + MAX_TERRAINS * MAX_GRASS * size_of::<GpuFarGrass>();
+use voxear_terrain::grass::MAX_GRASS;
 
 /// How large a view's buffer of terrains and patches is.
 pub const FRAME_SIZE: u64 = (PATCHES_AT + MAX_TERRAIN_PATCHES * size_of::<GpuTerrainPatch>()) as u64;
@@ -908,6 +934,7 @@ pub(crate) fn gather(
     let camera = Vec3::from(frame.cull.position);
     let mut records = Vec::with_capacity(drawn.len().min(MAX_TERRAINS));
     let mut surfaces = vec![GpuTerrainSurface::default(); drawn.len().min(MAX_TERRAINS) * MAX_SURFACES];
+    let mut far_grass = vec![GpuFarGrass::default(); drawn.len().min(MAX_TERRAINS) * MAX_GRASS];
     let mut lists: Vec<Vec<GpuTerrainPatch>> = vec![Vec::new(); TERRAIN_LISTS];
     let mut patches = Vec::new();
     let mut dug = Vec::new();
@@ -933,6 +960,19 @@ pub(crate) fn gather(
             };
         }
         let surfaces_at = (SURFACES_AT + number * MAX_SURFACES * size_of::<GpuTerrainSurface>()) as u64;
+        // Its kinds of grass that grow, where it has their densities.
+        let kinds = terrain.look.grass.iter().take(MAX_GRASS).enumerate();
+        let kinds = kinds.filter_map(|(kind, look)| Some((kind, look.filter(|look| look.density > 0.0)?)));
+        let kinds = kinds.filter(|_| terrain.grass.is_some());
+        let mut far_grass_count = 0;
+        for (place, (kind, look)) in far_grass[number * MAX_GRASS..].iter_mut().zip(kinds) {
+            let (healthy, dry, spread) = look.tint.gpu();
+            let (reach, cover) = (look.reach(), look.cover());
+            let material = look.material.0;
+            *place = GpuFarGrass { healthy, spread, dry, reach, material, cover, kind: kind as u32, _pad: 0 };
+            far_grass_count += 1;
+        }
+        let far_grass_at = (FAR_GRASS_AT + number * MAX_GRASS * size_of::<GpuFarGrass>()) as u64;
         records.push(GpuTerrain {
             corner: terrain.corner.into(),
             spacing: terrain.spacing,
@@ -956,6 +996,9 @@ pub(crate) fn gather(
             dug_columns: terrain.dug.as_ref().map_or(0, |(.., (columns, _))| *columns),
             dug_columns_x: terrain.dug.as_ref().map_or(0, |(.., (_, across))| *across),
             ring_z: terrain.ring[1],
+            far_grass: buffer.address + far_grass_at,
+            far_grass_count,
+            _pad: 0,
         });
         let local = camera - terrain.corner;
         let pack = |patch: &Patch| GpuTerrainPatch {
@@ -1030,6 +1073,7 @@ pub(crate) fn gather(
     }
     buffer.write(TERRAINS_AT as u64, &records);
     buffer.write(SURFACES_AT as u64, &surfaces);
+    buffer.write(FAR_GRASS_AT as u64, &far_grass);
     buffer.write(PATCHES_AT as u64, &all);
     let shadows = (0..CASCADES).any(|cascade| placed[LIST_SHADOW as usize + cascade].1 > 0);
     // The dug pools are waited on with the heights.
@@ -1302,8 +1346,9 @@ mod tests {
     #[test]
     fn a_views_terrain_buffer_holds_its_lists_records_and_patches() {
         const { assert!(TERRAINS_AT.is_multiple_of(8), "records hold addresses, so start on eight bytes") };
-        const { assert!(size_of::<GpuTerrain>() == 216) };
+        const { assert!(size_of::<GpuTerrain>() == 232) };
         const { assert!(SURFACES_AT.is_multiple_of(16) && PATCHES_AT.is_multiple_of(16)) };
+        const { assert!(FAR_GRASS_AT.is_multiple_of(16) && size_of::<GpuFarGrass>() == 48) };
         const { assert!(FRAME_SIZE < 1 << 20) };
     }
 }

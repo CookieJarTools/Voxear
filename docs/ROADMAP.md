@@ -3257,7 +3257,15 @@ is worked out on the CPU, the same on every machine; drawing, culling and erosio
   whole-number cells, two octaves turned against each other (`grassTint`, a blade's tint carried in
   `VertexOut.tint` in place of its instance's); tests: a white field drawn green and straw in patches, every blade
   tinted; the rows set from a terminal and drawn. Scatter layers by rule for placed plants: see More terrain
-  generation. Still to come: a basemap and impostors for far grass.
+  generation. Far grass: past a kind's reach the ground takes its look (`terrainFarGrass` in terrain.slang, each
+  terrain's kinds in `GpuFarGrass`), its material's average colour tinted between its healthy and dry colours in
+  the blades' own patches (`grassDryness`, shared with the blades), over as much ground as its blades would hide
+  (`GrassLook::cover`: density by size, at most 0.9) where its densities say, its bumps smoothed, coming in over
+  the last fifth of its reach as the blades thin out; terrains with surfaces and without; nothing to set. Test: a
+  field drawn 10 m out seen from 30 m up, green and straw in patches where it grows, bare ground where not. Blocks
+  version: a Block World's ground cover already takes its plants' colour far off. Still to come: impostors for far
+  grass, cards of it standing over the ground past the blades, and the view's budget for blades (`near`) passed
+  on so a crowded view's far colour starts as near as its blades end.
 - ~~**Changing terrain from scripts:**~~ done: edits (raise, crater with its rim, flatten, paint a surface, cut or
   fill holes, grow or clear grass) as small commands applied straight to the tiles they reach, in nothing but sums,
   products, square roots and smoothsteps, heights to whole 1/1024 m steps, so the same edits make the same ground on

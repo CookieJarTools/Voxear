@@ -4710,8 +4710,11 @@ again and saves name it by its number. Grass and details are densities a byte a 
 each frame round each view's camera on a grid fixed to the world, into runs of blades per kind and ring of
 distance, drawn by indirect draws outside the scene's instances (`grass.rs`, `shaders/grass.slang`). A kind's
 healthy and dry colours tint each blade on the GPU by smooth noise over the level (`grassTint`), carried in the
-vertex's own `tint`, which the surface reads in place of its instance's. A world of
-blocks' ground cover goes the same way: a `.block`'s `[[ground_cover]]` rows become kinds on its world's look, each
+vertex's own `tint`, which the surface reads in place of its instance's. Past a kind's reach the terrain's own
+fragments take its look (`terrainFarGrass`): each terrain's record points at its kinds (`GpuFarGrass`: tint, reach,
+material, cover), and the ground blends to the material's smallest mip tinted by the same noise (`grassDryness` in
+terrain_ground.slang) by density times cover, so no picture of it is kept and painting grass changes it at once. A
+world of blocks' ground cover goes the same way: a `.block`'s `[[ground_cover]]` rows become kinds on its world's look, each
 with the surfaces of the tops that grow it, and each view's **Ground cover scatter** walks its own chunks' faces
 looking up, and its blocks of parts' (slabs' tops), growing plants hashed from each block on those faces, so they
 follow every edit and nothing of them is kept, saved or sent.

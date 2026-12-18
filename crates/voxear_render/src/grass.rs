@@ -68,10 +68,27 @@ impl Default for GrassTint {
     }
 }
 
+impl GrassLook {
+    /// How far from the camera its blades reach, in metres: its draw
+    /// distance, or nearer where so many cells would not fit, before a view
+    /// with too much grass draws every kind nearer.
+    pub(crate) fn reach(&self) -> f32 {
+        let cell = (1.0 / self.density.max(1e-3).sqrt()).max(0.02);
+        self.draw_distance.min(cell * MAX_CELLS as f32 * 0.5)
+    }
+
+    /// How much of the ground its blades hide where it grows fully, 0 to
+    /// 0.9: about a quarter of a square metre a blade at size 1.
+    pub(crate) fn cover(&self) -> f32 {
+        let size = (self.scale[0] + self.scale[1]) * 0.5;
+        (self.density * size * size * 0.25).clamp(0.0, 0.9)
+    }
+}
+
 impl GrassTint {
     /// The two colours made linear, as the shaders mix them, and the
     /// spread; all 0 for blades left as made, which the shaders skip.
-    fn gpu(&self) -> ([f32; 3], [f32; 3], f32) {
+    pub(crate) fn gpu(&self) -> ([f32; 3], [f32; 3], f32) {
         if self.healthy == [1.0; 3] && self.dry == [1.0; 3] {
             return ([0.0; 3], [0.0; 3], 0.0);
         }
@@ -278,7 +295,7 @@ pub(crate) fn gather(
     }
     // Each kind's cells and rings at its own distance; all drawn nearer if together they want more room than there is.
     let cell_of = |look: &GrassLook| (1.0 / look.density.max(1e-3).sqrt()).max(0.02);
-    let reach_of = |look: &GrassLook, near: f32| look.draw_distance.min(cell_of(look) * MAX_CELLS as f32 * 0.5) * near;
+    let reach_of = |look: &GrassLook, near: f32| look.reach() * near;
     let room = |near: f32| -> u64 {
         wanted.iter().map(|(_, look)| ring_cells(0.0, reach_of(look, near), cell_of(look))).sum()
     };

@@ -76,6 +76,37 @@ float terrainHeight(Terrain terrain, float2 local)
     return t.y > t.x ? h00 + t.y * (h01 - h00) + t.x * (h11 - h01) : h00 + t.x * (h10 - h00) + t.y * (h11 - h10);
 }
 
+// A whole-number cell's hash, 0 to 1.
+float grassCellHash(int2 cell)
+{
+    uint h = uint(cell.x) * 0x8da6b343u ^ uint(cell.y) * 0xd8163841u;
+    h = (h ^ (h >> 15)) * 0x2c1b3c6du;
+    h = (h ^ (h >> 12)) * 0x297a2d39u;
+    return float(h ^ (h >> 15)) / 4294967295.0;
+}
+
+// Smooth value noise, 0 to 1, over cells a unit across, hashed from whole-number cells so no seam runs along their
+// edges.
+float grassNoise(float2 at)
+{
+    int2 cell = int2(floor(at));
+    float2 f = at - floor(at);
+    f = f * f * (3.0 - 2.0 * f);
+    float low = lerp(grassCellHash(cell), grassCellHash(cell + int2(1, 0)), f.x);
+    float high = lerp(grassCellHash(cell + int2(0, 1)), grassCellHash(cell + int2(1, 1)), f.x);
+    return lerp(low, high, f.y);
+}
+
+// How dry grass standing at `foot` is, 0 to 1, between its healthy and dry colours: by noise over the level in patches
+// `spread` metres across, read from the level's middle so its patches stay put as the world's middle moves. A finer
+// octave turned against the first breaks up the cells' square grid.
+float grassDryness(Frame* frame, float3 foot, float spread)
+{
+    float2 at = levelPosition(frame, foot, 4096.0).xz / spread;
+    float2 turned = float2(at.x * 0.8 - at.y * 0.6, at.x * 0.6 + at.y * 0.8) * 2.3 + 17.0;
+    return smoothstep(0.25, 0.75, grassNoise(at) * 0.65 + grassNoise(turned) * 0.35);
+}
+
 // How thickly grass kind `kind` grows at sample `sample`, 0 to 1.
 float terrainGrassAt(Terrain terrain, int2 sample, uint kind)
 {

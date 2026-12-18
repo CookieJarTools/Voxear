@@ -4070,7 +4070,10 @@ BlockWaterOut blockWaterVertex(uint vertexId : SV_VertexID)
         uint3 block = uint3(quad.x & 31, (quad.x >> 5) & 31, (quad.x >> 10) & 31);
         float lower = float(block[axis]) + (toward > 0.0 ? 0.0 : 1.0);
         float raised = float((quad.y >> 12) & 15) / 16.0;
-        float lowered = float((quad.y >> 8) & 15) / 16.0;
+        // A top's last bit says whether a fall churns it (voxear_terrain::blocks::mesh::water_foam); it is lowered an
+        // even number of sixteenths.
+        uint keeps = ((quad.x >> 25) & 7) == 2 ? 14u : 15u;
+        float lowered = float((quad.y >> 8) & keeps) / 16.0;
         local[axis] += abs(local[axis] - lower) < 0.5 ? toward * raised : -toward * lowered;
         b.world = world.corner + (float3(chunk.xyz * 32) + local) * blockSize;
     }
@@ -4090,10 +4093,23 @@ BlockWaterOut blockWaterVertex(uint vertexId : SV_VertexID)
     bool whole = !smooth && up == 7;
     uint kept = (quad.y >> 12) & 15;
     bool falling = whole && facing != 2 && facing != 3 && kept > 0;
-    o.fall = float2(falling ? 1.0 : 0.0, whole && facing == 2 ? float((quad.y >> 8) & 15) : 0.0);
+    // A top standing lower than its block that a fall lands beside keeps no sides, only that it is churned: 16.
+    bool churned = !smooth && up < 6 && facing == 2 && ((quad.y >> 8) & 1) != 0;
+    o.fall = float2(falling ? 1.0 : 0.0, whole && facing == 2 ? float((quad.y >> 8) & 15) : (churned ? 16.0 : 0.0));
     o.fallen = 0.0;
     o.lit = b.lit;
     o.churn = 0.0;
+    if (smooth)
+    {
+        // Drawn smooth, a corner keeps, where water has no sides or bottom of its own to name, how far its water has
+        // fallen and one, and how churned it is by a fall landing (voxear_terrain::blocks::smooth::fall_at). A fall's
+        // side is steep; its streaks run down it a block further at each block down, as a block's do.
+        uint2 second = world.quads[blockRun() + vertexId * 2 + 1];
+        uint fallen = (second.y >> 8) & 0xFF;
+        o.fall.x = fallen > 0 && abs(b.normal.y) < 0.8 ? 1.0 : 0.0;
+        o.fallen = max(float(fallen) - 1.0, 0.0);
+        o.churn = float(second.x >> 24) / 15.0 * 0.9;
+    }
     if (falling)
     {
         // A block further at each block down the quad from its top.
@@ -4812,10 +4828,12 @@ FragmentOut blockWaterLit(
         float churned = 0.0;
         if (input.fall.y > 0.0)
         {
-            uint sides = uint(input.fall.y);
+            uint sides = uint(input.fall.y + 0.5);
             float2 within = frac((at.xz - corner) / blockSize);
             float near = max(max((sides & 1) != 0 ? within.x : 0.0, (sides & 2) != 0 ? 1.0 - within.x : 0.0),
                 max((sides & 4) != 0 ? within.y : 0.0, (sides & 8) != 0 ? 1.0 - within.y : 0.0));
+            // Lower water beside a fall's foot keeps no sides: churned all over, as near the middle of a block.
+            near = sides >= 16 ? 0.8 : near;
             float surge = 0.85 + 0.15 * sin(frame->time * 3.3 + dot(level, float2(2.1, 1.7)));
             churned = 0.6 * near * near * surge;
         }

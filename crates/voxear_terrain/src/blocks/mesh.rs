@@ -204,8 +204,8 @@ pub struct ChunkMesh {
     /// `None` where they face every way, or for a chunk of cubes, whose
     /// faces are kept by the way they face.
     pub cone: Option<[f32; 4]>,
-    /// Where falling water lands in it, a chunk of cubes: the lowest block of
-    /// each fall, in blocks from the chunk's corner, and how many blocks of
+    /// Where falling water lands in it, drawn as cubes or smooth: the lowest
+    /// block of each fall, in blocks from the chunk's corner, and how many blocks of
     /// falling water stand in it and over it, as far as 255. Nothing draws
     /// them; the splash at a fall's foot is thrown up from them.
     pub falls: Vec<[u8; 4]>,
@@ -1185,8 +1185,10 @@ pub(super) fn held<'a>(key: [i32; 3], made: &'a dyn Fn([i32; 2]) -> bool) -> imp
 /// sixteenths of a block, and the way up (a facing), where any is moved.
 pub fn water_shape(quad: [u32; 2]) -> (u8, u8, Option<usize>) {
     let up = (quad[0] >> 28) & 7;
+    // A top's last bit of how far it is lowered says whether it is churned (see `water_foam`).
+    let kept = if (quad[0] >> 25) & 7 == 2 { 14 } else { 15 };
     match up < 6 {
-        true => (((quad[1] >> 12) & 15) as u8, ((quad[1] >> 8) & 15) as u8, Some(up as usize)),
+        true => (((quad[1] >> 12) & 15) as u8, ((quad[1] >> 8) & kept) as u8, Some(up as usize)),
         false => (0, 0, None),
     }
 }
@@ -1216,16 +1218,25 @@ pub fn water_fall(quad: [u32; 2]) -> Option<u8> {
 }
 
 /// The sides of a quad of still water's top a fall lands beside, on the
-/// water there: a bit each, +x, -x, +z and -z (see `water_quads`).
+/// water there: a bit each, +x, -x, +z and -z (see `water_quads`); or, for
+/// a top standing lower than its block, [`CHURNED`] where a fall lands
+/// beside it at all, as that top keeps no more.
 pub fn water_foam(quad: [u32; 2]) -> u8 {
     let (up, facing) = ((quad[0] >> 28) & 7, (quad[0] >> 25) & 7);
-    if up == 7 && facing == 2 { ((quad[1] >> 8) & 15) as u8 } else { 0 }
+    match (up, facing) {
+        (7, 2) => ((quad[1] >> 8) & 15) as u8,
+        (0..6, 2) if (quad[1] >> 8) & 1 != 0 => CHURNED,
+        _ => 0,
+    }
 }
+
+/// What [`water_foam`] gives a lowered top a fall lands beside.
+pub const CHURNED: u8 = 16;
 
 /// Where falling water lands in chunk `key` (see `ChunkMesh::falls`): each
 /// block of falling water with none under it, and how many stand in it and
 /// over it, looked for past the chunk's top too.
-fn water_falls(map: &BlockMap, key: [i32; 3], faces: &[BlockFaces]) -> Vec<[u8; 4]> {
+pub(super) fn water_falls(map: &BlockMap, key: [i32; 3], faces: &[BlockFaces]) -> Vec<[u8; 4]> {
     let Some(chunk) = map.chunk(key) else { return Vec::new() };
     let corner = key.map(|v| v * CHUNK as i32);
     let falling = |at: [i32; 3]| is_water(faces, map.get(at)) && Water::of(map.fill(at)) == Water::Falling;
@@ -1336,10 +1347,12 @@ pub(super) fn water_quads(
                         _ => rise,
                     };
                     // A full block's side or top has no shape to keep: falling, its side keeps how far it has fallen;
-                    // still, its top keeps the sides a fall lands beside.
+                    // still, its top keeps the sides a fall lands beside. A lowered top is lowered an even number of
+                    // sixteenths, so one beside where a fall lands keeps that in its last bit (see `water_foam`).
                     let (rise, drop) = match (up, facing) {
                         (None, 0 | 1 | 4 | 5) if falls && falling(p) => (fallen(p) + 1, drop),
                         (None, 2) if falls && drop == 0 && !falling(p) => (rise, foam(p)),
+                        (Some(_), 2) if falls && drop % 2 == 0 && !falling(p) && foam(p) != 0 => (rise, drop | 1),
                         _ => (rise, drop),
                     };
                     let shaped = u32::from(rise) << 12 | u32::from(drop) << 8 | (up.unwrap_or(7) as u32) << 16;
@@ -2010,6 +2023,41 @@ mod tests {
         assert!(still.falls.is_empty());
         let quads = &still.quads[still.water().0 as usize..];
         assert!(quads.iter().all(|&q| water_fall(q).is_none() && water_foam(q) == 0));
+    }
+
+    #[test]
+    fn lower_water_a_fall_lands_beside_is_churned_and_keeps_how_far_it_is_lowered() {
+        // Water half a block deep running out over a floor, and a fall landing in its middle from eight blocks up.
+        let mut map = BlockMap::default();
+        for z in 0..12 {
+            for x in 0..12 {
+                map.set([x, 0, z], 1);
+                map.set_cell([x, 1, z], 2, Water::Flowing { level: 4, up: 2 }.fill());
+            }
+        }
+        let faces = [BlockFaces::default(), BlockFaces::new(1, 1, 1), BlockFaces::water(5)];
+        let top_over = |mesh: &ChunkMesh, x: u32, z: u32| {
+            let water = &mesh.quads[mesh.water().0 as usize..];
+            *water
+                .iter()
+                .find(|&&q| {
+                    let (at, size, facing, ..) = unpack(q);
+                    let (wide, long) = (size[1], size[0]);
+                    facing == 2 && at[1] == 1 && (at[0]..at[0] + wide).contains(&x) && (at[2]..at[2] + long).contains(&z)
+                })
+                .unwrap_or_else(|| panic!("a top over {x}, {z}"))
+        };
+        let calm = mesh_chunk(&map, [0, 0, 0], &faces);
+        for y in 2..10 {
+            map.set_cell([5, y, 5], 2, Water::Falling.fill());
+        }
+        let mesh = mesh_chunk(&map, [0, 0, 0], &faces);
+        for (x, z) in [(4, 5), (6, 5), (5, 4), (5, 6)] {
+            let top = top_over(&mesh, x, z);
+            assert_eq!(water_foam(top), CHURNED, "beside the foot at {x}, {z}");
+            assert_eq!(water_shape(top), water_shape(top_over(&calm, x, z)), "lowered as far as without the fall");
+        }
+        assert_eq!([(3, 5), (4, 4), (8, 8)].map(|(x, z)| water_foam(top_over(&mesh, x, z))), [0, 0, 0]);
     }
 
     #[test]

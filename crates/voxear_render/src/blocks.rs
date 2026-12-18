@@ -2699,16 +2699,14 @@ const SPLASHING_FALLS: usize = 8;
 const SPLASH_REACH: f32 = 96.0;
 
 /// The feet of the falls nearest `camera`, the nearest first, among the
-/// worlds of cubes: the splash at each is thrown up by `particles::gather`.
+/// worlds of blocks, drawn as cubes or smooth: the splash at each is thrown
+/// up by `particles::gather`, and its roar heard from it.
 pub fn fall_feet(world: &World, camera: Vec3) -> Vec<FallFoot> {
     use voxear_scene::{Destroying, Transform, WorldTransform};
     let side = CHUNK as i32;
     let mut feet: Vec<(f32, FallFoot)> = Vec::new();
     let worlds = world.query_ref::<(&BlockWorld, &Transform, Option<&WorldTransform>)>().without::<Destroying>();
     for (blocks, local, placed) in worlds {
-        if blocks.smooth {
-            continue;
-        }
         let corner = placed.map_or(local.position, |placed| placed.0.w_axis.truncate());
         let size = blocks.block_size;
         // Falls landing side by side at one height are one: each by its lowest and highest block, and its height.

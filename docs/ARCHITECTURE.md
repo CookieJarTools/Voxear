@@ -5002,7 +5002,12 @@ water over a copy of the picture. A side of falling water keeps in its quad how 
 (`mesh::water_fall`), so `blockWaterFragment` runs white threads down it, more the further down, and a still top the
 sides a fall lands beside (`mesh::water_foam`), for foam there; a chunk keeps where its falls land (`ChunkMesh::falls`),
 and the particles' `gather` throws mist and spray up from the nearest (`blocks::fall_feet`), worked out from their age
-alone, none kept.
+alone, none kept. A top standing lower than its block is lowered an even number of sixteenths, so one beside where a
+fall lands keeps that in the last bit of how far it is lowered (`water_foam` gives `CHURNED`), which the vertex shader
+masks off. Drawn smooth, water has one surface all round, so each corner of its surface keeps in its sides' and
+bottom's bytes how far the water falling among the eight blocks round it has fallen, and one, and how churned it is by
+a fall landing beside it (`smooth::fall_at`): the same threads and foam, read per corner. A smooth chunk keeps its
+falls' feet as a chunk of cubes does.
 Buoyancy pushes against the pull where a body is, as strongly as it pulls, reading how deep it is under the water's
 top (`BlockWorld::water_depth`). Water flows (`blocks::flow`) from
 sources, down and then out over ground, a level lower each block, its level and way up kept

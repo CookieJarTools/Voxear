@@ -1087,11 +1087,11 @@ fn water_blocks_look_the_same_inside_the_stretch_of_them_round_the_camera_as_out
 }
 
 /// Grass 3 blocks up, 64 a side, a cliff of stone 10 blocks higher along its far side, a channel of water in the
-/// cliff's top, three blocks wide, falling down its face into a pool a block deep at its foot; and the look it is
-/// drawn with, the sun high in the west.
-fn waterfall(renderer: &mut Renderer) -> World {
+/// cliff's top, three blocks wide, falling down its face into a pool a block deep at its foot, or half a block where
+/// `shallow` says, drawn smooth where `smooth` says; and the look it is drawn with, the sun high in the west.
+fn waterfall(renderer: &mut Renderer, shallow: bool, smooth: bool) -> World {
     use voxear_terrain::blocks::{chunk::BlockId, file::BlockKind, flow::Water};
-    let mut file = BlockFile::default();
+    let mut file = BlockFile { smooth, ..BlockFile::default() };
     file.ground.size = [64, 64];
     file.ground.height = 3;
     file.blocks.push(BlockKind { water: true, ..BlockKind::colored("Water", [0.04, 0.46, 0.33]) });
@@ -1115,7 +1115,10 @@ fn waterfall(renderer: &mut Renderer) -> World {
     }
     for z in 22..30 {
         for x in 26..39 {
-            blocks.set([x, 2, z], water);
+            match shallow {
+                true => blocks.set_cell([x, 2, z], water, Water::Flowing { level: 4, up: 2 }.fill()),
+                false => blocks.set([x, 2, z], water),
+            }
         }
     }
     let (looks, faces) = file.faces();
@@ -1154,7 +1157,7 @@ fn waterfall(renderer: &mut Renderer) -> World {
         ground_cover: Default::default(),
     };
     let mut world = World::new();
-    world.spawn((BlockWorld::new(blocks, &faces, 1.0), look, Transform::default()));
+    world.spawn((BlockWorld::made(blocks, &faces, 1.0, smooth), look, Transform::default()));
     let towards_sun = Vec3::new(-60f32.to_radians().cos(), 60f32.to_radians().sin(), -0.5).normalize();
     let sun = Quat::from_rotation_arc(Vec3::Z, -towards_sun);
     world.spawn((Light::directional(Vec3::ONE, 3.0), Transform::new(Vec3::ZERO, sun, Vec3::ONE)));
@@ -1167,7 +1170,7 @@ fn waterfall(renderer: &mut Renderer) -> World {
 #[test]
 fn falling_water_runs_down_its_side_whiter_lower_down_with_foam_on_the_pool_at_its_foot() {
     let Some(mut renderer) = renderer() else { return };
-    let mut world = waterfall(&mut renderer);
+    let mut world = waterfall(&mut renderer, false, false);
     // From in front of the fall, a little above the pool, looking level at it.
     let eye = Vec3::new(32.5, 7.5, 13.0);
     world.spawn((Camera::default(), Transform::new(eye, Quat::IDENTITY, Vec3::ONE)));
@@ -1230,6 +1233,72 @@ fn falling_water_runs_down_its_side_whiter_lower_down_with_foam_on_the_pool_at_i
     let (high, foot, still) = (moved(top), moved(low), moved(cliff));
     assert!(high > 4.0 && foot > 8.0, "the fall's face changes as it runs: {high:.1} at its top, {foot:.1} lower");
     assert!(still < 4.0 && foot > still * 3.0, "the cliff stands still: {still:.1}");
+}
+
+#[test]
+fn a_fall_in_a_smooth_world_runs_whiter_lower_down_with_foam_where_it_lands() {
+    let Some(mut renderer) = renderer() else { return };
+    let mut world = waterfall(&mut renderer, false, true);
+    let eye = Vec3::new(32.5, 7.5, 13.0);
+    world.spawn((Camera::default(), Transform::new(eye, Quat::IDENTITY, Vec3::ONE)));
+    let mut time = 0.0;
+    for _ in 0..30 {
+        time += 1.0 / 60.0;
+        renderer.render(&world, time).expect("frame renders");
+    }
+    let pixels = renderer.read_pixels().expect("pixels").2;
+    keep_image("blocks waterfall smooth.png", &pixels);
+    // How white the picture is round a point, a few pixels each way: its least colour, as water's own is no white.
+    let white = |at: Vec3, reach: (i32, i32)| {
+        let half = 30f32.to_radians().tan();
+        let (x, y) = ((at.x - eye.x) / (at.z - eye.z) / half, (at.y - eye.y) / (at.z - eye.z) / half);
+        let (x, y) = ((x * HEIGHT as f32 / WIDTH as f32 + 1.0) * 0.5 * WIDTH as f32, (1.0 - y) * 0.5 * HEIGHT as f32);
+        let mut total = 0;
+        for dy in -reach.1..=reach.1 {
+            for dx in -reach.0..=reach.0 {
+                total += rgb_at(&pixels, (x as i32 + dx) as u32, (y as i32 + dy) as u32).into_iter().min().unwrap();
+            }
+        }
+        total as f32 / ((2 * reach.0 + 1) * (2 * reach.1 + 1)) as f32
+    };
+    let (sheet, broken) = (white(Vec3::new(32.5, 11.0, 29.0), (16, 10)), white(Vec3::new(32.5, 4.5, 29.0), (16, 10)));
+    assert!(broken > sheet + 25.0, "whiter lower down: {sheet:.0} at its top, {broken:.0} over its foot");
+    let (churned, calm) = (white(Vec3::new(32.5, 3.0, 28.3), (16, 1)), white(Vec3::new(32.5, 3.0, 24.5), (16, 3)));
+    assert!(churned > calm + 25.0, "foam by its foot: {churned:.0} there, {calm:.0} out on the pool");
+}
+
+#[test]
+fn a_fall_landing_in_water_lower_than_its_block_churns_it_by_its_foot() {
+    let Some(mut renderer) = renderer() else { return };
+    let mut world = waterfall(&mut renderer, true, false);
+    // From in front of the fall, a little above the shallow pool, looking a little down at its foot.
+    let eye = Vec3::new(32.5, 5.0, 20.0);
+    let towards = (Vec3::new(32.5, 2.5, 28.0) - eye).normalize();
+    let facing = Quat::from_rotation_y(towards.x.atan2(towards.z)) * Quat::from_rotation_x(-towards.y.asin());
+    world.spawn((Camera::default(), Transform::new(eye, facing, Vec3::ONE)));
+    let mut time = 0.0;
+    for _ in 0..30 {
+        time += 1.0 / 60.0;
+        renderer.render(&world, time).expect("frame renders");
+    }
+    let pixels = renderer.read_pixels().expect("pixels").2;
+    keep_image("blocks waterfall shallow.png", &pixels);
+    // How white a row of the picture is across the middle third: its least colour, as water's own is no white.
+    let white = |y: u32| {
+        let xs = WIDTH / 3..WIDTH * 2 / 3;
+        let total: i32 = xs.clone().map(|x| rgb_at(&pixels, x, y).into_iter().min().unwrap()).sum();
+        total as f32 / xs.len() as f32
+    };
+    // Where a point of the world is, up and down the picture.
+    let row = |at: Vec3| {
+        let view = facing.inverse() * (at - eye);
+        let half = 30f32.to_radians().tan();
+        ((1.0 - view.y / view.z / half) * 0.5 * HEIGHT as f32) as u32
+    };
+    // The pool's top by the foot, half a block out from the fall, and four blocks out.
+    let (by_foot, out) = (row(Vec3::new(32.5, 2.5, 28.5)), row(Vec3::new(32.5, 2.5, 24.5)));
+    let (churned, calm) = (white(by_foot + 2), white(out));
+    assert!(churned > calm + 30.0, "foam by its foot: {churned:.0} there, {calm:.0} out on the pool");
 }
 
 #[test]

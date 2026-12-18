@@ -38,7 +38,7 @@ The surface takes the way the ground faces from the blocks round it, so light ru
 
 [[Blocks#Blocks of parts|Blocks of parts]], slabs, stairs, fences, doors and the rest, are drawn as their boxes on the smooth ground, which runs round them as round air. They stand as they rest and do not swing.
 
-Water is smooth in a Voxel Terrain too, its surface meeting the ground at the shore: a generated sea lies flat at its sea level. It flows as it does in a Block World (see [[Block Worlds#Water|Water]]).
+Water is smooth in a Voxel Terrain too, its surface meeting the ground at the shore: a generated sea lies flat at its sea level. It flows as it does in a Block World (see [[Block Worlds#Water|Water]]), and its falls show as they do there: white threads running down them, more the further they have fallen, foam churned up on the water where they land, mist and spray over their feet, and their roar.
 
 ## Building
 

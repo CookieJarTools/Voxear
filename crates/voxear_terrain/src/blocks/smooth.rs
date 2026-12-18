@@ -440,6 +440,7 @@ fn mesh_levels(
     out.cone = cone(&out.positions, &out.indices);
     if map.chunk(key).is_some_and(|chunk| chunk.may_hold(|block| is_water(faces, block))) {
         out.quads.extend(water_surface(map, key, faces, &padded, made));
+        out.falls = super::mesh::water_falls(map, key, faces);
     }
     out
 }
@@ -854,11 +855,50 @@ fn water_surface(
             triangles.push(triangle);
         }
     }
-    let ways: Vec<([f32; 3], [u8; 3])> =
-        ways.into_iter().map(|(normal, look)| (normal, look.unwrap_or_default())).collect();
+    // Each point keeps, where its water's sides and bottom would be, how far the water falling there has fallen and
+    // how churned it is by a fall landing (see `fall_at`): water has one surface all round.
+    let corner = key.map(|v| v * side);
+    let ways: Vec<([f32; 3], [u8; 3])> = ways
+        .into_iter()
+        .zip(&points)
+        .map(|((normal, look), place)| {
+            let [surface, ..] = look.unwrap_or_default();
+            let (fallen, churned) = fall_at(map, faces, corner, *place);
+            (normal, [surface, fallen, churned])
+        })
+        .collect();
     // Merged where it lies flat or gently curved, as the ground is.
     let (points, ways, triangles) = simplified((&points, &ways, &shared), &triangles, FLAT_ENOUGH);
     triangles.into_iter().flat_map(|triangle| corners(&points, &ways, triangle)).collect()
+}
+
+/// The most blocks a point of a smooth world's falling water keeps that its
+/// water has fallen (see [`fall_at`]).
+pub const SMOOTH_FALLEN_MOST: u8 = 14;
+
+/// What a point of a smooth world's water at `place`, in blocks from its
+/// chunk's `corner`, keeps of the falls round it: how many blocks the
+/// falling water among the eight blocks round it has fallen there, and
+/// one (none where none falls), as far as [`SMOOTH_FALLEN_MOST`]; and how
+/// churned it is, 15 where it is beside or on the water a fall lands in,
+/// none elsewhere.
+pub fn fall_at(map: &BlockMap, faces: &[BlockFaces], corner: [i32; 3], place: [f32; 3]) -> (u8, u8) {
+    use super::flow::Water;
+    let falling = |at: [i32; 3]| is_water(faces, map.get(at)) && Water::of(map.fill(at)) == Water::Falling;
+    let lands = |at: [i32; 3]| is_water(faces, map.get(at)) && !falling(at) && falling([at[0], at[1] + 1, at[2]]);
+    let low = place.map(|v| (v - 0.5).floor() as i32);
+    let (mut fallen, mut churned) = (0u8, 0u8);
+    for cell in (0..8).map(|n| [0, 1, 2].map(|i| corner[i] + low[i] + (n >> i & 1))) {
+        if falling(cell) {
+            let over = (1..i32::from(SMOOTH_FALLEN_MOST)).take_while(|&up| falling([cell[0], cell[1] + up, cell[2]]));
+            fallen = fallen.max(over.count() as u8 + 1);
+        }
+        let near = [(0, 0), (1, 0), (-1, 0), (0, 1), (0, -1)];
+        if near.iter().any(|&(dx, dz)| lands([cell[0] + dx, cell[1], cell[2] + dz])) {
+            churned = 15;
+        }
+    }
+    (fallen, churned)
 }
 
 /// What a ball does to a world drawn smooth: adds ground of a kind where
@@ -1177,6 +1217,49 @@ mod tests {
         assert!(added.iter().any(|&(at, block, _)| at == [16, 4, 16] && block == 1));
         let taken = ball(&map, [16.5, 4.5, 16.5], 1.0, Ball::Take, &faces);
         assert!(taken.iter().all(|&(at, ..)| map.get(at) != 2), "no water taken as ground");
+    }
+
+    #[test]
+    fn a_fall_into_a_smooth_lake_keeps_how_far_it_has_fallen_churns_the_lake_by_its_foot_and_gives_a_foot() {
+        use super::super::flow::Water;
+        let faces = [BlockFaces::default(), BlockFaces::new(1, 1, 1), BlockFaces::water(7)];
+        // Ground 3.3 blocks up, a lake over it up to 6 blocks, and water falling into its middle from 14 up.
+        let mut map = ground([32, 32], |_, _| 3.3);
+        for y in 3..6 {
+            for z in 8..24 {
+                for x in 8..24 {
+                    map.set([x, y, z], 2);
+                }
+            }
+        }
+        for y in 6..14 {
+            map.set_cell([16, y, 16], 2, Water::Falling.fill());
+        }
+        let mesh = mesh_chunk(&map, [0, 0, 0], &faces);
+        assert_eq!(mesh.falls, [[16, 6, 16, 8]], "its foot, eight blocks of it over");
+        // Each corner: where it is, how far its water has fallen and one, and how churned it is.
+        let (first, _) = mesh.water();
+        let corners: Vec<([f32; 3], u32, u32)> = mesh.quads[first as usize..]
+            .chunks(2)
+            .map(|pair| {
+                let at = [pair[0][0] & 0xFFFF, pair[0][0] >> 16, pair[0][1] & 0xFFFF];
+                (at.map(|q| q as f32 / POINT_STEPS + POINT_FROM), (pair[1][1] >> 8) & 0xFF, pair[1][0] >> 24)
+            })
+            .collect();
+        // The fall's sides: more fallen lower down, none counted past where it starts.
+        let side = |y: f32| {
+            let near = |p: &[f32; 3]| (p[1] - y).abs() < 0.6 && (p[0] - 16.5).abs() < 1.2 && (p[2] - 16.5).abs() < 1.2;
+            corners.iter().filter(|(p, ..)| near(p)).map(|&(_, fallen, _)| fallen).max().unwrap_or(0)
+        };
+        let (high, low) = (side(12.5), side(7.5));
+        assert!(high >= 1 && low > high, "fallen {high} near its top, {low} near its foot");
+        // The lake churned by its foot, and calm out by its shore.
+        let churned = |x: f32, z: f32| {
+            let top = |p: &[f32; 3]| (p[1] - 6.0).abs() < 0.1 && (p[0] - x).abs() < 1.0 && (p[2] - z).abs() < 1.0;
+            corners.iter().filter(|(p, ..)| top(p)).map(|&(.., churn)| churn).max()
+        };
+        assert_eq!(churned(18.0, 16.5), Some(15), "by its foot");
+        assert_eq!(churned(10.0, 10.0), Some(0), "out by the shore");
     }
 
     #[test]

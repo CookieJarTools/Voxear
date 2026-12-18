@@ -14,13 +14,21 @@
 //! script plays it (`SmokeCue`), as a grenade's fuse does. In play, a cloud
 //! stays where it was filled however its Obj moves after, as a rolling
 //! canister's does; in the editor it follows its Obj.
+//!
+//! The wind leans it: steps downwind cost less, so it reaches further that
+//! way. In play the wind carries it on (`SmokeFill::drift`), and it is filled
+//! again from a cell it reached nearer where it has been carried, so it goes
+//! round walls and out through doors rather than through them. It is filled
+//! again too when what it filled changes: a few of its cells and the solid
+//! ones beside them are looked at again each tick (`SmokeWatch`), so a door
+//! opening lets it through and a wall falling lets it pour on.
 
 use std::{cmp::Reverse, collections::BinaryHeap, sync::Arc};
 
 use voxear_core::math::{IVec3, Vec3};
 use voxear_ecs::{Component, Entity, World};
 use voxear_physics::scene::{CharacterController, PhysicsScene};
-use voxear_render::{SMOKE_GRID, Smoke, SmokeCue, SmokeFill, SmokeHoles, smoke_origin};
+use voxear_render::{SMOKE_GRID, Smoke, SmokeCue, SmokeFill, SmokeHoles, level_air, smoke_origin};
 use voxear_scene::{Destroying, Transform, WorldTransform};
 
 /// How many cells a tick fills in play, of all the Smokes being filled:
@@ -28,12 +36,26 @@ use voxear_scene::{Destroying, Transform, WorldTransform};
 /// frame. A whole Smoke takes a few ticks.
 const CELLS_A_TICK: usize = 1500;
 
+/// How many of the clouds' watched cells are looked at again each tick, of
+/// all of them: a cloud of a few thousand cells is looked over in a second
+/// or so.
+const WATCH_A_TICK: usize = 192;
+
+/// How long a cloud in play is left before it may be filled again, in
+/// seconds, however fast the wind or its walls change.
+const REFILL_AFTER: f32 = 0.15;
+
+/// How long a cloud a wall holds back from where the wind carries it is
+/// left before it tries again, in seconds, in case a way has opened.
+const HELD_REFILL_AFTER: f32 = 1.0;
+
 /// Fills every Smoke not yet filled, or filled for other settings or
 /// another place, at `now`, the renderer's time. One filled before keeps
 /// its start, so changing it does not set it spreading again. In play the
 /// fills go on over a few ticks, the cloud showing once filled; in the
 /// editor each is filled at once.
 pub fn fill_smokes(world: &mut World, now: f64) {
+    let then = world.resource::<SmokeClock>().map_or(now, |clock| clock.0);
     world.insert_resource(SmokeClock(now));
     for holes in world.query::<&mut SmokeHoles>() {
         holes.forget_filled(now as f32);
@@ -52,13 +74,17 @@ pub fn fill_smokes(world: &mut World, now: f64) {
         scene.ready(world);
         scene
     });
+    if playing {
+        carry(world, ((now - then) as f32).clamp(0.0, 0.25), now as f32);
+    }
     let Some(physics) = world.resource::<PhysicsScene>().or(made.as_ref()) else { return };
     let begun: Vec<(Entity, Option<SmokeFilling>)> = waiting
         .into_iter()
         .map(|(entity, smoke, middle, timing)| {
             let Some((started, ends)) = timing else { return (entity, None) };
-            let fill = Filling::new(world, physics, &smoke, middle, Some(entity));
-            (entity, Some(SmokeFilling { smoke, middle, started: started.unwrap_or(now as f32), ends, fill }))
+            let fill = Filling::new(world, physics, &smoke, middle, Some(entity), lean(world, &smoke));
+            let started = started.unwrap_or(now as f32);
+            (entity, Some(SmokeFilling { smoke, middle, started, ends, fill, carried: None }))
         })
         .collect();
     let mut filling: Vec<(Entity, SmokeFilling)> = Vec::new();
@@ -89,15 +115,143 @@ pub fn fill_smokes(world: &mut World, now: f64) {
     for (entity, going) in still {
         world.insert(entity, going);
     }
-    for (entity, SmokeFilling { smoke, middle, started, ends, fill }) in done {
+    for (entity, SmokeFilling { smoke, middle, started, ends, fill, carried }) in done {
         if !world.has::<Smoke>(entity) {
             continue;
         }
         let origin = fill.origin;
+        // Filled again where the wind has carried it, it is drawn as far on still as it has gone since, and as the
+        // whole cells it moved left over. One a wall held back is drawn where it was filled, against the wall.
+        let was = world.get::<SmokeWatch>(entity).map(|watch| watch.carried);
+        let (drift, held) = match carried.zip(was) {
+            Some(((moved, then), was)) => {
+                let short = then - moved;
+                let held = short.length() > fill.cell * 0.75;
+                (if held { Vec3::ZERO } else { (was - then) + short.clamp_length_max(fill.cell * 0.5) }, held)
+            }
+            None => (Vec3::ZERO, false),
+        };
+        if playing {
+            let cells = fill.watched();
+            let filled = now as f32;
+            world.insert(entity, SmokeWatch { cells, next: 0, changed: false, filled, carried: drift, held });
+        }
         let (cells, inside, steps) = fill.cells();
         let (cells, inside, filled_for) = (Arc::from(cells), Arc::from(inside), (smoke, middle));
-        world.insert(entity, SmokeFill { cells, inside, steps, origin, filled_for, started, ends });
+        world.insert(entity, SmokeFill { cells, inside, steps, origin, filled_for, started, ends, drift });
     }
+}
+
+/// How far `smoke` leans downwind as it fills: a share less a step costs
+/// along the level's wind, by how fast the wind carries it, at most a half.
+fn lean(world: &World, smoke: &Smoke) -> Vec3 {
+    let air = level_air(world) * smoke.wind.clamp(0.0, 1.0);
+    let speed = air.length();
+    if speed < 1e-3 { Vec3::ZERO } else { air / speed * (speed * 0.1).min(0.5) }
+}
+
+/// What the engine keeps of a cloud filled in play, to know when to fill it
+/// again: each cell it filled, and each solid cell beside them, with whether
+/// it was solid; the next of them to look at again; whether one has changed;
+/// when it was filled; how far the wind has carried it since; and whether a
+/// wall held it back last time, so it is drawn where it was filled rather
+/// than carried into the wall.
+struct SmokeWatch {
+    cells: Vec<(u32, bool)>,
+    next: usize,
+    changed: bool,
+    filled: f32,
+    carried: Vec3,
+    held: bool,
+}
+
+impl Component for SmokeWatch {}
+
+/// Carries every cloud in play on by the wind for `dt` seconds, looks at a
+/// few of the clouds' cells again, and starts filling again those carried
+/// half a cell or more, or whose cells have changed, at `now`.
+fn carry(world: &mut World, dt: f32, now: f32) {
+    let air = level_air(world);
+    // Still carried while it is being filled again, from where it was then.
+    for (smoke, fill, watch) in world.query::<(&Smoke, &mut SmokeFill, &mut SmokeWatch)>() {
+        let by = air * smoke.wind.clamp(0.0, 1.0) * dt;
+        watch.carried += by;
+        if !watch.held {
+            fill.drift += by;
+        }
+    }
+    let Some(physics) = world.resource::<PhysicsScene>() else { return };
+    // Looked at again, a few cells of each in turn.
+    let mut looked: Vec<(Entity, usize, bool)> = Vec::new();
+    let mut left = WATCH_A_TICK;
+    let watched = world.query_ref::<(Entity, &SmokeFill, &SmokeWatch)>();
+    for (entity, fill, watch) in watched.without::<SmokeFilling>() {
+        if left == 0 || watch.changed || watch.cells.is_empty() {
+            continue;
+        }
+        let cell = fill.filled_for.0.cell.max(0.05);
+        let count = left.min(watch.cells.len());
+        let changed = (0..count).any(|k| {
+            let (at, solid) = watch.cells[(watch.next + k) % watch.cells.len()];
+            let n = SMOKE_GRID as u32;
+            let c = Vec3::new((at % n) as f32, ((at / n) % n) as f32, (at / (n * n)) as f32);
+            let found = physics.overlap_sphere(fill.origin + (c + 0.5) * cell, cell * 0.45, u32::MAX, false);
+            found.into_iter().any(|other| stops(world, other, Some(entity))) != solid
+        });
+        left -= count;
+        looked.push((entity, count, changed));
+    }
+    for (entity, count, changed) in looked {
+        if let Some(watch) = world.get_mut::<SmokeWatch>(entity) {
+            watch.next = (watch.next + count) % watch.cells.len().max(1);
+            watch.changed |= changed;
+        }
+    }
+    // Filled again from where it has been carried, or for its changed walls.
+    let due: Vec<(Entity, Smoke, SmokeFill, Vec3)> = world
+        .query_ref::<(Entity, &Smoke, &SmokeFill, &SmokeWatch)>()
+        .without::<SmokeFilling>()
+        .without::<SmokeCue>()
+        .into_iter()
+        .filter(|(_, _, fill, watch)| {
+            let carried = watch.carried.length() >= fill.filled_for.0.cell.max(0.05) * 0.5;
+            let after = if watch.held { HELD_REFILL_AFTER } else { REFILL_AFTER };
+            now - watch.filled >= after && (carried || watch.changed)
+        })
+        .map(|(entity, smoke, fill, watch)| (entity, *smoke, fill.clone(), watch.carried))
+        .collect();
+    // Filled before play had its physics, as on its first frame: filled again once, to be watched.
+    let unwatched = world.query_ref::<(Entity, &Smoke, &SmokeFill)>();
+    let unwatched = unwatched.without::<SmokeWatch>().without::<SmokeFilling>().without::<SmokeCue>();
+    let unwatched: Vec<(Entity, Smoke, SmokeFill, Vec3)> =
+        unwatched.into_iter().map(|(entity, smoke, fill)| (entity, *smoke, fill.clone(), Vec3::ZERO)).collect();
+    for (entity, smoke, fill, carried) in due.into_iter().chain(unwatched) {
+        let Some(physics) = world.resource::<PhysicsScene>() else { return };
+        let moved = carried_to(&fill, carried);
+        let (was, middle) = (fill.filled_for.0, fill.filled_for.1 + moved);
+        let filling = Filling::new(world, physics, &was, middle, Some(entity), lean(world, &smoke));
+        let (started, ends) = (fill.started, fill.ends);
+        let carried = Some((moved, carried));
+        let going = SmokeFilling { smoke: was, middle, started, ends, fill: filling, carried };
+        world.insert(entity, going);
+    }
+}
+
+/// How far a cloud's middle moves on, filled again where the wind has
+/// `carried` it: by whole cells, level, to the cell it filled nearest where it has been
+/// carried, so it is never filled again from past a wall.
+fn carried_to(fill: &SmokeFill, carried: Vec3) -> Vec3 {
+    let cell = fill.filled_for.0.cell.max(0.05);
+    let n = SMOKE_GRID as i32;
+    let middle = IVec3::splat(n / 2);
+    let steps = (Vec3::new(carried.x, 0.0, carried.z) / cell).round().as_ivec3();
+    let wanted = (middle + steps).clamp(IVec3::ZERO, IVec3::splat(n - 1));
+    let at_cell = |at: usize| IVec3::new(at as i32 % n, (at as i32 / n) % n, at as i32 / (n * n));
+    let nearest = (0..fill.cells.len())
+        .filter(|&at| fill.cells[at] != 0)
+        .map(at_cell)
+        .min_by_key(|c| ((*c - wanted).length_squared(), (*c - middle).length_squared()));
+    nearest.map_or(Vec3::ZERO, |c| (c - middle).as_vec3() * cell)
 }
 
 /// A Smoke being filled in play, over a few ticks: what for, its timing,
@@ -108,6 +262,9 @@ struct SmokeFilling {
     started: f32,
     ends: Option<f32>,
     fill: Filling,
+    /// Filled again in play where the wind has carried it: its middle moved
+    /// on this far from the fill it follows, which had been carried so far.
+    carried: Option<(Vec3, Vec3)>,
 }
 
 impl Component for SmokeFilling {}
@@ -204,7 +361,7 @@ pub fn fill(
     middle: Vec3,
     own: Option<Entity>,
 ) -> (Vec<u8>, Vec<u8>, u8) {
-    let mut filling = Filling::new(world, physics, smoke, middle, own);
+    let mut filling = Filling::new(world, physics, smoke, middle, own, lean(world, smoke));
     filling.advance(world, physics, usize::MAX);
     filling.cells()
 }
@@ -225,6 +382,8 @@ struct Filling {
     cell: f32,
     own: Option<Entity>,
     seed: u32,
+    /// Which way and how far it leans downwind (see `lean`).
+    lean: Vec3,
 }
 
 /// How far the cost of a step wanders either side of its usual, and over how
@@ -308,7 +467,14 @@ fn index(c: IVec3) -> usize {
 }
 
 impl Filling {
-    fn new(world: &World, physics: &PhysicsScene, smoke: &Smoke, middle: Vec3, own: Option<Entity>) -> Self {
+    fn new(
+        world: &World,
+        physics: &PhysicsScene,
+        smoke: &Smoke,
+        middle: Vec3,
+        own: Option<Entity>,
+        lean: Vec3,
+    ) -> Self {
         let cell = smoke.cell.max(0.05);
         let size = SMOKE_GRID * SMOKE_GRID * SMOKE_GRID;
         let mut filling = Self {
@@ -323,6 +489,7 @@ impl Filling {
             cell,
             own,
             seed: smoke.seed,
+            lean,
         };
         // From the middle, or where it is set down in something, as a canister resting on the ground is, the
         // nearest free cell it can see, above first: never one past a wall it lies against.
@@ -396,7 +563,9 @@ impl Filling {
                 {
                     continue;
                 }
-                let next = distance + (f32::from(cost) * lumpy).round().max(1.0) as u16;
+                // Cheaper downwind, dearer upwind, so it leans with the wind.
+                let leaning = 1.0 - self.lean.dot(way.as_vec3().normalize());
+                let next = distance + (f32::from(cost) * lumpy * leaning).round().max(1.0) as u16;
                 if next >= self.far[index(to)] {
                     continue;
                 }
@@ -414,6 +583,14 @@ impl Filling {
             }
         }
         true
+    }
+
+    /// Each cell it filled, free, and each beside them found solid, as
+    /// indices into the grid, to look at again (`SmokeWatch`).
+    fn watched(&self) -> Vec<(u32, bool)> {
+        let filled = (0..self.cells.len()).filter(|&at| self.cells[at] != 0).map(|at| (at as u32, false));
+        let solid = (0..self.blocked.len()).filter(|&at| self.blocked[at] == 2).map(|at| (at as u32, true));
+        filled.chain(solid).collect()
     }
 
     /// The cells filled, how deep inside the smoke each lies, and the
@@ -548,6 +725,7 @@ const SOFTNESS: i32 = 15;
 const WISPS: i32 = 16;
 const BILLOWS: i32 = 17;
 const SELF_SHADOW: i32 = 18;
+const WIND: i32 = 19;
 
 /// Reads value `what` of `entity`'s Smoke, or with `written`, writes it:
 /// `None` when it has none, or is gone.
@@ -570,6 +748,7 @@ fn values(world: &mut World, entity: Entity, what: i32, written: Option<[f32; 4]
             world.remove::<SmokeFill>(entity);
             world.remove::<SmokeCue>(entity);
             world.remove::<SmokeFilling>(entity);
+            world.remove::<SmokeWatch>(entity);
             world.remove::<SmokeHoles>(entity);
             return world.remove::<Smoke>(entity).map(|_| [0.0; 4]);
         }
@@ -605,6 +784,7 @@ fn values(world: &mut World, entity: Entity, what: i32, written: Option<[f32; 4]
                 WISPS => number(smoke.wisps),
                 BILLOWS => number(smoke.billows),
                 SELF_SHADOW => number(smoke.self_shadow),
+                WIND => number(smoke.wind),
                 _ => return None,
             });
         }
@@ -624,6 +804,7 @@ fn values(world: &mut World, entity: Entity, what: i32, written: Option<[f32; 4]
                 WISPS => smoke.wisps = x.clamp(0.0, 1.0),
                 BILLOWS => smoke.billows = x.clamp(0.0, 1.0),
                 SELF_SHADOW => smoke.self_shadow = x.clamp(0.0, 1.0),
+                WIND => smoke.wind = x.clamp(0.0, 1.0),
                 _ => return None,
             }
         }
@@ -1010,5 +1191,112 @@ mod tests {
         let sliced = world.query_ref::<&SmokeFill>().into_iter().next().unwrap().clone();
         assert_eq!(&sliced.cells[..], &cells[..]);
         assert_eq!(sliced.started, 1.0, "from when it began");
+    }
+
+    /// Ticks `world` in play at 60 a second from `from` for `seconds`: the time it has got to.
+    fn play(world: &mut World, from: f64, seconds: f64) -> f64 {
+        let ticks = (seconds * 60.0) as u32;
+        for tick in 1..=ticks {
+            fill_smokes(world, from + f64::from(tick) / 60.0);
+        }
+        from + f64::from(ticks) / 60.0
+    }
+
+    /// Where each filled cell of `world`'s smoke is drawn, carried on by the wind as it is.
+    fn drawn(world: &World) -> Vec<Vec3> {
+        let fill = world.query_ref::<&SmokeFill>().into_iter().next().cloned().expect("filled");
+        let cell = fill.filled_for.0.cell;
+        let n = SMOKE_GRID as i32;
+        (0..fill.cells.len())
+            .filter(|&at| fill.cells[at] != 0)
+            .map(|at| IVec3::new(at as i32 % n, (at as i32 / n) % n, at as i32 / (n * n)))
+            .map(|c| fill.origin + fill.drift + (c.as_vec3() + 0.5) * cell)
+            .collect()
+    }
+
+    #[test]
+    fn smoke_leans_downwind_as_far_as_its_wind_says() {
+        let reach = |wind: f32| {
+            let mut world = World::new();
+            // A breeze along +Z.
+            world.spawn((voxear_render::WindZone::default(), Transform::default()));
+            world.spawn((
+                Smoke { size: 6.0, cell: 0.4, wind, ..Smoke::default() },
+                Transform::from_position(Vec3::ZERO),
+            ));
+            let fill = spread(&mut world);
+            let out = |way: IVec3| (1..16).take_while(|&k| fill.cells[index(IVec3::splat(16) + way * k)] != 0).count();
+            (out(IVec3::Z), out(-IVec3::Z))
+        };
+        let (down, up) = reach(1.0);
+        assert!(down > up + 2, "downwind {down} cells, upwind {up}");
+        let (down, up) = reach(0.0);
+        assert!(down.abs_diff(up) <= 2, "with Wind 0 it stays round: {down} and {up}");
+    }
+
+    #[test]
+    fn in_play_the_wind_carries_smoke_on_but_not_through_a_wall() {
+        let mut world = World::new();
+        // A light air along +Z, a metre and a half a second.
+        let air = voxear_render::WindZone { strength: 0.3, ..voxear_render::WindZone::default() };
+        world.spawn((air, Transform::default()));
+        let smoke = Smoke { size: 6.0, cell: 0.4, wind: 1.0, ..Smoke::default() };
+        world.spawn((smoke, Transform::from_position(Vec3::Y)));
+        // A floor, and a wall across the wind ten metres downwind.
+        let floor = Collider { size: [60.0, 0.2, 60.0], ..Collider::default() };
+        world.spawn((floor, Transform::from_position(-0.1 * Vec3::Y)));
+        let wall = Collider { size: [60.0, 20.0, 0.3], ..Collider::default() };
+        world.spawn((wall, Transform::from_position(Vec3::new(0.0, 10.0, 10.0))));
+        let mut physics = PhysicsScene::new();
+        physics.ready(&world);
+        world.insert_resource(physics);
+        let now = play(&mut world, 1.0, 0.5);
+        let middle = |cells: &[Vec3]| cells.iter().copied().sum::<Vec3>() / cells.len().max(1) as f32;
+        let first = middle(&drawn(&world));
+        let now = play(&mut world, now, 2.0);
+        let moved = middle(&drawn(&world)) - first;
+        assert!(moved.z > 2.0 && moved.z < 4.0 && moved.x.abs() < 0.6, "carried downwind at the air's speed: {moved}");
+        // On to the wall, and pressed against it.
+        play(&mut world, now, 6.0);
+        let carried = drawn(&world);
+        let through = carried.iter().filter(|at| at.z > 10.3).count();
+        assert_eq!(through, 0, "{through} cells past the wall");
+        let against = carried.iter().filter(|at| at.z > 9.0).count();
+        assert!(against > 100, "lying against the wall: {against} cells within a metre of it");
+    }
+
+    #[test]
+    fn in_play_a_door_opening_lets_the_smoke_out() {
+        let mut world = World::new();
+        world.spawn((Smoke::default(), Transform::from_position(Vec3::new(0.0, 1.0, 0.0))));
+        // A shut room six metres across: its door, along +X, is a collider of its own.
+        for (at, size) in [
+            (Vec3::new(0.0, -0.1, 0.0), [6.0, 0.2, 6.0]),
+            (Vec3::new(0.0, 3.1, 0.0), [6.0, 0.2, 6.0]),
+            (Vec3::new(-3.0, 1.5, 0.0), [0.2, 3.0, 6.0]),
+            (Vec3::new(0.0, 1.5, 3.0), [6.0, 3.0, 0.2]),
+            (Vec3::new(0.0, 1.5, -3.0), [6.0, 3.0, 0.2]),
+            (Vec3::new(3.0, 1.5, 1.8), [0.2, 3.0, 2.4]),
+            (Vec3::new(3.0, 1.5, -1.8), [0.2, 3.0, 2.4]),
+        ] {
+            world.spawn((Collider { size, ..Collider::default() }, Transform::from_position(at)));
+        }
+        let door = world.spawn((
+            Collider { size: [0.2, 3.0, 1.2], ..Collider::default() },
+            Transform::from_position(Vec3::new(3.0, 1.5, 0.0)),
+        ));
+        let mut physics = PhysicsScene::new();
+        physics.ready(&world);
+        world.insert_resource(physics);
+        let now = play(&mut world, 1.0, 1.0);
+        let outside = |world: &World| drawn(world).iter().filter(|at| at.x > 3.3).count();
+        assert_eq!(outside(&world), 0, "shut in");
+        // The door opens: taken away, as physics sees it.
+        world.despawn(door);
+        let mut physics = world.remove_resource::<PhysicsScene>().unwrap();
+        physics.ready(&world);
+        world.insert_resource(physics);
+        play(&mut world, now, 2.5);
+        assert!(outside(&world) > 20, "out through the door: {} cells", outside(&world));
     }
 }

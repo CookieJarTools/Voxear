@@ -2878,14 +2878,20 @@ plain C# in a package (see Packages). They build on input and physics (M4) and, 
   came from then and kept within the colours round it; the sun's shadow looked up a little off each step, differently
   each frame, so shadows in it soften; lamps light it; swirls through and through, thinner by the eye, so it reads
   from inside; a fresh blast pushes it into a thicker shell. At the end of its life it disperses: breaking up from its thin
-  swirls into wisps, rising and drifting apart in broad slow swirls, thinning to nothing. Still to come: drifting in the wind, filling again as
-  walls change.
+  swirls into wisps, rising and drifting apart in broad slow swirls, thinning to nothing. Drifting in the wind and filling again as walls change came with Smoke, wind and
+  changing walls.
 - **Smoke, fog look ✅.** By default smoke is a bright, dense white fog. It thins towards open air over the outer
   **Softness** share of each cell's depth from its edge (`SmokeFill::inside`, worked out with the fill), its thin edge
   frays into wisps (**Wisps**), and light scatters right through it over three orders, the last standing for all the
   rest (**Self Shadow**); **Billows** brings back round rolling puffs. Mist drifting through smoke keeps each its own
   look, blended by thickness at each step. The march goes on past a gun held up within a metre of the eye, so no rim
   shows round it as the view turns.
+- **Smoke, wind and changing walls ✅.** A smoke's **Wind** (0 to 1) says how much the level's air carries it
+  (`wind::level_air`, the Wind Zone's or the weather's). It leans downwind as it fills, each step's cost lowered
+  along the wind, and in play drifts: the drawn cloud slides by its `SmokeFill::drift`, and once it has gone half a
+  cell it fills again from the cell nearest where the wind took it, so it flows round walls and piles against them.
+  Each smoke watches its edge (`SmokeWatch`): 192 cells a tick across all smokes are tested against the colliders
+  again, and one that changed, as a door opening, fills it again. C# `Smoke.Wind`; the Inspector's **Wind**.
 - **Simulated particles ✅.** A Particle System's **Space** (Local or World), **Wind** and **Turbulence** (with its
   size): any of them makes it a simulated system, its particles kept on the GPU and stepped each frame in one
   compute pass for every system and view (`voxear_render::particle_sim`, `shaders/particle_sim.slang`), and the

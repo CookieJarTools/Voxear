@@ -237,7 +237,7 @@ pub use blocks::{
     MAX_MOTIONS, MAX_MOVING,
 };
 pub use terrain::{SurfaceLook, TerrainLook};
-pub use wind::{WindShape, WindZone, plants_wind};
+pub use wind::{WindShape, WindZone, level_air, plants_wind};
 pub use ocean::{Ocean, OceanSampler, SeaEasing, SeaNow, SeaState, Weather, WindSource};
 pub use water_bodies::{DryArea, DryShape, Liquid, Pool, Stream, StreamPoint, stream_over};
 pub use camera::{

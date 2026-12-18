@@ -99,6 +99,16 @@ public readonly struct Smoke : IEquatable<Smoke>, IObjComponent
 	}
 
 	/// <summary>
+	/// How much the wind carries it, from 0, staying put, to 1, drifting as fast as the air: it leans downwind, and in
+	/// play drifts on round walls and out through doors.
+	/// </summary>
+	public float Wind
+	{
+		get { return Number(NativeSmoke.Wind); }
+		set { Set(NativeSmoke.Wind, value); }
+	}
+
+	/// <summary>
 	/// How long it takes to spread out, in seconds: most of the way in the first third of it, as a grenade's cloud
 	/// bursts out.
 	/// </summary>

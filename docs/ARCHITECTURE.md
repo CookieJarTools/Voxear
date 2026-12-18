@@ -4113,6 +4113,21 @@ there are frames in flight, and costs nothing when no system asks. The engine ha
 managed callback of their own, as physics contacts are, before LateUpdate: `OnParticleHit` on the behaviours of
 the system's Obj, then `Particles.Hit`. A strike knows where, not what: the depth has no Objs in it.
 
+**Smoke in the wind and round changing walls** *(implemented)*. A smoke's cells are filled once, on the CPU,
+nearest first round walls (`voxear_engine::smoke`), and the shader draws them from the grid's corner,
+`GpuSmoke.origin`. Wind costs nothing on the GPU: the corner moves by `SmokeFill::drift`, the level's air
+(`wind::level_air`) times the smoke's Wind, so the whole cloud slides, swirls and all. Sliding alone would carry it
+through a wall, so in play each smoke keeps a `SmokeWatch`: once it has been carried half a cell it fills again,
+started from the filled cell nearest where the wind took it, never from past a wall, and the drift that was not
+made good in whole cells carries over, at most half a cell. Where the fill could not follow, as against a wall, the
+drift stops being drawn (held) and it fills again less often, once a second. The watch also holds the cells at the
+cloud's edge and the walls that stopped it, and 192 of them a tick, across all smokes, are tested against the
+colliders again; one that changed, as a door opening, fills it again. As it fills, a step along the wind costs less
+(`Filling::lean`), so it leans downwind. Chose filling again over moving the smoke through the grid each frame: a
+fill is the one place walls are known, it costs at most a few milliseconds and is spread over frames, and between
+fills sliding is free. A cloud that has filled again jumps by whatever the new fill differs, which its soft edges
+and swirls hide.
+
 **Curves from scripts.** C# has `Curve` and `Gradient` of its own, up to eight keys, joined in straight lines as
 the engine's are. They cross as words through the text call components share, a key a line, a gradient's colours
 in sRGB both ways, as colours do.

@@ -34,11 +34,11 @@ use anyhow::Result;
 use voxear_core::math::Vec3;
 use voxear_ecs::{Entity, World};
 use voxear_rhi::{Buffer, Frames, Gpu, MemoryLocation, Retired, vk};
-use voxear_scene::{Destroying, Switch, Switched, Transform, WorldOrigin, WorldTransform};
+use voxear_scene::{Destroying, Transform, WorldOrigin, WorldTransform};
 
 use crate::{
     effects::ParticleEffects,
-    gpu::{GpuParticle, GpuParticleHit, GpuParticleSim, GpuParticleSystem, GpuWind},
+    gpu::{GpuParticle, GpuParticleHit, GpuParticleSim, GpuParticleSystem},
     graph::{BufferId, FrameGraph},
     particles::{self, ParticlePlayback, ParticleSpace, ParticleSystem, Placed, PlacedSystems, Step},
 };
@@ -494,7 +494,7 @@ impl ParticleSim {
             time,
             delta_time,
             chunks: chunks.len() as u32,
-            wind: wind(world),
+            wind: crate::wind::level_wind(world),
             origin: crate::gpu::frame_origin(WorldOrigin::of(world).0),
             ..GpuParticleSim::default()
         };
@@ -624,21 +624,6 @@ impl ParticleSim {
             gpu.destroy_buffer(pool);
         }
     }
-}
-
-/// The wind over the whole level, as particles are carried by it: the first
-/// Global Wind Zone that is on, as plants lean by.
-fn wind(world: &World) -> GpuWind {
-    let switched = Switched::of(world);
-    let zones = world.query_ref::<(Entity, &crate::WindZone, &Transform)>().without::<Destroying>();
-    let global = |(entity, zone, _): &(Entity, &crate::WindZone, &Transform)| {
-        zone.shape == crate::WindShape::Global && switched.is_on(world, *entity, Switch::WindZone)
-    };
-    let weather = crate::weather::Weather::in_world(world);
-    let zone = zones.into_iter().find(global);
-    let zone = zone.map(|(_, zone, transform)| weather.wind(*zone).gpu(transform.rotation));
-    // With none, the weather's own wind blows.
-    zone.or_else(|| weather.wind_alone().map(|(zone, rotation)| zone.gpu(rotation))).unwrap_or_default()
 }
 
 #[cfg(test)]

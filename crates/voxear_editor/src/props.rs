@@ -675,6 +675,7 @@ pub enum Prop {
     SmokeSoftness,
     SmokeWisps,
     SmokeBillows,
+    SmokeWind,
     SmokeSelfShadow,
     SmokeSpread,
     SmokeLasts,
@@ -1407,6 +1408,7 @@ impl Prop {
             | Prop::SmokeSoftness
             | Prop::SmokeWisps
             | Prop::SmokeBillows
+            | Prop::SmokeWind
             | Prop::SmokeSelfShadow
             | Prop::SmokeSpread
             | Prop::SmokeLasts
@@ -1906,6 +1908,7 @@ impl Prop {
             Prop::SmokeSoftness => "softness",
             Prop::SmokeWisps => "wisps",
             Prop::SmokeBillows => "billows",
+            Prop::SmokeWind => "wind",
             Prop::SmokeSelfShadow => "self_shadow",
             Prop::SmokeSpread => "spread",
             Prop::SmokeLasts => "lasts",
@@ -2601,6 +2604,7 @@ pub fn props(world: &World, entity: Entity, part: &Part, types: &ScriptTypes) ->
             Prop::SmokeSpread,
             Prop::SmokeLasts,
             Prop::SmokeFade,
+            Prop::SmokeWind,
             Prop::SmokeSeed,
             Prop::SmokePlayOnStart,
         ],
@@ -3377,6 +3381,7 @@ pub fn label(prop: &Prop) -> String {
         Prop::SmokeSoftness => "Softness",
         Prop::SmokeWisps => "Wisps",
         Prop::SmokeBillows => "Billows",
+        Prop::SmokeWind => "Wind",
         Prop::SmokeSelfShadow => "Self Shadow",
         Prop::SmokeSpread => "Spread Time",
         Prop::SmokeLasts => "Lasts",
@@ -4632,6 +4637,7 @@ pub fn get(game: &Game, types: &ScriptTypes, entity: Entity, prop: &Prop) -> Opt
         | Prop::SmokeSoftness
         | Prop::SmokeWisps
         | Prop::SmokeBillows
+        | Prop::SmokeWind
         | Prop::SmokeSelfShadow
         | Prop::SmokeSpread
         | Prop::SmokeLasts
@@ -7097,6 +7103,7 @@ fn smoke_value(smoke: &voxear_render::Smoke, prop: &Prop) -> Option<Value> {
         Prop::SmokeSoftness => Value::Number(smoke.softness),
         Prop::SmokeWisps => Value::Number(smoke.wisps),
         Prop::SmokeBillows => Value::Number(smoke.billows),
+        Prop::SmokeWind => Value::Number(smoke.wind),
         Prop::SmokeSelfShadow => Value::Number(smoke.self_shadow),
         Prop::SmokeSpread => Value::Number(smoke.spread),
         Prop::SmokeLasts => Value::Number(smoke.lasts),
@@ -7117,6 +7124,7 @@ fn set_smoke(smoke: &mut voxear_render::Smoke, prop: &Prop, value: Value) {
         (Prop::SmokeSoftness, Value::Number(n)) => smoke.softness = n.clamp(0.0, 1.0),
         (Prop::SmokeWisps, Value::Number(n)) => smoke.wisps = n.clamp(0.0, 1.0),
         (Prop::SmokeBillows, Value::Number(n)) => smoke.billows = n.clamp(0.0, 1.0),
+        (Prop::SmokeWind, Value::Number(n)) => smoke.wind = n.clamp(0.0, 1.0),
         (Prop::SmokeSelfShadow, Value::Number(n)) => smoke.self_shadow = n.clamp(0.0, 1.0),
         (Prop::SmokeSpread, Value::Number(n)) => smoke.spread = n.max(0.0),
         (Prop::SmokeLasts, Value::Number(n)) => smoke.lasts = n.max(0.0),
@@ -8125,6 +8133,17 @@ mod tests {
         assert!(set_component(&mut world, hold, &Prop::DryBilgeOn, Value::Toggle(false)));
         let area = *world.get::<DryArea>(hold).unwrap();
         assert_eq!((area.bilge, area.bilge_on), (1.0, false), "its depth kept");
+    }
+
+    #[test]
+    fn a_smoke_shows_its_wind_and_takes_it_within_none_to_all() {
+        let mut world = World::new();
+        let cloud = world.spawn(voxear_render::Smoke::default());
+        let types = ScriptTypes::default();
+        assert!(props(&world, cloud, &Part::Smoke, &types).contains(&Prop::SmokeWind));
+        assert_eq!((label(&Prop::SmokeWind).as_str(), Prop::SmokeWind.lock_key().as_str()), ("Wind", "wind"));
+        assert!(set_component(&mut world, cloud, &Prop::SmokeWind, Value::Number(3.0)));
+        assert_eq!(world.get::<voxear_render::Smoke>(cloud).unwrap().wind, 1.0, "never more than the air");
     }
 
     #[test]

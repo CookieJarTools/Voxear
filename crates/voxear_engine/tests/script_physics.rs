@@ -118,7 +118,8 @@ public sealed class Swing : Behaviour
 		cloud.PlayOnStart = false;
 		cloud.Size = 4f;
 		cloud.Color = new Color(0.5f, 0.5f, 0.5f);
-		Log.Info($"cloud {cloud.Size}, green {cloud.Color.G:0.00}, playing {cloud.IsPlaying}");
+		cloud.Wind = 2f;
+		Log.Info($"cloud {cloud.Size}, green {cloud.Color.G:0.00}, playing {cloud.IsPlaying}, wind {cloud.Wind}");
 		cloud.Play();
 		Log.Info($"cloud played {cloud.IsPlaying}");
 		Obj.Visible = false;
@@ -250,7 +251,7 @@ fn scripts_ask_push_and_hear_physics() {
     assert!(said("joint Ball, to the world True, limits True"), "{lines:?}");
     assert!(said("lamp Spot, 4, green 0.50, outer 50"), "{lines:?}");
     assert!(said("sparks 30, Additive, life 1, green 0.50, playing False"), "{lines:?}");
-    assert!(said("cloud 4, green 0.50, playing False"), "{lines:?}");
+    assert!(said("cloud 4, green 0.50, playing False, wind 1"), "{lines:?}");
     assert!(said("cloud played True"), "{lines:?}");
     assert!(said("visible False"), "{lines:?}");
     assert!(said("mist 1.2, emitting False, linger 1.5"), "{lines:?}");

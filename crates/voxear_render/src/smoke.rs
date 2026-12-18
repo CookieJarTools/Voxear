@@ -77,6 +77,10 @@ pub struct Smoke {
     /// Whether it starts as its Obj appears; off, it waits for a script to
     /// play it, as a grenade's does for its fuse.
     pub play_on_start: bool,
+    /// How much the wind carries it, from 0, staying put, to 1, drifting as
+    /// fast as the air: it leans downwind, and in play drifts on round
+    /// walls and out through doors, filling again as it goes.
+    pub wind: f32,
 }
 
 impl Component for Smoke {}
@@ -97,6 +101,7 @@ impl Default for Smoke {
             fade: 3.0,
             seed: 0,
             play_on_start: true,
+            wind: 0.6,
         }
     }
 }
@@ -175,6 +180,9 @@ pub struct SmokeFill {
     pub started: f32,
     /// When a script told it to disperse, whatever its `lasts` says.
     pub ends: Option<f32>,
+    /// How far the wind has carried it since it was filled, in metres: it is
+    /// drawn that far on until filled again from there.
+    pub drift: Vec3,
 }
 
 impl Component for SmokeFill {}
@@ -530,7 +538,8 @@ pub(crate) fn gather(
             }
             let age = time - fill.started;
             GpuSmoke {
-                origin: fill.origin.to_array(),
+                // Carried on by the wind, its swirls with it.
+                origin: (fill.origin + fill.drift).to_array(),
                 cell: fill.filled_for.0.cell.max(0.05),
                 color: smoke.color.map(|c| c.clamp(0.0, 1.0)),
                 density: smoke.density.max(0.0),
@@ -712,6 +721,7 @@ mod tests {
             filled_for: (Smoke::default(), Vec3::ZERO),
             started: 0.0,
             ends: None,
+            drift: Vec3::ZERO,
         };
         assert_eq!(fill.words().collect::<Vec<_>>(), [0x0602_0501, 0x0709_0000]);
     }

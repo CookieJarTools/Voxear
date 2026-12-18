@@ -24,6 +24,7 @@ Out of the box, smoke looks like a bank of dense white fog: bright in daylight, 
 - **Self Shadow**: how dark it shades itself, from 0 to 1. At 0 light scatters right through it, so it glows evenly in daylight. At 1 its far side and the undersides of its puffs fall into deep shade.
 - **Spread Time**: how many seconds it takes to spread out from its Obj to its full size. It bursts out, most of the way in the first third of that, then settles.
 - **Lasts** and **Disperse Time**: how long it stays, and how long it then takes to disperse. As it disperses it breaks up from its thinner swirls into wisps, rises and drifts apart, and the wisps thin away to nothing. A Lasts of 0 keeps it for ever. Changing either in the editor starts the smoke again, so you can watch it.
+- **Wind**: how much the wind carries it, from 0 to 1. At 0 it stays where it spread. Higher, it leans downwind as it spreads, and while the game runs it drifts with the air, as fast as the wind at 1. It drifts round walls, never through them, and piles up against a wall in its way.
 - **Seed**: two smokes that are alike but for their Seed swirl differently.
 
 The sun's light scatters through it over and over, so the side facing the sun is bright and the far side is softly shaded rather than dark, as much as its Self Shadow allows. Objects in front of it cast soft shadows into it. Lamps light it round themselves, so a torch in the smoke glows. It takes the light round it from the sky and bounced light, and it sits in the scene's fog as far off as it is.
@@ -91,6 +92,10 @@ Smokes.Blast(Obj.WorldPosition, 4f);
 var seen = Smokes.SeeThrough(Obj.WorldPosition, player.WorldPosition) > 0.3f;
 ```
 
-## What's coming
+## Wind and changing walls
 
-The smoke drifting in the wind, and spreading again when walls change, as a door opening.
+While the game runs, smoke takes the level's wind from its **Wind Zone**, or from the weather's wind where there is none. With **Wind** above 0 it drifts downwind, filling again round the walls in its way every so often as it goes, so it flows round a corner and stays on its own side of a wall.
+
+It also watches the walls round it. When one changes, as a door opening or a crate being pushed aside, it spreads again into the room that opened up, within a fraction of a second.
+
+In C#, `Obj.Smoke.Wind` reads and sets it.

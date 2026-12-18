@@ -27,6 +27,7 @@ internal static unsafe class NativeSmoke
 	public const int Wisps = 16;
 	public const int Billows = 17;
 	public const int SelfShadow = 18;
+	public const int Wind = 19;
 
 	/// <summary>A value of an Obj's Smoke, or false when the Obj has none.</summary>
 	public static bool Get(Obj obj, int what, out Vector4 value)

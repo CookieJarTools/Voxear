@@ -131,6 +131,28 @@ pub(crate) fn level_zone(world: &World, on: &dyn Fn(Entity) -> bool) -> Option<(
     zones.into_iter().find(global).map(|(_, zone, transform)| (*zone, transform.rotation))
 }
 
+/// The wind over the whole level, as particles and smoke are carried by
+/// it: the first Global Wind Zone that is on, or with none the weather's own.
+pub(crate) fn level_wind(world: &World) -> GpuWind {
+    let switched = Switched::of(world);
+    let weather = crate::weather::Weather::in_world(world);
+    let zone = level_zone(world, &|entity| switched.is_on(world, entity, Switch::WindZone));
+    let zone = zone.map(|(zone, rotation)| weather.wind(zone).gpu(rotation));
+    zone.or_else(|| weather.wind_alone().map(|(zone, rotation)| zone.gpu(rotation))).unwrap_or_default()
+}
+
+/// How fast the level's wind carries what floats in it, in metres a second,
+/// level, gusts left out: as `windVelocity` in `shaders/wind.slang` has it
+/// on average.
+pub fn level_air(world: &World) -> Vec3 {
+    let wind = level_wind(world);
+    Vec3::new(wind.direction[0], 0.0, wind.direction[1]) * wind.strength * WIND_SPEED
+}
+
+/// How fast a wind of strength 1 blows, in metres a second, as `WIND_SPEED`
+/// in `shaders/wind.slang`.
+const WIND_SPEED: f32 = 5.0;
+
 /// Whether a Wind Zone is on in the dimension the game is seen from.
 fn on_here(world: &World) -> impl Fn(Entity) -> bool + '_ {
     let dimensioned = std::sync::Arc::new(Dimensioned::of(world));

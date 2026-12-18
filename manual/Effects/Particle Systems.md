@@ -192,7 +192,7 @@ fire.ResetGraphValue(0);
 A value is named by its place among the graph's values, from 0, in the order the Inspector lists them. `vox editor call field.set` sets them by their rows, `graph_` and the property's name, such as `graph_swirl`.
  It can read up to three pictures, each named on its picture property's **Picture** row, for colours or patterns along a particle's life. The Look draws flat particles; meshes and trails are drawn as the settings say.
 
-From a script, `system.Graph` takes a `ParticleGraph` field picked in the Inspector, and `ParticleGraph.None` takes it off. `system.Texture` takes a built-in texture such as `ParticleTexture.Puff`, or one of the project's pictures with `ParticleTexture.Of`, with its `Tiles`, `Animate`, `MotionVectors`, `MotionMap`, `MotionStrength` and `Upright`; `system.Mesh` a built-in mesh such as `ParticleMesh.Chunk`, or a model's with `ParticleMesh.Of`.
+From a script, `system.Graph` takes a `ParticleGraph` field picked in the Inspector, and `ParticleGraph.None` takes it off. `system.Texture` takes a built-in texture such as `ParticleTexture.Puff`, or one of the project's pictures with `ParticleTexture.Of`, with its `Tiles`, `Animate`, `MotionVectors`, `MotionMap`, `MotionStrength` and `Upright`; `system.Mesh` a built-in mesh such as `ParticleMesh.Chunk`, or a model's with `ParticleMesh.Of`, with its `CastShadows` and `MeshLodBias`.
 
 A graph's cost is small: 300,000 particles stepped with the starter's swirl and drawn take 0.85 ms a frame on a mid-range graphics card, against 0.77 ms moved by their settings alone.
 
@@ -330,7 +330,10 @@ On an RTX 3070 at 1280 by 720, about 1,200 smoke particles two to three metres a
 - **Lit** particles are lit as any surface is, by the sun, the sky and lamps. Unlit ones show their colour as it is, for things that glow.
 - As a mesh particle fades it thins out pixel by pixel rather than turning clear, so fade it only over the last tenth of its life or so.
 
-A model's first mesh is used, at its full detail, so keep models for particles simple: a few dozen triangles each is plenty for debris. Mesh particles hide one another and the flat particles behind them, as solid things do, and anti-aliasing and motion blur follow them as they fly. They don't cast shadows.
+- **Cast Shadows**: whether they cast the sun's shadows. On unless you turn it off; turn it off for many small bits nobody would see the shadows of.
+- **Mesh LOD Bias**: far off, a system draws a simpler LOD of its mesh, as soon as the difference would be under a pixel. 2 takes the simpler ones twice as soon, 0 always draws the whole mesh.
+
+A model's first mesh is used, so keep models for particles simple: a few dozen triangles each is plenty for debris. Mesh particles hide one another and the flat particles behind them, as solid things do, and anti-aliasing and motion blur follow them as they fly. They cast the sun's shadows, not lamps'.
 
 Give them **Collision** with a little **Bounce** and plenty of **Friction** and they land and come to rest.
 

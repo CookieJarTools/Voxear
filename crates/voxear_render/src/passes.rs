@@ -799,6 +799,8 @@ pub fn record(
     if let Some(atlas) = targets.shadows {
         let cascades = (atlas, targets.cascade_size);
         crate::plant_voxels::record_shadows(fg, (pipelines, Push { level: 0, ..push }), frame.plant_voxels, cascades);
+        let particles = (frame.particles.as_slice(), frame.particle_pool);
+        crate::particles::record_shadows(fg, (pipelines, push), particles, cascades, draws.index_buffer);
     }
     // The voxels' coarse rays, which their passes start from.
     if let Some(voxels) = &frame.voxels {
@@ -1375,6 +1377,12 @@ fn record_virtual_shadows(
         });
     }
     let Some((moving_pool, moving)) = vsm.moving.clone() else { return };
+    // The mesh particles that cast, drawn over the copies as whatever else moves is (`particles::shadow_spheres`).
+    let casters = crate::particles::shadow_casters(&frame.particles);
+    let index_buffer = draws.index_buffer;
+    let mut moving_drawing = drawing.to_vec();
+    let casting_pool = frame.particle_pool.filter(|_| !casters.is_empty());
+    moving_drawing.extend(casting_pool.map(|pool| (pool, BufferAccess::ShaderRead)));
     // Each page what moves stands in copied, still part and border, into its slot of the moving pool.
     let slot_corner = |slot: u16, slots: u32| {
         let (column, row) = (u32::from(slot) % slots, u32::from(slot) / slots);
@@ -1419,10 +1427,11 @@ fn record_virtual_shadows(
                 cull_shadow_meshlets(ctx, pipelines.meshlet_cull, &cull_push, count_handle, lists, two_sided);
             });
         }
+        let casters = casters.clone();
         fg.add_pass(
             "Virtual shadow moving pages",
             &[(moving_pool, ImageAccess::DepthAttachment)],
-            drawing,
+            &moving_drawing,
             move |ctx| {
                 let depth = attachment(ctx.view(moving_pool), vk::ImageLayout::DEPTH_ATTACHMENT_OPTIMAL, None);
                 begin_rendering(ctx, ctx.extent(moving_pool), &[], Some(&depth));
@@ -1453,6 +1462,15 @@ fn record_virtual_shadows(
                         let source = counted.source(draw_push.source, list);
                         let page_push = Push { level: VSM_PAGE_VIEW + page, source, ..draw_push };
                         indirect.draw_two_sided_shadow(ctx, list, &page_push);
+                    }
+                }
+                if !casters.is_empty() {
+                    bind(ctx, pipelines.particle_mesh_shadow, vk::PipelineBindPoint::GRAPHICS, &push);
+                    unsafe { ctx.gpu.device.cmd_bind_index_buffer(ctx.cmd, index_buffer, 0, vk::IndexType::UINT32) };
+                    for (list, page, corner) in pages() {
+                        set_viewport(ctx, corner, extent);
+                        let page_push = Push { list, level: VSM_PAGE_VIEW + page, ..push };
+                        crate::particles::draw_shadows(ctx, &casters, &page_push);
                     }
                 }
                 unsafe { ctx.gpu.device.cmd_end_rendering(ctx.cmd) };

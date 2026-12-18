@@ -527,6 +527,29 @@ float3 turnedAbout(float3 v, float3 axis, float angle)
     return v * cos(angle) + cross(axis, v) * sin(angle) + axis * (dot(axis, v) * (1.0 - cos(angle)));
 }
 
+// How a mesh particle's mesh is turned and sized: round an axis of its own, by a turn of its own and as far as it has
+// tumbled since, tumbling so fast, and as wide as the particle across its furthest corners.
+struct MeshParticleTurn
+{
+    float3 axis;
+    float angle;
+    float turning;
+    float scale;
+};
+
+MeshParticleTurn meshParticleTurn(ParticleSystem system, ParticleNow now, Mesh mesh)
+{
+    MeshParticleTurn turn;
+    uint own = particleHash(now.h ^ 0x9E3779B9u);
+    turn.axis = anyWay(own);
+    float started = particleRandom(own) * 2.0 * PI;
+    float way = particleRandom(own) < 0.5 ? -1.0 : 1.0;
+    turn.turning = now.turning * way;
+    turn.angle = started + now.turned * way;
+    turn.scale = particleWide(system, now.aged, now.h) / max(mesh.radius * 2.0, 1e-5);
+    return turn;
+}
+
 // A system whose particles are meshes (PARTICLES_MESH): each instance a particle, its mesh as wide as the
 // particle's size across its furthest corners, turned some way of its own and tumbling round an axis of its own
 // as fast as the system's Spin says; a simulated one as fast as it is going, so it lies still once at rest.
@@ -553,14 +576,11 @@ MeshParticleOut particleMeshVertex(uint vertexId : SV_VertexID, uint slot : SV_I
     }
     Mesh mesh = buffers()->meshes[system.mesh];
     Vertex v = buffers()->vertices[mesh.vertexOffset + vertexId];
-    float wide = particleWide(system, now.aged, now.h);
-    uint own = particleHash(now.h ^ 0x9E3779B9u);
-    float3 axis = anyWay(own);
-    float started = particleRandom(own) * 2.0 * PI;
-    float way = particleRandom(own) < 0.5 ? -1.0 : 1.0;
-    float turning = now.turning * way;
-    float angle = started + now.turned * way;
-    float3 local = (v.position - mesh.center) * (wide / max(mesh.radius * 2.0, 1e-5));
+    MeshParticleTurn turn = meshParticleTurn(system, now, mesh);
+    float3 axis = turn.axis;
+    float angle = turn.angle;
+    float turning = turn.turning;
+    float3 local = (v.position - mesh.center) * turn.scale;
     float3 world = now.at + turnedAbout(local, axis, angle);
     float4 clip = transform(frame->viewProj, float4(world, 1.0));
     // Where this corner was a frame ago: its particle back along its way, turned as it was then.
@@ -587,6 +607,25 @@ MeshParticleOut particleMeshVertex(uint vertexId : SV_VertexID, uint slot : SV_I
     output.material = system.meshMaterial;
     output.lit = (system.flags & PARTICLES_LIT) != 0 ? 1 : 0;
     return output;
+}
+
+// A mesh particle's corner in the sun's shadow, for a system whose particles cast it: into a cascade (push.list) or a
+// virtual shadow page (push.level). A place with no particle is put out of view.
+[shader("vertex")]
+float4 particleMeshShadowVertex(uint vertexId : SV_VertexID, uint slot : SV_InstanceID) : SV_Position
+{
+    Frame* frame = push.frame;
+    ParticleSystem system = buffers()->particleSystems[push.source];
+    ParticleNow now;
+    if (!particleNow(system, slot, now))
+    {
+        return float4(2.0, 2.0, 2.0, 1.0);
+    }
+    Mesh mesh = buffers()->meshes[system.mesh];
+    Vertex v = buffers()->vertices[mesh.vertexOffset + vertexId];
+    MeshParticleTurn turn = meshParticleTurn(system, now, mesh);
+    float3 world = now.at + turnedAbout((v.position - mesh.center) * turn.scale, turn.axis, turn.angle);
+    return transform(shadowViewProj(frame, push.list, push.level), float4(world, 1.0));
 }
 
 // A mesh particle's pixel: its mesh's own material, its colour, how rough and how much metal, under the system's

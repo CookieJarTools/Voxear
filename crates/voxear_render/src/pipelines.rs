@@ -219,6 +219,8 @@ pub struct Pipelines {
     pub particle_ribbon: vk::Pipeline,
     /// Particles drawn as meshes, into the depth as well.
     pub particle_meshes: vk::Pipeline,
+    /// Their shadows, into a sun cascade or a virtual shadow page.
+    pub particle_mesh_shadow: vk::Pipeline,
     /// Lays the particles drawn at half size over the scene.
     pub particle_composite: vk::Pipeline,
     /// Particles drawn as Distortion, and the world's Distortions, each
@@ -1158,6 +1160,18 @@ impl Pipelines {
                 depth_compare: vk::CompareOp::GREATER_OR_EQUAL,
                 ..GraphicsPipelineDesc::new("Particle meshes", particles, c"particleMeshVertex", c"particleMeshFragment")
             })?,
+            particle_mesh_shadow: graphics(&GraphicsPipelineDesc {
+                // Tumbling, any face may be towards the sun.
+                cull: vk::CullModeFlags::NONE,
+                depth_bias: Some(SHADOW_BIAS),
+                depth_clamp: true,
+                ..GraphicsPipelineDesc::depth_only(
+                    "Shadows (mesh particles)",
+                    particles,
+                    c"particleMeshShadowVertex",
+                    DEPTH_FORMAT,
+                )
+            })?,
             // Smoke marched at half size, its light and how much it lets through, then laid over the scene.
             smoke_march: graphics(&GraphicsPipelineDesc {
                 color_formats: &[vk::Format::R16G16B16A16_SFLOAT, vk::Format::R32_SFLOAT],
@@ -1805,6 +1819,7 @@ impl Pipelines {
             self.particle_trails,
             self.particle_ribbon,
             self.particle_meshes,
+            self.particle_mesh_shadow,
             self.particle_composite,
             self.particle_distortion,
             self.distortion,

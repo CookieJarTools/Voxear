@@ -449,6 +449,13 @@ pub struct ParticleSystem {
     /// stones. A built-in one, or one of the project's models.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mesh: Option<ParticleMesh>,
+    /// Drawn as a mesh, whether its particles cast the sun's shadows.
+    #[serde(skip_serializing_if = "is_true")]
+    pub cast_shadows: bool,
+    /// Drawn as a mesh, how soon a far particle takes a coarser LOD of it:
+    /// 1 when it would stray a pixel, 2 at two pixels, 0 never.
+    #[serde(skip_serializing_if = "is_one")]
+    pub mesh_lod_bias: f32,
     /// An effect played in place of all of the above: a starter, or one of
     /// the project's `.particles` assets, each of its emitters a system of
     /// its own.
@@ -1115,6 +1122,8 @@ impl Default for ParticleSystem {
             trail_width: TRAIL_WIDTH,
             ribbon_picture: RibbonPicture::Off,
             mesh: None,
+            cast_shadows: true,
+            mesh_lod_bias: 1.0,
             effect: None,
             graph: None,
             graph_values: GraphValues::default(),
@@ -1288,6 +1297,9 @@ pub(crate) struct Looks<'a> {
     pub mesh: &'a dyn Fn(ParticleMesh) -> Option<MeshDraw>,
     /// The motion vectors of a system playing its pictures with them.
     pub motion: &'a dyn Fn(&ParticleSystem) -> Option<u32>,
+    /// How many pixels a metre spans a metre from the camera, for picking
+    /// a mesh's LOD.
+    pub pixels_per_metre: f32,
 }
 
 /// How one of a frame's systems is drawn: how many particles it has room
@@ -1314,6 +1326,8 @@ pub struct Drawn {
     /// Marked where it moves fast across the screen, for TAA (see
     /// [`record_motion`]).
     pub hinted: bool,
+    /// Drawn as meshes that cast the sun's shadows.
+    pub shadows: bool,
 }
 
 /// The most particles a system has for them to be sorted, and the most
@@ -1507,7 +1521,11 @@ pub(crate) fn gather(
                 let Some(mesh) = mesh else { continue };
                 (drawn.mesh, drawn.mesh_material, drawn.flags) = (mesh.mesh, mesh.material, drawn.flags | MESH);
             }
-            let mesh = mesh.flatten().map(|mesh| (mesh.first_index, mesh.index_count));
+            // The coarsest LOD of it that strays no more than a pixel or so, as far off as it is.
+            let wide = system.largest();
+            let pixels = textures.pixels_per_metre;
+            let mesh = mesh.flatten().map(|mesh| mesh.lod(wide, distance.sqrt(), pixels, system.mesh_lod_bias));
+            let shadows = mesh.is_some() && system.cast_shadows;
             // Soft, flat and large on screen: at half size. Distortion is drawn flat, into an image of its own.
             let distorts = system.blend == ParticleBlend::Distortion && mesh.is_none();
             let flat = mesh.is_none() && system.trails == ParticleTrails::Off && system.softness > 0.0;
@@ -1524,6 +1542,7 @@ pub(crate) fn gather(
                         sorted: false,
                         fog,
                         hinted: false,
+                        shadows,
                     };
                     systems.push((distance, drawn, how));
                 }
@@ -1540,6 +1559,7 @@ pub(crate) fn gather(
                 sorted: false,
                 fog,
                 hinted: false,
+                shadows,
             };
             systems.push((distance, drawn, how));
         }
@@ -1560,6 +1580,7 @@ pub(crate) fn gather(
                 sorted: false,
                 fog: false,
                 hinted: false,
+                shadows: false,
             };
             let drawn = gpu(&system, Mat4::from_translation(foot.at), time, None);
             systems.push((distance, GpuParticleSystem { flags: drawn.flags & !SIMULATED, ..drawn }, how));
@@ -1977,6 +1998,76 @@ pub(crate) fn record_fog(
         }
     });
     true
+}
+
+/// The systems among `counts` drawn as meshes that cast the sun's shadows:
+/// each its place among the frame's, its LOD's first index and how many,
+/// and how many particles it has room for.
+pub(crate) fn shadow_casters(counts: &[Drawn]) -> Vec<(u32, u32, u32, u32)> {
+    (0..)
+        .zip(counts)
+        .filter(|(_, drawn)| drawn.shadows)
+        .filter_map(|(at, drawn)| drawn.mesh.map(|(first, count)| (at, first, count, drawn.count)))
+        .collect()
+}
+
+/// Draws `casters`' particles into the cascade or virtual shadow page
+/// `push` names, with the mesh particles' shadow pipeline bound and the
+/// mesh index buffer.
+pub(crate) fn draw_shadows(ctx: &crate::graph::PassContext, casters: &[(u32, u32, u32, u32)], push: &Push) {
+    for &(system, first_index, index_count, count) in casters {
+        ctx.bindless.push(ctx.gpu, ctx.cmd, &Push { source: system, ..*push });
+        unsafe { ctx.gpu.device.cmd_draw_indexed(ctx.cmd, index_count, count, first_index, 0, 0) };
+    }
+}
+
+/// **Shadows (mesh particles)**: the mesh particles that cast, into each
+/// of the sun's cascades.
+pub(crate) fn record_shadows(
+    fg: &mut FrameGraph<'_>,
+    (pipelines, push): (Pipelines, Push),
+    (counts, pool): (&[Drawn], Option<BufferId>),
+    (atlas, cascade_size): (ImageId, u32),
+    index_buffer: vk::Buffer,
+) {
+    let casters = shadow_casters(counts);
+    if casters.is_empty() {
+        return;
+    }
+    let reads: Vec<_> = pool.map(|pool| (pool, BufferAccess::ShaderRead)).into_iter().collect();
+    fg.add_pass("Shadows (mesh particles)", &[(atlas, ImageAccess::DepthAttachment)], &reads, move |ctx| {
+        let size = cascade_size * 2;
+        let depth = attachment(ctx.view(atlas), vk::ImageLayout::DEPTH_ATTACHMENT_OPTIMAL, None);
+        begin_rendering(ctx, vk::Extent2D { width: size, height: size }, &[], Some(&depth));
+        bind(ctx, pipelines.particle_mesh_shadow, vk::PipelineBindPoint::GRAPHICS, &push);
+        unsafe { ctx.gpu.device.cmd_bind_index_buffer(ctx.cmd, index_buffer, 0, vk::IndexType::UINT32) };
+        for cascade in 0..crate::shadows::CASCADES as u32 {
+            let offset =
+                vk::Offset2D { x: (cascade % 2 * cascade_size) as i32, y: (cascade / 2 * cascade_size) as i32 };
+            crate::passes::set_viewport(ctx, offset, vk::Extent2D { width: cascade_size, height: cascade_size });
+            draw_shadows(ctx, &casters, &Push { list: crate::gpu::LIST_SHADOW + cascade, level: 0, ..push });
+        }
+        unsafe { ctx.gpu.device.cmd_end_rendering(ctx.cmd) };
+    });
+}
+
+/// Where the mesh particles that cast the sun's shadows may be, as spheres
+/// `[x, y, z, radius]` round their Objs out to as far as their particles
+/// reach: the virtual shadow maps draw them over copies of the pages they
+/// stand in, as they do whatever moves.
+pub fn shadow_spheres(world: &World) -> Vec<[f32; 4]> {
+    let query = world.query_ref::<(Entity, &ParticleSystem, &Transform, Option<&WorldTransform>)>();
+    let mut spheres = Vec::new();
+    for (entity, own, transform, at) in query.without::<Destroying>() {
+        let model = at.map_or_else(|| transform.matrix(), |w| w.0);
+        let centre = model.w_axis.truncate();
+        for system in played_by(world, entity, own) {
+            if system.mesh.is_some() && system.cast_shadows {
+                spheres.push([centre.x, centre.y, centre.z, system.reach() + system.largest()]);
+            }
+        }
+    }
+    spheres
 }
 
 /// How many pixels each way a tile of the particles' motion covers for
@@ -2432,7 +2523,8 @@ pub(crate) fn lights(
 
 /// Textures for tests that draw none.
 #[cfg(test)]
-const NO_TEXTURES: Looks<'static> = Looks { find: &|_| None, six_way: &|_| None, mesh: &|_| None, motion: &|_| None };
+const NO_TEXTURES: Looks<'static> =
+    Looks { find: &|_| None, six_way: &|_| None, mesh: &|_| None, motion: &|_| None, pixels_per_metre: 600.0 };
 
 #[cfg(test)]
 mod tests {
@@ -2452,6 +2544,7 @@ mod tests {
             sorted: false,
             fog: false,
             hinted: false,
+            shadows: false,
         };
         assert!(sorts(&smoke, false), "smoke, at half size or not");
         assert!(!sorts(&smoke, true), "added light comes out the same in any order");

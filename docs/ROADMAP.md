@@ -3047,6 +3047,12 @@ plain C# in a package (see Packages). They build on input and physics (M4) and, 
   the nearest first; the vertex shader reads its particles through the order. No setting: `ParticleSorting(false)`
   as a resource turns it off, for comparing. Tests: the rule; on a GPU, a stream rising at the camera shows its
   nearest particle in front, and its last sent out with sorting off.
+- **Mesh particles' LODs and shadows ✅.** A Particle System drawn as a mesh draws a coarser LOD of it as far
+  off as one would show no difference, sooner or later by its **Mesh LOD Bias**, and with **Cast Shadows** (on
+  unless turned off) its particles cast the sun's shadows, with virtual shadow maps or cascades.
+  `system.CastShadows` and `MeshLodBias` in C#; `cast_shadows` and `mesh_lod_bias` from `vox editor call`. Tests:
+  which LOD each distance and bias picks; the Inspector's rows; the C# fields; on a GPU, a cube particle's shadow
+  on the floor, in pages and in cascades.
 - **Flipbooks moved by motion vectors ✅.** A Particle System playing through a flipbook with **Motion Vectors**
   on moves each picture's pixels along their way as it fades into the next, so a few pictures play smoothly. The
   built-in flipbooks have their own; a project's picture has them worked out from its pictures, or takes a
@@ -3130,7 +3136,6 @@ plain C# in a package (see Packages). They build on input and physics (M4) and, 
   Lighting page. Manual: Distortion. Tests: the shapes, presets and pulses, the settings, and on a GPU each kind
   bending a picture.
 - Particles, still to come, in this order (the design is in [ARCHITECTURE.md](ARCHITECTURE.md#particles)):
-  - a mesh's LODs and shadows for mesh particles
   - decals on hit, shadows cast by particles, blending in any order
 
 ## M8 — Terrain (in progress)

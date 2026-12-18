@@ -1083,6 +1083,25 @@ impl Assets {
         self.triangles.lock().unwrap_or_else(|p| p.into_inner()).remove(&mesh);
     }
 
+    /// Each of a mesh's LODs' first index, index count and error, the most
+    /// detailed first, as many as it has, and its bounding radius: for
+    /// drawing it directly, as particles, at the LOD they need.
+    pub(crate) fn lods(&self, mesh: MeshHandle) -> Option<([(u32, u32, f32); MAX_LODS], usize, f32)> {
+        let ranges = self.mesh_ranges.get(&mesh)?;
+        let mut lods = [(0, 0, 0.0); MAX_LODS];
+        let mut first = ranges.space.indices.0 as u32;
+        for (slot, lod) in lods.iter_mut().zip(&ranges.lods[..usize::from(ranges.lod_count)]) {
+            *slot = (first, lod.triangles * 3, lod.error);
+            first += lod.triangles * 3;
+        }
+        let count = usize::from(ranges.lod_count);
+        // A mesh made before its LODs were kept: its most detailed only.
+        if count == 0 {
+            lods[0] = (ranges.space.indices.0 as u32, ranges.first_lod, 0.0);
+        }
+        Some((lods, count.max(1), ranges.sphere.1))
+    }
+
     /// The first index and index count of a mesh's most detailed LOD, for
     /// drawing it directly rather than through culling.
     pub fn first_lod(&self, mesh: MeshHandle) -> Option<(u32, u32)> {

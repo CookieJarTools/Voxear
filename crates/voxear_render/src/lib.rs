@@ -4635,6 +4635,16 @@ impl View {
         };
         let paging = profile_marker!("Sun Pages").scope();
         let (moving, changed, everything) = self.shadow_cache.take_for_sun();
+        // Mesh particles that cast move as they will, so each frame they are drawn over the pages they stand in.
+        let casting = particles::shadow_spheres(world);
+        let moving_and_casting: Vec<[f32; 4]>;
+        let moving = match casting.is_empty() {
+            true => moving,
+            false => {
+                moving_and_casting = moving.iter().copied().chain(casting).collect();
+                &moving_and_casting
+            }
+        };
         let virtual_shadows = match virtual_sun {
             true => {
                 // As many rows of slots as the pages asked for need, made anew as they grow.
@@ -5553,11 +5563,18 @@ impl View {
                 }
                 ParticleMesh::Asset(guid) => *models?.0.get(&guid)?,
             };
-            let (first_index, index_count) = assets.first_lod(handle)?;
-            Some(particle_meshes::MeshDraw { mesh: handle.0, material: material.0, first_index, index_count })
+            let (lods, lod_count, radius) = assets.lods(handle)?;
+            Some(particle_meshes::MeshDraw { mesh: handle.0, material: material.0, lods, lod_count, radius })
         };
-        let looks =
-            particles::Looks { find: &particle_texture, six_way: &six_way, mesh: &particle_mesh, motion: &particle_motion };
+        // How many pixels a metre spans a metre away, for a far mesh particle's LOD.
+        let pixels_per_metre = extent.height as f32 / (2.0 * (extracted.fov_y * 0.5).tan()).max(1e-4);
+        let looks = particles::Looks {
+            find: &particle_texture,
+            six_way: &six_way,
+            mesh: &particle_mesh,
+            motion: &particle_motion,
+            pixels_per_metre,
+        };
         let drawing = (&*setup.simulated.0, looks);
         // Particles, smoke and mist are not drawn through a Portal.
         let (particle_systems, particles, spray, rapids) = match portal {

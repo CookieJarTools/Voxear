@@ -238,19 +238,54 @@ impl From<ParticleMesh> for String {
 pub struct ParticleMeshes(pub HashMap<AssetGuid, (MeshHandle, MaterialHandle)>);
 
 /// A mesh as a draw of particles needs it: its place in the mesh table,
-/// its material's among the materials, and its most detailed LOD's first
-/// index and how many.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// its material's among the materials, each of its LODs' first index, how
+/// many and how far it strays from the mesh, the most detailed first, and
+/// how far its furthest corner is from its middle.
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct MeshDraw {
     pub mesh: u32,
     pub material: u32,
-    pub first_index: u32,
-    pub index_count: u32,
+    pub lods: [(u32, u32, f32); crate::lod::MAX_LODS],
+    pub lod_count: usize,
+    pub radius: f32,
+}
+
+/// How many pixels a far mesh particle's LOD may stray from its mesh at
+/// most, with a LOD Bias of 1.
+pub const LOD_PIXELS: f32 = 1.0;
+
+impl MeshDraw {
+    /// The first index and how many of the coarsest of its LODs that strays
+    /// no more than [`LOD_PIXELS`] times `bias` on screen, drawn `wide`
+    /// metres across `distance` metres away with `pixels_per_metre` pixels
+    /// a metre one metre away: the most detailed with a bias of 0.
+    pub fn lod(&self, wide: f32, distance: f32, pixels_per_metre: f32, bias: f32) -> (u32, u32) {
+        let lods = &self.lods[..self.lod_count.max(1)];
+        // Mesh space to the world, as the vertex shader sizes it, and the world to pixels at that distance.
+        let pixels = wide / (self.radius * 2.0).max(1e-5) * pixels_per_metre / distance.max(1e-3);
+        let allowed = LOD_PIXELS * bias.max(0.0);
+        let fits = lods.iter().rposition(|&(_, _, error)| error * pixels <= allowed).unwrap_or(0);
+        (lods[fits].0, lods[fits].1)
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_far_mesh_particle_takes_a_coarser_lod() {
+        let mut lods = [(0, 0, 0.0); crate::lod::MAX_LODS];
+        lods[..3].copy_from_slice(&[(0, 300, 0.0), (300, 120, 0.01), (420, 36, 0.05)]);
+        let draw = MeshDraw { mesh: 0, material: 0, lods, lod_count: 3, radius: 0.5 };
+        // A metre across, with 600 pixels a metre at a metre: each LOD's error in pixels is 600 times it over the
+        // distance.
+        assert_eq!(draw.lod(1.0, 1.0, 600.0, 1.0), (0, 300), "close: the whole mesh");
+        assert_eq!(draw.lod(1.0, 10.0, 600.0, 1.0), (300, 120), "0.6 pixels off at 10 m");
+        assert_eq!(draw.lod(1.0, 40.0, 600.0, 1.0), (420, 36), "0.75 pixels off at 40 m");
+        assert_eq!(draw.lod(1.0, 40.0, 600.0, 0.0), (0, 300), "a bias of 0 keeps the whole mesh");
+        assert_eq!(draw.lod(1.0, 10.0, 600.0, 4.0), (420, 36), "a bias of 4 takes the coarsest sooner");
+    }
 
     #[test]
     fn every_built_in_mesh_is_closed_faces_outward_and_has_few_triangles() {

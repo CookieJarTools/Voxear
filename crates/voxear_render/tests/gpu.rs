@@ -6905,6 +6905,63 @@ fn meshes_render(systems: &[voxear_render::ParticleSystem]) -> Option<Vec<u8>> {
     meshes_render_twice(systems, 120, 0).map(|(pixels, _)| pixels)
 }
 
+/// A great cube particle standing still over a floor under a high sun,
+/// whose shadows are drawn `sun`'s way, casting them or not.
+fn mesh_shadow_render(sun: voxear_render::SunShadows, casts: bool) -> Option<Vec<u8>> {
+    use voxear_render::{BuiltinMesh, EmitShape, ParticleMesh, ParticlePlayback, ParticleSystem, Sky};
+    let mut renderer = sun_renderer(sun)?;
+    let mut world = World::new();
+    world.spawn((Camera::default(), Transform::from_position(Vec3::new(0.0, 1.5, -6.0))));
+    world.insert_resource(Sky { ambient: 0.1, ..Sky::default() });
+    let cube = renderer.primitive(Primitive::Cube).unwrap();
+    let grey = renderer.add_material(&MaterialDesc { base_color: [0.5, 0.5, 0.5, 1.0], ..MaterialDesc::default() });
+    let slab = Transform::new(Vec3::new(0.0, -0.5, 0.0), Quat::IDENTITY, Vec3::new(12.0, 1.0, 12.0));
+    world.spawn((MeshRenderer::new(cube, grey.unwrap()), slab));
+    let sun = Quat::from_rotation_arc(Vec3::Z, Vec3::new(0.2, -1.0, 0.3).normalize());
+    world.spawn((Light::directional(Vec3::ONE, 2.0), Transform::new(Vec3::ZERO, sun, Vec3::ONE)));
+    let block = ParticleSystem {
+        mesh: Some(ParticleMesh::Builtin(BuiltinMesh::Cube)),
+        shape: EmitShape::Point,
+        rate: 0.0,
+        burst: 1,
+        looping: false,
+        duration: 100.0,
+        lifetime: [100.0, 100.0],
+        speed: [0.0, 0.0],
+        size: [1.5, 1.5],
+        gravity: 0.0,
+        spin: 0.0,
+        cast_shadows: casts,
+        ..ParticleSystem::default()
+    };
+    let mut time = 10.0;
+    let at = Transform::from_position(Vec3::new(0.0, 2.5, 0.0));
+    world.spawn((block, ParticlePlayback { started: time, stopped: None }, at));
+    world.insert_resource(steady_post());
+    run(&mut renderer, &world, &mut time, 12);
+    Some(renderer.read_pixels().unwrap().2)
+}
+
+#[test]
+fn mesh_particles_cast_the_suns_shadows_in_pages_and_cascades() {
+    use voxear_render::SunShadows;
+    for (sun, name) in [(SunShadows::Virtual, "virtual"), (SunShadows::Cascades, "cascades")] {
+        let Some(open) = mesh_shadow_render(sun, false) else { return };
+        let shaded = mesh_shadow_render(sun, true).unwrap();
+        keep_image(&format!("mesh particle shadow {name}.png"), &shaded);
+        // The floor under it in its shadow: much darker there than with none.
+        let sum = |pixels: &[u8], i: usize| pixels[i * 4..i * 4 + 3].iter().map(|&c| i32::from(c)).sum::<i32>();
+        let darker = (0..640 * 360).filter(|&i| sum(&shaded, i) + 60 < sum(&open, i)).count();
+        let lighter = (0..640 * 360).filter(|&i| sum(&shaded, i) > sum(&open, i) + 60).count();
+        assert!(darker > 400, "{name}: its shadow on the floor, {darker} pixels darker");
+        // Under the cube, below the middle of the picture.
+        let below = |i: usize| i / 640 > 200 && (i % 640).abs_diff(330) < 60;
+        let under = (0..640 * 360).filter(|&i| sum(&shaded, i) + 60 < sum(&open, i) && below(i)).count();
+        assert!(under * 10 > darker * 9, "{name}: the shadow lies under the cube");
+        assert!(lighter < 20, "{name}: and nothing lighter, {lighter} pixels");
+    }
+}
+
 /// The same, `frames` frames after they started, and again `more` frames later.
 fn meshes_render_twice(systems: &[voxear_render::ParticleSystem], frames: u32, more: u32) -> Option<(Vec<u8>, Vec<u8>)> {
     use voxear_render::{ParticlePlayback, Sky};
@@ -6971,7 +7028,8 @@ fn particles_drawn_as_meshes_are_solid_lit_and_hide_what_is_behind_them() {
     let same = alike(&thrown, &lumps);
     assert!(same * 10 < lumps.len() * 7, "faces in sun and in shade: {same} of {} pixels alike", lumps.len());
     // And one that glows is the same colour all over.
-    let glowing = meshes_render(&[ParticleSystem { lit: false, ..rubble }]).unwrap();
+    // (Without their shadows on the floor, which are no colour of theirs.)
+    let glowing = meshes_render(&[ParticleSystem { lit: false, cast_shadows: false, ..rubble }]).unwrap();
     let shown = changed(&glowing);
     let same = alike(&glowing, &shown);
     assert!(same * 10 > shown.len() * 9, "unlit, they show their colour as it is: {same} of {} pixels alike", shown.len());

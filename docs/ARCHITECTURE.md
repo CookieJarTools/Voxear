@@ -4129,14 +4129,27 @@ of their own before the flat particles, forward, lit a pixel at a time as a surf
 material under the system's colour, and into the depth: so they hide one another whatever order they are drawn
 in, flat particles fade before them, and one fading out thins by a dither rather than blending. Chose that over
 putting them among the scene's instances: those are listed on the CPU and culled by the GPU, and a simulated
-particle's place is only on the GPU. What that costs them is what the opaque passes give: they cast no shadows
-and take no ambient occlusion. Their motion they write themselves, into the scene's velocity beside their
+particle's place is only on the GPU. What that costs them is what the opaque passes give: they take no ambient
+occlusion, and their shadows are drawn apart (below). Their motion they write themselves, into the scene's velocity beside their
 colour, each corner against where it was a frame ago by its particle's speed and turn, so anti-aliasing and
 motion blur follow them. A simulated one's turn is kept, not worked out from its age: in the low half of the
 particle's number, the high half left to pick its random numbers, and added to each step as fast as the particle
 is going, so rubble that has landed lies still rather than spinning where it lies. A mesh is named as a texture is,
 built in or a model's GUID (`ParticleMesh`), and the engine lists the models' meshes and materials for the
 renderer with the pictures (`ParticleMeshes`).
+
+**Mesh particles' LODs and shadows** *(implemented)*. A system drawn as a mesh draws the coarsest of the mesh's
+LODs that strays no more than a pixel from it, times its **Mesh LOD Bias**, at its distance: each LOD's error in
+mesh space, scaled as the vertex shader sizes the mesh to the particle's largest size, over the distance, times
+the pixels a metre spans a metre from the camera (`MeshDraw::lod`). One LOD for a whole system, picked on the CPU
+as the systems are gathered: a system's particles lie close together, and one draw a system stays one draw.
+With **Cast Shadows** (on unless turned off) its particles cast the sun's shadow: a depth-only pipeline
+(`particleMeshShadowVertex`, placing each corner as the drawn one does through `meshParticleTurn`) draws them into
+each cascade, or, with virtual shadow maps, over the copies of the pages they stand in, as whatever moves is: each
+casting system's Obj and how far its particles reach is a moving sphere for the pages (`particles::shadow_spheres`)
+and its particles are drawn in the moving pages' pass (`particles::draw_shadows`). Chose the moving pages over
+the kept ones: particles move every frame, and a kept page would hold where they were. They cast in the sun's
+shadows only, not lamps'.
 
 **Half size** *(implemented)*. Thick smoke costs by the pixel: dozens of puffs each covering a good part of the
 screen. A system of soft flat particles whose widest is more than 0.06 of its distance from the camera is drawn
@@ -4288,8 +4301,7 @@ state (`SystemState`) and distance, which the Profiler's side list shows with a 
 
 - **Physics.** Particles stay visual only: gameplay gets hit events a frame or two late for sounds and
   marks, effects start on every machine by RPC with a seed, and a server simulates none.
-- **Drawing.** Lighting worked out once a particle rather than once a corner; a coarser LOD for far mesh
-  particles, and their shadows.
+- **Drawing.** Lighting worked out once a particle rather than once a corner.
 - **Scripts.** An event when an effect has finished.
 - **Scaling.** Far systems stepping every other frame, the least significant thinned first when over budget,
   and GPU time for each effect in the debugger.

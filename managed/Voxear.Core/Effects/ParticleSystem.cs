@@ -446,6 +446,23 @@ public readonly struct ParticleSystem : IEquatable<ParticleSystem>, IObjComponen
 		set { ChangeWhole("mesh", value.IsSet ? JsonValue.Create(value.Key) : null); }
 	}
 
+	/// <summary>Drawn as a mesh, whether its particles cast the sun's shadows. On unless turned off.</summary>
+	public bool CastShadows
+	{
+		get { return Whole()?["cast_shadows"]?.GetValue<bool>() ?? true; }
+		set { ChangeWhole("cast_shadows", value); }
+	}
+
+	/// <summary>
+	/// Drawn as a mesh, how soon a far particle takes a coarser LOD of it: 1 when it would stray a pixel from the
+	/// whole mesh, 2 at two pixels, 0 never.
+	/// </summary>
+	public float MeshLodBias
+	{
+		get { return Whole()?["mesh_lod_bias"]?.GetValue<float>() ?? 1f; }
+		set { ChangeWhole("mesh_lod_bias", Math.Clamp(value, 0f, 8f)); }
+	}
+
 	/// <summary>A particle graph that moves and colours its particles in place of its own settings; None for none.</summary>
 	public ParticleGraph Graph
 	{

@@ -1357,6 +1357,7 @@ fn restyle(game: &mut Game, entity: Entity) {
             mixed: false,
             tint: 0,
             repeats: surface.repeats(file.basemap_distance),
+            relief: None,
         });
     }
     look.surfaces = surfaces.into();

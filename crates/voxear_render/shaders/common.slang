@@ -2127,6 +2127,8 @@ struct TerrainSurface
     float farScale;
     float variation;
     float basemap;
+    // A world of blocks' surface: how many small cubes deep its deepest sink, below 0 for the world's Relief.
+    float relief;
 };
 
 static const uint TERRAIN_HOLE_WORDS = (TERRAIN_TILE_LEN + 31) / 32;

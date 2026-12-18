@@ -90,6 +90,7 @@ fn a_field_of_blocks_is_drawn_in_its_blocks_colours_shaded_at_a_pillars_foot_and
                 mixed: false,
                 tint: 0,
                 repeats: Default::default(),
+                relief: None,
             }
         })
         .collect();
@@ -175,6 +176,7 @@ fn torchlit_field(
                 mixed: false,
                 tint: 0,
                 repeats: Default::default(),
+                relief: None,
             }
         })
         .collect();
@@ -374,6 +376,7 @@ fn a_chunk_dug_out_to_air_stops_being_drawn_while_far_chunks_still_stream_in() {
                 mixed: false,
                 tint: 0,
                 repeats: Default::default(),
+                relief: None,
             }
         })
         .collect();
@@ -458,6 +461,7 @@ fn a_coarser_chunk_of_a_world_without_end_is_drawn_twice_as_large() {
                 mixed: false,
                 tint: 0,
                 repeats: Default::default(),
+                relief: None,
             }
         })
         .collect();
@@ -545,6 +549,7 @@ fn a_world_drawn_smooth_is_a_round_hill_its_top_and_sides_blended_with_no_gaps_b
                 mixed: false,
                 tint: 0,
                 repeats: Default::default(),
+                relief: None,
             }
         })
         .collect();
@@ -640,6 +645,7 @@ fn hollow_ball_render(gi: bool) -> Option<Vec<u8>> {
             mixed: false,
             tint: 0,
             repeats: Default::default(),
+            relief: None,
         })
         .collect();
     let mut world = World::new();
@@ -721,6 +727,7 @@ fn bounce_off_floor_render(floor: [f32; 3]) -> Option<Vec<u8>> {
         mixed: false,
         tint: 0,
         repeats: Default::default(),
+        relief: None,
     };
     let surfaces = [surface(floor), surface([0.9; 3])];
     // Where a face has no surface of its own: grey, as every face bounced before its surface's colour did.
@@ -827,6 +834,7 @@ fn water_blocks_are_drawn_over_the_ground_under_them_which_shows_through_tinted(
                 mixed: false,
                 tint: 0,
                 repeats: Default::default(),
+                relief: None,
             }
         })
         .collect();
@@ -915,6 +923,7 @@ fn flowing_water_is_drawn_as_high_as_it_stands_lower_the_further_it_runs() {
                 mixed: false,
                 tint: 0,
                 repeats: Default::default(),
+                relief: None,
             }
         })
         .collect();
@@ -998,6 +1007,7 @@ fn pond(renderer: &mut Renderer, pillars: &[[i32; 2]]) -> World {
                 mixed: false,
                 tint: 0,
                 repeats: Default::default(),
+                relief: None,
             }
         })
         .collect();
@@ -1130,6 +1140,7 @@ fn waterfall(renderer: &mut Renderer) -> World {
                 mixed: false,
                 tint: 0,
                 repeats: Default::default(),
+                relief: None,
             }
         })
         .collect();
@@ -1306,6 +1317,7 @@ fn a_smooth_world_without_end_runs_to_the_horizon_with_no_gaps_where_its_rings_m
                 mixed: false,
                 tint: 0,
                 repeats: Default::default(),
+                relief: None,
             }
         })
         .collect();
@@ -1395,6 +1407,7 @@ fn mountains_stand_on_the_horizon_sixteen_kilometres_off_with_no_gaps_where_the_
                 mixed: false,
                 tint: 0,
                 repeats: Default::default(),
+                relief: None,
             }
         })
         .collect();
@@ -1536,6 +1549,7 @@ fn a_generated_worlds_biomes_show_as_different_country_snow_forest_grass_desert_
                 mixed: false,
                 tint: 0,
                 repeats: Default::default(),
+                relief: None,
             }
         })
         .collect();
@@ -1694,6 +1708,7 @@ fn a_generated_world_builds_a_wood_of_grown_trees_and_huts_standing_level_on_its
                 mixed: false,
                 tint: 0,
                 repeats: Default::default(),
+                relief: None,
             }
         })
         .collect();
@@ -1918,6 +1933,7 @@ fn a_generated_world_builds_a_village_of_houses_round_a_well_with_paths_from_the
                 mixed: false,
                 tint: 0,
                 repeats: Default::default(),
+                relief: None,
             }
         })
         .collect();
@@ -2079,6 +2095,7 @@ fn towns_are_joined_by_roads_that_follow_the_ground_and_cross_water_on_bridges()
                 mixed: false,
                 tint: 0,
                 repeats: Default::default(),
+                relief: None,
             }
         })
         .collect();
@@ -2208,6 +2225,7 @@ fn generated_view_with(
                 mixed: false,
                 tint: look.tint,
                 repeats: Default::default(),
+                relief: None,
             }
         })
         .collect();
@@ -2826,12 +2844,26 @@ fn bricks(renderer: &mut Renderer) -> voxear_render::TextureId {
 /// A field of grass with a wall of bricks across it, its faces cut into `voxels`, seen from `eye` looking along
 /// `towards`; and how long the frame's GPU work took at its least over a few frames, in milliseconds.
 fn small_cubes_render(voxels: voxear_render::BlockVoxels, eye: Vec3, towards: Vec3) -> Option<(Vec<u8>, f32)> {
-    small_cubes_wall(voxels, eye, towards, false)
+    // The sun from behind the camera's left shoulder, high enough to light the ground and the wall.
+    small_cubes_scene(voxels, None, eye, towards, Vec3::new(-0.5, 0.7, -0.5), false)
 }
 
 /// As [`small_cubes_render`], the wall of stone slabs, each standing against its side nearer the camera, where
 /// `slabs` says.
 fn small_cubes_wall(voxels: voxear_render::BlockVoxels, eye: Vec3, towards: Vec3, slabs: bool) -> Option<(Vec<u8>, f32)> {
+    small_cubes_scene(voxels, None, eye, towards, Vec3::new(-0.5, 0.7, -0.5), slabs)
+}
+
+/// The field and wall of [`small_cubes_render`], the wall's bricks sinking `own` small cubes deep in place of the
+/// world's relief where it says, the sun from `towards_sun`, and the wall of slabs where `slabs` says.
+fn small_cubes_scene(
+    voxels: voxear_render::BlockVoxels,
+    own: Option<f32>,
+    eye: Vec3,
+    towards: Vec3,
+    towards_sun: Vec3,
+    slabs: bool,
+) -> Option<(Vec<u8>, f32)> {
     use voxear_terrain::blocks::{
         file::BlockKind,
         shape::{BlockFacing, BlockState},
@@ -2873,6 +2905,7 @@ fn small_cubes_wall(voxels: voxear_render::BlockVoxels, eye: Vec3, towards: Vec3
                 mixed: false,
                 tint: 0,
                 repeats: Default::default(),
+                relief: if stone { own } else { None },
             }
         })
         .collect();
@@ -2890,9 +2923,7 @@ fn small_cubes_wall(voxels: voxear_render::BlockVoxels, eye: Vec3, towards: Vec3
     let towards = towards.normalize();
     let facing = Quat::from_rotation_y(towards.x.atan2(towards.z)) * Quat::from_rotation_x(-towards.y.asin());
     world.spawn((Camera::default(), Transform::new(eye, facing, Vec3::ONE)));
-    // The sun from behind the camera's left shoulder, high enough to light the ground and the wall.
-    let towards_sun = Vec3::new(-0.5, 0.7, -0.5).normalize();
-    let sun = Quat::from_rotation_arc(Vec3::Z, -towards_sun);
+    let sun = Quat::from_rotation_arc(Vec3::Z, -towards_sun.normalize());
     world.spawn((Light::directional(Vec3::ONE, 3.0), Transform::new(Vec3::ZERO, sun, Vec3::ONE)));
     world.insert_resource(Sky { ambient: 0.4, ..Sky::default() });
     let anti_aliasing = AntiAliasing { mode: AntiAliasingMode::Off, ..AntiAliasing::default() };
@@ -2971,6 +3002,138 @@ fn a_wall_of_slabs_is_cut_into_small_cubes_as_a_wall_of_cubes_is() {
     assert!(share > 0.2, "small cubes show over the slabs' faces: {share}");
 }
 
+#[test]
+fn a_blocks_own_relief_its_small_cubes_shadows_and_its_outline_cut_where_its_edge_meets_the_air() {
+    use voxear_render::BlockVoxels;
+    let (eye, towards) = (Vec3::new(16.0, 5.7, 11.5), Vec3::new(0.15, -0.2, 1.0));
+    let sun = Vec3::new(-0.5, 0.7, -0.5);
+    let wall = |voxels: BlockVoxels, own: Option<f32>| small_cubes_scene(voxels, own, eye, towards, sun, false);
+    let Some((flat, _)) = wall(BlockVoxels { count: 8, relief: 0.0 }, None) else { return };
+    let (deep, _) = wall(BlockVoxels { count: 8, relief: 3.0 }, None).unwrap();
+    let (own, _) = wall(BlockVoxels { count: 8, relief: 0.0 }, Some(3.0)).unwrap();
+    keep_image("blocks own relief.png", &own);
+    let unlike = |a: &[u8], b: &[u8]| {
+        let pairs = a.chunks_exact(4).zip(b.chunks_exact(4));
+        pairs.filter(|(a, b)| (0..3).any(|c| a[c].abs_diff(b[c]) > 6)).count() as f32 / (WIDTH * HEIGHT) as f32
+    };
+    // The wall's bricks sink as deep as their own relief says, the grass as flat as the world's: unlike the flat
+    // world, and unlike the deep one only on the grass.
+    assert!(unlike(&own, &flat) > 0.03, "the wall's own relief shows: {}", unlike(&own, &flat));
+    assert!(unlike(&own, &deep) > 0.01, "the grass keeps the world's: {}", unlike(&own, &deep));
+    let (all_own, _) = wall(BlockVoxels { count: 8, relief: 3.0 }, Some(3.0)).unwrap();
+    assert!(all_own == deep, "its own relief the same as the world's draws the same");
+
+    // From below the wall's top, looking up at it against the sky: the sun low across its face, its small cubes
+    // shading those sunk below them, and those sunk at its top edge cutting into its outline.
+    let (low, up) = (Vec3::new(16.0, 6.0, 12.0), Vec3::new(0.0, 0.45, 1.0));
+    let across = Vec3::new(1.0, 0.25, -0.15);
+    let (flat, _) = small_cubes_scene(BlockVoxels { count: 8, relief: 0.0 }, None, low, up, across, false).unwrap();
+    let (cut, _) = small_cubes_scene(BlockVoxels { count: 8, relief: 4.0 }, None, low, up, across, false).unwrap();
+    keep_image("blocks outline flat.png", &flat);
+    keep_image("blocks outline cut.png", &cut);
+    // Each column's sky over the wall in the flat picture, and the wall's top there; in the cut one, how many
+    // pixels within a few of that top are the sky again.
+    let pixel = |pixels: &[u8], x: u32, y: u32| {
+        let at = ((y * WIDTH + x) * 4) as usize;
+        [pixels[at], pixels[at + 1], pixels[at + 2]]
+    };
+    let near = |a: [u8; 3], b: [u8; 3]| (0..3).all(|c| a[c].abs_diff(b[c]) <= 10);
+    let mut opened = 0;
+    let mut edge = 0;
+    for x in 0..WIDTH {
+        let sky = pixel(&flat, x, 0);
+        let Some(top) = (0..HEIGHT).find(|&y| !near(pixel(&flat, x, y), sky)) else { continue };
+        if top == 0 || top + 8 >= HEIGHT {
+            continue;
+        }
+        edge += 1;
+        opened += (top..top + 6).filter(|&y| near(pixel(&cut, x, y), pixel(&flat, x, top - 1))).count();
+    }
+    eprintln!("{opened} pixels of the wall's top edge open to the sky over {edge} columns");
+    assert!(edge > 100, "the wall's top seen against the sky: {edge} columns");
+    assert!(opened > edge / 4, "small cubes sunk at its top cut into its outline: {opened} over {edge} columns");
+    // The flat face's outline is whole: nothing is cut into it with no relief.
+    let (none, _) = small_cubes_scene(BlockVoxels { count: 8, relief: 0.0 }, None, low, up, across, false).unwrap();
+    assert!(none == flat);
+}
+
+#[test]
+fn a_smooth_worlds_flat_ground_and_cliffs_are_drawn_as_small_cubes_near_and_plain_on_slopes() {
+    use voxear_render::BlockVoxels;
+    use voxear_terrain::blocks::{BlockMap, chunk::{AIR, fill_of}};
+    // Flat ground 4 blocks up, a terrace 4 higher over its far half with a sheer cliff, and a ramp at 45 degrees.
+    let height = |x: f32, z: f32| match z {
+        _ if z < 20.0 => 4.0,
+        _ if x < 20.0 => 8.0,
+        _ => 4.0 + (z - 20.0).min(4.0),
+    };
+    let drawn = |voxels: BlockVoxels| {
+        let mut renderer = renderer()?;
+        let mut blocks = BlockMap::default();
+        for z in 0..40 {
+            for x in 0..40 {
+                let surface = height(x as f32 + 0.5, z as f32 + 0.5);
+                for y in 0..(surface.ceil() as i32 + 1) {
+                    let depth = surface - (y as f32 + 0.5);
+                    blocks.set_cell([x, y, z], if depth > 0.0 { 1 } else { AIR }, fill_of(depth, depth > 0.0));
+                }
+            }
+        }
+        let file = BlockFile { smooth: true, ..BlockFile::default() };
+        let (looks, faces) = file.faces();
+        let picture = bricks(&mut renderer);
+        let surfaces: Vec<SurfaceLook> = looks
+            .iter()
+            .map(|_| SurfaceLook {
+                material: renderer
+                    .add_material(&MaterialDesc { base_color_texture: Some(picture), ..MaterialDesc::default() })
+                    .unwrap(),
+                size: 1.0,
+                sharpness: 0.0,
+                triplanar: true,
+                tracks: 0.0,
+                fills_in: 0.0,
+                liquid: Default::default(),
+                glitter: false,
+                leafy: false,
+                mixed: false,
+                tint: 0,
+                repeats: Default::default(),
+                relief: None,
+            })
+            .collect();
+        let default = renderer.add_material(&MaterialDesc::default()).unwrap();
+        let mut world = World::new();
+        let look = BlockLook {
+            material: default,
+            surfaces: Arc::from(surfaces),
+            voxels,
+            motions: Arc::from([]),
+            light: Default::default(),
+            ground_cover: Default::default(),
+        };
+        world.spawn((BlockWorld::made(blocks, &faces, 1.0, true), look, Transform::default()));
+        let towards = Vec3::new(0.0, -0.45, 1.0).normalize();
+        let facing = Quat::from_rotation_x(-towards.y.asin());
+        world.spawn((Camera::default(), Transform::new(Vec3::new(20.0, 7.5, 12.0), facing, Vec3::ONE)));
+        let sun = Quat::from_rotation_arc(Vec3::Z, -Vec3::new(-0.5, 0.7, -0.5).normalize());
+        world.spawn((Light::directional(Vec3::ONE, 3.0), Transform::new(Vec3::ZERO, sun, Vec3::ONE)));
+        world.insert_resource(Sky { ambient: 0.4, ..Sky::default() });
+        let anti_aliasing = AntiAliasing { mode: AntiAliasingMode::Off, ..AntiAliasing::default() };
+        world.insert_resource(PostProcess { anti_aliasing, ..PostProcess::neutral() });
+        Some(render(&mut renderer, &world, 30))
+    };
+    let Some(plain) = drawn(BlockVoxels::default()) else { return };
+    let cubes = drawn(BlockVoxels::of(8)).unwrap();
+    keep_image("blocks smooth plain.png", &plain);
+    keep_image("blocks smooth small cubes.png", &cubes);
+    let unlike = |a: &[u8], b: &[u8]| {
+        let pairs = a.chunks_exact(4).zip(b.chunks_exact(4));
+        pairs.filter(|(a, b)| (0..3).any(|c| a[c].abs_diff(b[c]) > 6)).count() as f32 / (WIDTH * HEIGHT) as f32
+    };
+    assert!(unlike(&cubes, &plain) > 0.2, "small cubes over its flat ground: {}", unlike(&cubes, &plain));
+}
+
 /// A flat field of grass 160 blocks a side, its faces cut into `voxels`, seen from 1.7 m over one edge
 /// looking along it, its plants (none drawn) `amount` of the most a point keeps, yellow, gone from 3.5 m: the
 /// small cubes show only a few metres off at this size of picture.
@@ -3024,6 +3187,7 @@ fn meadow_render_with(
                 mixed: false,
                 tint: 0,
                 repeats: Default::default(),
+                relief: None,
             }
         })
         .collect();
@@ -3173,6 +3337,7 @@ fn leaves_render(sways: bool, wind: Option<f32>) -> Option<[Vec<u8>; 2]> {
                 mixed: false,
                 tint: 0,
                 repeats: Default::default(),
+                relief: None,
             }
         })
         .collect();
@@ -3283,6 +3448,7 @@ fn pushed_leaves_render(pusher: Option<Vec3>, motion: Option<voxear_render::Foli
                 mixed: false,
                 tint: 0,
                 repeats: Default::default(),
+                relief: None,
             }
         })
         .collect();
@@ -3456,6 +3622,7 @@ fn tree_render(look: TreeLook, eye: Vec3, towards: Vec3) -> Option<([Vec<u8>; 2]
                 mixed: face.mixed,
                 tint: 0,
                 repeats: Default::default(),
+                relief: None,
             }
         })
         .collect();
@@ -3716,6 +3883,7 @@ fn plant_render(
                 mixed: face.mixed,
                 tint: 0,
                 repeats: Default::default(),
+                relief: None,
             }
         })
         .collect();
@@ -3870,6 +4038,7 @@ fn a_sapling_stands_crossed_on_the_ground_and_grows_into_its_tree_stage_by_stage
                 mixed: face.mixed,
                 tint: 0,
                 repeats: Default::default(),
+                relief: None,
             }
         })
         .collect();
@@ -4051,6 +4220,7 @@ fn sealed_room_render(kept: bool, lamp: bool, gi: bool) -> Option<Vec<u8>> {
                 mixed: false,
                 tint: 0,
                 repeats: Default::default(),
+                relief: None,
             }
         })
         .collect();
@@ -4293,6 +4463,7 @@ fn creeping_wall_render() -> Option<Vec<u8>> {
                 mixed: look.mixed,
                 tint: 0,
                 repeats: Default::default(),
+                relief: None,
             }
         })
         .collect();
@@ -4377,6 +4548,7 @@ fn flowers_on_grass(renderer: &mut Renderer, cover: bool) -> (usize, usize, usiz
                 mixed: false,
                 tint: 0,
                 repeats: Default::default(),
+                relief: None,
             }
         })
         .collect();
@@ -4502,6 +4674,7 @@ fn blocks_of_parts_on_smooth_ground_are_drawn_as_their_boxes_the_ground_running_
                 mixed: false,
                 tint: 0,
                 repeats: Default::default(),
+                relief: None,
             }
         })
         .collect();

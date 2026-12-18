@@ -160,7 +160,12 @@ pub struct GpuMovingBlock {
 /// picture. Worked out as the face is shaded (`blockCubes` in
 /// `shaders/blocks.slang`), so the world's mesh is the same; they give way
 /// to the plain face where they are too small on screen to tell apart. A
-/// world drawn smooth has none.
+/// small cube sunk by another higher between it and the sun is in its
+/// shadow; one sunk at a block's edge that meets open air cuts into the
+/// block's outline (`ChunkMesh::edges`). A surface may sink its small cubes
+/// deeper or less than the world (`SurfaceLook::relief`). A world drawn
+/// smooth has them where its ground faces nearly along an axis, on its flat
+/// ground and its cliffs, and plain ground between.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct BlockVoxels {
     /// How many small cubes lie along a block's side; 0 for none.
@@ -340,8 +345,8 @@ pub struct GpuBlockWorld {
     /// Lit by the light kept for its blocks (`BLOCKS_LIT`): the colour of
     /// the light its blocks give, linear and as bright as it is, and over
     /// it how much of the sky's light the darkest face takes; and each
-    /// quad's corners' light, a word a quad (see
-    /// `voxear_terrain::blocks::mesh::ChunkMesh::light`).
+    /// quad's corners' light and its open edges, two words a quad (see
+    /// `voxear_terrain::blocks::mesh::ChunkMesh::light` and `::edges`).
     pub glow: [f32; 4],
     pub light: u64,
     pub light_pad: [u32; 2],
@@ -441,13 +446,14 @@ struct Held {
 /// apart (see [`record_shadows`]); and how many are cut out in each. Drawn
 /// smooth, its corners' words as they are, `cut` empty.
 /// And each quad's corners' light, in the same order, open sky for a chunk
-/// made with none.
-fn arranged(mesh: &ChunkMesh, slot: u32, cut: &[bool]) -> (Vec<[u32; 2]>, Vec<u32>, [u32; FACINGS]) {
+/// made with none, with its edges that meet open air beside it
+/// (`ChunkMesh::edges`).
+fn arranged(mesh: &ChunkMesh, slot: u32, cut: &[bool]) -> (Vec<[u32; 2]>, Vec<[u32; 2]>, [u32; FACINGS]) {
     let mut quads: Vec<[u32; 2]> = mesh.quads.iter().map(|&[a, b]| [a, b | slot << 16]).collect();
-    let mut light = match mesh.light.len() == mesh.quads.len() {
-        true => mesh.light.clone(),
-        false => vec![OPEN_SKY_WORD; mesh.quads.len()],
-    };
+    let lit = |at: usize| mesh.light.get(at).copied().filter(|_| mesh.light.len() == mesh.quads.len());
+    let edges = |at: usize| u32::from(mesh.edges.get(at).copied().unwrap_or(0));
+    let mut light: Vec<[u32; 2]> =
+        (0..mesh.quads.len()).map(|at| [lit(at).unwrap_or(OPEN_SKY_WORD), edges(at)]).collect();
     let mut counts = [0; FACINGS];
     if !cut.iter().any(|&cut| cut) {
         return (quads, light, counts);
@@ -456,7 +462,7 @@ fn arranged(mesh: &ChunkMesh, slot: u32, cut: &[bool]) -> (Vec<[u32; 2]>, Vec<u3
     let is_cut = |quad: &[u32; 2]| cut[usize::from(quad[1] as u8).min(cut.len() - 1)];
     for (facing, count) in counts.iter_mut().enumerate() {
         let range = mesh.buckets[facing] as usize..mesh.buckets[facing + 1] as usize;
-        let mut run: Vec<([u32; 2], u32)> =
+        let mut run: Vec<([u32; 2], [u32; 2])> =
             quads[range.clone()].iter().copied().zip(light[range.clone()].iter().copied()).collect();
         run.sort_by_key(|(quad, _)| is_cut(quad));
         *count = run.iter().filter(|(quad, _)| is_cut(quad)).count() as u32;
@@ -1035,10 +1041,11 @@ struct Pool {
 }
 
 impl Pool {
-    /// Its quads, then their light, a word each, as many as it has room for.
+    /// Its quads, then their light and open edges, two words each, as many
+    /// as it has room for.
     fn create(gpu: &Gpu, capacity: u64) -> Result<Buffer> {
         let usage = vk::BufferUsageFlags::STORAGE_BUFFER | vk::BufferUsageFlags::TRANSFER_DST;
-        gpu.create_buffer("block quads", QUADS_AT + capacity * 12, usage, MemoryLocation::GpuOnly)
+        gpu.create_buffer("block quads", QUADS_AT + capacity * 16, usage, MemoryLocation::GpuOnly)
     }
 
     /// Where its quads' light starts.
@@ -1149,7 +1156,7 @@ impl Pool {
             };
             let (quads, light, cut) = arranged(mesh, slot, &self.cut);
             stage(bytemuck::cast_slice(&quads), QUADS_AT + first * 8);
-            stage(bytemuck::cast_slice(&light), self.light_at() + first * 4);
+            stage(bytemuck::cast_slice(&light), self.light_at() + first * 8);
             // The world's own blocks drawn past where they are made, at level -1, drawn as its own are.
             stage(bytemuck::cast_slice(&[key[1], key[2], key[3], key[0].max(0)]), u64::from(slot) * 16);
             stage(bytemuck::cast_slice(&fade_times(&world.fades, key)), FADES_AT + u64::from(slot) * 8);
@@ -1237,7 +1244,7 @@ impl Pool {
             let (quads, light);
             (quads, light, held.cut) = arranged(&held.mesh, held.slot, &self.cut);
             stage(bytemuck::cast_slice(&quads), QUADS_AT + held.first * 8);
-            stage(bytemuck::cast_slice(&light), QUADS_AT + capacity * 8 + held.first * 4);
+            stage(bytemuck::cast_slice(&light), QUADS_AT + capacity * 8 + held.first * 8);
             stage(bytemuck::cast_slice(&[key[1], key[2], key[3], key[0].max(0)]), u64::from(held.slot) * 16);
             stage(bytemuck::cast_slice(&fade_times(&self.faded, *key)), FADES_AT + u64::from(held.slot) * 8);
         }
@@ -1258,7 +1265,7 @@ impl Pool {
             let (quads, light);
             (quads, light, held.cut) = arranged(&held.mesh, held.slot, &self.cut);
             stage(bytemuck::cast_slice(&quads), QUADS_AT + held.first * 8);
-            stage(bytemuck::cast_slice(&light), light_at + held.first * 4);
+            stage(bytemuck::cast_slice(&light), light_at + held.first * 8);
         }
         self.draws = None;
     }
@@ -2302,6 +2309,7 @@ pub(crate) fn gather(
                 far_scale: 0.0,
                 variation: 0.0,
                 basemap: 0.0,
+                relief: look.relief.map_or(-1.0, |relief| relief.clamp(0.0, BlockVoxels::DEEPEST)),
             };
         }
         let surfaces_at = (SURFACES_AT + number * MAX_BLOCK_SURFACES * size_of::<GpuTerrainSurface>()) as u64;
@@ -2338,7 +2346,7 @@ pub(crate) fn gather(
             flags: if blocks.smooth { BLOCKS_SMOOTH } else { 0 }
                 | if blocks.turn.is_some() { BLOCKS_TURNED } else { 0 }
                 | if lit { BLOCKS_LIT } else { 0 },
-            voxels: if blocks.smooth { 0.0 } else { voxels.count.min(BlockVoxels::MOST) as f32 },
+            voxels: voxels.count.min(BlockVoxels::MOST) as f32,
             relief: voxels.relief.clamp(0.0, BlockVoxels::DEEPEST),
             sea_top: blocks.sea_top.unwrap_or(crate::sea::ANY_WATER),
             tint_size: blocks.tints.map_or(0, |(_, size, _)| size),
@@ -2781,6 +2789,7 @@ mod tests {
             mixed: false,
             tint: 0,
             repeats: Default::default(),
+            relief: None,
         };
         // Its top drawn with surface 0, its sides with 1 and its bottom with 2.
         let looks = [look(7, 2.0), look(8, 1.0), look(9, 4.0)];
@@ -2960,13 +2969,18 @@ mod tests {
         let (quads, light, counts) = arranged(&mesh, 5, &cut);
         let surfaces: Vec<u8> = quads.iter().map(|quad| quad[1] as u8).collect();
         assert_eq!(surfaces, [0, 2, 1, 1], "the solid first in the first facing, in the order they came");
+        let light: Vec<u32> = light.iter().map(|word| word[0]).collect();
         assert_eq!(light, [11, 12, 10, 13], "each quad's light with it");
         assert_eq!(counts, [1, 1, 0, 0, 0, 0]);
         assert!(quads.iter().all(|quad| quad[1] >> 16 == 5), "each with its slot");
         // A world with nothing cut out keeps its quads as they came; one made with no light is open sky.
         assert_eq!(arranged(&mesh, 0, &Arc::from([false; 3])).2, [0; FACINGS]);
         let unlit = ChunkMesh { light: Vec::new(), ..mesh.clone() };
-        assert_eq!(arranged(&unlit, 0, &cut).1, [OPEN_SKY_WORD; 4]);
+        assert_eq!(arranged(&unlit, 0, &cut).1, [[OPEN_SKY_WORD, 0]; 4]);
+        // Each quad's open edges go with it too.
+        let edged = ChunkMesh { edges: vec![1, 0, 0, 8], ..mesh.clone() };
+        let edges: Vec<u32> = arranged(&edged, 0, &cut).1.iter().map(|word| word[1]).collect();
+        assert_eq!(edges, [0, 0, 1, 8]);
         // Drawn from the pool's 100th quad: the cut runs are the last of each facing.
         let draw = ChunkDraw {
             key: [0; 4],

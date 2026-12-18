@@ -714,12 +714,12 @@ pub fn props(world: &World, entity: Entity) -> Vec<Prop> {
         (BlockTool::Build, None) => vec![F::Data],
         (BlockTool::Settings, Some(file)) => {
             let mut fields = vec![F::Data, F::BlockSize, F::Smooth];
-            // Cubes' faces can be cut into small cubes; a smooth surface has no faces to cut.
+            // Cubes' faces can be cut into small cubes, and a smooth surface's flat ground and cliffs.
+            fields.push(F::Voxels);
+            if file.voxels > 0 {
+                fields.push(F::Relief);
+            }
             if !file.smooth {
-                fields.push(F::Voxels);
-                if file.voxels > 0 {
-                    fields.push(F::Relief);
-                }
                 // Lit by its blocks' light, or as the scene is; a smooth surface is lit as the scene is.
                 fields.push(F::Lighting);
                 if file.lighting.is_blocks() {

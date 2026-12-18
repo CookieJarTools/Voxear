@@ -227,6 +227,10 @@ pub struct BlockFields {
     nav_area: NodeId,
     climbable: NodeId,
     holds: NodeId,
+    /// Whether its faces' small cubes sink as deep as it says, in place of
+    /// the world's Relief, and how deep; none for a liquid.
+    own_relief: Option<NodeId>,
+    relief: Option<NodeId>,
     /// How far up the order of blocks that meet it lies; none for a liquid.
     overlap: Option<NodeId>,
     /// How much light it gives.
@@ -339,6 +343,19 @@ impl BlockFields {
         let row = prop(ui, rows, "Holds");
         ui.set_tooltip(row, "Whether it holds an item a game puts on it, shown standing there: a shelf, a stand", None);
         let holds = ui.toggle(row, "", block.holds);
+        let own_relief = block.liquid.is_none().then(|| {
+            let row = prop(ui, rows, "Own Relief");
+            let tip = "Whether its faces' small cubes sink as deep as its Relief says, in place of the Block World's";
+            ui.set_tooltip(row, tip, None);
+            ui.toggle(row, "", block.relief.is_some())
+        });
+        let relief = block.relief.filter(|_| block.liquid.is_none()).map(|relief| {
+            let field = number_field(ui, rows, "Relief", relief);
+            if let Some(row) = ui.parent(field) {
+                ui.set_tooltip(row, "How many small cubes deep its deepest sink, from 0 for flat to 4", None);
+            }
+            field
+        });
         if block.liquid.is_none() {
             field(ui, rows, BlockRef::Covered, "Covered");
         }
@@ -476,6 +493,8 @@ impl BlockFields {
             nav_area,
             climbable,
             holds,
+            own_relief,
+            relief,
             overlap,
             light,
             shape,
@@ -547,6 +566,11 @@ impl BlockFields {
             self.block.heat = ui.is_checked(self.heat).then(BlockHeat::default);
             return Some(BlockChange::Shape);
         }
+        if let Some(own) = self.own_relief.filter(|&own| ui.changed(own)) {
+            let deepest = voxear_terrain::blocks::file::DEEPEST_RELIEF;
+            self.block.relief = ui.is_checked(own).then_some(voxear_render::BlockVoxels::default().relief.min(deepest));
+            return Some(BlockChange::Shape);
+        }
         if let Some(shape) = self.shape.filter(|&shape| ui.changed(shape)) {
             let picked = BlockShape::ALL[ui.selected_option(shape).min(BlockShape::ALL.len() - 1)];
             if picked != self.block.shape {
@@ -601,6 +625,10 @@ impl BlockFields {
         }
         if ui.changed(self.holds) {
             (block.holds, typed) = (ui.is_checked(self.holds), true);
+        }
+        if let Some(relief) = self.relief.and_then(|field| changed_number(ui, field)) {
+            let deepest = voxear_terrain::blocks::file::DEEPEST_RELIEF;
+            (block.relief, typed) = (Some(relief.clamp(0.0, deepest)), true);
         }
         if let Some(tint) = self.tint.filter(|&tint| ui.changed(tint)) {
             (block.tint, typed) = (BlockTint::ALL[ui.selected_option(tint).min(BlockTint::ALL.len() - 1)], true);

@@ -479,6 +479,7 @@ fn blocks_at_evening(
                 mixed: false,
                 tint: 0,
                 repeats: Default::default(),
+                relief: None,
             }
         })
         .collect();
@@ -1155,6 +1156,7 @@ fn pond_in_the_sea(renderer: &mut Renderer) -> World {
                 mixed: false,
                 tint: 0,
                 repeats: Default::default(),
+                relief: None,
             }
         })
         .collect();

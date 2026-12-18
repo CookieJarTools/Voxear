@@ -172,6 +172,11 @@ pub struct BlockDef {
     /// pot. A game puts the item there (see `engine::held_items`).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub holds: bool,
+    /// How many small cubes deep the deepest of its faces' small cubes
+    /// sink, from 0 for flat to 4, in place of the world's **Relief**; the
+    /// world's where it says nothing (see `file::BlockFile::relief`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub relief: Option<f32>,
     /// Whether its colour takes the biome it is in: grass and leaves green
     /// in a forest and yellowed on a savanna, fading from one to the other
     /// where biomes meet (see `generate::tints`).
@@ -644,6 +649,7 @@ impl Default for BlockDef {
             nav_area: BlockNavArea::Auto,
             climbable: false,
             holds: false,
+            relief: None,
             tint: BlockTint::None,
             usable: false,
             press_time: None,
@@ -800,6 +806,7 @@ impl BlockDef {
         kind.nav_area = self.nav_area.number();
         kind.climbable = self.climbable;
         kind.holds = self.holds;
+        kind.relief = self.relief.map(|relief| relief.clamp(0.0, super::file::DEEPEST_RELIEF));
         // A cube made a slab is one still.
         kind.shaped();
     }

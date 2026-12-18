@@ -213,7 +213,17 @@ pub struct ChunkMesh {
     /// corner in the order its corners' shading has them (see
     /// [`light_word`]): empty for a chunk made with no light.
     pub light: Vec<u32>,
+    /// Which of each quad's edges in its plane meet open air all along, so
+    /// its small cubes may cut into its blocks' outline there (see
+    /// [`OPEN_EDGES`]). Empty, or short, for none.
+    pub edges: Vec<u8>,
 }
+
+/// The bits of [`ChunkMesh::edges`]: a face's edge toward -U, +U, -V and +V
+/// meets open air, U and V the axes after the one it faces along, in turn
+/// (x faces along y and z, y along z and x, z along x and y), as
+/// `blockCubes` in `shaders/blocks.slang` walks them.
+pub const OPEN_EDGES: [u8; 4] = [1, 2, 4, 8];
 
 impl ChunkMesh {
     /// Whether it has nothing to draw.
@@ -603,6 +613,36 @@ pub fn mesh_lit(
             // Merged by surface and shading, to draw.
             for (i, j, w, h, keyed) in merge(&mut shaded, side) {
                 let (key, lit) = (keyed as u32, (keyed >> 32) as u32);
+                // Its edges that meet open air all along: beside each of its blocks there, in its plane, a block
+                // that hides none of its side. Only plain cubes' faces, which small cubes are cut into.
+                let mut open_edges = 0u8;
+                let block_at = |a: usize, b: usize| {
+                    let mut p = [0i32; 3];
+                    (p[axis], p[u], p[v]) = (layer as i32, a as i32, b as i32);
+                    p
+                };
+                let plain_cube = |p: [i32; 3]| {
+                    let its = kind(block(p));
+                    !its.water && !its.see_through && !its.sways && its.shape.is_cube() && its.connects == 0
+                };
+                let sides: [(Vec<[i32; 3]>, [i32; 2]); 4] = [
+                    ((j..j + h).map(|b| block_at(i, b)).collect(), [-1, 0]),
+                    ((j..j + h).map(|b| block_at(i + w - 1, b)).collect(), [1, 0]),
+                    ((i..i + w).map(|a| block_at(a, j)).collect(), [0, -1]),
+                    ((i..i + w).map(|a| block_at(a, j + h - 1)).collect(), [0, 1]),
+                ];
+                for (bit, (along, [du, dv])) in sides.into_iter().enumerate() {
+                    let open = along.iter().all(|&p| {
+                        let mut q = p;
+                        (q[u], q[v]) = (q[u] + du, q[v] + dv);
+                        plain_cube(p) && !hidden_by(q)
+                    });
+                    open_edges |= if open { OPEN_EDGES[bit] } else { 0 };
+                }
+                // As the shaders' axes run: U the axis after the one it faces along.
+                if u != (axis + 1) % 3 {
+                    open_edges = (open_edges & 3) << 2 | (open_edges >> 2);
+                }
                 let mut at = [0u32; 3];
                 (at[axis], at[u], at[v]) = (layer as u32, i as u32, j as u32);
                 let (look, shade) = (key as u8, std::array::from_fn(|c| ((key >> (8 + 2 * c)) & 3) as u8));
@@ -611,6 +651,10 @@ pub fn mesh_lit(
                 // block creeps over what does: a block wide and high, its size is nothing there. Any other face
                 // keeps nothing.
                 mesh.quads.push([first | joined[j * side + i] | ((key >> 16) & 15) << 28, second]);
+                if open_edges != 0 {
+                    mesh.edges.resize(mesh.quads.len() - 1, 0);
+                    mesh.edges.push(open_edges);
+                }
                 if lights.is_some() {
                     mesh.light.push(lit);
                 }

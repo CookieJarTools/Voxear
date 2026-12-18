@@ -43,6 +43,7 @@ Pick a block, and the Inspector shows:
 | Holds | Whether it holds an item a game puts on it, shown standing on its top: a shelf, a stand, a pot (see [[Blocks and Items from Scripts#Items a block holds|Items a block holds]]) |
 | Model | A model drawn in place of its faces, with the model's own pictures: a chest, a lantern, a barrel made in the Model window (see [A model as a block](#a-model-as-a-block)) |
 | Open clip | With a Model, the clip of the model played while the block is open or on |
+| Own Relief, Relief | Whether its faces' small cubes sink as deep as its own **Relief** says, 0 to 4, in place of the Block World's: deep bricks in a world of shallow planks (see [[Block Worlds#Faces of small cubes|Faces of small cubes]]). `relief = 3.0` in its file |
 | Covered | The block it shows as while a block lies on it: Dirt, for grass, so grass is grass only on top (see [Grass under a block](#grass-under-a-block)). None shows as itself always |
 | Liquid | **None**, or **Water**: see-through, flowing, and nothing stands on it (see [[Block Worlds#Water|Water]]) |
 

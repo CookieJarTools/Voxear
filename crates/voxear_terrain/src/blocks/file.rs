@@ -238,6 +238,11 @@ pub struct BlockKind {
     /// Whether it holds an item, as its block says. Never written.
     #[serde(skip)]
     pub holds: bool,
+    /// How many small cubes deep its faces' deepest small cubes sink, in
+    /// place of the world's [`BlockFile::relief`]: a kind of the world's own
+    /// says, one naming a block takes its block's (`block::BlockDef::relief`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub relief: Option<f32>,
 }
 
 /// Over a look's number, the look it is with another block's picture over
@@ -278,6 +283,8 @@ struct Written {
     state: u8,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     slab: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    relief: Option<f32>,
 }
 
 fn is_no_state(state: &u8) -> bool {
@@ -299,6 +306,7 @@ impl From<BlockKind> for Written {
             cover: kind.cover.filter(|_| !kind.removed),
             state: if kind.removed || own { 0 } else { kind.state },
             slab: kind.slab && !kind.removed,
+            relief: kind.relief.filter(|_| own),
         }
     }
 }
@@ -362,6 +370,7 @@ impl Default for BlockKind {
             nav_area: 0,
             climbable: false,
             holds: false,
+            relief: None,
         }
     }
 }
@@ -501,6 +510,8 @@ pub struct FaceLook {
     /// Which of its biome's tints it takes: `block::TINT_GRASS`,
     /// `block::TINT_FOLIAGE` or 0 for none.
     pub tint: u8,
+    /// Its block's own relief, in place of the world's; none for the world's.
+    pub relief: Option<f32>,
 }
 
 /// A key a file's generated ground may still hold, from when ground could
@@ -644,7 +655,15 @@ impl BlockFile {
             return (looks, faces);
         }
         let own = looks.clone();
-        let filler = FaceLook { material: None, color: [0.6; 3], connected: false, mixed: false, leafy: false, tint: 0 };
+        let filler = FaceLook {
+            material: None,
+            color: [0.6; 3],
+            connected: false,
+            mixed: false,
+            leafy: false,
+            tint: 0,
+            relief: None,
+        };
         looks.resize(twins, filler);
         looks.extend(own.into_iter().map(|look| FaceLook { mixed: true, ..look }));
         (looks, faces)
@@ -654,10 +673,13 @@ impl BlockFile {
     /// [`faces`](Self::faces)).
     fn own_faces(&self) -> (Vec<FaceLook>, Vec<BlockFaces>) {
         let mut looks: Vec<FaceLook> = Vec::new();
-        let mut find = |material: &Option<String>, color: [f32; 3], connected: bool, leafy: bool, tint: u8| {
+        let mut find = |material: &Option<String>,
+                        color: [f32; 3],
+                        connected: bool,
+                        (leafy, tint, relief): (bool, u8, Option<f32>)| {
             // A face with no picture has nothing to join with.
             let connected = connected && material.is_some();
-            let look = FaceLook { material: material.clone(), color, connected, mixed: false, leafy, tint };
+            let look = FaceLook { material: material.clone(), color, connected, mixed: false, leafy, tint, relief };
             let at = looks.iter().position(|kept| *kept == look).unwrap_or_else(|| {
                 looks.push(look);
                 looks.len() - 1
@@ -682,9 +704,13 @@ impl BlockFile {
             let joined = [joins(&kind.top, JOINS_TOP), joins(&kind.material, JOINS_SIDES), joins(&kind.bottom, JOINS_BOTTOM)];
             // Water takes its own colour; a block that is tinted takes its biome's, on its top or all over.
             let (top_tint, tint) = if kind.water { (0, 0) } else { kind.tint.faces() };
-            let top = find(&kind.top.clone().or_else(|| kind.material.clone()), kind.color, joined[0], leafy, top_tint);
-            let sides = find(&kind.material, kind.color, joined[1], leafy, tint);
-            let bottom = find(&kind.bottom.clone().or_else(|| kind.material.clone()), kind.color, joined[2], leafy, tint);
+            // Its own relief where it has one; water and leaves have no small cubes.
+            let relief = kind.relief.filter(|_| !kind.water && !leafy);
+            let top_look = kind.top.clone().or_else(|| kind.material.clone());
+            let bottom_look = kind.bottom.clone().or_else(|| kind.material.clone());
+            let top = find(&top_look, kind.color, joined[0], (leafy, top_tint, relief));
+            let sides = find(&kind.material, kind.color, joined[1], (leafy, tint, relief));
+            let bottom = find(&bottom_look, kind.color, joined[2], (leafy, tint, relief));
             let color = kind.color.map(|c| (c.clamp(0.0, 1.0) * 255.0).round() as u8);
             let (see_through, sways) = (kind.cutout && !kind.water, kind.sways && !kind.water);
             let connects = u8::from(joined[0]) * JOINS_TOP | u8::from(joined[1]) * JOINS_SIDES | u8::from(joined[2]) * JOINS_BOTTOM;

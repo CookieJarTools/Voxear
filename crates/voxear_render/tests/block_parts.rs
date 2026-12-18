@@ -132,6 +132,7 @@ fn scene(renderer: &mut Renderer, file: &BlockFile, blocks: BlockMap) -> (World,
                 mixed: false,
                 tint: 0,
                 repeats: Default::default(),
+                relief: None,
             }
         })
         .collect();

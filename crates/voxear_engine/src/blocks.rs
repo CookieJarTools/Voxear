@@ -1346,6 +1346,7 @@ pub fn look(content: &mut Content, renderer: &mut Renderer, file: &Resolved) -> 
             mixed: face.mixed,
             tint: face.tint,
             repeats: Default::default(),
+            relief: face.relief,
         });
     }
     let voxels = voxear_render::BlockVoxels { count: file.voxels, relief: file.relief };

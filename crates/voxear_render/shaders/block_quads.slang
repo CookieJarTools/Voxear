@@ -59,6 +59,11 @@ struct BlockPoint
     uint loose;
     uint sheet;
     uint open;
+    // For a face of a cube: which of its edges meet open air, toward -U, +U, -V and +V, U and V the axes after the
+    // one it faces along (voxear_terrain::blocks::mesh::OPEN_EDGES); its small cubes may cut into its outline there.
+    // And the blocks it spans along U and V in its chunk: the first along each, five bits each, then how many more.
+    uint edges;
+    uint extent;
     uint seed;
     float2 across;
     float reach;
@@ -83,7 +88,7 @@ float2 blockCornerLight(BlockWorld world, uint index, uint corner)
     {
         return float2(1.0, 0.0);
     }
-    uint lit = (world.light[index] >> (corner * 8)) & 0xFF;
+    uint lit = (world.light[index * 2] >> (corner * 8)) & 0xFF;
     return float2(float(lit >> 4), float(lit & 15)) / 15.0;
 }
 
@@ -213,6 +218,8 @@ BlockPoint loosePoint(BlockWorld world, uint2 quad, uint taken, float3 eye)
     b.corner = block + nearest;
     b.joins = 0;
     b.loose = kind;
+    b.edges = 0;
+    b.extent = 0;
     b.sheet = sheet & 15;
     b.open = (quad.y >> 8) & 3;
     // A vine's pattern runs down its whole length: its number is its column's alone.
@@ -253,6 +260,8 @@ BlockPoint smoothPoint(BlockWorld world, uint vertexId)
     b.corner = 0;
     b.joins = 0;
     b.loose = 0;
+    b.edges = 0;
+    b.extent = 0;
     b.sheet = 0;
     b.open = 3;
     b.seed = 0;
@@ -369,6 +378,11 @@ BlockPoint cubeCorner(BlockWorld world, uint index, uint taken, bool loose)
     b.corner = chunk.xyz * 32 + int3(p);
     b.joins = joins | (uint(chunk.w) << 14);
     b.loose = 0;
+    b.edges = world.light[(blockRun() + index) * 2 + 1] & 15;
+    bool turned = axes.y != (axes.x + 1) % 3;
+    uint2 low = turned ? uint2(at[axes.z], at[axes.y]) : uint2(at[axes.y], at[axes.z]);
+    uint2 span = uint2(turned ? size.yx : size.xy) - 1;
+    b.extent = low.x | (low.y << 5) | (span.x << 10) | (span.y << 15);
     b.sheet = 0;
     b.open = 3;
     b.seed = 0;
@@ -559,6 +573,8 @@ BlockPoint partPoint(BlockWorld world, uint2 head, uint2 tail, uint vertex)
     b.corner = block;
     b.joins = uint(chunk.w) << 14;
     b.loose = 0;
+    b.edges = 0;
+    b.extent = 0;
     b.sheet = 0;
     b.open = 3;
     b.seed = 0;

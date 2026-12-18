@@ -129,6 +129,9 @@ pub struct SurfaceLook {
     /// What keeps its repeats from showing: hexagon tiling, colour
     /// variation, a far span, and where it turns to its average colour.
     pub repeats: voxear_terrain::surfaces::Repeats,
+    /// For a world of blocks: how deep its small cubes sink, in place of
+    /// the world's (`BlockVoxels::relief`); none for the world's.
+    pub relief: Option<f32>,
 }
 
 /// A terrain as `shaders/terrain.slang` reads it.
@@ -225,6 +228,9 @@ pub struct GpuTerrainSurface {
     pub far_scale: f32,
     pub variation: f32,
     pub basemap: f32,
+    /// For a world of blocks: how many small cubes deep its deepest sink,
+    /// or below 0 for the world's (`SurfaceLook::relief`).
+    pub relief: f32,
 }
 
 const SURFACE_TRIPLANAR: u32 = 1;
@@ -993,6 +999,7 @@ pub(crate) fn gather(
                 far_scale: if look.repeats.far_size > 0.0 { 1.0 / look.repeats.far_size.max(0.01) } else { 0.0 },
                 variation: look.repeats.variation.clamp(0.0, 1.0),
                 basemap: look.repeats.basemap.max(0.0),
+                relief: -1.0,
             };
         }
         let surfaces_at = (SURFACES_AT + number * MAX_SURFACES * size_of::<GpuTerrainSurface>()) as u64;
@@ -1343,6 +1350,7 @@ mod tests {
             mixed: false,
             tint: 0,
             repeats: Default::default(),
+            relief: None,
         };
         let looks = [look(7, 4.0), look(9, 2.0)];
         let mesh = proxy(&map, None, Some((&weights, &looks[..])), (0, 0), (Vec3::ZERO, 0.25));

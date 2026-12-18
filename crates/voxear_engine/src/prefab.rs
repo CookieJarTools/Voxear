@@ -1378,6 +1378,7 @@ pub fn surface_look(
         tint: 0,
         // Its basemap distance is the terrain's (`terrain_look`).
         repeats: surface.repeats(0.0),
+        relief: None,
     })
 }
 

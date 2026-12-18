@@ -4271,8 +4271,13 @@ is worked out on the CPU, the same on every machine; drawing, culling and erosio
   most. The mesh, shadows, depth and collision are unchanged, and the faces go plain where a small cube is under
   a pixel. About 0.1 ms a frame at 640×360 with faces near. GPU test: small cubes near, finer with more, flat
   without relief, the same each time, and plain from far above; file and editor tests of the two rows.
-  - Later: a block's own relief, small cubes that stand out from a face and change its outline, their shadows,
-    small cubes on a Voxel Terrain.
+  - ~~Later:~~ done: a block's own relief (**Own Relief** and **Relief** on a `.block`, `relief` in its file,
+    `SurfaceLook::relief`); small cubes' shadows on each other, walked towards the sun (`blockCubeSun`); small
+    cubes sunk at an edge that meets open air cut the block's outline (`ChunkMesh::edges`: four bits a quad,
+    beside its light, no more quads; the quad's span in its `lod` word); small cubes on a Voxel Terrain's flat
+    ground and cliffs, plain on its slopes. GPU tests: a wall's own relief, notches along its top against the
+    sky; a smooth world's terrace in small cubes. Not done: small cubes raised out of a face; an edge only part
+    open stays whole; the shadows small cubes cast past their block are the whole block's.
 - ~~**Speed of block worlds and Voxel Terrains:**~~ done, measured on a test project with a level of each kind
   (`vox render --level --profile --fly`; the stats overlay and the Profiler count block triangles in view and in
   shadows). Each chunk's mesh for the GI's rays waited on the GPU about seven times; a frame's are now uploaded and

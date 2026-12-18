@@ -256,7 +256,8 @@ VertexOut blockVertex(uint vertexId : SV_VertexID, uint runStart : SV_StartInsta
     o.fade = 0;
     // Which world, for terrainShading (and a colour of its own in the meshlets view), and for a world of cubes which
     // chunk over it, for where its rings fade (blockRingHidden).
-    o.cluster = (push.level - 1) | (b.slot << 8);
+    // Its world, its chunk's slot, and for a face of a cube its edges that meet open air.
+    o.cluster = (push.level - 1) | (b.slot << 8) | (b.edges << 24);
     if ((world.flags & BLOCKS_SMOOTH) != 0)
     {
         // Every vertex of a triangle carries all three corners' surfaces: the first's top, sides and bottom and the
@@ -492,7 +493,8 @@ uint blockLooseWord(BlockPoint b)
 {
     if (b.loose == 0)
     {
-        return b.surface;
+        // A cube's face: over its surface, the blocks it spans, for where its outline may be cut (blockCubes).
+        return b.surface | (b.extent << 12);
     }
     return (b.surface & 0xFF) | ((b.loose - BLOCK_TUFT + 1) << 8) | (b.sheet << 10) | (b.open << 14) | (b.seed << 16);
 }
@@ -697,24 +699,155 @@ static const int BLOCK_CUBE_STEPS = 12;
 // as the small cubes get too small on screen to tell apart, where the plain face takes over. On a top that grows
 // grass, past where its clumps are drawn, `grass` of the small cubes stand as blades at the face and the rest sink a
 // small cube at least, so the field keeps its grain in place of its clumps; `blade` says the ray met one.
+// How much of the sun a face's small cube keeps where one standing higher between it and the sun shades it: a little
+// light finds its way into so shallow a pit.
+static const float BLOCK_CUBE_SHADE = 0.3;
+// The most small cubes a small cube's shadow is looked for across.
+static const int BLOCK_CUBE_SHADOW_STEPS = 8;
+
+// A face's small cube shaded where it shows: its own face in place of the picture's bumps, turned only a little from
+// the face it is cut into, lit as a wall would be (a side away from the sun is black beside the face, where light finds
+// its way into so shallow a pit), darker the deeper a top lies, a side darker than the face, least towards the sun,
+// and each small cube a shade of its own.
+void blockCubeShade(inout TerrainLayer layer, float3 normal, float3 facing, float sunk, float grain, float shown)
+{
+    layer.normal = lerp(layer.normal, normalize(lerp(normal, facing, 0.25)), shown);
+    bool side = dot(facing, normal) < 0.5;
+    float lit = side ? lerp(0.55, 0.88, saturate(dot(facing, -push.frame->sunDirection) * 0.5 + 0.5)) : 1.0;
+    layer.base.rgb *= lerp(1.0, (1.0 - 0.18 * sunk) * lit * (0.94 + 0.12 * grain), shown);
+}
+
+// How much of a smooth world's ground faces along one axis, from about 37 degrees off it, where it is drawn as small
+// cubes, to wholly from about 26 degrees.
+static const float2 BLOCK_SMOOTH_CUBES = float2(0.8, 0.9);
+
+// What blockCubes reads of a face for each of its small cubes: its world and look, the layer under it, its axes
+// (its own, then the two it lies along), a small cube's width, and how deep the deepest sink.
+struct BlockCubeFace
+{
+    BlockWorld world;
+    uint index;
+    int layer;
+    uint axis;
+    uint u;
+    uint v;
+    uint side;
+    float cube;
+    bool pictured;
+    float usual;
+    int deepest;
+    float grass;
+    Material material;
+    TerrainSurface surface;
+};
+
+// How far down the top of the small cube at `here` on `face` lies, in small cubes, its own number, and whether grass
+// stands in it: sunk where its picture is darker than the face is all over, or by a hash of its place where the face
+// has only a colour. `small` is read at its middle.
+float blockCubeTop(BlockCubeFace face, int2 here, TerrainSpot small, out float own, out bool standing)
+{
+    int3 key = int3(0, 0, 0);
+    key[face.u] = here.x;
+    key[face.v] = here.y;
+    key[face.axis] = face.layer;
+    own = blockGrain(key + int3(int(face.index) * 7919, 0, 0));
+    small.place[face.u] = (float(here.x) + 0.5) * face.cube;
+    small.place[face.v] = (float(here.y) + 0.5) * face.cube;
+    float low;
+    if (face.pictured)
+    {
+        float3 weights = float3(0.2126, 0.7152, 0.0722);
+        float bright = dot(terrainPicture(face.material.baseColorTexture, small, face.side, face.surface.uvScale).rgb, weights);
+        low = saturate((face.usual - bright) / max(face.usual, 0.04) * 2.5);
+    }
+    else
+    {
+        // Without a picture, about a fifth of the small cubes are sunk, some deeper than others, more of them
+        // together in some places than others: each small cube's own number and that of the three by three
+        // it is one of.
+        int3 patch = int3(floor(float3(key) / 3.0));
+        float rough = own * 0.55 + blockGrain(patch + int3(int(face.index) * 7919, 31, 0)) * 0.45;
+        low = saturate((rough - 0.62) * 4.0);
+    }
+    float top = floor(low * float(face.deepest) + 0.5);
+    standing = face.grass > 0.0 && blockGrain(key + int3(int(face.index) * 7919, 977, 0)) < face.grass;
+    if (face.grass > 0.0)
+    {
+        top = standing ? 0.0 : max(top, 1.0);
+    }
+    return top;
+}
+
+// How much of the sun reaches a face's small cube where the ray from the eye met it, `at` across the face in small
+// cubes and `depth` of them down: walked from there towards the sun, small cube by small cube, until it is out over
+// the face; one standing higher in the way shades it.
+float blockCubeSun(BlockCubeFace face, float3 normal, float2 at, float depth, TerrainSpot small)
+{
+    float3 sun = -push.frame->sunDirection;
+    float rise = dot(sun, normal);
+    if (face.deepest <= 0 || depth <= 0.0 || rise <= 0.02)
+    {
+        return 1.0;
+    }
+    // Across the face for each small cube risen towards it.
+    float2 across = float2(sun[face.u], sun[face.v]) / rise;
+    int2 cell = int2(floor(at));
+    int2 toward = int2(across.x >= 0.0 ? 1 : -1, across.y >= 0.0 ? 1 : -1);
+    float2 span = 1.0 / max(abs(across), 1e-6);
+    float2 next = (float2(cell + max(toward, int2(0, 0))) - at) * float2(toward) * span;
+    for (int i = 0; i < BLOCK_CUBE_SHADOW_STEPS; i++)
+    {
+        float leaves = min(next.x, next.y);
+        if (leaves >= depth)
+        {
+            // Out over the face before it leaves this small cube.
+            return 1.0;
+        }
+        if (next.x < next.y)
+        {
+            cell.x += toward.x;
+            next.x += span.x;
+        }
+        else
+        {
+            cell.y += toward.y;
+            next.y += span.y;
+        }
+        float own;
+        bool standing;
+        // A small cube whose top is higher than the walk as it comes into it stands in the sun's way.
+        if (blockCubeTop(face, cell, small, own, standing) < depth - leaves)
+        {
+            return BLOCK_CUBE_SHADE;
+        }
+    }
+    return 1.0;
+}
+
 bool blockCubes(
     BlockWorld world,
     uint index,
     float3 at,
     float3 normal,
     float grass,
+    uint edges,
+    int4 blocks,
     inout TerrainSpot spot,
     out float3 facing,
     out float sunk,
     out float grain,
     out float shown,
-    out bool blade)
+    out bool blade,
+    out float sunlit,
+    out bool gone)
 {
     facing = normal;
     sunk = 0.0;
     grain = 0.5;
     shown = 0.0;
     blade = false;
+    sunlit = 1.0;
+    gone = false;
     if (world.voxels < 1.0)
     {
         return false;
@@ -752,7 +885,8 @@ bool blockCubes(
     uint width, height;
     textures[NonUniformResourceIndex(material.baseColorTexture)].GetDimensions(width, height);
     bool pictured = width > 2;
-    int deepest = clamp(int(round(world.relief)), 0, BLOCK_RELIEF_DEEPEST);
+    // Its block's own relief, or the world's.
+    int deepest = clamp(int(round(surface.relief >= 0.0 ? surface.relief : world.relief)), 0, BLOCK_RELIEF_DEEPEST);
     // The picture's brightness over a whole block, which each small cube's is set against.
     TerrainSpot whole = spot;
     whole.dx = alongU * world.blockSize;
@@ -772,43 +906,39 @@ bool blockCubes(
     float2 span = 1.0 / max(abs(across), 1e-6);
     float2 next = (float2(here + max(toward, int2(0, 0))) - from) * float2(toward) * span;
     float travelled = 0.0;
+    BlockCubeFace face;
+    face.world = world;
+    face.index = index;
+    face.layer = layer;
+    face.axis = axis;
+    face.u = u;
+    face.v = v;
+    face.side = side;
+    face.cube = cube;
+    face.pictured = pictured;
+    face.usual = usual;
+    face.deepest = deepest;
+    face.grass = grass;
+    face.material = material;
+    face.surface = surface;
+    // Where across the face, in small cubes, the ray met the small cube it stops at.
+    float2 met = from;
     for (int i = 0; i < BLOCK_CUBE_STEPS; i++)
     {
         // How far down this small cube's top is.
-        int3 key = int3(0, 0, 0);
-        key[u] = here.x;
-        key[v] = here.y;
-        key[axis] = layer;
-        float own = blockGrain(key + int3(int(index) * 7919, 0, 0));
+        float own;
+        bool standing;
+        float top = blockCubeTop(face, here, small, own, standing);
         small.place[u] = (float(here.x) + 0.5) * cube;
         small.place[v] = (float(here.y) + 0.5) * cube;
-        float low;
-        if (pictured)
-        {
-            float bright = dot(terrainPicture(material.baseColorTexture, small, side, surface.uvScale).rgb, weights);
-            low = saturate((usual - bright) / max(usual, 0.04) * 2.5);
-        }
-        else
-        {
-            // Without a picture, about a fifth of the small cubes are sunk, some deeper than others, more of them
-            // together in some places than others: each small cube's own number and that of the three by three
-            // it is one of.
-            int3 patch = int3(floor(float3(key) / 3.0));
-            float rough = own * 0.55 + blockGrain(patch + int3(int(index) * 7919, 31, 0)) * 0.45;
-            low = saturate((rough - 0.62) * 4.0);
-        }
-        float top = floor(low * float(deepest) + 0.5);
-        bool standing = grass > 0.0 && blockGrain(key + int3(int(index) * 7919, 977, 0)) < grass;
-        if (grass > 0.0)
-        {
-            top = standing ? 0.0 : max(top, 1.0);
-        }
         if (i > 0 && travelled * down > top)
         {
-            // The ray came in below this small cube's top: it meets its side. `facing` was set as it stepped.
+            // The ray came in below this small cube's top: it meets its side. `facing` was set as it stepped; the
+            // sun is looked for from just outside it.
             sunk = travelled * down;
             grain = own;
             blade = standing;
+            met = from + across * travelled + float2(facing[u], facing[v]) * 1e-3;
             break;
         }
         float leaves = min(next.x, next.y);
@@ -819,10 +949,26 @@ bool blockCubes(
             sunk = top;
             grain = own;
             blade = standing;
+            met = from + across * min(top / down, leaves);
             break;
         }
         travelled = leaves;
-        if (next.x < next.y)
+        // Past the side of the face, where that side meets open air, the ray has gone through a small cube sunk at
+        // its block's edge and out into the air: the outline is cut there.
+        int count = int(world.voxels);
+        bool acrossU = next.x < next.y;
+        int stepping = acrossU ? toward.x : toward.y;
+        int entering = (acrossU ? here.x : here.y) + stepping;
+        int block = entering >= 0 ? entering / count : (entering + 1) / count - 1;
+        uint edge = (acrossU ? 0u : 2u) + (stepping > 0 ? 1u : 0u);
+        int2 spans = acrossU ? blocks.xy : blocks.zw;
+        bool past = stepping > 0 ? block > spans.y : block < spans.x;
+        if (past && ((edges >> edge) & 1) != 0 && shown >= 0.5)
+        {
+            gone = true;
+            break;
+        }
+        if (acrossU)
         {
             here.x += toward.x;
             next.x += span.x;
@@ -835,6 +981,7 @@ bool blockCubes(
             facing = -alongV * float(toward.y);
         }
     }
+    sunlit = blockCubeSun(face, normal, met, sunk, small);
     // The pictures are read at the small cube's middle, a small cube wide; the plain face's place and width as
     // the small cubes give way to it.
     spot.place = lerp(spot.place, small.place, shown);
@@ -894,7 +1041,7 @@ bool terrainShading(
     BlockWorld world = buffers()->blockWorlds[input.cluster & 0xFF];
     bool smooth = (world.flags & BLOCKS_SMOOTH) != 0;
     terrainKind = smooth ? PACK_BLOCK_SMOOTH : 0;
-    if (!smooth && blockRingHidden(world, input.cluster >> 8, input.worldPosition - world.corner, input.position.xy))
+    if (!smooth && blockRingHidden(world, (input.cluster >> 8) & 0xFFFF, input.worldPosition - world.corner, input.position.xy))
     {
         discard;
     }
@@ -926,6 +1073,27 @@ bool terrainShading(
         uint3 tops = uint3(input.lod & 0xFF, input.lod >> 24, (input.cluster >> 16) & 0xFF);
         uint3 sides = uint3((input.lod >> 8) & 0xFF, (input.cluster >> 8) & 0xFF, input.cluster >> 24);
         uint bottom = (input.lod >> 16) & 0xFF;
+        // Small cubes where the ground faces nearly along an axis, as a cube's face would: its top on flat ground,
+        // its side on a cliff. The ground turns from one to the next where they give way to it.
+        float along = max(abs(normal.x), max(abs(normal.y), abs(normal.z)));
+        float3 square = abs(normal.y) >= along ? float3(0.0, sign(normal.y), 0.0)
+                      : (abs(normal.x) >= along ? float3(sign(normal.x), 0.0, 0.0) : float3(0.0, 0.0, sign(normal.z)));
+        float squared = smoothstep(BLOCK_SMOOTH_CUBES.x, BLOCK_SMOOTH_CUBES.y, along);
+        float3 facing;
+        float sunk, grain, shown = 0.0, sunlit;
+        bool blade, gone;
+        bool cubes = false;
+        if (world.voxels >= 1.0 && squared > 0.0)
+        {
+            uint drawn = square.y > 0.5 ? tops.x : (square.y < -0.5 ? bottom : sides.x);
+            TerrainSpot flat = spot;
+            cubes = blockCubes(world, drawn, stands, square, 0.0, 0, int4(0), spot, facing, sunk, grain, shown, blade, sunlit, gone);
+            shown *= squared;
+            spot.place = lerp(flat.place, spot.place, squared);
+            spot.dx = lerp(flat.dx, spot.dx, squared);
+            spot.dy = lerp(flat.dy, spot.dy, squared);
+            terrainTrackSun = cubes ? lerp(1.0, sunlit, shown) : 1.0;
+        }
         layer = smoothLayer(world, uint3(tops.x, sides.x, bottom), spot, normal, input.tangent);
         bool second = tops.y != tops.x || sides.y != sides.x;
         bool third = tops.z != tops.x || sides.z != sides.x;
@@ -954,6 +1122,11 @@ bool terrainShading(
             layer.roughness = first.roughness * share.x + other.roughness * share.y + last.roughness * share.z;
             layer.normal = first.normal * share.x + other.normal * share.y + last.normal * share.z;
         }
+        if (cubes)
+        {
+            blockCubeShade(layer, square, facing, sunk, grain, shown);
+            terrainKind |= PACK_BLOCK_CUBES;
+        }
     }
     else if (((input.lod >> 8) & 3) != 0)
     {
@@ -978,8 +1151,9 @@ bool terrainShading(
     {
         uint index = input.lod & 0xFF;
         float3 facing;
-        float sunk, grain, shown;
+        float sunk, grain, shown, sunlit;
         bool blade = false;
+        bool gone = false;
         // What the face keeps of the faces round it (cubePoint), and its chunk's level over that; a face of a block
         // of parts, over those, the way it faces as it rests, which its pictures are read by, so they stay on it as
         // it moves. Its planes lie on sixteenths of a block, so it is cut into small cubes on the world's grid as a
@@ -998,7 +1172,23 @@ bool terrainShading(
         float4 cover = grows ? blockCoverAt(world, spot.place) : float4(0.0);
         float thick = saturate(cover.a / BLOCK_MOST_COVER);
         float grass = thick * BLOCK_GRASS_CUBES * (grows ? blockCoverGone(world, input.worldPosition) : 0.0);
-        bool cubes = blockCubes(world, index, stands, normal, grass, spot, facing, sunk, grain, shown, blade);
+        // A far ring's blocks are larger than those its small cubes are counted in: its outline is never cut, nor a
+        // part's, which carries no edges. The blocks the face spans along U and V, in the world's blocks.
+        uint edges = level == 0 ? (input.cluster >> 24) & 15 : 0;
+        uint3 faced = abs(normal.x) > 0.5 ? uint3(0, 1, 2) : (abs(normal.y) > 0.5 ? uint3(1, 2, 0) : uint3(2, 0, 1));
+        int3 chunkAt = world.origins[(input.cluster >> 8) & 0xFFFF].xyz * 32;
+        uint extent = input.lod >> 12;
+        int2 first = int2(chunkAt[faced.y], chunkAt[faced.z]) + int2(extent & 31, (extent >> 5) & 31);
+        int4 spans = int4(first.x, first.x + int((extent >> 10) & 31), first.y, first.y + int((extent >> 15) & 31));
+        bool cubes =
+            blockCubes(world, index, stands, normal, grass, edges, spans, spot, facing, sunk, grain, shown, blade, sunlit, gone);
+        // Seen through a small cube sunk at an edge that meets the air: nothing of the block is there.
+        if (gone)
+        {
+            discard;
+        }
+        // A small cube in another's shadow takes less of the sun, as a track's floor does.
+        terrainTrackSun = cubes ? lerp(1.0, sunlit, shown) : 1.0;
         bool mixed = (drawn.flags & TERRAIN_SURFACE_MIXED) != 0;
         // A face that joins those beside it reads its pictures' tile for where on it this is.
         if (!mixed)
@@ -1086,14 +1276,7 @@ bool terrainShading(
         }
         if (cubes)
         {
-            // A small cube's own face in place of the picture's bumps, turned only a little from the face it is
-            // cut into: lit as a wall would be, a side away from the sun is black beside the face, where light
-            // finds its way into so shallow a pit. Its shade says the rest: darker the deeper a top lies, a side
-            // darker than the face, least towards the sun, and each small cube a shade of its own.
-            layer.normal = lerp(layer.normal, normalize(lerp(normal, facing, 0.25)), shown);
-            bool side = dot(facing, normal) < 0.5;
-            float lit = side ? lerp(0.55, 0.88, saturate(dot(facing, -push.frame->sunDirection) * 0.5 + 0.5)) : 1.0;
-            layer.base.rgb *= lerp(1.0, (1.0 - 0.18 * sunk) * lit * (0.94 + 0.12 * grain), shown);
+            blockCubeShade(layer, normal, facing, sunk, grain, shown);
         }
     }
     base = layer.base;

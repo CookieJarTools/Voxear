@@ -78,6 +78,7 @@ fn field(renderer: &mut Renderer, world: &mut World, color: [f32; 3], height: u3
                 mixed: false,
                 tint: 0,
                 repeats: Default::default(),
+                relief: None,
             }
         })
         .collect();

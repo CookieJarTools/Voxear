@@ -4797,10 +4797,17 @@ and each sun cascade only their faces turned towards the sun. A world's faces ca
 grid of small cubes over the whole world from where it meets the face, each small cube standing a whole number of
 them below the face by how dark its part of the picture is, or by a hash of its place on a face with no picture,
 until the ray meets a top or a side; the face's pictures are then read at that small cube's middle, one small cube
-wide, and its normal is the small cube's own face. Nothing is cut out and no depth is written, so the mesh, the
-shadows, the depth pass and collision are the plain world's, and the pixel takes less of it as the small cubes
-shrink on screen. A block of parts' faces are walked the same way: their planes lie on sixteenths, so on the
-same grid, and the walk uses the way a face faces as it rests. A block that sways (`BlockFaces::sways`: its `.block`'s **Sways in wind**, or a material that bends
+wide, and its normal is the small cube's own face. A surface's own relief (`SurfaceLook::relief`, from its block's
+`relief` through `FaceLook::relief`) stands in for the world's (`TerrainSurface::relief`, below 0 for the world's).
+From where the ray stops, `blockCubeSun` walks towards the sun over the same grid, eight small cubes at most, and a
+small cube standing higher shades it (`terrainTrackSun`, as a track's floor). Where the walk leaves the quad across an
+edge that meets open air all along (`ChunkMesh::edges`, four bits a quad beside its light word in the pool, the quad's
+blocks along U and V in the face's `lod` word over its surface), the pixel is discarded: the outline is cut there.
+No depth is written, so the shadows the world casts, the depth pass and collision are the plain world's, and the
+pixel takes less of it as the small cubes shrink on screen. A smooth world runs the same walk where its normal lies
+within about 37 degrees of an axis (`BLOCK_SMOOTH_CUBES`), its face that axis's. A block of parts' faces are walked
+the same way: their planes lie on sixteenths, so on the same grid, and the walk uses the way a face faces as it rests
+(they carry no open edges, so their outline stays whole). A block that sways (`BlockFaces::sways`: its `.block`'s **Sways in wind**, or a material that bends
 in the wind) keeps a quad to each of its faces, and four spare bits of the quad's first word say which of its corners
 no still block touches (`mesh::swaying_corners`). `blockSway` moves those corners with the gust over them, each at a
 phase hashed from its whole-number place among the world's corners, so every face meeting at a corner moves it alike

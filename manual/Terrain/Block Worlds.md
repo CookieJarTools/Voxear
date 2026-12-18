@@ -560,7 +560,11 @@ Set **Voxels** and every face of the world's cubes is drawn as if built of small
 - A small cube is sunk into the face where its part of the picture is darker than the picture is all over, so the mortar of a wall lies behind its bricks and the gaps of planks behind the planks. **Relief** is how many small cubes deep the darkest go: 0 leaves the face flat, a mosaic of squares.
 - A face with no picture, only the block's colour, has small cubes sunk here and there, more together in some places than others, each a slightly different shade.
 
-The small cubes are worked out as each face is drawn. The world's blocks, its mesh, its collision and what scripts read of it are the same with Voxels as without, and it costs nothing to change. A block's outline stays a cube: the small cubes are cut into its faces, never raised from them, and cast no shadows of their own. Far enough off that a small cube is under a pixel across, the faces are drawn plain, as the same picture looks from there.
+- A block's own **Relief** (its **Own Relief** in the Inspector, see [[Blocks]]) sinks its small cubes as deep as it says, in place of the world's: bricks deep in a world of shallow planks.
+- A small cube sunk below others between it and the sun is in their shadow, so a low sun across a wall leaves its mortar dark.
+- At a block's edge that meets the air, a small cube sunk there is cut out of the block's outline: the top of a wall seen against the sky is notched where its bricks sink. Where only part of a face's edge meets the air, as along a step beside a higher wall, its outline stays whole.
+
+The small cubes are worked out as each face is drawn. The world's blocks, its mesh, its collision and what scripts read of it are the same with Voxels as without, and it costs nothing to change. The small cubes are cut into faces, never raised from them, and the shadows they cast on the ground round the block, as its depth, are the whole block's. Far enough off that a small cube is under a pixel across, the faces are drawn plain, as the same picture looks from there.
 
 In the file, they are `voxels` and `relief`:
 
@@ -570,7 +574,7 @@ voxels = 16
 relief = 2.0
 ```
 
-A Voxel Terrain, drawn smooth, has no faces to cut and no Voxels row.
+A Voxel Terrain, drawn smooth, takes Voxels and Relief too: where its ground faces nearly along an axis, its flat ground and its cliffs, it is drawn as small cubes as a cube's top or side would be, and plain ground on the slopes between, the one fading into the other from about 26 to 37 degrees off the axis.
 
 ## Blocks from scripts
 

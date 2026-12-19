@@ -7,6 +7,9 @@ milestone ends with something you can run. Design details for every system are i
 The README's picture of it is drawn by `docs/images/draw_roadmap.py`; when a milestone changes here, change its
 list too and run it again.
 
+The engine's version follows it: 0.<milestones done> until M12 is done, then 1.0. When a milestone is ticked
+done, run `tools/milestone-version.py --write`; the release workflow takes its version from the same tool.
+
 ## M0 — Foundation ✅ (done)
 
 - **Cargo workspace.** Eight crates and a `vox` CLI.

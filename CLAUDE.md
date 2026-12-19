@@ -52,4 +52,5 @@ then, not for each change.
 - **C#** uses file-scoped namespaces and the current language.
 - **Do not use `git stash`** in a checkout that others share; it sweeps up their uncommitted work.
 - **Before a push:** `docs/ROADMAP.md`, the roadmap pictures (`python3 docs/images/draw_roadmap.py docs/images`)
-  and the README's description of them are brought up to date with what the push adds.
+  and the README's description of them are brought up to date with what the push adds. When a milestone is
+  ticked done, `tools/milestone-version.py --write` raises the engine's version to match.

@@ -4,6 +4,7 @@ shape = "boxes"
 hardness = 0.5
 swing = 4.0
 hangs = true
+light = 14
 
 [[boxes]]
 from = [5, 1, 5]

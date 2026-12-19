@@ -1598,7 +1598,15 @@ impl BlockStreamer {
                     raise(&mut chunks, &built, level, making.file.smooth);
                     // A coarse column's blocks of parts as cubes, or as air where they are too thin to see.
                     let any_part = making.faces.iter().any(|faces| faces.part & super::PART_DRAWN != 0);
+                    // Its blocks' glows as they are, so a lantern turned to air far off still shows as a point.
+                    let mut glows: HashMap<[i32; 3], Vec<[u8; 4]>> = HashMap::new();
                     if (level > 0 || fine) && any_part {
+                        for (key, chunk) in &chunks {
+                            let found = super::mesh::glows(chunk, &making.faces);
+                            if !found.is_empty() {
+                                glows.insert(*key, found);
+                            }
+                        }
                         for (_, chunk) in &mut chunks {
                             if chunk.may_hold(|block| super::is_part(&making.faces, block)) {
                                 *chunk = chunk.remapped(|block| super::far_block(&making.faces, block));
@@ -1625,7 +1633,10 @@ impl BlockStreamer {
                             .iter()
                             .map(|(key, _)| {
                                 let light = lit.as_ref().map(|lit| lit as &dyn LightAt);
-                                let mesh = mesh_lit(&alone, *key, &drawn, making.file.smooth, &|c| c == at, light);
+                                let mut mesh = mesh_lit(&alone, *key, &drawn, making.file.smooth, &|c| c == at, light);
+                                if let Some(found) = glows.remove(key) {
+                                    mesh.glows = found;
+                                }
                                 (*key, mesh)
                             })
                             .collect()
@@ -2043,6 +2054,52 @@ mod tests {
         assert_eq!(block([16, 0, 16]), 1, "the ground under the pit kept");
         assert_eq!(block([18, 2, 16]), 1, "the ground beside it kept");
         assert!((0..3).all(|y| block([25, y, 25]) == 1), "a hole a sixteenth of a block across shows not");
+    }
+
+    #[test]
+    fn a_lantern_hung_near_still_glows_from_the_far_columns_once_the_camera_goes_away() {
+        // A hanging lantern is too thin to draw far off, so it goes from the far columns' blocks: its light stays.
+        let mut making = making();
+        let mut faces = making.faces.to_vec();
+        let lantern = faces.len() as crate::blocks::chunk::BlockId;
+        faces.push(crate::blocks::BlockFaces {
+            part: crate::blocks::PART_DRAWN | crate::blocks::PART_HANGS,
+            light: 14,
+            ..crate::blocks::BlockFaces::default()
+        });
+        making.faces = faces.into();
+        let fly = |lanterns: bool| {
+            let mut world = BlockWorld::new(BlockMap::default(), &making.faces, 2.0);
+            let (mut base, mut pending) = (Arc::new(BlockMap::default()), Arc::new(BlockEdits::default()));
+            let mut streamer = BlockStreamer::default();
+            // 64 m columns: its own blocks made out to two columns, drawn on out to four.
+            let mut settle = |world: &mut BlockWorld, at: [f32; 2]| {
+                let from = [StreamFrom { at, distance: 100.0, far: 1500.0, pushed: 2.0 }];
+                let start = std::time::Instant::now();
+                streamer.update_from(world, &mut base, &mut pending, making.clone(), &from);
+                while !streamer.settled() || streamer.fine.is_empty() {
+                    streamer.update_from(world, &mut base, &mut pending, making.clone(), &from);
+                    assert!(start.elapsed().as_secs() < 90, "never settled");
+                    std::thread::sleep(std::time::Duration::from_millis(2));
+                }
+            };
+            settle(&mut world, [10.0, 10.0]);
+            if lanterns {
+                // Each over the ground where it stands.
+                let over = |x: i32, z: i32| (-8..200).rev().find(|&y| world.blocks.get([x, y, z]) != 0).unwrap() + 2;
+                let hung: Vec<([i32; 3], _)> = (0..4).map(|i| ([4 + i * 3, over(4 + i * 3, 4), 4], lantern)).collect();
+                world.set_blocks(hung);
+            }
+            // Four columns off: the lanterns' column drawn on past the world's own blocks.
+            settle(&mut world, [290.0, 10.0]);
+            world
+        };
+        let glows = |world: &BlockWorld| -> usize {
+            let over = |key: &[i32; 4]| key[0] == -1 && [key[1], key[3]] == [0, 0];
+            world.far.iter().filter(|(k, _)| over(k)).map(|(_, m)| m.glows.len()).sum()
+        };
+        assert_eq!(glows(&fly(false)), 0, "nothing glows there unbuilt");
+        assert!(glows(&fly(true)) > 0, "the lanterns glow from the far column over them");
     }
 
     #[test]

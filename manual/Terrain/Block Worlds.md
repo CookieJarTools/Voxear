@@ -225,7 +225,7 @@ Far off, a world looks as it does near:
 - **Haze** builds up over the distance under either sky, and closes in where the far view ends, so the last rings fade into the sky (see [[The Sky#Haze]]).
 - **Lights** show as small points once they are too far off to light anything, a lamp's and a glowing block's alike, so a village with torches or lit windows reads at night from kilometres away (see [[Lights#Lights far off]]).
 
-A new world has all of this from the start, set to meet: its own blocks out to 256 m, the far view to 16 km, the haze closing in there, and lights shown as points out to 20 km, past the far view's edge. Nothing needs setting up; each part has its own settings where it is described.
+A new world has all of this from the start, set to meet: its own blocks out to 256 m, the far view to 16 km, the haze closing in there, and lights shown as points out to 20 km, past the far view's edge. The Infinite World's villages hang lanterns in their windows and over their wells, so they show at night from far off. Nothing needs setting up; each part has its own settings where it is described.
 
 What you build is kept as it goes out of reach and made again as it comes back, and saving keeps it all, near or away, in its `.blocks` file. In a game it is made round the camera; in the editor, round where the Scene view looks from.
 

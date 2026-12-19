@@ -509,6 +509,45 @@ mod tests {
     }
 
     #[test]
+    fn an_infinite_worlds_villages_have_lamps_lit_at_night() {
+        use voxear_terrain::blocks::{block::BlockDef, structure::StructureDef};
+        let template = crate::project::engine_root().join("templates/infinite-world");
+        let mut by_guid = std::collections::HashMap::new();
+        let mut folders = vec![template.clone()];
+        while let Some(folder) = folders.pop() {
+            for entry in std::fs::read_dir(&folder).unwrap().flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    folders.push(path);
+                } else if path.extension().is_some_and(|e| e == "meta") {
+                    let text = std::fs::read_to_string(&path).unwrap();
+                    let guid = text.split('"').nth(1).unwrap().to_string();
+                    by_guid.insert(guid, path.with_extension(""));
+                }
+            }
+        }
+        let structure = |guid: &str| StructureDef::parse(&std::fs::read_to_string(&by_guid[guid]).unwrap()).unwrap();
+        let gives_light = |guid: &str| {
+            by_guid.get(guid).is_some_and(|path| {
+                path.extension().is_some_and(|e| e == "block")
+                    && BlockDef::parse(&std::fs::read_to_string(path).unwrap()).unwrap().light > 0
+            })
+        };
+        let village =
+            StructureDef::parse(&std::fs::read_to_string(template.join("Structures/Village.structure")).unwrap())
+                .unwrap();
+        let town = village.town.unwrap();
+        let pieces = town.middle.iter().chain(town.houses.iter().map(|house| &house.structure));
+        for piece in pieces {
+            let model = structure(piece).model.unwrap();
+            let blocks = model.blocks().unwrap();
+            let lit = model.palette.iter().enumerate().filter(|(_, guid)| gives_light(guid));
+            let placed = lit.filter(|(at, _)| blocks.contains(&(*at as u16 + 1))).count();
+            assert!(placed > 0, "{} has no lamp", by_guid[piece].display());
+        }
+    }
+
+    #[test]
     fn a_side_scroller_project_starts_on_its_course_with_its_player_held_to_the_plane() {
         let parent = tempfile::tempdir().unwrap();
         let folder = parent.path().join("Ledge Run");

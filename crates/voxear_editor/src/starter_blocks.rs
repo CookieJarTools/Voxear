@@ -90,7 +90,15 @@ fn lantern() -> BlockDef {
         BoxDef { from: [6, 9, 6], to: [10, 11, 10], moves: false },
         BoxDef { from: [7, 11, 7], to: [9, 16, 9], moves: false },
     ];
-    BlockDef { shape: BlockShape::Boxes, boxes, hangs: true, swing: Some(4.0), hardness: 0.5, ..BlockDef::colored(LANTERN) }
+    BlockDef {
+        shape: BlockShape::Boxes,
+        boxes,
+        hangs: true,
+        swing: Some(4.0),
+        hardness: 0.5,
+        light: 14,
+        ..BlockDef::colored(LANTERN)
+    }
 }
 
 /// The starters, by name, each as its block: those of oak and glass and

@@ -8,9 +8,10 @@
 
 Each level is measured twice: as the game draws it (`vox render --profile-out`, 1080p) and as the editor plays it (a
 headless `vox editor serve`, the Profiler's frames read for a while). The project is copied first, without its kept
-voxel columns or its link to an open editor, so the user's own CubeGame and editor are never touched. The copy has a
-script of its own, Perf Hunt, which makes a loud noise at the player every two seconds so that every horde near hunts
-them, and logs how many zombies walk and how near they are: the fight the levels are slow in, without anyone playing.
+voxel columns (`--baked` keeps them) or its link to an open editor, so the user's own CubeGame and editor are never
+touched. The copy has a script of its own, Perf Hunt, which makes a loud noise at the player every two seconds so
+that every horde near hunts them, and logs how many zombies walk and how near they are: the fight the levels are slow
+in, without anyone playing.
 
 What it prints, for each level and each way: the frame's CPU and GPU time (median, the 90th in 100, and the least),
 the CPU samples that take most, the GPU passes, and the longest frames of the whole run, from the level's start or
@@ -72,12 +73,15 @@ HUNT_OBJ = '\n[[obj]]\nid = 9001\nname = "Perf Hunt"\nbehaviours = ["CubeGame.Pe
 HUNT_SCENES = ["Scenes/Zombie Ruins Test.scene", "Scenes/Basin Zombies.scene"]
 
 
-def copy_project(source: Path, work: Path, cold: bool) -> Path:
+def copy_project(source: Path, work: Path, cold: bool, baked: bool) -> Path:
     """A copy of the project to measure, with Perf Hunt added; made again from the source each run. The copy's import
-    cache stays from run to run, as a project's does from session to session, unless `cold`."""
+    cache stays from run to run, as a project's does from session to session, unless `cold`; its kept voxel columns
+    are copied only where `baked`."""
     copy = work / "CubeGame"
     work.mkdir(parents=True, exist_ok=True)
-    left_out = ["--exclude=.voxear/VoxelColumns", "--exclude=.voxear/Editor", "--exclude=.voxear/Backups", "--exclude=.git"]
+    left_out = ["--exclude=.voxear/Editor", "--exclude=.voxear/Backups", "--exclude=.git"]
+    if not baked:
+        left_out.append("--exclude=.voxear/VoxelColumns")
     if cold:
         shutil.rmtree(copy / ".voxear" / "ImportCache", ignore_errors=True)
     else:
@@ -255,6 +259,7 @@ def main():
     parser.add_argument("--only", choices=["render", "editor"], help="measure one way only")
     parser.add_argument("--frames", type=int, default=2400, help="frames to render; the last 600 are measured")
     parser.add_argument("--cold", action="store_true", help="start without the copy's import cache, as a first run")
+    parser.add_argument("--baked", action="store_true", help="copy the project's kept voxel columns too, as its editor reads them")
     parser.add_argument("--settle", type=float, default=30, help="seconds the editor plays before it is read")
     parser.add_argument("--read", type=float, default=25, help="seconds the editor's Profiler is read for")
     parser.add_argument("--save", help="write the summaries here, to compare against later")
@@ -262,7 +267,7 @@ def main():
     args = parser.parse_args()
 
     work = Path(args.work)
-    copy = copy_project(Path(args.project), work, args.cold)
+    copy = copy_project(Path(args.project), work, args.cold, args.baked)
     out = work / "out"
     out.mkdir(exist_ok=True)
     before = json.loads(Path(args.compare).read_text()) if args.compare else {}

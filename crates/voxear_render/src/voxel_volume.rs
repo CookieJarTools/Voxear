@@ -56,7 +56,7 @@ use std::{collections::HashMap, sync::Arc, thread::JoinHandle};
 use anyhow::{Context, Result};
 use voxear_core::math::{Mat4, Quat, Vec3};
 use voxear_ecs::{Component, Entity, World};
-use voxear_rhi::{Bindless, Buffer, Frames, Gpu, KeptBatch, MemoryLocation, Retired, vk};
+use voxear_rhi::{Bindless, Buffer, Frames, Gpu, GpuBatch, KeptBatch, MemoryLocation, Retired, vk};
 use voxear_scene::DimensionId;
 
 pub use changes::{
@@ -1381,7 +1381,7 @@ impl VoxelVolumes {
         Ok((!cuts.is_empty()).then(|| cuts.join("; ")))
     }
 
-    pub fn prepare(&mut self, gpu: &Gpu, frames: &mut Frames, world: &World, looking: Option<Entity>, time: f32) -> Result<()> {
+    pub fn prepare(&mut self, gpu: &Arc<Gpu>, frames: &mut Frames, world: &World, looking: Option<Entity>, time: f32) -> Result<()> {
         voxear_core::profile_scope!("Voxel Volumes");
         for buffer in self.uploaded.drain(..) {
             frames.retire(Retired::Buffer(buffer));
@@ -1583,15 +1583,34 @@ impl VoxelVolumes {
                 let mut finer_held = 0;
                 for k in 0..made.len() {
                     if let (Some(picked), Some((_, total))) = (picks.get(k), wants.get(k)) {
+                        let _columns = voxear_core::profile_marker!("Columns").scope();
                         // Made beside the frames, a frame's columns are drawn from the next frame on.
                         made[k].follow(follow, inner, (picked, *total), (self.loading, self.beside_now));
                     }
                     // The edits the columns made from edits need, where the ring holds only those.
                     let beside = self.beside.as_ref();
                     let idle = || beside.map_or(Ok(()), |beside| beside.idle(gpu));
+                    let readying = voxear_core::profile_marker!("Edits").scope();
+                    if !self.loading && !self.beside_now {
+                        // Open only while they are copied in, as another thread's upload would be kept with them.
+                        let batch = made[k].prints_made().then(|| gpu.batch());
+                        let gone = made[k].prints_ahead(gpu)?;
+                        if let Some(kept) = batch.map(GpuBatch::keep).transpose()?.flatten() {
+                            self.uploads.push(kept);
+                        }
+                        // Columns made beside the frames may still read the prints let go.
+                        if !gone.is_empty() {
+                            let _idling = voxear_core::profile_marker!("Idle").scope();
+                            idle()?;
+                        }
+                        for buffer in gone {
+                            frames.retire(Retired::Buffer(buffer));
+                        }
+                    }
                     for buffer in made[k].ready_edits(gpu, idle)? {
                         frames.retire(Retired::Buffer(buffer));
                     }
+                    drop(readying);
                     // Alone, with no ring round it, it draws all it has made.
                     if !ringed {
                         made[k].unbounded();

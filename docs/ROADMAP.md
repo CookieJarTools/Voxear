@@ -6299,7 +6299,19 @@ can move earlier if it becomes a priority.
   - Tests: cells and merging, mirrored parts, the budget shared by materials, LODs by distance, the file read back;
     on the GPU, a far mesh shown past its distance and its models not, and the other way round nearer; in the editor,
     `far_meshes.set` and `far_meshes.bake` writing the level and its `.farmeshes`, read back as baked with the level.
-  - Next: a baked texture atlas so a cell is one draw, Mesh Renderers, and a short cross-fade at the switch.
+  - **Out of date cells**, with no setup: a cell one of whose Objs moved off where the bake found it, was destroyed,
+    switched off or hidden, or draws another model, material or tint (loot picked up, a door blown off) draws its
+    Objs at any distance until baked again, and its far mesh again once they are back as they were. Only Objs in
+    chunks the change ticks say were written are looked at, with 512 a frame asked whether they still live.
+    `far_meshes.status` gives `stale_cells` and `stale_objs`, and the level's Inspector shows Out of Date.
+    On the CPU, in a test build, with 9,640 merged Objs in 501 cells and 600 others moving every frame: 0.01 ms a
+    frame (least of 64) while none merged moves, 0.04 ms with one moved a frame; the first look, 2,048 Objs a frame
+    over the first five frames, 1.3 to 3.2 ms a frame. Tests: moved, despawned, destroyed, switched off, hidden,
+    retinted and carried by a parent, each back again, and a played copy watched apart; on the GPU, a lifted model
+    drawn where it went with no far mesh where it was, and in the editor an Obj moved after the bake in
+    `far_meshes.status`.
+  - Next: a baked texture atlas so a cell is one draw, Mesh Renderers, a short cross-fade at the switch, and an
+    out-of-date cell's far mesh made again at run time.
 - Automatic octahedral impostors for far props (Foliage has them).
 - A cluster DAG built at import.
 - Continuous per-cluster LOD selected on the GPU.

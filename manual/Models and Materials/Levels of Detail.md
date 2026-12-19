@@ -82,9 +82,15 @@ To use them, open the level and run **Bake Far Meshes**, from the command palett
 
 What is merged:
 
-- Objs with a **Model Renderer** whose **In far mesh** is on, as it is unless you turn it off. Turn it off for a model that will move, open, break or be carried off.
+- Objs with a **Model Renderer** whose **In far mesh** is on, as it is unless you turn it off. A model that will move, open, break or be carried off can stay in: its cell draws its Objs once it does (see below). Turn it off for one that moves often far off, so its cell keeps its far mesh.
 - Only Objs that keep still. An Obj with a **Rigidbody**, an **Animator** or a pose, or under one that has, is left out, and so is an animated model's skinned part.
 - Not what is in a **LOD Group**'s levels, which show one at a time, nor Objs switched off or hidden.
+
+### When a model moves after the bake
+
+A far mesh never shows a model where it no longer is. If one of a cell's Objs moves off where the bake found it, is destroyed, switched off or hidden, loses its Model Renderer, or draws another model, material or tint (a chest carried off, loot picked up, a door blown away), that cell is **out of date**: it draws its Objs as themselves at any distance, as if it had no far mesh, until you bake again. If the Obj comes back as it was, the cell draws its far mesh again. Nothing needs setting up, and only Objs that changed that frame are looked at, so the check costs next to nothing.
+
+The level's Inspector shows how many cells are out of date under **Far Meshes**, as **Out of Date**, while any are, and `far_meshes.status` answers with `stale_cells` and `stale_objs`. In the editor, moving a model in the level puts its cell out of date at once; bake again to bring it back in.
 
 Each part is taken at the simpler copy of its mesh that would be drawn at the cell's distance, then the cell's parts are merged and simplified to the cell's triangle budget, shared between its materials by how much each has. A far mesh keeps its models' materials and tints, so it looks as they do from far off. The Objs it stands for stay in the level: their colliders, scripts and sounds go on as before, only they are not drawn while their cell's far mesh is.
 

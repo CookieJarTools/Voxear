@@ -1320,8 +1320,21 @@ and lamps, so their pipelines take the other winding as the front. The CPU never
     nearest point is past `distance` from the camera draws its far mesh, owned by no Obj, and its Objs are left out
     of the view as a LOD Group's hidden level is (`far_meshes::choose`); nearer, its Objs draw and its far mesh does
     not. The switch is clean, with no cross-fade. The Objs stay in the world for physics and scripts.
+  - **Out of date** (`far_meshes/stale.rs`): the file keeps where each Obj stood as baked, and as the level opens
+    each member's Model Renderer is fingerprinted (`model_print`: its parts' meshes, materials and places, and its
+    tints). Each frame the renderer's `StaleWatch` looks only at members in chunks whose Transform, World Transform
+    or Model Renderer the change ticks say were written, and members under an Obj that was (a component added or
+    taken moves an Obj into a chunk written whole, so `Inactive`, `Hidden`, `Destroying` and a Model Renderer taken
+    away are seen too); a despawned member leaves no chunk, so 512 members a frame are also asked whether they live.
+    A member that moved more than 1 cm, is gone, off, hidden or draws another print puts its cell out of date: the
+    renderer drops that cell's meshes from what it draws (`Uploads::meshes`), so its Objs draw at any distance, and
+    the flags are kept on the resource (`FarMeshes::stale`) for the Inspector and `far_meshes.status`. A member
+    back as it was brings its cell back. A played copy is watched apart. Every member is looked at once as watching
+    starts, 2,048 a frame. In a test build, 9,640 members with 600 other Objs moving cost 0.01 ms a frame, 0.04 ms
+    with one member moved a frame. Rebuilding a cell's mesh from its live
+    members on a thread was passed over: it needs each part's mesh read back from the GPU, as the bake does.
   - **Not yet:** a baked texture atlas (a far mesh keeps its parts' materials and UVs, so it needs no atlas but takes
-    a draw for each material), Mesh Renderers, and a far mesh drawn again when an Obj in it moves.
+    a draw for each material), Mesh Renderers, and a cell's far mesh made again at run time once out of date.
 - **Impostors:** octahedral impostors for foliage and far props, generated automatically.
 
 **Toward virtualised geometry (Nanite-style).** Meshlets, the visibility buffer and two-phase Hi-Z culling are the

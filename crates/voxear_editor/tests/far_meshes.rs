@@ -3,7 +3,9 @@
 //! `far_meshes.bake` merges the still models into a `.farmeshes` file
 //! beside the level, leaving out one whose In far mesh is off and one with a
 //! Rigidbody, and puts it on the level at once; the level read again from
-//! its files has the same far meshes. Skips itself without a GPU.
+//! its files has the same far meshes; an Obj moved after the bake puts its
+//! cell out of date, as `far_meshes.status` says, till baked again. Skips
+//! itself without a GPU.
 
 use std::{sync::mpsc::TryRecvError, time::Instant};
 
@@ -76,8 +78,11 @@ fn members(editor: &voxear_editor::Editor) -> Vec<Vec<String>> {
     far.cells
         .iter()
         .map(|cell| {
-            let mut names: Vec<String> =
-                cell.members.iter().map(|&e| world.get::<Name>(e).map_or_else(String::new, |n| n.0.clone())).collect();
+            let mut names: Vec<String> = cell
+                .members
+                .iter()
+                .map(|m| world.get::<Name>(m.entity).map_or_else(String::new, |n| n.0.clone()))
+                .collect();
             names.sort();
             names
         })
@@ -139,4 +144,24 @@ fn bake_far_meshes_writes_them_beside_the_level_and_they_load_with_it_as_baked()
     assert_eq!(members(&editor), before, "each cell standing for the same Objs");
     let status = done(&mut editor, &mut renderer, "far_meshes.status", json!({}));
     assert_eq!((status["cells"].as_u64(), status["objs"].as_u64()), (Some(2), Some(5)), "{status}");
+    assert_eq!((status["stale_cells"].as_u64(), status["stale_objs"].as_u64()), (Some(0), Some(0)), "{status}");
+
+    // Moved after the bake: its cell is out of date, and the other is not.
+    let world = &editor.game.engine.world;
+    let far_a = world.query_ref::<(voxear_ecs::Entity, &Name)>().into_iter().find(|(_, name)| name.0 == "Far A");
+    let far_a = far_a.expect("Far A").0;
+    let moved = json!({ "obj": { "entity": far_a.to_bits() }, "position": [300.0, 6.0, 10.0] });
+    done(&mut editor, &mut renderer, "obj.set", moved);
+    frame(&mut editor, &mut renderer);
+    let status = done(&mut editor, &mut renderer, "far_meshes.status", json!({}));
+    assert_eq!((status["stale_cells"].as_u64(), status["stale_objs"].as_u64()), (Some(1), Some(1)), "{status}");
+    let world = &editor.game.engine.world;
+    let far = world.resource::<FarMeshes>().unwrap();
+    assert!(far.stale.is_stale(1) && !far.stale.is_stale(0), "Far A's cell, not the near one");
+
+    // Baked again, nothing is out of date.
+    done(&mut editor, &mut renderer, "far_meshes.bake", json!({}));
+    frame(&mut editor, &mut renderer);
+    let status = done(&mut editor, &mut renderer, "far_meshes.status", json!({}));
+    assert_eq!(status["stale_cells"].as_u64(), Some(0), "{status}");
 }

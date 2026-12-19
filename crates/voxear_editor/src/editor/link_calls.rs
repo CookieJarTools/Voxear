@@ -4305,7 +4305,8 @@ fn tint_of(args: &Json) -> Result<Option<[u8; 3]>, LinkError> {
 }
 
 /// The open level's far mesh settings, from its file, and what of its far
-/// meshes is on the world: its cells and their triangles.
+/// meshes is on the world: its cells and their triangles, and how many
+/// cells are out of date and how many Objs put them so.
 fn far_meshes_json(game: &mut voxear_engine::Game, level: &str) -> Json {
     let settings = voxear_engine::far_meshes::level_settings(&mut game.content, level);
     let file = voxear_engine::far_meshes::far_meshes_file(level);
@@ -4321,5 +4322,7 @@ fn far_meshes_json(game: &mut voxear_engine::Game, level: &str) -> Json {
         "cells": loaded.map_or(0, |far| far.cells.len()),
         "baked_triangles": loaded.map_or(0, |far| far.triangles()),
         "objs": loaded.map_or(0, |far| far.cells.iter().map(|cell| cell.members.len()).sum::<usize>()),
+        "stale_cells": loaded.map_or(0, |far| far.stale.cells()),
+        "stale_objs": loaded.map_or(0, |far| far.stale.objs()),
     })
 }

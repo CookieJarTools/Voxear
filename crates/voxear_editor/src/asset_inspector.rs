@@ -1320,6 +1320,15 @@ impl AssetView {
 
     /// Shows on a shader pack's page whether it is worn, how it compiled, and
     /// its options as worn.
+    /// Shows how many of the open level's far mesh cells are out of date,
+    /// on the Far Meshes of a level, the open one.
+    pub fn show_far_stale(&mut self, ui: &mut Ui, game: &Game) {
+        let Some((fields, _)) = &mut self.far_meshes else { return };
+        let open = game.levels.current() == Some(self.item.path.as_str());
+        let far = game.engine.world.resource::<voxear_render::FarMeshes>().filter(|_| open);
+        fields.show_stale(ui, far.map_or(0, |far| far.stale.cells()));
+    }
+
     pub fn show_shader_pack(&mut self, ui: &mut Ui, game: &Game) {
         if let Some(fields) = &mut self.shader_pack {
             fields.show(ui, game);
@@ -1631,6 +1640,8 @@ struct FarMeshFields {
     distance: NodeId,
     triangles: NodeId,
     shown: voxear_render::FarMeshSettings,
+    /// The row saying how many cells are out of date, shown while any are.
+    stale: (NodeId, NodeId, usize),
 }
 
 /// A level's Far Meshes: its settings, whether they are baked, and the
@@ -1662,15 +1673,33 @@ fn far_meshes(ui: &mut Ui, root: NodeId, level: &str, file: &std::path::Path, ga
     let baked = std::fs::metadata(path).map(|meta| meta.len()).ok();
     let state = baked.map_or_else(|| "Not baked".to_string(), |bytes| format!("Baked · {}", size(bytes)));
     text_row(ui, rows, "Far Meshes", &state);
+    let stale_row = prop(ui, rows, "Out of Date");
+    let stale = ui.add_label(stale_row, "");
+    ui.add_class(stale, "value");
+    ui.set_visible(stale_row, false);
+    let about = "Cells an Obj of which has moved, gone or changed since the bake: they draw their Objs till baked";
+    tip(ui, stale_row, about);
     let button = ui.button(rows, "Bake Far Meshes");
     ui.add_class(button, "add-component");
     let about = "Merges the level's still models, cell by cell, into one simplified mesh for each material, \
                  drawn in place of them far off";
     ui.set_tooltip(button, about, None);
-    (FarMeshFields { enabled, cell_size, distance, triangles, shown }, button)
+    let stale = (stale_row, stale, 0);
+    (FarMeshFields { enabled, cell_size, distance, triangles, shown, stale }, button)
 }
 
 impl FarMeshFields {
+    /// Shows `cells` out of date, the row hidden at none.
+    fn show_stale(&mut self, ui: &mut Ui, cells: usize) {
+        let (row, label, shown) = &mut self.stale;
+        if *shown == cells {
+            return;
+        }
+        *shown = cells;
+        ui.set_visible(*row, cells > 0);
+        ui.set_text(*label, &format!("{cells} {} · Bake", if cells == 1 { "cell" } else { "cells" }));
+    }
+
     /// The settings as the rows now say, when one changed.
     fn update(&mut self, ui: &mut Ui) -> Option<voxear_render::FarMeshSettings> {
         let fields = [self.enabled, self.cell_size, self.distance, self.triangles];

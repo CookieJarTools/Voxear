@@ -1259,6 +1259,7 @@ impl Editor {
                 view.show_listening(&mut self.ui, listening.as_deref());
                 view.show_shader_state(&mut self.ui, renderer.custom_shaders());
                 view.show_shader_pack(&mut self.ui, &self.game);
+                view.show_far_stale(&mut self.ui, &self.game);
             }
         }
         {

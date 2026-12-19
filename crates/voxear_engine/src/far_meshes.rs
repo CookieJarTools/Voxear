@@ -17,8 +17,13 @@
 //!
 //! The file is small and quick to read: a short header, then, compressed
 //! with LZ4, the looks (a part's material, by its Obj, and its tints), and
-//! each cell's box, its Objs, and its meshes' vertices and triangles as the
-//! GPU takes them.
+//! each cell's box, its Objs with where each stood, and its meshes'
+//! vertices and triangles as the GPU takes them.
+//!
+//! Where each Obj stood, and what its Model Renderer drew as the level
+//! opened, tell the renderer when the bake is out of date for a cell: one
+//! of its Objs moved, was taken away, switched off or changed its model.
+//! That cell then draws its Objs at any distance until baked again.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -28,7 +33,7 @@ use voxear_assets::{AssetGuid, AssetKind};
 use voxear_core::math::{Mat4, Vec3};
 use voxear_ecs::{Entity, World};
 use voxear_render::far_meshes::{BakedCell, FarSource, SourceMesh};
-use voxear_render::{FarCell, FarMeshSettings, FarMeshes, FarSection, MaterialHandle, MeshHandle, Renderer};
+use voxear_render::{FarCell, FarMember, FarMeshSettings, FarMeshes, FarSection, MaterialHandle, MeshHandle, Renderer};
 use voxear_render::{LodGroup, ModelRenderer, Vertex};
 use voxear_scene::{Destroying, EditorOnly, Hidden, Parent, Transform, WorldTransform};
 
@@ -36,7 +41,9 @@ use crate::scene_file::ModelSource;
 use crate::{content::Content, levels::Levels, prefab::ObjPath};
 
 const MAGIC: [u8; 4] = *b"VXFM";
-const VERSION: u16 = 1;
+/// The file's version: 2 keeps where each Obj stood; 1, which is read
+/// still, did not.
+const VERSION: u16 = 2;
 const MOST_PAYLOAD: usize = 1 << 31;
 
 /// Where a level's far meshes are kept: beside it, named as it is, as
@@ -70,6 +77,9 @@ pub struct FarFileCell {
     pub high: Vec3,
     pub origin: Vec3,
     pub objs: Vec<ObjPlace>,
+    /// Where each of `objs` stood in the level as it was baked, in their
+    /// order; empty in a file of version 1.
+    pub placed: Vec<Mat4>,
     /// Each mesh, by its look's place in [`BakedFarMeshes::looks`].
     pub sections: Vec<(u32, voxear_render::MeshData)>,
 }
@@ -118,7 +128,7 @@ pub fn bake(levels: &Levels, world: &World, renderer: &Renderer, settings: &FarM
     let mut meshes: HashMap<MeshHandle, Option<Arc<SourceMesh>>> = HashMap::new();
     let mut looks: Vec<FarLook> = Vec::new();
     let mut look_of: HashMap<(MaterialHandle, [u32; 3]), u32> = HashMap::new();
-    let mut objs: Vec<ObjPlace> = Vec::new();
+    let mut objs: Vec<(ObjPlace, Mat4)> = Vec::new();
     let mut sources = Vec::new();
     let drawn = world.query_ref::<(Entity, &ModelRenderer, &Transform, Option<&WorldTransform>)>();
     let mut drawn: Vec<_> = drawn.without::<Destroying>().into_iter().collect();
@@ -151,7 +161,7 @@ pub fn bake(levels: &Levels, world: &World, renderer: &Renderer, settings: &FarM
             any = true;
         }
         if any {
-            objs.push(place.clone());
+            objs.push((place.clone(), matrix));
         }
     }
     let source_triangles =
@@ -166,14 +176,9 @@ pub fn bake(levels: &Levels, world: &World, renderer: &Renderer, settings: &FarM
     }
 }
 
-fn file_cell(cell: BakedCell, objs: &[ObjPlace]) -> FarFileCell {
-    FarFileCell {
-        low: cell.low,
-        high: cell.high,
-        origin: cell.origin,
-        objs: cell.objs.iter().filter_map(|&obj| objs.get(obj as usize).cloned()).collect(),
-        sections: cell.sections,
-    }
+fn file_cell(cell: BakedCell, objs: &[(ObjPlace, Mat4)]) -> FarFileCell {
+    let (objs, placed) = cell.objs.iter().filter_map(|&obj| objs.get(obj as usize).cloned()).unzip();
+    FarFileCell { low: cell.low, high: cell.high, origin: cell.origin, objs, placed, sections: cell.sections }
 }
 
 /// Whether an Obj's model is merged: it wants to be, is on and shown, and
@@ -230,8 +235,9 @@ pub fn put_on_level(levels: &Levels, world: &mut World, content: &mut Content) -
 }
 
 /// Puts far meshes on the world: each cell's meshes with the materials of
-/// the parts they were made from, standing for the Objs it names. A mesh
-/// whose part is gone is left out. Returns how many cells.
+/// the parts they were made from, standing for the Objs it names, each as
+/// it stood when baked and drawing what it draws now. A mesh whose part is
+/// gone is left out. Returns how many cells.
 pub fn put_on(levels: &Levels, world: &mut World, baked: &BakedFarMeshes, settings: FarMeshSettings) -> usize {
     let entity = |place: &ObjPlace| levels.obj_at(place.scene, &place.obj);
     let looks: Vec<Option<(MaterialHandle, [u32; 3])>> = baked
@@ -249,7 +255,16 @@ pub fn put_on(levels: &Levels, world: &mut World, baked: &BakedFarMeshes, settin
             low: cell.low,
             high: cell.high,
             origin: cell.origin,
-            members: cell.objs.iter().filter_map(entity).collect(),
+            members: cell
+                .objs
+                .iter()
+                .enumerate()
+                .filter_map(|(at, place)| {
+                    let entity = entity(place)?;
+                    let print = world.get::<ModelRenderer>(entity).map(voxear_render::far_meshes::model_print);
+                    Some(FarMember { entity, placed: cell.placed.get(at).copied(), print })
+                })
+                .collect(),
             sections: cell
                 .sections
                 .iter()
@@ -305,6 +320,10 @@ pub fn write(baked: &BakedFarMeshes) -> Vec<u8> {
         vec3s(&mut p, cell.origin);
         u32s(&mut p, cell.objs.len() as u32);
         cell.objs.iter().for_each(|obj| place(&mut p, obj));
+        for at in 0..cell.objs.len() {
+            let placed = cell.placed.get(at).copied().unwrap_or(Mat4::NAN);
+            placed.to_cols_array().iter().for_each(|c| p.extend_from_slice(&c.to_le_bytes()));
+        }
         u32s(&mut p, cell.sections.len() as u32);
         for (look, mesh) in &cell.sections {
             u32s(&mut p, *look);
@@ -326,7 +345,10 @@ pub fn write(baked: &BakedFarMeshes) -> Vec<u8> {
 pub fn read(file: &[u8]) -> Result<BakedFarMeshes> {
     ensure!(file.len() >= 10 && file[..4] == MAGIC, "not a far meshes file");
     let version = u16::from_le_bytes([file[4], file[5]]);
-    ensure!(version == VERSION, "far meshes file version {version}, where this engine reads {VERSION}");
+    ensure!(
+        (1..=VERSION).contains(&version),
+        "far meshes file version {version}, where this engine reads up to {VERSION}"
+    );
     let size = u32::from_le_bytes(file[6..10].try_into().expect("four bytes")) as usize;
     ensure!(size <= MOST_PAYLOAD, "a far meshes file that says it holds more than any bake");
     let payload = lz4_flex::block::decompress(&file[10..], size).context("uncompressing far meshes")?;
@@ -341,7 +363,21 @@ pub fn read(file: &[u8]) -> Result<BakedFarMeshes> {
     }
     for _ in 0..r.u32()? {
         let (low, high, origin) = (r.vec3()?, r.vec3()?, r.vec3()?);
-        let objs = (0..r.u32()?).map(|_| r.place()).collect::<Result<_>>()?;
+        let objs: Vec<ObjPlace> = (0..r.u32()?).map(|_| r.place()).collect::<Result<_>>()?;
+        let mut placed = Vec::new();
+        if version >= 2 {
+            for _ in 0..objs.len() {
+                let mut cols = [0.0; 16];
+                for col in &mut cols {
+                    *col = r.f32()?;
+                }
+                placed.push(Mat4::from_cols_array(&cols));
+            }
+        }
+        // An Obj whose place was not known is taken where it stands as the level opens.
+        if placed.iter().any(|placed: &Mat4| placed.is_nan()) {
+            placed.clear();
+        }
         let mut sections = Vec::new();
         for _ in 0..r.u32()? {
             let look = r.u32()?;
@@ -354,7 +390,7 @@ pub fn read(file: &[u8]) -> Result<BakedFarMeshes> {
             ensure!(indices.iter().all(|&i| (i as usize) < vertices.len()), "a far mesh's triangle past its vertices");
             sections.push((look, voxear_render::MeshData { vertices, indices, ..Default::default() }));
         }
-        baked.cells.push(FarFileCell { low, high, origin, objs, sections });
+        baked.cells.push(FarFileCell { low, high, origin, objs, placed, sections });
     }
     Ok(baked)
 }
@@ -410,6 +446,7 @@ mod tests {
                 high: Vec3::new(30.0, 12.0, 40.0),
                 origin: Vec3::new(15.0, 6.0, 19.0),
                 objs: vec![place("3"), place("4/1")],
+                placed: vec![Mat4::from_translation(Vec3::new(2.0, 3.0, 4.0)), Mat4::IDENTITY],
                 sections: vec![(0, cube.clone())],
             }],
         };
@@ -418,6 +455,7 @@ mod tests {
         let (cell, was) = (&back.cells[0], &baked.cells[0]);
         assert_eq!((cell.low, cell.high, cell.origin), (was.low, was.high, was.origin));
         assert_eq!(cell.objs, was.objs);
+        assert_eq!(cell.placed, was.placed, "where each stood");
         assert_eq!(cell.sections[0].1.vertices, cube.vertices);
         assert_eq!(cell.sections[0].1.indices, cube.indices);
         assert_eq!(far_meshes_file("Levels/Main.level"), "Levels/Main.farmeshes");

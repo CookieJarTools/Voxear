@@ -1,16 +1,18 @@
 //! Far meshes on a real GPU, rendering offscreen: a cell's far mesh is drawn
 //! in place of its Objs past its distance, and its Objs nearer, never both;
-//! and what they save on the GPU over a level of many models. Each test
-//! skips itself (with a note) on machines without a usable Vulkan device.
+//! a cell one of whose Objs moved or went draws its Objs instead; and what
+//! they save on the GPU over a level of many models, and what watching
+//! their Objs costs on the CPU. Each GPU test skips itself (with a note) on
+//! machines without a usable Vulkan device.
 
 use std::sync::Arc;
 
 use voxear_core::math::{Mat4, Quat, Vec3};
 use voxear_ecs::{Entity, World};
-use voxear_render::far_meshes::{FarSource, bake};
+use voxear_render::far_meshes::{FarSource, StaleWatch, bake};
 use voxear_render::{
-    AntiAliasing, AntiAliasingMode, Camera, FarCell, FarMeshSettings, FarMeshes, FarSection, Light, MaterialDesc,
-    MaterialHandle, ModelPart, ModelRenderer, PostProcess, Primitive, Renderer, RendererSettings,
+    AntiAliasing, AntiAliasingMode, Camera, FarCell, FarMember, FarMeshSettings, FarMeshes, FarSection, Light,
+    MaterialDesc, MaterialHandle, ModelPart, ModelRenderer, PostProcess, Primitive, Renderer, RendererSettings,
 };
 use voxear_scene::Transform;
 
@@ -74,7 +76,7 @@ fn merged(
             low: cell.low,
             high: cell.high,
             origin: cell.origin,
-            members: cell.objs.iter().map(|&obj| objs[obj as usize]).collect(),
+            members: cell.objs.iter().map(|&obj| objs[obj as usize].into()).collect(),
             sections: cell
                 .sections
                 .into_iter()
@@ -185,6 +187,147 @@ fn a_far_mesh_shows_past_its_distance_and_its_objs_do_not() {
     world.insert_resource(off);
     let (reds, greens) = reds_and_greens(&render(&mut renderer, &world, 4));
     assert!(reds > 300 && greens == 0, "{reds} red and {greens} green pixels with far meshes off");
+}
+
+/// A cell one of whose Objs moved off where it was baked, or was despawned,
+/// draws its Objs, where they now are, in place of its far mesh, which
+/// would show them where they were; and its far mesh again once they are
+/// back as they were.
+#[test]
+fn a_cell_whose_obj_moved_or_went_draws_its_objs_in_place_of_its_far_mesh() {
+    let size = (640, 360);
+    let Some(mut renderer) = renderer(size.0, size.1) else { return };
+    let (mut world, objs) = red_models(&mut renderer);
+    let green = renderer.add_material(&MaterialDesc { base_color: [0.05, 1.0, 0.05, 1.0], ..MaterialDesc::default() });
+    let past = FarMeshSettings { cell_size: 256.0, distance: 20.0, ..FarMeshSettings::default() };
+    let (far, _) = merged(&renderer, &world, &objs, green.unwrap(), past);
+    world.insert_resource(far);
+    let stale = |world: &World| {
+        let far = world.resource::<FarMeshes>().unwrap();
+        (far.stale.cells(), far.stale.objs())
+    };
+    let (reds, greens) = reds_and_greens(&render(&mut renderer, &world, 4));
+    assert!(greens > 300 && reds == 0, "the far mesh as baked: {reds} red and {greens} green pixels");
+    assert_eq!(stale(&world), (0, 0));
+
+    // One model lifted 9 m: the cell draws its models, that one where it now is, and none of the far mesh.
+    let was = world.get::<Transform>(objs[2]).unwrap().position;
+    world.get_mut::<Transform>(objs[2]).unwrap().position = was + Vec3::Y * 9.0;
+    let moved = render(&mut renderer, &world, 4);
+    keep_image("far meshes one moved.png", size, &moved);
+    let (reds, greens) = reds_and_greens(&moved);
+    assert_eq!(greens, 0, "the far mesh shows no model where it was");
+    assert!(reds > 300, "the models show in its place: {reds} red pixels");
+    assert_eq!(stale(&world), (1, 1), "one cell out of date, by one Obj");
+    // The lifted model is drawn up where it went: red above where the row's tops were.
+    let red_rows: Vec<usize> = moved
+        .chunks_exact(4 * size.0 as usize)
+        .enumerate()
+        .filter(|(_, row)| reds_and_greens(row).0 > 0)
+        .map(|(y, _)| y)
+        .collect();
+    let highest_now = red_rows.first().copied().unwrap_or(usize::MAX);
+
+    // Back where it was baked: the far mesh again.
+    world.get_mut::<Transform>(objs[2]).unwrap().position = was;
+    let back = render(&mut renderer, &world, 4);
+    let (reds, greens) = reds_and_greens(&back);
+    assert!(greens > 300 && reds == 0, "back as baked: {reds} red and {greens} green pixels");
+    assert_eq!(stale(&world), (0, 0));
+    let highest_baked =
+        back.chunks_exact(4 * size.0 as usize).position(|row| reds_and_greens(row).1 > 0).unwrap_or(usize::MAX);
+    assert!(
+        highest_now + 10 < highest_baked,
+        "the lifted model drawn higher: row {highest_now} against {highest_baked}"
+    );
+
+    // One despawned: its cell draws the four left, and no far mesh standing for the fifth.
+    world.despawn(objs[4]);
+    let gone = render(&mut renderer, &world, 4);
+    keep_image("far meshes one despawned.png", size, &gone);
+    let (reds, greens) = reds_and_greens(&gone);
+    assert_eq!(greens, 0, "the far mesh shows no model that is gone");
+    assert!(reds > 300, "{reds} red pixels");
+    assert_eq!(stale(&world), (1, 1));
+}
+
+/// What watching a level's far meshes for Objs that moved costs on the
+/// CPU each frame: 9,640 merged Objs in 501 cells, as in a large level,
+/// and 600 others moved every frame, as a crowd is. The least of 64
+/// frames with nothing merged changing, and with one merged Obj moved a
+/// frame.
+#[test]
+fn what_watching_far_meshes_costs() {
+    let mut world = World::new();
+    let part = ModelPart {
+        mesh: voxear_render::MeshHandle(1),
+        material: MaterialHandle(1),
+        transform: Mat4::IDENTITY,
+        node: 0,
+        skin: None,
+    };
+    let model = ModelRenderer::new(vec![part]);
+    let print = voxear_render::far_meshes::model_print(&model);
+    let mut cells: Vec<FarCell> = Vec::new();
+    let mut merged = Vec::new();
+    for at in 0..9_640 {
+        let place = Vec3::new((at % 100) as f32 * 12.0, 0.0, (at / 100) as f32 * 12.0);
+        let obj = world.spawn((model.clone(), Transform::from_position(place)));
+        merged.push(obj);
+        if at % 20 == 0 {
+            let cell = FarCell {
+                low: Vec3::ZERO,
+                high: Vec3::ONE,
+                origin: Vec3::ZERO,
+                members: Vec::new(),
+                sections: Vec::new(),
+            };
+            cells.push(cell);
+        }
+        let member = FarMember { entity: obj, placed: Some(Mat4::from_translation(place)), print: Some(print) };
+        cells.last_mut().unwrap().members.push(member);
+    }
+    cells.truncate(501);
+    let crowd: Vec<Entity> =
+        // A Name of their own keeps them in chunks apart from the merged Objs, as a crowd's other components do.
+        (0..600)
+            .map(|at| {
+                let place = Transform::from_position(Vec3::X * at as f32);
+                world.spawn((model.clone(), place, voxear_scene::Name("Walker".into())))
+            })
+            .collect();
+    world.insert_resource(FarMeshes::new(FarMeshSettings::default(), cells));
+    let mut watch = StaleWatch::default();
+    let frame = |world: &mut World, watch: &mut StaleWatch, step: usize, moving: bool| {
+        world.advance_tick();
+        for &body in &crowd {
+            world.get_mut::<Transform>(body).unwrap().position.y = step as f32 * 0.1;
+        }
+        if moving {
+            world.get_mut::<Transform>(merged[step * 37 % merged.len()]).unwrap().position.y += 1.0;
+        }
+        world.advance_tick();
+        let started = std::time::Instant::now();
+        watch.update(world);
+        (started.elapsed().as_secs_f64() * 1000.0, watch.looked())
+    };
+    let least = |world: &mut World, watch: &mut StaleWatch, moving: bool| {
+        (0..64)
+            .map(|step| frame(world, watch, step, moving))
+            .fold((f64::MAX, 0), |(ms, most), (took, looked)| (ms.min(took), most.max(looked)))
+    };
+    // Every merged Obj is looked at once as watching starts, a few thousand a frame.
+    let first = (0..8).map(|step| frame(&mut world, &mut watch, step, false).0).fold(0.0, f64::max);
+    let (still, still_looked) = least(&mut world, &mut watch, false);
+    let (moving, moving_looked) = least(&mut world, &mut watch, true);
+    let stale = world.resource::<FarMeshes>().unwrap().stale.cells();
+    eprintln!(
+        "watching 9,640 merged Objs, 600 others moving: first looks at most {first:.3} ms a frame; least of 64 frames {still:.4} ms \
+         (at most {still_looked} looked at) with none merged moving, {moving:.4} ms (at most {moving_looked}) with one \
+         a frame; {stale} cells out of date"
+    );
+    assert_eq!(still_looked, 0, "still Objs are not looked at");
+    assert!(stale > 0 && stale <= 64, "{stale} cells out of date");
 }
 
 /// What far meshes save on the GPU: a level of 3,600 models of 2,000

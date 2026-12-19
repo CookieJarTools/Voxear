@@ -1561,7 +1561,7 @@ pub const CALLS: &[CallInfo] = &[
     },
     CallInfo {
         name: "far_meshes.status",
-        about: "The open level's far mesh settings, its .farmeshes file and its size (null when not baked), and what of it the level has loaded: its cells, their triangles, and the Objs they stand for.",
+        about: "The open level's far mesh settings, its .farmeshes file and its size (null when not baked), and what of it the level has loaded: its cells, their triangles, and the Objs they stand for; stale_cells, the cells out of date since the bake as one of their Objs moved, was taken away, switched off or changed its model (each draws its Objs at any distance until baked again), and stale_objs, how many Objs put them so.",
         args: &[],
         changes: false,
         returns: "{ enabled, cell_size, distance, triangles, file, bytes, cells, baked_triangles, objs }",

@@ -13,6 +13,10 @@
 //!   instances, so it is shadowed, lit and hazed as anything is; nearer, its
 //!   Objs are drawn and the far mesh is not. Nothing is drawn twice. The
 //!   Objs stay in the world, for physics and scripts.
+//! - **Out of date**: once one of a cell's Objs has moved, gone, been
+//!   switched off or drawn something else since the bake, the cell draws its
+//!   Objs at any distance in place of its far mesh, until baked again (see
+//!   [`stale`]).
 //!
 //! The engine keeps a bake beside its level and puts it on the world as a
 //! [`FarMeshes`] resource as the level opens; the renderer uploads its
@@ -25,6 +29,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use meshopt::{SimplifyOptions, VertexDataAdapter, simplify_sloppy, simplify_with_attributes_and_locks};
 use voxear_core::math::{Mat3, Mat4, Vec3, Vec4};
 use voxear_ecs::{Entity, EntitySet, World};
+
+mod stale;
+
+pub use stale::{StaleCells, StaleWatch, model_print};
 
 use crate::{
     MaterialHandle, MeshHandle,
@@ -333,6 +341,8 @@ pub struct FarMeshes {
     id: u64,
     pub settings: FarMeshSettings,
     pub cells: Arc<[FarCell]>,
+    /// Which cells are out of date, as the renderer last looked.
+    pub stale: Arc<StaleCells>,
 }
 
 /// One cell's far mesh and the Objs it stands for.
@@ -344,8 +354,28 @@ pub struct FarCell {
     /// Where its meshes' vertices are measured from, in the level.
     pub origin: Vec3,
     /// The Objs it stands for, not drawn while it is.
-    pub members: Vec<Entity>,
+    pub members: Vec<FarMember>,
     pub sections: Vec<FarSection>,
+}
+
+/// One Obj a cell stands for, and how the bake found it: a cell one of
+/// whose Objs no longer stands so is out of date.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FarMember {
+    pub entity: Entity,
+    /// Where it stood, in the level: its World Transform with the world's
+    /// origin added. None to take it where it is first seen.
+    pub placed: Option<Mat4>,
+    /// What its Model Renderer drew, as [`model_print`]. None to take it as
+    /// first seen.
+    pub print: Option<u64>,
+}
+
+impl From<Entity> for FarMember {
+    /// An Obj whose place and model are taken as first seen.
+    fn from(entity: Entity) -> Self {
+        Self { entity, placed: None, print: None }
+    }
 }
 
 /// One look's mesh in a cell.
@@ -361,7 +391,8 @@ static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 
 impl FarMeshes {
     pub fn new(settings: FarMeshSettings, cells: Vec<FarCell>) -> Self {
-        Self { id: NEXT_ID.fetch_add(1, Ordering::Relaxed), settings, cells: cells.into() }
+        let stale = Arc::new(StaleCells::new(cells.len()));
+        Self { id: NEXT_ID.fetch_add(1, Ordering::Relaxed), settings, cells: cells.into(), stale }
     }
 
     /// The same meshes at other settings, uploaded once for both.
@@ -377,12 +408,20 @@ impl FarMeshes {
     /// The same meshes, standing for other Objs: as a played copy of the
     /// level has them. A member with none is left out.
     pub fn mapped(&self, mut map: impl FnMut(Entity) -> Option<Entity>) -> Self {
-        let cells = self
+        let cells: Arc<[FarCell]> = self
             .cells
             .iter()
-            .map(|cell| FarCell { members: cell.members.iter().filter_map(|&e| map(e)).collect(), ..cell.clone() })
+            .map(|cell| FarCell {
+                members: cell
+                    .members
+                    .iter()
+                    .filter_map(|member| Some(FarMember { entity: map(member.entity)?, ..*member }))
+                    .collect(),
+                ..cell.clone()
+            })
             .collect();
-        Self { id: self.id, settings: self.settings, cells }
+        let stale = Arc::new(StaleCells::new(cells.len()));
+        Self { id: self.id, settings: self.settings, cells, stale }
     }
 
     pub fn triangles(&self) -> usize {
@@ -391,27 +430,49 @@ impl FarMeshes {
 }
 
 /// The renderer's uploads of the world's far meshes: each cell's sections'
-/// meshes, in the order of the resource's.
+/// meshes, in the order of the resource's; and which cells are out of date.
 #[derive(Default)]
 pub(crate) struct Uploads {
     id: Option<u64>,
+    uploaded: Vec<Vec<MeshHandle>>,
+    /// What is drawn: the uploads, but none for a cell out of date.
     pub meshes: Arc<[Vec<MeshHandle>]>,
+    watch: StaleWatch,
 }
 
 impl Uploads {
-    /// Uploads the world's far meshes when they are new, and frees the last.
+    /// Uploads the world's far meshes when they are new, and frees the last;
+    /// and leaves out those of cells now out of date.
     pub fn update(&mut self, world: &World, gpu: &voxear_rhi::Gpu, assets: &mut crate::assets::Assets, frame: u64) {
+        let uploaded = self.upload(world, gpu, assets, frame);
+        let watching = voxear_core::profile_marker!("Far Mesh Changes").scope();
+        let changed = self.watch.update(world);
+        drop(watching);
+        if uploaded || changed {
+            let watch = &self.watch;
+            self.meshes = self
+                .uploaded
+                .iter()
+                .enumerate()
+                .map(|(cell, meshes)| if watch.is_stale(cell) { Vec::new() } else { meshes.clone() })
+                .collect();
+        }
+    }
+
+    /// Uploads the world's far meshes when they are new, and frees the last.
+    /// Returns whether it did.
+    fn upload(&mut self, world: &World, gpu: &voxear_rhi::Gpu, assets: &mut crate::assets::Assets, frame: u64) -> bool {
         let far = world.resource::<FarMeshes>();
         if far.map(FarMeshes::id) == self.id {
-            return;
+            return false;
         }
-        for &mesh in self.meshes.iter().flatten() {
+        for &mesh in self.uploaded.iter().flatten() {
             assets.free_mesh(mesh, frame);
         }
         self.id = far.map(FarMeshes::id);
         let Some(far) = far else {
-            self.meshes = Arc::new([]);
-            return;
+            self.uploaded.clear();
+            return true;
         };
         let mut meshes = Vec::with_capacity(far.cells.len());
         for cell in far.cells.iter() {
@@ -428,7 +489,8 @@ impl Uploads {
             }
             meshes.push(own);
         }
-        self.meshes = meshes.into();
+        self.uploaded = meshes;
+        true
     }
 }
 
@@ -459,7 +521,7 @@ pub(crate) fn choose(world: &World, camera: Vec3, uploaded: &[Vec<MeshHandle>]) 
         if camera.clamp(low, high).distance(camera) <= distance {
             continue;
         }
-        choice.hidden.extend(cell.members.iter().copied());
+        choice.hidden.extend(cell.members.iter().map(|member| member.entity));
         let model = Mat4::from_translation(cell.origin - offset);
         for (at, (section, mesh)) in cell.sections.iter().zip(meshes).enumerate() {
             let instance = GpuInstance {

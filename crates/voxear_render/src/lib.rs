@@ -190,7 +190,7 @@ pub use sound_rays::{
     SoundHeard, SoundMaterial, SoundRays, SoundSource,
 };
 pub use lightmapper::{BakeProgress, BakeStage, LightBake};
-pub use far_meshes::{FarCell, FarMeshSettings, FarMeshes, FarSection};
+pub use far_meshes::{FarCell, FarMember, FarMeshSettings, FarMeshes, FarSection};
 pub use lightmaps::{
     BAND_SHARES, BakedAtlas, BakedLighting, BakedProbes, LightBakeState, LightMode, LightProbeGroup, Lightmap, LightmapBake,
     LightmapPlace, MOST_FILLED_PROBES, ProbeFill, ProbeLight, harmonics,

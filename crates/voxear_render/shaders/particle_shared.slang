@@ -216,9 +216,7 @@ float4 particleFog(Frame* frame, float3 world, float4 clip)
     {
         return float4(added, through);
     }
-    float falloff = max(frame->post.fogHeightFalloff, 1e-4);
-    float density = frame->post.fogDensity * exp(-falloff * (eye.y - frame->post.fogBaseHeight));
-    float amount = 1.0 - heightFogThrough(density, falloff, ray);
+    float amount = 1.0 - heightFogThrough(frame, eye, ray);
     float glow = pow(saturate(dot(ray / distance, -frame->sunDirection)), 8.0) * frame->post.fogSunGlow;
     float3 color = (fogColourToward(frame, ray / distance) + frame->sunColor * glow * 0.15) * fogOpenness(frame, world);
     return float4(added * (1.0 - amount) + color * amount, through * (1.0 - amount));

@@ -1245,7 +1245,11 @@ Done:
   sky, with Henyey-Greenstein scattering. Each froxel is sampled at a jittered depth and blended with last frame's
   volume, then integrated from the camera out; beyond `volumetric_distance` the plain height fog carries on. About
   0.17 ms on an RTX 3070, whatever the screen's size. A GPU test checks the fog is dark in shadow and glows round
-  a lamp in its colour.
+  a lamp in its colour. The height fog's density at either end of a ray is worked out as a power of e, so a camera
+  high over a fog that thins fast, about 1.5 km up in a dusty look, no longer sees the whole picture turn one flat
+  dark colour (its density there was too small for a float, the rise to the ground too large, and nothing times
+  infinity is not a number); TAA keeps nothing that is not a number. GPU test: a camera climbing through cube clouds
+  in dusty fog.
 - **Soft shadows and contact shadows:** the sun's shadows are percentage-closer soft shadows (PCSS), with a
   Shadow softness on the light, the sun's width in degrees (0.5 by default, 0 for hard edges): a blocker search,
   then a filter as wide as the blocker is far above, so shadows stay sharp where things touch. Screen-space contact

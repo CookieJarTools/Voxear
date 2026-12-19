@@ -45,8 +45,7 @@ float3 screenDirection(Frame* frame, float2 uv)
 
 float fogDensityAt(Frame* frame, float height)
 {
-    float falloff = max(frame->post.fogHeightFalloff, 1e-4);
-    return frame->post.fogDensity * exp(-falloff * (height - frame->post.fogBaseHeight));
+    return frame->post.fogDensity * exp(heightFogPower(frame, height));
 }
 
 // The light a local light sends through a point in the fog, towards the

@@ -10464,3 +10464,64 @@ fn systems_asleep_unseen_cost_the_gpu_less_than_those_kept_going() {
     println!("200,000 particles behind the camera: {kept:.3} ms kept going, {asleep:.3} ms asleep");
     assert!(asleep < kept, "{asleep} ms against {kept} ms");
 }
+
+#[test]
+fn a_camera_climbing_through_cube_clouds_in_dusty_fog_never_sees_one_flat_dark_colour() {
+    use voxear_render::weather::{Weather, WeatherAmounts};
+    use voxear_render::{CloudKind, Clouds, Look, LookName, Sky};
+    // A heavy layer of soft cubes from 900 to 1800 metres in the dust of a sand-buried city, whose height fog thins
+    // out fast going up. From about 1450 metres up the fog's density at the camera was too small for a float and
+    // the whole picture went one dark brown, for good.
+    let Ok(mut renderer) = Renderer::new_offscreen(640, 360, &RendererSettings::default()) else {
+        eprintln!("skipping: no usable GPU");
+        return;
+    };
+    let look = Look::of(LookName::SandBuriedCity);
+    let clouds = Clouds {
+        kind: CloudKind::Blocks,
+        softness: 0.35,
+        height: 900.0,
+        thickness: 900.0,
+        density: 2.6,
+        color: [0.86, 0.78, 0.66],
+        ..Clouds::covering(0.72)
+    };
+    let mut world = World::new();
+    let plane = renderer.primitive(Primitive::Plane).unwrap();
+    let desc = MaterialDesc { roughness: 1.0, base_color: [0.5, 0.4, 0.3, 1.0], ..MaterialDesc::default() };
+    let material = renderer.add_material(&desc).unwrap();
+    let wide = Transform::new(Vec3::ZERO, Quat::IDENTITY, Vec3::splat(30000.0));
+    world.spawn((MeshRenderer::new(plane, material), wide));
+    let sun = looking_along(-bearing(24.0, -40.0));
+    world.spawn((Light::directional(Vec3::new(1.0, 0.95, 0.88), 3.2), Transform::new(Vec3::ZERO, sun, Vec3::ONE)));
+    let down = looking_along(bearing(-20.0, 90.0));
+    let camera = world.spawn((Camera::default(), Transform::new(Vec3::new(0.0, 600.0, 0.0), down, Vec3::ONE)));
+    world.insert_resource(Sky { clouds, ..look.sky });
+    world.insert_resource(look.post);
+    let amounts = WeatherAmounts { cloud: 0.35, darkness: 0.18, fog: 0.2, dust: 0.3, ..WeatherAmounts::default() };
+    world.insert_resource(Weather::custom(amounts));
+    let mut time = 0.0;
+    let mut seen = Vec::new();
+    for height in (600..=2700).step_by(150) {
+        // Off the cubes' grid, so no cube's wall runs through the camera.
+        let at = Vec3::new(37.0, height as f32, 61.0);
+        *world.get_mut::<Transform>(camera).unwrap() = Transform::new(at, down, Vec3::ONE);
+        run(&mut renderer, &world, &mut time, 1);
+        let pixels = renderer.read_pixels().unwrap().2;
+        let mut light: Vec<u8> =
+            pixels.chunks_exact(4).map(|p| ((u16::from(p[0]) + u16::from(p[1]) + u16::from(p[2])) / 3) as u8).collect();
+        let mean = light.iter().map(|&l| u32::from(l)).sum::<u32>() / light.len() as u32;
+        light.sort_unstable();
+        // How far apart the darkest and the lightest of the picture are, leaving out a hundredth at either end.
+        let spread = light[light.len() * 99 / 100] - light[light.len() / 100];
+        keep_image(&format!("climb through clouds {height} m.png"), &pixels);
+        seen.push((height, mean, spread));
+    }
+    eprintln!("height, mean, spread: {seen:?}");
+    for (height, mean, spread) in seen {
+        assert!(
+            mean > 50 && spread > 4,
+            "at {height} m the picture is one flat dark colour: mean {mean}, spread {spread}"
+        );
+    }
+}

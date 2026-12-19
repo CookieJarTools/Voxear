@@ -83,13 +83,31 @@ float4 volumeAt(uint integrated, float2 uv, float depth, float far)
 // Light's brightness as the eye sees it, by colour.
 static const float3 FOG_LUMA = float3(0.2126, 0.7152, 0.0722);
 
-// The share of light exponential height fog lets through along a ray from
-// the camera, where the fog's density at the camera is `density`.
-float heightFogThrough(float density, float falloff, float3 ray)
+// The highest power of e the fog's density is taken to, as many times its own as it is below its base: far past any
+// fog seen through, and short of a float's limit.
+static const float FOG_POWER_MOST = 80.0;
+
+// How thick the level's fog is `height` metres up, by its falloff from its base, as a power of e of its density there:
+// never past a float's limit, which the camera passes a few kilometres under the fog's base.
+float heightFogPower(Frame* frame, float height)
 {
+    float falloff = max(frame->post.fogHeightFalloff, 1e-4);
+    return min(-falloff * (height - frame->post.fogBaseHeight), FOG_POWER_MOST);
+}
+
+// The share of light exponential height fog lets through along `ray` from `eye`. The density at either end is a power
+// of e worked out from that end's height: a camera high over the fog has a density too small for a float there and a
+// ray down to the ground a rise too great, and the two taken apart came to nothing times infinity, which is not a
+// number, and the whole picture went one flat colour.
+float heightFogThrough(Frame* frame, float3 eye, float3 ray)
+{
+    float falloff = max(frame->post.fogHeightFalloff, 1e-4);
+    float near = heightFogPower(frame, eye.y);
+    float far = heightFogPower(frame, eye.y + ray.y);
     float rise = falloff * ray.y;
-    float heightTerm = abs(rise) > 1e-4 ? (1.0 - exp(-rise)) / rise : 1.0;
-    return exp(-density * length(ray) * heightTerm);
+    // The density along the ray, on average, against the fog's own.
+    float along = abs(rise) > 1e-4 ? (exp(near) - exp(far)) / rise : exp(near);
+    return exp(-frame->post.fogDensity * length(ray) * along);
 }
 
 // How lit the fog is between the camera and a point: with GI, dim where

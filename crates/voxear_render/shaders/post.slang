@@ -75,9 +75,7 @@ float4 fogFragment(PostOut input) : SV_Target
     float distance = length(ray);
     float3 direction = ray / distance;
 
-    float falloff = max(frame->post.fogHeightFalloff, 1e-4);
-    float density = frame->post.fogDensity * exp(-falloff * (eye.y - frame->post.fogBaseHeight));
-    float amount = 1.0 - heightFogThrough(density, falloff, ray);
+    float amount = 1.0 - heightFogThrough(frame, eye, ray);
 
     // The glow is the sun's light the fog scatters: shaded where the voxels stand in the sun's way along the ray.
     float glow = pow(saturate(dot(direction, -frame->sunDirection)), 8.0) * frame->post.fogSunGlow;
@@ -138,12 +136,10 @@ float4 volumetricFogFragment(PostOut input) : SV_Target
     float4 point = transform(frame->invViewProj, float4(input.uv * 2.0 - 1.0, depth, 1.0));
     float3 eye = eyeRay(frame, input.uv * 2.0 - 1.0).origin;
     float3 ray = point.xyz / point.w - eye;
-    float falloff = max(frame->post.fogHeightFalloff, 1e-4);
-    float density = frame->post.fogDensity * exp(-falloff * (eye.y - frame->post.fogBaseHeight));
     // An orthographic camera's rays start at the near plane, a perspective camera's at the camera.
     float start = isOrthographic(frame) ? frame->near : 0.0;
-    float throughAll = heightFogThrough(density, falloff, ray);
-    float throughNear = heightFogThrough(density, falloff, ray * ((far - start) / (viewDepth - start)));
+    float throughAll = heightFogThrough(frame, eye, ray);
+    float throughNear = heightFogThrough(frame, eye, ray * ((far - start) / (viewDepth - start)));
     float beyond = 1.0 - throughAll / max(throughNear, 1e-6);
     float glow = pow(saturate(dot(normalize(ray), -frame->sunDirection)), 8.0) * frame->post.fogSunGlow;
     float3 beyondColor = (fogColourToward(frame, normalize(ray)) + frame->sunColor * glow * 0.15) * beyond;
@@ -156,6 +152,9 @@ float4 volumetricFogFragment(PostOut input) : SV_Target
 // cannot dominate its neighbourhood (less flicker on highlights).
 float3 compress(float3 c)
 {
+    // Nothing that is not a number goes in: kept in the history, it would stay from frame to frame and spread
+    // through the picture as the history is read from beside it.
+    c = select(isnan(c) || isinf(c), float3(0.0), c);
     return c / (1.0 + max(c.r, max(c.g, c.b)));
 }
 

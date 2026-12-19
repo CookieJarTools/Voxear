@@ -1124,7 +1124,8 @@ static const uint VSM_PAGE_VIEW = 0x10000;
 static const uint VSM_CULL = 2;
 static const uint VSM_CULL_MOVING = 3;
 // The far shading's map (src/far_shading.rs) is drawn as one more page of a level past the last, VSM_LEVELS standing
-// for a cascade's: its draw's page is VSM_FAR_PAGE, its level VSM_FAR_LEVEL, its projection and box the frame's far.
+// for a cascade's: its draw's page is VSM_FAR_PAGE, its level VSM_FAR_LEVEL, its projection and box the frame's
+// farMaking, the map being made.
 static const uint VSM_FAR_LEVEL = VSM_LEVELS + 1;
 static const uint VSM_FAR_PAGE = 0xFFFF;
 
@@ -1339,6 +1340,9 @@ struct Frame
     // centimetres apart is lost far from the world's middle.
     Mat4 eyeRays;
     FarShading far;
+    // The far map being made in its place, which this frame draws a strip of the heights of or works out a strip of;
+    // the same as `far` while none is.
+    FarShading farMaking;
 };
 
 // How much of a gradient sky's colours is its light from all round.
@@ -1573,7 +1577,7 @@ Mat4 vsmPageViewProj(Frame* frame, uint page)
 {
     if (page == VSM_FAR_PAGE)
     {
-        return frame->far.viewProj;
+        return frame->farMaking.viewProj;
     }
     int4 drawn = frame->vsm.pages[page];
     float metres = frame->vsm.finestTexel * float(VSM_PAGE) * float(1u << uint(drawn.x));
@@ -1673,7 +1677,7 @@ bool insideVsmLevel(Frame* frame, uint level, bool moving, float3 center, float 
     {
         if (level == VSM_FAR_LEVEL)
         {
-            float4 side = frame->far.planes[i];
+            float4 side = frame->farMaking.planes[i];
             if (dot(side.xyz, center) + side.w < -radius)
             {
                 return false;

@@ -1387,16 +1387,27 @@ darker, from a map kept round the camera (`src/far_shading.rs`, `shaders/far_sha
   shadow pipelines, as one more page of the virtual shadow maps (`VSM_FAR_PAGE`, level `VSM_FAR_LEVEL`): the meshes
   through the sun's first list, culled to the map's box and its texels (none under two across, coarse LODs), the
   terrains' patches (`terrain::draw_far`) and the worlds of blocks' faces turned up (`blocks::draw_far`), in lists of
-  their own picked on the CPU. The **Far shading map** pass then works out, for each texel, the height a point of its
+  their own picked on the CPU. Seen from straight above, a world of blocks' sides cover nothing of the map, so only
+  the faces turned up are drawn (`Facing::Along`), without the sheets of leaves and vines round the camera: a quarter
+  of what the sun's shadows draw of it. The **Far shading map** pass then works out, for each texel, the height a point of its
   column needs to see the sun over the ground towards it (up to 96 steps, a texel each near and 8% further each one
   on, stopping once the ray is over the map's top) and how open it is to the sky (the ground's highest rise four ways
   across, out to 32 texels each side, less the ground's own slope, so a valley is closed in and a hillside is not),
   into an `R16G16_SFLOAT`
   picture the view keeps (`farShadingBakeFragment` in `ambient_occlusion.slang`).
 - **When:** the depth is kept (a history image, 16 MB at 2048) and drawn again only when the camera moves an eighth of
-  the map from its middle, the settings or the world's middle change, or the far geometry changes
-  (`far_shading::stamp`), at most every 300 frames; the map pass alone runs again when the sun turns by more than a
-  degree. Every other frame reads the map as it is.
+  the map from its middle or the far geometry changes (`far_shading::stamp`), at most every 300 frames; the map pass
+  alone runs again when the sun turns by more than a degree. Every other frame reads the map as it is.
+- **Spread over frames:** the map has two pictures (`far shading`, `far shading next`), one shown while the other is
+  made. A new map is drawn a strip of rows a frame: the depth in 8 strips (`HEIGHT_STRIPS`), the first clearing it,
+  each drawn within planes round its own rows (`Frame::farMaking`, which the draw, the culls and the map pass read
+  while `Frame::far` stays the map shown), then the map pass in 4 strips (`MAP_STRIPS`, a scissored rectangle each)
+  into the picture not shown, which is shown from the frame its last strip is worked out in. The depth's strips are
+  split where each draws about as many faces of the worlds of blocks (`block_row_costs`, from each chunk's faces
+  turned up), so the dense ground round the camera is shared among several. A sun turn works out the map alone, in
+  its 4 strips, from the depth kept. Only with nothing shown, new settings, a new middle of the world or a new image
+  is it all drawn in one frame. `VOXEAR_FAR_SHADING_REDRAW=1` starts a new map each time the last is done, to time
+  it.
 - **Shading:** `engineSunShadow` blends the real shadow (`nearSunShadow`) towards the map's over the last part of
   their reach (70% to 90% of the virtual shadow maps' square, measured across the ground; 80% to 100% of the cascades'
   distance, along the view), and takes the map's alone wherever `sunShadowsReach` is false; five taps, each against

@@ -696,6 +696,11 @@ pub(crate) enum Facing {
     /// round, so a ray of it meets one of those first, and they alone cast
     /// its shadows.
     Light(Vec3),
+    /// Those a picture drawn straight along this way sees the front of: as
+    /// `Light`, but without those it sees edge on, which cover nothing of
+    /// it, as the far shading's map, drawn from straight above, sees every
+    /// side of a world that is not turned.
+    Along(Vec3),
 }
 
 /// How finely a view draws smooth chunks: from where, in the world's space,
@@ -847,6 +852,10 @@ impl Picking<'_> {
         // Turned towards the light, the faces whose way out goes against it.
         let lit = match facing {
             Facing::Light(way) => [way.x <= 0.0, way.x >= 0.0, way.y <= 0.0, way.y >= 0.0, way.z <= 0.0, way.z >= 0.0],
+            Facing::Along(way) => {
+                let edge = 1e-5 * way.length();
+                [way.x < -edge, way.x > edge, way.y < -edge, way.y > edge, way.z < -edge, way.z > edge]
+            }
             _ => [true; FACINGS],
         };
         let [level, x, y, z] = chunk.key;
@@ -893,12 +902,14 @@ impl Picking<'_> {
                 out.push([first, count]);
             }
         }
-        // Its sheets of leaves and vines, seen from every side, while the camera is near.
+        // Its sheets of leaves and vines, seen from every side, while the camera is near. Not from straight above:
+        // they hang on blocks whose tops are drawn.
         let near = |detail: Detail| {
             let reach = LOOSE_REACH * detail.block_size;
             (detail.camera.clamp(low, high) - detail.camera).length_squared() <= reach * reach
         };
-        if level == 0 && chunk.loose[1] > 0 && detail.is_none_or(near) {
+        let along = matches!(facing, Facing::Along(_));
+        if level == 0 && chunk.loose[1] > 0 && !along && detail.is_none_or(near) {
             out.push(chunk.loose);
         }
     }
@@ -973,7 +984,7 @@ fn turned_away([x, y, z, spread]: [f32; 4], [low, high]: [Vec3; 2], facing: Faci
     let axis = Vec3::new(x, y, z);
     match facing {
         // Going the way the light goes, by more than the cone is wide.
-        Facing::Light(way) => axis.dot(way.normalize_or_zero()) > spread,
+        Facing::Light(way) | Facing::Along(way) => axis.dot(way.normalize_or_zero()) > spread,
         // The camera behind every triangle wherever in the box it lies: the box seen from the camera within a
         // quarter turn of the axis, less the cone's width and the box's.
         Facing::Camera(camera) => {
@@ -2720,9 +2731,10 @@ pub(crate) fn gather(
                 pick_grouped(grouped, &planes, (sunlit, detail), (None, shown), Parts::With, None);
         }
         drop(sun_chunks);
-        // The faces turned up within the far shading's map, when it is drawn this frame: it is seen from above.
+        // The faces turned up within the far shading's map, when it is drawn this frame: it is seen from straight
+        // above, so the sides of a world that is not turned cover nothing of it, and are left out.
         for planes in far_map.iter().filter(|_| blocks.cast_shadows) {
-            let above = Facing::Light(back * Vec3::NEG_Y);
+            let above = Facing::Along(back * Vec3::NEG_Y);
             let planes = turned_planes(&planes[..], corner, back);
             lists[FAR_LIST as usize] =
                 pick_grouped(grouped, &planes, (above, detail), (None, shown), Parts::With, None);
@@ -3349,6 +3361,30 @@ mod tests {
         let has = |first: u32| lit.iter().any(|&[f, c]| f <= first && first < f + c);
         assert!([0, 20, 50, 60, 80, 110].map(has).iter().all(|&h| h), "+x, +y and -z faces: {lit:?}");
         assert!(![10, 30, 40, 70, 90, 100].map(has).iter().any(|&h| h), "none turned away: {lit:?}");
+    }
+
+    #[test]
+    fn the_far_shadings_map_seen_from_straight_above_draws_only_the_faces_turned_up() {
+        let chunk = ChunkDraw {
+            key: [0, 0, 0, 0],
+            bounds: [Vec3::ZERO, Vec3::splat(128.0)],
+            cube: [Vec3::ZERO, Vec3::splat(128.0)],
+            cut: [0; FACINGS],
+            facings: std::array::from_fn(|f| [10 * f as u32, 10]),
+            loose: [60, 4],
+            parts: [0, 0],
+            water: [64, 0],
+            cone: None,
+            mesh: 0,
+        };
+        // Its +y faces alone, without its sheets of leaves: the sides, seen edge on, cover nothing of it, though they
+        // cast the sun's shadow.
+        assert_eq!(pick(&[chunk], &[], (Facing::Along(Vec3::NEG_Y), None), None, None), vec![[20, 10]]);
+        let lit = pick(&[chunk], &[], (Facing::Light(Vec3::NEG_Y), None), None, None);
+        assert_eq!(lit.iter().map(|&[_, count]| count).sum::<u32>(), 54, "{lit:?}");
+        // A turned world is seen aslant: the sides turned towards the picture show.
+        let aslant = pick(&[chunk], &[], (Facing::Along(Vec3::new(0.2, -1.0, 0.0)), None), None, None);
+        assert_eq!(aslant, vec![[10, 20]]);
     }
 
     #[test]

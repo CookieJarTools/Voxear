@@ -4768,7 +4768,11 @@ impl View {
                 let side = far_settings.resolution;
                 let usage = vk::ImageUsageFlags::COLOR_ATTACHMENT | vk::ImageUsageFlags::SAMPLED;
                 let desc = ImageDesc::new(side, side, far_shading::FORMAT, usage);
-                let map = fg.history_image(gpu, bindless, "far shading", desc)?;
+                // Two pictures of the map: one shown while the other is worked out.
+                let maps = [
+                    fg.history_image(gpu, bindless, "far shading", desc)?,
+                    fg.history_image(gpu, bindless, "far shading next", desc)?,
+                ];
                 // The far geometry's depth from above, kept for the map to be worked out again as the sun turns.
                 let depth_desc = ImageDesc::new(side, side, DEPTH_FORMAT, depth_usage);
                 let depth = fg.history_image(gpu, bindless, "far shading depth", depth_desc)?;
@@ -4789,18 +4793,25 @@ impl View {
                     origin: extracted.origin,
                     stamp: far_shading::stamp(&seen_terrains, &seen_blocks, &setup.far_meshes),
                     fade,
-                    fresh: fg.is_new(map) || fg.is_new(depth),
+                    fresh: fg.is_new(depth) || self.far_map.shown_picture().is_some_and(|shown| fg.is_new(maps[shown])),
+                    force: far_shading::redraw_forced(),
                 };
-                let planned = self.far_map.plan(input).expect("on, with a sun");
+                // Its heights' strips split where they each draw about as many faces of the worlds of blocks.
+                let row_costs =
+                    |layout: &gpu::GpuFarShading| far_shading::block_row_costs(layout, &seen_blocks, offset);
+                let planned = self.far_map.plan(input, row_costs).expect("on, with a sun");
+                let (map, target) = (maps[planned.shown], maps[planned.target]);
                 extracted.frame.far = gpu::GpuFarShading { texture: fg.texture(map).0, ..planned.gpu };
-                Some(passes::FarTargets { map, depth, heights: planned.heights, redraw: planned.redraw })
+                extracted.frame.far_making = gpu::GpuFarShading { texture: fg.texture(target).0, ..planned.making };
+                let (heights, worked_out) = (planned.heights, planned.map);
+                Some(passes::FarTargets { map, target, depth, heights, map_strip: worked_out })
             }
             false => {
                 self.far_map.forget();
                 None
             }
         };
-        let far_planes = far_shading.filter(|far| far.heights).map(|_| extracted.frame.far.planes);
+        let far_planes = far_shading.filter(|far| far.heights.is_some()).map(|_| extracted.frame.far_making.planes);
         let taa = extracted.post.anti_aliasing.mode == AntiAliasingMode::Taa;
         let taa_reset = self.taa_history != Some(extent);
         self.taa_history = taa.then_some(extent);

@@ -75,14 +75,18 @@ pub struct Targets {
 /// What a view's far shading draws into and reads (see `far_shading`).
 #[derive(Clone, Copy)]
 pub struct FarTargets {
+    /// The map's picture shown this frame.
     pub map: ImageId,
+    /// The picture a strip of the map is worked out into this frame: the
+    /// one shown once the last is.
+    pub target: ImageId,
     /// The far geometry's depth from above, kept from frame to frame.
     pub depth: ImageId,
-    /// Whether the depth is drawn again this frame.
-    pub heights: bool,
-    /// Whether the map is worked out again this frame: always when the
-    /// depth is drawn, and when the sun alone has turned.
-    pub redraw: bool,
+    /// The strip of the depth drawn again this frame, and whether it is the
+    /// first, which clears it all.
+    pub heights: Option<(crate::far_shading::Strip, bool)>,
+    /// The strip of the map worked out again this frame, after the depth's.
+    pub map_strip: Option<crate::far_shading::Strip>,
 }
 
 /// What a view's virtual shadow maps draw into and read (see `vsm`): the
@@ -437,7 +441,7 @@ pub fn record(
         }
     };
 
-    if let Some(far) = targets.far_shading.filter(|far| far.redraw) {
+    if let Some(far) = targets.far_shading.filter(|far| far.heights.is_some() || far.map_strip.is_some()) {
         record_far_shading(fg, frame, far, (&culling, &meshlet_culling, &drawing), draws, indirect);
     }
     if let Some(atlas) = targets.shadows {
@@ -1657,14 +1661,15 @@ fn record_lamp_pages(
     });
 }
 
-/// **Far shading** (see `far_shading`): the far geometry's depth drawn
-/// again where `heights` says (see [`record_far_heights`]), then the map
-/// worked out from it, as the sun now falls. Drawn before the sun's own
-/// shadows, which start from empty lists.
+/// **Far shading** (see `far_shading`): a strip of the far geometry's depth
+/// drawn again (see [`record_far_heights`]), or a strip of the map worked
+/// out from it into the picture not yet shown, as the sun now falls; or the
+/// whole of both. Drawn before the sun's own shadows, which start from
+/// empty lists.
 fn record_far_shading(
     fg: &mut FrameGraph<'_>,
     frame: &Frame,
-    FarTargets { map, depth, heights, .. }: FarTargets,
+    FarTargets { target, depth, heights, map_strip, .. }: FarTargets,
     (culling, meshlet_culling, drawing): (
         &[(BufferId, BufferAccess)],
         &[(BufferId, BufferAccess)],
@@ -1674,18 +1679,25 @@ fn record_far_shading(
     indirect: Indirect,
 ) {
     let (push, pipelines) = (frame.push, frame.pipelines);
-    if heights {
-        record_far_heights(fg, frame, depth, (culling, meshlet_culling, drawing), draws, indirect);
+    if let Some((_, first)) = heights {
+        record_far_heights(fg, frame, (depth, first), (culling, meshlet_culling, drawing), draws, indirect);
     }
+    let Some(crate::far_shading::Strip { rows: [from, to] }) = map_strip else { return };
     let bake = Push { textures: [fg.texture(depth).0, 0, 0, 0], ..push };
-    let images = [(depth, ImageAccess::Sampled), (map, ImageAccess::ColorAttachment)];
+    let images = [(depth, ImageAccess::Sampled), (target, ImageAccess::ColorAttachment)];
     fg.add_pass("Far shading map", &images, &[], move |ctx| {
         let color = [vk::RenderingAttachmentInfo::default()
-            .image_view(ctx.view(map))
+            .image_view(ctx.view(target))
             .image_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
             .load_op(vk::AttachmentLoadOp::DONT_CARE)
             .store_op(vk::AttachmentStoreOp::STORE)];
-        begin_rendering(ctx, ctx.extent(map), &color, None);
+        // The strip's rows alone: the texel a fragment works out is where it lies in the whole picture.
+        let width = ctx.extent(target).width;
+        let rect = vk::Rect2D {
+            offset: vk::Offset2D { x: 0, y: from as i32 },
+            extent: vk::Extent2D { width, height: to - from },
+        };
+        begin_rendering_in(ctx, rect, &color);
         fullscreen(ctx, pipelines.far_shading_map, &bake);
     });
 }
@@ -1698,7 +1710,7 @@ fn record_far_shading(
 fn record_far_heights(
     fg: &mut FrameGraph<'_>,
     frame: &Frame,
-    depth: ImageId,
+    (depth, first): (ImageId, bool),
     (culling, meshlet_culling, drawing): (
         &[(BufferId, BufferAccess)],
         &[(BufferId, BufferAccess)],
@@ -1730,7 +1742,9 @@ fn record_far_heights(
     let grounds = terrains.iter().flat_map(|terrains| terrains.heights.iter());
     far_drawing.extend(pools.chain(grounds).map(|&id| (id, BufferAccess::ShaderRead)));
     fg.add_pass("Far shading depth", &[(depth, ImageAccess::DepthAttachment)], &far_drawing, move |ctx| {
-        let target = attachment(ctx.view(depth), vk::ImageLayout::DEPTH_ATTACHMENT_OPTIMAL, Some(clear_depth(1.0)));
+        // Cleared by the first strip: those after draw over it, each within the planes round its own rows.
+        let cleared = first.then(|| clear_depth(1.0));
+        let target = attachment(ctx.view(depth), vk::ImageLayout::DEPTH_ATTACHMENT_OPTIMAL, cleared);
         let extent = ctx.extent(depth);
         begin_rendering(ctx, extent, &[], Some(&target));
         set_viewport(ctx, vk::Offset2D::default(), extent);

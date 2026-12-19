@@ -222,7 +222,7 @@ void cullVirtualShadow(Frame* frame, uint list, uint level, uint instance, Mesh 
     {
         return;
     }
-    float texel = level == VSM_FAR_LEVEL ? frame->far.texel : frame->vsm.finestTexel * float(1u << level);
+    float texel = level == VSM_FAR_LEVEL ? frame->farMaking.texel : frame->vsm.finestTexel * float(1u << level);
     if (!insideVsmLevel(frame, level, moving, center, radius) || radius < texel * 2.0)
     {
         return;

@@ -522,6 +522,10 @@ pub struct GpuFrame {
     pub eye_rays: Mat4Cols,
     /// The far shading's map round the camera (see `far_shading`).
     pub far: GpuFarShading,
+    /// The far shading's map being made in its place, as this frame draws
+    /// a strip of its heights or works out a strip of it: the same as `far`
+    /// while none is.
+    pub far_making: GpuFarShading,
 }
 
 /// The far shading's map as the shaders read it (`FarShading` in
@@ -2225,7 +2229,7 @@ mod tests {
                 + 192
                 + 16
                 + 64
-                + size_of::<GpuFarShading>()
+                + size_of::<GpuFarShading>() * 2
         );
         assert_eq!(size_of::<GpuFarShading>(), 64 + 96 + 16 * 4);
         assert_eq!(size_of::<GpuCull>(), 192);

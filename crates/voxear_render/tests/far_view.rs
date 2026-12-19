@@ -1,8 +1,8 @@
 //! How worlds look far off, on a real GPU, rendering offscreen: lights too
 //! far off to light anything glowing as points, the haze over far land
-//! under a gradient sky, and far ground shaded past the sun's shadows. Each
-//! test skips itself (with a note) on machines without a usable Vulkan
-//! device.
+//! under a gradient sky, and far ground shaded past the sun's shadows, its
+//! map made again over a few frames. Each test skips itself (with a note)
+//! on machines without a usable Vulkan device.
 
 use voxear_core::math::{Quat, Vec3};
 use voxear_ecs::World;
@@ -170,10 +170,19 @@ fn far_land_under_a_gradient_sky_fades_towards_its_horizon_and_distance_haze_set
 /// shadow falls back towards the camera from 200 to 400 m; drawn with
 /// `far` as the project's far shading, and `wall` standing or not.
 fn ground_behind_a_wall(far: FarShading, wall: bool) -> Option<u32> {
+    ground_behind_a_wall_from(far, wall, None, 4).map(|seen| seen[0])
+}
+
+/// As [`ground_behind_a_wall`], over `frames` frames, the camera first
+/// `away` metres along x for four frames where it is given, and the middle
+/// pixel after each frame from where it ends up.
+fn ground_behind_a_wall_from(far: FarShading, wall: bool, away: Option<f32>, frames: usize) -> Option<Vec<u32>> {
     let mut renderer = renderer()?;
     let mut world = World::new();
     let ahead = Vec3::new(0.0, -10.0, 300.0).normalize();
-    world.spawn((Camera::default(), Transform::new(Vec3::ZERO, Quat::from_rotation_arc(Vec3::Z, ahead), Vec3::ONE)));
+    let looking = Quat::from_rotation_arc(Vec3::Z, ahead);
+    let start = Vec3::X * away.unwrap_or(0.0);
+    let camera = world.spawn((Camera::default(), Transform::new(start, looking, Vec3::ONE)));
     let sun = Quat::from_rotation_arc(Vec3::Z, Vec3::new(0.0, -0.3, -1.0).normalize());
     world.spawn((Light::directional(Vec3::ONE, 3.0), Transform::new(Vec3::ZERO, sun, Vec3::ONE)));
     let anti_aliasing = AntiAliasing { mode: AntiAliasingMode::Off, ..AntiAliasing::default() };
@@ -191,13 +200,22 @@ fn ground_behind_a_wall(far: FarShading, wall: bool) -> Option<u32> {
         world.spawn((MeshRenderer::new(cube, material), wall));
     }
     let mut time = 0.0;
-    for _ in 0..4 {
+    if away.is_some() {
+        for _ in 0..4 {
+            time += FRAME;
+            renderer.render(&world, time).expect("frame renders");
+        }
+        *world.get_mut::<Transform>(camera).unwrap() = Transform::new(Vec3::ZERO, looking, Vec3::ONE);
+    }
+    let mut seen = Vec::with_capacity(frames);
+    for _ in 0..frames {
         time += FRAME;
         renderer.render(&world, time).expect("frame renders");
+        let pixels = renderer.read_pixels().unwrap().2;
+        let at = (((SIZE.1 / 2) * SIZE.0 + SIZE.0 / 2) * 4) as usize;
+        seen.push(pixels[at..at + 3].iter().map(|&c| u32::from(c)).sum());
     }
-    let pixels = renderer.read_pixels().unwrap().2;
-    let at = (((SIZE.1 / 2) * SIZE.0 + SIZE.0 / 2) * 4) as usize;
-    Some(pixels[at..at + 3].iter().map(|&c| u32::from(c)).sum())
+    Some(seen)
 }
 
 #[test]
@@ -211,4 +229,24 @@ fn far_ground_past_the_suns_shadows_lies_in_a_far_walls_shadow_unless_far_shadin
     // share, not black.
     assert!(shaded * 4 < open * 3, "in the wall's shadow, past the cascades: {shaded} against {open} in the open");
     assert!(unshaded * 10 > open * 9, "lit as the open ground with far shading off: {unshaded} against {open}");
+}
+
+#[test]
+fn a_new_far_map_is_made_over_a_few_frames_while_the_old_one_stays_shown() {
+    use voxear_render::far_shading::{HEIGHT_STRIPS, MAP_STRIPS};
+    let on = FarShading::default();
+    let Some(open) = ground_behind_a_wall(on, false) else { return };
+    let Some(shaded) = ground_behind_a_wall(on, true) else { return };
+    // The camera first 9 km off, where the map round it holds neither the wall nor the ground, then back: the map
+    // round the wall is made a strip a frame, the one from 9 km off shown until it is done.
+    let made = (HEIGHT_STRIPS + MAP_STRIPS) as usize;
+    let Some(seen) = ground_behind_a_wall_from(on, true, Some(9000.0), made + 2) else { return };
+    let lit = |pixel: u32| pixel * 10 > open * 9;
+    assert!(
+        seen[..made - 1].iter().all(|&pixel| lit(pixel)),
+        "the old map, without the wall, until the new is done: {seen:?} against {open} in the open"
+    );
+    let last = *seen.last().unwrap();
+    assert!(last * 4 < open * 3, "then in the wall's shadow: {seen:?} against {open} in the open");
+    assert!(last.abs_diff(shaded) * 50 <= shaded, "as dark as the map drawn whole: {last} against {shaded}");
 }

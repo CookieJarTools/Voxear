@@ -678,7 +678,7 @@ float4 reflectionsFragment(AoOut input) : SV_Target
 float farGroundAt(Frame* frame, Texture2D depth, int2 texel, int texels)
 {
     float found = depth.Load(int3(clamp(texel, 0, texels - 1), 0)).r;
-    return found >= 1.0 ? frame->far.base - 30000.0 : frame->far.top - found * frame->far.range;
+    return found >= 1.0 ? frame->farMaking.base - 30000.0 : frame->farMaking.top - found * frame->farMaking.range;
 }
 
 [shader("fragment")]
@@ -686,7 +686,7 @@ float2 farShadingBakeFragment(AoOut input) : SV_Target
 {
     Frame* frame = push.frame;
     Texture2D depth = textures[push.textures.x];
-    int texels = int(frame->far.size / frame->far.texel + 0.5);
+    int texels = int(frame->farMaking.size / frame->farMaking.texel + 0.5);
     int2 texel = int2(input.position.xy);
     float ground = farGroundAt(frame, depth, texel, texels);
 
@@ -696,13 +696,13 @@ float2 farShadingBakeFragment(AoOut input) : SV_Target
     float3 toSun = -frame->sunDirection;
     float across = length(toSun.xz);
     float2 way = across > 1e-4 ? toSun.xz / across : float2(1.0, 0.0);
-    float climb = max(toSun.y, 0.01) / max(across, 1e-4) * frame->far.texel;
+    float climb = max(toSun.y, 0.01) / max(across, 1e-4) * frame->farMaking.texel;
     float needed = -30000.0;
     float along = 1.0;
     for (uint i = 0; i < 96; i++)
     {
         float2 at = float2(texel) + 0.5 + way * along;
-        if (any(at < 0.0) || any(at >= float(texels)) || ground + along * climb > frame->far.top)
+        if (any(at < 0.0) || any(at >= float(texels)) || ground + along * climb > frame->farMaking.top)
         {
             break;
         }
@@ -721,7 +721,7 @@ float2 farShadingBakeFragment(AoOut input) : SV_Target
         float2 highest = -1.0;
         for (uint r = 1; r <= 32; r *= 2)
         {
-            float metres = float(r) * frame->far.texel;
+            float metres = float(r) * frame->farMaking.texel;
             float2 rise = float2(farGroundAt(frame, depth, texel + int2(round(outward * float(r))), texels),
                                  farGroundAt(frame, depth, texel - int2(round(outward * float(r))), texels)) - ground;
             highest = max(highest, rise / sqrt(rise * rise + metres * metres));
@@ -729,5 +729,5 @@ float2 farShadingBakeFragment(AoOut input) : SV_Target
         risen += max(highest.x + highest.y, 0.0) * 0.5;
     }
     float open = 1.0 - risen / 4.0;
-    return float2(max(needed - frame->far.base, -30000.0), open);
+    return float2(max(needed - frame->farMaking.base, -30000.0), open);
 }

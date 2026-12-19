@@ -108,6 +108,17 @@ Done so far:
   cost is shading blades of tiny triangles: a scanned clump of 11,800 triangles at 1.6 a square metre is 7 ms of it,
   its 1,900-triangle LOD1 half that. `tools/natural-world-perf.py` measures the demo in `vox render` and in the editor
   with the explorer walking.
+- **No stall as an endless volume's rings move on (2026-12-19).** Flying 10 m/s over CubeGame's Greywater Basin in
+  the editor, the frame stopped for 150–470 ms four times in 40 s. A ring had to make its prints again each time a
+  column it made left the area it held prints for: it halved them for its coarser voxels anew, packed 190 MB of words
+  and uploaded them, waiting for the GPU. Now, once a ring's window comes within a quarter window of that area's
+  edge, the prints round where it is going are found, halved, packed and written to memory the GPU copies from on a
+  thread of their own, and the frame only copies them in with its own commands (about 2 ms). A ring keeps the halves
+  it made. The flight's longest frame: 380–470 ms → 110–230 ms, and what is left of those is the test's carried
+  player, not the world. The median frame and the pictures are unchanged. The profiler's Voxel Volumes shows Columns,
+  Read Kept, Edits and Prints. The user's editor was a nightly from before CubeGame's levels were made three times
+  faster (2026-12-17): 22–25 ms a frame there, 8–9 ms on master. `tools/cubegame-perf.py --baked` measures with the
+  project's kept columns.
 
 Moved to M5 (Lighting), where they belong with the rest of the shadow and geometry work:
 - Shadows for point and spot lights.

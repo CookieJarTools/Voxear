@@ -5672,6 +5672,8 @@ impl View {
             None => sprites::gather(world, &extracted.frame.planes, &|entity| extracted.sees(entity)),
         };
         buffers.sprites.write(0, &two_d.sprites);
+        // With 2D drawn, a colour background goes under it rather than over everything in post.
+        let early_background = extracted.background.filter(|_| !two_d.sprites.is_empty());
         buffers.lights2d.write(0, &two_d.lights);
         buffers.edges2d.write(0, &two_d.edges);
         buffers.terrains2d.write(0, &two_d.terrains);
@@ -5983,6 +5985,7 @@ impl View {
             particles,
             decals: (decal_list.len() as u32, decal_glows),
             sprites: (two_d.sprites.len() as u32, two_d.push_numbers()),
+            background: early_background,
             particle_pool: setup.simulated.2,
             particle_order,
             particle_fog,
@@ -6089,7 +6092,8 @@ impl View {
             depth: seen_depth.unwrap_or(depth),
             output: small.unwrap_or(output),
             output_rect: (view.extent != setup.full && small.is_none()).then_some(view),
-            background: extracted.background,
+            background: extracted.background.filter(|_| early_background.is_none()),
+            sky_kept: early_background.is_some(),
             cut_at_white: extracted.cut_at_white,
             clear: setup.clear,
             clear_outside: setup.first,

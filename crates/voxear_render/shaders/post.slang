@@ -118,6 +118,11 @@ float4 volumetricFogFragment(PostOut input) : SV_Target
     float depth = load(push.textures.x, int2(input.position.xy)).r;
     if (depth <= 0.0)
     {
+        // A camera's colour background, drawn already, stays unfogged.
+        if (push.textures.z != 0)
+        {
+            discard;
+        }
         float4 sky = volumeAt(push.textures.y, input.uv, far, far);
         return float4(sky.rgb, 1.0 - sky.a);
     }

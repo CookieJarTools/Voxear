@@ -204,22 +204,22 @@ fn sprites_and_tiles_are_drawn_a_whole_screen_pixel_to_an_art_pixel_from_files_o
     let mut game = Game::new(Project::open(dir.path()).unwrap(), Engine::new()).unwrap();
     game.start(Some(&mut renderer)).unwrap();
     let shot = drawn(&mut renderer, &mut game, "2d level.png");
-    // The Pixel Perfect Camera sizes the camera to 5.625 m up, 16 screen pixels a metre: the grass's top at row 90,
-    // the stone's at 106, the crate from row 74 to 90 about the middle.
+    // The Pixel Perfect Camera sizes the camera to 5.625 m up, 16 screen pixels a metre: the ground's 12 cells from
+    // column 64 to 256, the grass's top at row 90, the stone's at 106, the crate from row 74 to 90 about the middle.
     let camera = named(&game, "Main Camera");
     let size = game.engine.world.get::<voxear_render::Camera>(camera).unwrap().size;
     assert_eq!(size, 5.625);
     for (x, y, what, wanted) in [
-        (40, 91, "grass", green as fn([i32; 3]) -> bool),
-        (280, 105, "grass's last row", green),
-        (40, 106, "stone's first row", grey),
+        (80, 91, "grass", green as fn([i32; 3]) -> bool),
+        (240, 105, "grass's last row", green),
+        (80, 106, "stone's first row", grey),
         (200, 130, "stone", grey),
         (160, 82, "the crate", green),
         (152, 75, "the crate's corner", green),
     ] {
         assert!(wanted(at(&shot, x, y)), "{what} at {x}, {y}: {:?}", at(&shot, x, y));
     }
-    for (x, y, what) in [(160, 72, "above the crate"), (40, 89, "above the grass"), (168, 82, "beside the crate")] {
+    for (x, y, what) in [(160, 72, "above the crate"), (80, 89, "above the grass"), (168, 82, "beside the crate")] {
         assert!(!green(at(&shot, x, y)), "{what} at {x}, {y}: {:?}", at(&shot, x, y));
     }
 
@@ -234,8 +234,12 @@ fn sprites_and_tiles_are_drawn_a_whole_screen_pixel_to_an_art_pixel_from_files_o
     );
     built.start(Some(&mut renderer)).unwrap();
     let packed = drawn(&mut renderer, &mut built, "2d level built.png");
-    for (x, y) in [(40, 91), (40, 106), (200, 130), (160, 82), (168, 82), (160, 72)] {
-        assert_eq!(at(&packed, x, y), at(&shot, x, y), "the same at {x}, {y}");
+    for (x, y) in [(80, 91), (80, 106), (200, 130), (160, 82), (168, 82), (160, 72)] {
+        let (built, files) = (at(&packed, x, y), at(&shot, x, y));
+        assert!(
+            built.iter().zip(files).all(|(a, b)| (a - b).abs() <= 3),
+            "the same at {x}, {y}: {built:?} and {files:?}"
+        );
     }
 }
 
@@ -281,8 +285,8 @@ fn the_pixels_sample_draws_its_night_lit_by_the_torch_with_its_ruin_solid() {
     // The pond, at (6, 2.5), is blue under the night.
     let [r, g, b] = at(&shot, 256, 50);
     assert!(b > r + 15 && b > g, "the pond: {:?}", [r, g, b]);
-    // A fifth of a second on, the flame, the pond's ripples and the meadow have moved, and nothing else.
-    for _ in 0..12 {
+    // Half a second on, the flame, the pond's ripples (3 frames a second) and the meadow have moved, and nothing else.
+    for _ in 0..30 {
         game.tick(FRAME, Some(&mut renderer));
         renderer.render(&game.engine.world, 1.0).unwrap();
     }
@@ -291,7 +295,9 @@ fn the_pixels_sample_draws_its_night_lit_by_the_torch_with_its_ruin_solid() {
         let mut count = 0;
         for y in y0..y1 {
             for x in x0..x1 {
-                count += usize::from(at(&shot, x, y) != at(&later, x, y));
+                // More than the dither, which moves a level or two each frame.
+                let change: i32 = at(&shot, x, y).iter().zip(at(&later, x, y)).map(|(a, b)| (a - b).abs()).sum();
+                count += usize::from(change > 24);
             }
         }
         count

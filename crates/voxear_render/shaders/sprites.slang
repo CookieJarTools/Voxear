@@ -77,13 +77,20 @@ float spriteNoise(int2 pixel, float scale, uint salt)
 
 // Which terrain a blended tile shows at art pixel `px` of `art` across: each terrain from the lowest priority up
 // claims the pixel when the corners of its priority or higher, weighed by how near they are, and its noise come to
-// more than half. NO_TERRAIN where none does.
+// more than half. NO_TERRAIN where none does. The lowest is weighed against the whole tile, so the map's ground ends
+// halfway to an empty cell; those above it against the corners with ground, so an edge between two terrains runs
+// as straight beside an empty cell as anywhere.
 uint blendedTerrain(GpuSprite sprite, int2 px, float art, int2 global)
 {
     float2 f = (float2(px) + 0.5) / art;
     // Top left, top right, bottom left, bottom right.
     uint ids[4] = { sprite.corners & 0xffu, (sprite.corners >> 8u) & 0xffu, (sprite.corners >> 16u) & 0xffu, sprite.corners >> 24u };
     float weights[4] = { (1.0 - f.x) * f.y, f.x * f.y, (1.0 - f.x) * (1.0 - f.y), f.x * (1.0 - f.y) };
+    float ground = 0.0;
+    for (uint i = 0u; i < 4u; i++)
+    {
+        ground += ids[i] != NO_TERRAIN ? weights[i] : 0.0;
+    }
     uint chosen = NO_TERRAIN;
     uint last = NO_TERRAIN;
     for (uint step = 0u; step < 4u; step++)
@@ -107,6 +114,10 @@ uint blendedTerrain(GpuSprite sprite, int2 px, float art, int2 global)
         for (uint i = 0u; i < 4u; i++)
         {
             claim += ids[i] != NO_TERRAIN && ids[i] >= next ? weights[i] : 0.0;
+        }
+        if (chosen != NO_TERRAIN)
+        {
+            claim /= max(ground, 1e-6);
         }
         GpuTerrain2D terrain = buffers()->terrains2d[next];
         float noise = claim >= 0.999 ? 0.0 : spriteNoise(global, terrain.scale, next) * terrain.noise;

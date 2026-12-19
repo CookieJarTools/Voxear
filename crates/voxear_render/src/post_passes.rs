@@ -90,6 +90,9 @@ pub struct PostInput {
     /// The camera's background of one colour, as light, where it sees
     /// nothing (see `camera::Background`).
     pub background: Option<[f32; 3]>,
+    /// Where the camera sees nothing is already its colour background, which
+    /// volumetric fog leaves as it is.
+    pub sky_kept: bool,
     /// The camera's light cut at white, for a camera without HDR.
     pub cut_at_white: bool,
 }
@@ -133,7 +136,7 @@ pub fn record(
     let mut scene = hdr;
 
     if let Some(volume) = input.fog_volume {
-        let push = Push { textures: [depth_texture, fg.texture(volume).0, 0, 0], ..push };
+        let push = Push { textures: [depth_texture, fg.texture(volume).0, u32::from(input.sky_kept), 0], ..push };
         let images = [(depth, ImageAccess::Sampled), (volume, ImageAccess::Sampled), (hdr, ImageAccess::ColorAttachment)];
         fg.add_pass("Volumetric fog", &images, &[], move |ctx| draw(ctx, pipelines.volumetric_fog, &push, hdr, true));
     } else if settings.fog.enabled && settings.fog.density > 0.0 {

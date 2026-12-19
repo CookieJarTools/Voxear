@@ -229,6 +229,10 @@ pub struct Frame {
     /// How many 2D quads the view draws, and the 2D pass's numbers (see
     /// `sprites`).
     pub sprites: (u32, [u32; 4]),
+    /// The camera's background of one colour, as light, drawn where it sees
+    /// nothing before the 2D pass, which writes no depth; `None` leaves it
+    /// to the post passes.
+    pub background: Option<[f32; 3]>,
     pub particle_pool: Option<BufferId>,
     /// The order list the sorted systems' particles are sorted into, when
     /// any are.
@@ -1110,6 +1114,15 @@ pub fn record(
         begin_rendering(ctx, extent, &color, Some(&depth));
         fullscreen(ctx, pipelines.sky, &push);
     });
+    // A colour background under the 2D, which writes no depth: drawn after it, it would cover it.
+    if let Some(color) = frame.background {
+        let textures = [fg.texture(depth).0, color[0].to_bits(), color[1].to_bits(), color[2].to_bits()];
+        let push = Push { textures, ..push };
+        let images = [(depth, ImageAccess::Sampled), (hdr, ImageAccess::ColorAttachment)];
+        fg.add_pass("Background", &images, &[], move |ctx| {
+            crate::post_passes::draw(ctx, pipelines.background, &push, hdr, true)
+        });
+    }
     // 2D over what is opaque and the sky, before glass and particles.
     crate::sprites::record(fg, (pipelines, push), frame.sprites, (hdr, depth), extent);
     // The voxels' glass over everything opaque and the sky, which writes no depth: before it, the sky would be drawn

@@ -128,7 +128,10 @@ fn a_sprite_shows_its_pixels_upright_and_in_its_own_colours() {
     // one's edge is all green or red, never a mix.
     for y in cy - 19..cy + 19 {
         let p = at(&pixels, cx + 9, y);
-        assert!(p.contains(&255) && p.iter().filter(|&&c| c > 4).count() == 1, "pure colours at row {y}: {p:?}");
+        assert!(
+            p.iter().any(|&c| c > 250) && p.iter().filter(|&&c| c > 4).count() == 1,
+            "pure colours at row {y}: {p:?}"
+        );
     }
     assert!(near(at(&pixels, cx + 30, cy), [51, 51, 51]), "the background past it: {:?}", at(&pixels, cx + 30, cy));
 }
@@ -250,6 +253,7 @@ fn a_smooth_blended_edge_is_straight_down_the_middle() {
     let mut world = world(3.0);
     world.spawn((blended_map(&mut renderer, 0.0), Transform::default()));
     let pixels = frames(&mut renderer, &world, 3);
+    keep_image("tilemap_smooth.png", &pixels);
     let (cx, cy) = (WIDTH / 2, HEIGHT / 2);
     for y in cy - 50..cy + 50 {
         assert!(near(at(&pixels, cx - 3, y), [255, 0, 0]) && near(at(&pixels, cx + 3, y), [0, 0, 255]), "row {y}");

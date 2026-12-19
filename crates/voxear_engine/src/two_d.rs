@@ -118,7 +118,12 @@ impl Component for BuiltTilemap {}
 /// Without a renderer, only what plays needs: the colliders.
 pub fn update(world: &mut World, content: &mut Content, renderer: Option<&mut Renderer>, delta: f32) {
     animate(world, delta);
-    let shown = world.resource::<crate::camera_rigs::ViewPixels>().map_or([1920, 1080], |pixels| pixels.0);
+    // The view's size as the window or Game view set it; else what the renderer draws into.
+    let drawn = renderer.as_deref().and_then(|renderer| renderer.output_size(voxear_render::OutputId::MAIN));
+    let shown = match world.resource::<crate::camera_rigs::ViewPixels>() {
+        Some(pixels) => pixels.0,
+        None => drawn.map_or([1920, 1080], |(width, height)| [width, height]),
+    };
     pixel_camera::update(world, shown);
     let has_any = world.query_ref::<&SpriteRenderer>().into_iter().next().is_some()
         || world.query_ref::<&Tilemap>().into_iter().next().is_some();

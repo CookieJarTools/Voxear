@@ -153,7 +153,7 @@ pub use gltf_import::{
 pub use gpu::{
     DEBUG_VIEW_AMBIENT_OCCLUSION, DEBUG_VIEW_CASCADES, DEBUG_VIEW_GLOBAL_ILLUMINATION, DEBUG_VIEW_LIGHT_COMPLEXITY,
     DEBUG_VIEW_LIGHTMAP_DENSITY, DEBUG_VIEW_LIT_WIREFRAME, DEBUG_VIEW_LOD, DEBUG_VIEW_MESHLETS, DEBUG_VIEW_NONE, DEBUG_VIEW_NORMALS, DEBUG_VIEW_UNLIT,
-    DEBUG_VIEW_WIREFRAME, MATERIAL_PROPERTIES, NO_TEXTURE, STANDARD_SHADER,
+    DEBUG_VIEW_WIREFRAME, MATERIAL_PROPERTIES, NO_TEXTURE, SHADER_GLOBALS, STANDARD_SHADER,
 };
 pub use graph::{BufferAccess, FrameGraph, ImageAccess, ImageId, PassContext, RenderGraph};
 pub use lod::{LodInfo, MAX_LODS, lod_at, lod_at_share, screen_share};
@@ -225,7 +225,14 @@ pub use tracks::TrackMaker;
 pub use water_trails::{Stir, Stirs, TrailFlow, TrailLook, TrailQuality, WaterTrails, WaterWake};
 pub use assets::Glow;
 pub use impostors::Impostor;
-pub use model_renderer::{MOST_INSTANCE_GLOW, ModelPart, ModelRenderer, NO_TINT, TINTS, TintSlot};
+/// The global shader values scripts set, which every custom shader reads,
+/// a `float4` each in the order the project's `[Globals]` structs declare
+/// them; at most `SHADER_GLOBALS`. Kept on the world, and drawn from it
+/// each frame; none leaves them all 0.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ShaderGlobalValues(pub Vec<[f32; 4]>);
+
+pub use model_renderer::{MOST_INSTANCE_GLOW, ModelPart, ModelRenderer, NO_TINT, TINTS, TintSlot, gpu_custom};
 pub use seasons::{Leaves, Season, SeasonLook, Seasons};
 pub use effects::{
     BuiltinTexture, EffectRef, Emitter, MAX_EMITTERS, emitters, fed_rooms, effect_of, shown_values, ends_after as particles_end_after, longest_life as particles_longest_life, ParticleEffect, ParticleEffects, ParticlePictures, ParticleMotionMaps, MotionSource, ParticleTexture, Starter,
@@ -2941,6 +2948,8 @@ impl Renderer {
             self.views.iter().map(|view| (view.options.camera, aspect)).collect();
         let viewers = skinning::viewers(world, &cameras);
         self.skinning.prepare(&self.gpu, assets, world, self.frame_index, frame.slot, viewers.as_deref())?;
+        let globals = world.resource::<ShaderGlobalValues>().map_or(&[][..], |values| &values.0[..]);
+        assets.write_shader_globals(frame.slot, globals);
         self.captures.finish(&self.gpu, frame.slot);
         self.sound_rays.finish(frame.slot);
         // This slot's previous frame has finished, so its counters are final.
@@ -5649,6 +5658,7 @@ impl View {
                 plant_jobs: plant_tables[1],
                 plant_kinds: plant_tables[2],
                 plant_records: plant_tables[3],
+                shader_globals: assets.shader_globals_at(slot),
             }],
         );
         buffers.instances.write(0, &extracted.instances[..instance_count]);

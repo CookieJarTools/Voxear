@@ -2662,11 +2662,15 @@ impl Content {
         let mut desc = data.desc(textures);
         // A shader the project does not have, that does not compile, or that draws UI, draws as the standard one.
         let found = data.shader.and_then(|shader| self.shaders.get(shader));
-        if let Some((_, info)) = found.filter(|(_, info)| info.ui || info.look) {
-            let draws = if info.ui { "UI" } else { "the finished picture" };
+        if let Some((_, info)) = found.filter(|(_, info)| info.ui || info.look || info.globals) {
+            let draws = match (info.ui, info.look) {
+                (true, _) => "UI",
+                (_, true) => "the finished picture",
+                _ => "nothing, holding global values,",
+            };
             tracing::warn!("{} draws {draws}, not materials, so a material picking it draws as the standard shader", info.name);
         }
-        let found = found.filter(|(_, info)| !info.ui && !info.look).map(|(number, info)| (number, info.clone()));
+        let found = found.filter(|(_, info)| !info.ui && !info.look && !info.globals).map(|(number, info)| (number, info.clone()));
         let worked = data.shader.and_then(|shader| self.shaders.worked(shader));
         if let Some((number, info)) = found {
             desc.shader = number;

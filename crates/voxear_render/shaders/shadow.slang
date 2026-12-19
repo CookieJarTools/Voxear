@@ -26,7 +26,7 @@ float4 shadowVertex(uint vertexId : SV_VertexID, uint drawId : SV_DrawIndex) : S
     if (material.shader != STANDARD_SHADER)
     {
         float3 level = levelPosition(push.frame, world.xyz, 4096.0);
-        VertexInput moved = { world.xyz, normal, v.uv, origin, push.frame->time, level };
+        VertexInput moved = { world.xyz, normal, v.uv, origin, push.frame->time, level, instance.custom };
         world.xyz += customVertex(instance.material, moved);
     }
     return transform(shadowViewProj(push.frame, push.list, push.level), world);

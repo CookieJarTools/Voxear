@@ -43,7 +43,7 @@ void shadowMesh(
         if (material.shader != STANDARD_SHADER)
         {
             float3 level = levelPosition(push.frame, world.xyz, 4096.0);
-            VertexInput moved = { world.xyz, normal, v.uv, data.model.c3.xyz, push.frame->time, level };
+            VertexInput moved = { world.xyz, normal, v.uv, data.model.c3.xyz, push.frame->time, level, data.custom };
             world.xyz += customVertex(drawn.data.material, moved);
         }
         vertices[i].position = transform(shadowViewProj(push.frame, push.list, push.level), world);

@@ -54,6 +54,10 @@
 		<VoxearInputActions Include="$(VoxearProjectFolder)**/*.inputactions" Exclude="$(VoxearProjectFolder)**/.*/**;$(VoxearProjectFolder)**/bin/**;$(VoxearProjectFolder)**/obj/**;$(VoxearProjectFolder)**/target/**;$(VoxearProjectFolder)**/node_modules/**;$(VoxearProjectFolder)Docs/**" />
 		<AdditionalFiles Include="@(VoxearInputActions)" />
 		<CoreCompileCache Include="@(VoxearInputActions)" />
+		<!-- The project's shaders, for Voxear.Analyzers to make ShaderGlobals from their [Globals] structs. -->
+		<VoxearShaders Include="$(VoxearProjectFolder)**/*.shader" Exclude="$(VoxearProjectFolder)**/.*/**;$(VoxearProjectFolder)**/bin/**;$(VoxearProjectFolder)**/obj/**;$(VoxearProjectFolder)**/target/**;$(VoxearProjectFolder)**/node_modules/**;$(VoxearProjectFolder)Docs/**" />
+		<AdditionalFiles Include="@(VoxearShaders)" />
+		<CoreCompileCache Include="@(VoxearShaders)" />
 	</ItemGroup>
 	<ItemGroup Condition="Exists('$(MSBuildThisFileDirectory)Voxear.Core.dll')">
 		<Reference Include="Voxear.Core">

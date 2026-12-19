@@ -72,6 +72,13 @@ public sealed class Dresser : SystemBase
 				Log.Info($"let go: {follower.Follows.IsValid}");
 				follower.Glow = 0.25f;
 				Log.Info($"glow: {follower.Glow:0.00} {Obj.Find("Bare").Model.Glow:0.00}");
+				follower.Custom = new Vector4(0.5f, -1f, 2f, float.NaN);
+				var custom = follower.Custom;
+				Log.Info($"custom: {custom.X:0.0} {custom.Y:0.0} {custom.Z:0.0} {custom.W:0.0} {Obj.Find("Bare").Model.Custom.X:0.0}");
+				Shader.SetGlobal(ShaderGlobals.Madness.Sanity, 0.25f);
+				ShaderGlobals.Madness.Tint.Set(new Color(2f, 0.5f, 0.25f));
+				var tint = Shader.GetGlobal(ShaderGlobals.Madness.Tint);
+				Log.Info($"globals: {ShaderGlobals.Madness.Sanity.Value.X:0.00} {tint.X:0.00} {tint.Y:0.00} {tint.Z:0.00} {new ShaderGlobal("Madness.gone").Exists}");
 				break;
 			case 4:
 				var dressed = Obj.Find("Wearer").Model;
@@ -89,6 +96,15 @@ public sealed class Dresser : SystemBase
 	}
 }
 "##;
+
+/// Global values scripts set, which the script names by the ShaderGlobals made from them.
+const MADNESS: &str = "[Globals]
+struct Madness
+{
+    [Property, Range(0, 1)] float sanity = 1.0;
+    [Property, Color] float3 tint = float3(1.0, 1.0, 1.0);
+}
+";
 
 /// A head on a body, with hair of `hair` pixels each way, as a box model's
 /// file; with a tail too, its bones are other bones.
@@ -124,6 +140,8 @@ fn game(log: &LogCapture) -> Option<(tempfile::TempDir, Game)> {
     std::fs::write(dir.path().join("Characters/Small.png"), small).unwrap();
     std::fs::create_dir_all(dir.path().join("Materials")).unwrap();
     std::fs::write(dir.path().join("Materials/Gold.material"), "color = [1.0, 0.8, 0.2]\n").unwrap();
+    std::fs::create_dir_all(dir.path().join("Shaders")).unwrap();
+    std::fs::write(dir.path().join("Shaders/Madness.shader"), MADNESS).unwrap();
     let project = Project::open(dir.path()).unwrap();
     if let Err(error) = scripts::build(&project) {
         let lines: Vec<String> = log.lock().unwrap().lines.iter().map(|l| l.message.clone()).collect();
@@ -188,6 +206,10 @@ fn a_script_tints_an_objs_model_and_puts_another_in_its_place() {
     // Named by the path it was given, so the same path is the same model.
     has("plain: False True #ffffff True");
     has("glow: 0.25 1.00");
+    // Its own four numbers, what is not a number kept as 0, for its scene too.
+    has("custom: 0.5 -1.0 2.0 0.0 0.0");
+    // Global values, named as the shader declares them, held in range.
+    has("globals: 0.25 1.00 0.50 0.25 False");
     // The same bones keep the pose the script gave the head.
     has("short: True 2 #c08040 2.0");
     has("tail: 3 True #c08040");
@@ -214,6 +236,10 @@ fn a_script_tints_an_objs_model_and_puts_another_in_its_place() {
     let saved = &world.get::<ModelSource>(entity).unwrap().0;
     assert!(saved.tint2.iter().zip(tint2).all(|(a, b)| (a - b).abs() < 1e-3), "{:?}", saved.tint2);
     assert!(!saved.follow_parent, "another Obj than its parent is followed for this run alone");
+    assert_eq!(saved.custom, [0.5, -1.0, 2.0, 0.0], "its Custom, kept as a scene writes it");
+    let globals = &world.resource::<voxear_render::ShaderGlobalValues>().expect("drawn from the world").0;
+    assert_eq!(globals[0], [0.25, 0.0, 0.0, 0.0], "sanity, as shaders read it");
+    assert!((globals[1][1] - 0.214).abs() < 0.001, "the tint in linear light: {:?}", globals[1]);
 }
 
 /// A copy of Hello, inside the repository, where its scripts find the

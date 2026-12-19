@@ -36,7 +36,7 @@ const SWEEP: usize = 512;
 const FIRST: usize = 2048;
 
 /// A number that changes when what a Model Renderer draws does: its parts'
-/// meshes, materials and places, and its tints.
+/// meshes, materials and places, its tints and its custom values.
 pub fn model_print(model: &ModelRenderer) -> u64 {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     for part in model.parts.iter() {
@@ -44,6 +44,7 @@ pub fn model_print(model: &ModelRenderer) -> u64 {
         part.transform.to_cols_array().map(f32::to_bits).hash(&mut hasher);
     }
     model.gpu_tints().hash(&mut hasher);
+    model.gpu_custom().map(f32::to_bits).hash(&mut hasher);
     hasher.finish()
 }
 

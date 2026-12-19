@@ -50,6 +50,7 @@ pub mod map;
 mod levels;
 pub mod mesh_boxes;
 pub mod model_renderers;
+pub mod shader_globals;
 pub mod lighting;
 pub mod connected_tiles;
 pub mod crowd_records;

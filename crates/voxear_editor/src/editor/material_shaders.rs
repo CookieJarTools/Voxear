@@ -28,7 +28,7 @@ impl Editor {
         // The project's shaders, but those that draw UI, which draw no materials.
         let registry = self.game.content.shaders();
         let draws_ui =
-            |path: &str| registry.shaders.iter().any(|s| s.path == path && s.info.as_ref().is_ok_and(|info| info.ui || info.look));
+            |path: &str| registry.shaders.iter().any(|s| s.path == path && s.info.as_ref().is_ok_and(|info| info.ui || info.look || info.globals));
         let db = self.game.content.db();
         // Nor VoxShade sub-graphs, which are no shaders: the registry has no shader at their paths.
         let sub_graph = |path: &str| !registry.shaders.iter().any(|s| s.path == path);

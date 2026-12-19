@@ -17,6 +17,22 @@
 //! float3 light(Water water, LightInput light, SurfaceOutput surface) { ... }
 //! ```
 //!
+//! A shader file may instead hold the project's global values: a struct
+//! marked `[Globals]`, of properties alone, which scripts set for every
+//! custom shader to read (see [`global_values`]):
+//!
+//! ```slang
+//! [Globals]
+//! struct Madness
+//! {
+//!     [Property, Range(0, 1)] float sanity = 1.0;
+//!     [Property, Color] float3 tint = float3(1.0, 1.0, 1.0);
+//! }
+//!
+//! // In any shader:
+//! float sanity = Madness.now().sanity;
+//! ```
+//!
 //! This module reads what the renderer and the editor need to know of one:
 //! its name, its properties with their defaults, what its functions are,
 //! and how it is drawn ([`ShaderInfo`]). Slang itself compiles it, into the
@@ -399,6 +415,9 @@ pub struct ShaderInfo {
     /// For a VoxShade shader, the values worked out from its properties on
     /// the CPU, held after them; named `worked0` on in its struct.
     pub worked: Vec<PropertyKind>,
+    /// `[Globals]`: no shader, but global values scripts set, which every
+    /// custom shader reads as `Name.now()` (see [`global_values`]).
+    pub globals: bool,
 }
 
 /// Whether the shader at `path` is a graph of nodes rather than Slang.
@@ -521,11 +540,16 @@ pub fn read(source: &str) -> Result<ShaderInfo> {
         unlit: attributes.iter().any(|(attribute, _)| attribute == "Unlit"),
         max_offset: 0.0,
         worked: Vec::new(),
+        globals: attributes.iter().any(|(attribute, _)| attribute == "Globals"),
     };
     if let Some((_, arguments)) = attributes.iter().find(|(attribute, _)| attribute == "MaxOffset") {
         info.max_offset = number(arguments).with_context(|| format!("[MaxOffset] on {name} takes metres"))?.max(0.0);
     }
-    if !info.surface && !info.vertex && !info.light && !info.unlit && !info.ui && !info.look {
+    let functions = info.surface || info.vertex || info.varying || info.light || info.ui || info.look;
+    if info.globals && (functions || info.unlit) {
+        bail!("{name} holds global values, and nothing else: it cannot have a surface, vertex, varying, light, ui or look function, or be [Unlit]");
+    }
+    if !functions && !info.unlit && !info.globals {
         bail!("{name} has no surface, vertex, light, ui or look function");
     }
     if info.look && (info.surface || info.vertex || info.light || info.unlit || info.ui) {
@@ -544,6 +568,9 @@ pub fn read(source: &str) -> Result<ShaderInfo> {
     }
     if info.look && info.properties.iter().any(|property| property.kind == PropertyKind::Picture) {
         bail!("{name} is a look shader, whose properties are numbers, vectors, colours and toggles, not pictures");
+    }
+    if info.globals && info.properties.iter().any(|property| property.kind == PropertyKind::Picture) {
+        bail!("{name} holds global values, which are numbers, vectors, colours and toggles, not pictures");
     }
     if info.ui && info.properties.iter().any(|property| property.kind == PropertyKind::Picture) {
         bail!("{name} draws UI, whose properties are numbers, vectors, colours and toggles, not pictures");
@@ -760,9 +787,10 @@ pub fn dispatch_code(registry: &ShaderRegistry) -> String {
         .iter()
         .filter(|shader| shader.used)
         .filter_map(|shader| Some((shader, shader.info.as_ref().ok()?)))
-        .filter(|(_, info)| !info.ui && !info.look)
+        .filter(|(_, info)| !info.ui && !info.look && !info.globals)
         .collect();
     let mut code = String::from("// Written by the engine from the project's .shader assets.\n\n#pragma once\n\n");
+    code += &globals_code(registry);
     for (shader, info) in &shaders {
         let number = shader.number;
         code += &format!("namespace shader_{number}\n{{\n#line 1 \"{}\"\n{}\n}}\n\n", shader.path, shader.source);
@@ -810,6 +838,103 @@ pub fn dispatch_code(registry: &ShaderRegistry) -> String {
     });
     code += "    default:\n        return 0.0;\n    }\n}\n";
     code
+}
+
+/// The project's `[Globals]` structs, outside any namespace so every
+/// shader sees them, each with `now()`, which reads its values this frame
+/// from where [`global_values`] puts them.
+fn globals_code(registry: &ShaderRegistry) -> String {
+    let mut code = String::new();
+    let mut first = 0;
+    for (shader, info) in registry.shaders.iter().filter_map(|shader| Some((shader, shader.info.as_ref().ok()?))) {
+        if !info.globals {
+            continue;
+        }
+        let count = info.properties.len();
+        if first + count > voxear_render::SHADER_GLOBALS {
+            tracing::error!(
+                "{} has global values past the {} a project has; its struct is left out",
+                shader.path,
+                voxear_render::SHADER_GLOBALS
+            );
+            continue;
+        }
+        code += &format!("#line 1 \"{}\"\n{}\n\n", shader.path, shader.source);
+        let name = &info.name;
+        code += &format!("extension {name}\n{{\n    // Its values this frame, as scripts set them.\n    static {name} now()\n    {{\n");
+        code += &format!("        {name} values;\n");
+        // A pass that is given none reads the defaults.
+        code += "        float4* global = buffers()->shaderGlobals;
+";
+        for (at, property) in info.properties.iter().enumerate() {
+            let default = default_literal(property);
+            let read = global_read(property.kind, &format!("global[{}]", first + at));
+            code += &format!("        values.{} = global == nullptr ? {default} : {read};\n", property.name);
+        }
+        code += "        return values;
+    }
+}
+
+";
+        first += count;
+    }
+    code
+}
+
+/// How a property of `kind` is read from the `float4` `value`.
+fn global_read(kind: PropertyKind, value: &str) -> String {
+    match kind {
+        PropertyKind::Float => format!("{value}.x"),
+        PropertyKind::Float2 => format!("{value}.xy"),
+        PropertyKind::Float3 | PropertyKind::Color { alpha: false } => format!("{value}.xyz"),
+        PropertyKind::Float4 | PropertyKind::Color { alpha: true } | PropertyKind::Picture => value.to_string(),
+        PropertyKind::Toggle => format!("{value}.x > 0.5"),
+    }
+}
+
+/// A property's default as Slang writes it, in linear light for a colour.
+fn default_literal(property: &ShaderProperty) -> String {
+    let values = crate::content::default_on_gpu(property).map(|value| format!("{value:?}"));
+    let swizzle = |count: usize| format!("float{count}({})", values[..count].join(", "));
+    match property.kind {
+        PropertyKind::Float => values[0].clone(),
+        PropertyKind::Toggle => (property.default[0] > 0.5).to_string(),
+        kind => swizzle(kind.values()),
+    }
+}
+
+/// One global value a `[Globals]` struct declares: its struct's name and its
+/// own, as `Madness.sanity` names it, what it holds and its default, and
+/// its place among the frame's global values.
+#[derive(Clone, Debug, PartialEq)]
+pub struct GlobalValue {
+    pub owner: String,
+    pub property: ShaderProperty,
+    pub slot: usize,
+}
+
+impl GlobalValue {
+    /// `Madness.sanity`, as scripts and calls name it.
+    pub fn key(&self) -> String {
+        format!("{}.{}", self.owner, self.property.name)
+    }
+}
+
+/// Every global value the project's `[Globals]` structs declare, in the
+/// order shaders read them: their files' order, then their structs' own.
+/// A struct that would go past `SHADER_GLOBALS` is left out, as
+/// [`dispatch_code`] leaves it out.
+pub fn global_values(registry: &ShaderRegistry) -> Vec<GlobalValue> {
+    let mut found = Vec::new();
+    for info in registry.shaders.iter().filter_map(|shader| shader.info.as_ref().ok()).filter(|info| info.globals) {
+        if found.len() + info.properties.len() > voxear_render::SHADER_GLOBALS {
+            continue;
+        }
+        for property in &info.properties {
+            found.push(GlobalValue { owner: info.name.clone(), property: property.clone(), slot: found.len() });
+        }
+    }
+    found
 }
 
 /// A function `{namespace}_properties` that reads a shader's properties from
@@ -1297,6 +1422,42 @@ mod tests {
         assert!((tint[0] - 0.214).abs() < 0.01 && tint[1] == 1.0, "a colour made linear: {tint:?}");
         assert!(table.get("shimmer").is_some(), "with the built-in effects");
         assert!(table.get("Shaders/Water.shader").is_none());
+    }
+
+    #[test]
+    fn a_globals_struct_holds_values_alone_numbered_in_order_and_read_by_every_shader() {
+        let madness = "[Globals]\nstruct Madness\n{\n    [Property, Range(0, 1)] float sanity = 1.0;\n    \
+                       [Property, Color] float3 tint = float3(0.5, 0.5, 0.5);\n    [Property] bool dreaming;\n}";
+        let info = read(madness).unwrap();
+        assert!(info.globals && !info.surface, "a globals struct is no shader");
+        assert_eq!(info.properties.len(), 3);
+        let with_surface = format!("{madness}\nvoid surface(Madness m, SurfaceInput i, inout SurfaceOutput s) {{}}");
+        assert!(read(&with_surface).unwrap_err().to_string().contains("global values, and nothing else"));
+        let picture = "[Globals] struct Bad { [Property] Picture sky; }";
+        assert!(read(picture).unwrap_err().to_string().contains("not pictures"));
+
+        let guid = |n: u32| format!("{n:032x}").parse::<AssetGuid>().unwrap();
+        let fear = "[Globals]\nstruct Fear { [Property] float4 heartbeat = float4(1.0, 2.0, 3.0, 4.0); }";
+        let registry = ShaderRegistry::new(
+            vec![
+                (guid(1), "Shaders/Madness.shader".into(), madness.into()),
+                (guid(2), "Shaders/Fear.shader".into(), fear.into()),
+                (guid(3), "Shaders/Water.shader".into(), WATER.into()),
+            ],
+            &BTreeSet::new(),
+        );
+        let keys: Vec<(String, usize)> = global_values(&registry).iter().map(|value| (value.key(), value.slot)).collect();
+        let wanted = [("Fear.heartbeat", 0), ("Madness.sanity", 1), ("Madness.tint", 2), ("Madness.dreaming", 3)];
+        assert_eq!(keys, wanted.map(|(key, slot)| (key.to_string(), slot)), "by path, then as declared");
+        let code = dispatch_code(&registry);
+        assert!(code.contains("extension Madness\n{"), "{code}");
+        assert!(code.contains("values.tint = global == nullptr ? float3(0.2140"), "a colour's default in linear light:\n{code}");
+        assert!(code.contains(" : global[2].xyz;"), "{code}");
+        assert!(code.contains("values.dreaming = global == nullptr ? false : global[3].x > 0.5;"), "{code}");
+        let numbered = |n: u32| format!("namespace shader_{n}\n");
+        assert!(code.contains(&numbered(FIRST + 2)), "the water shader is drawn with");
+        assert!(!code.contains(&numbered(FIRST + 1)), "no material draws with a globals struct:\n{code}");
+        assert!(code.find("struct Madness") < code.find("namespace shader_"), "seen by every shader");
     }
 
     #[test]

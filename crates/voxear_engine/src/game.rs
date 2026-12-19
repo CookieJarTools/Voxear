@@ -262,6 +262,8 @@ impl Game {
                 tracing::error!("the shader {}: {error}", shader.path);
             }
         }
+        // Scripts set the global values the project's [Globals] structs declare.
+        crate::shader_globals::refresh(&mut self.engine.world, crate::shaders::global_values(registry));
         // Particle Systems call their particle graphs by these numbers.
         let numbers = registry.particle_graph_numbers();
         if self.engine.world.resource::<voxear_render::ParticleGraphs>() != Some(&numbers) {
@@ -482,8 +484,14 @@ impl Game {
         self.engine.world.insert_resource(crate::net::NetDefaults(defaults));
         self.engine.world.insert_resource(self.project.file.platform.clone());
         // The project's shaders first, so its materials are uploaded with them.
-        if let Some(renderer) = renderer.as_deref_mut() {
-            self.apply_custom_shaders(renderer);
+        match renderer.as_deref_mut() {
+            Some(renderer) => self.apply_custom_shaders(renderer),
+            // Without one, as on a server, scripts still set the global shader values.
+            None => {
+                self.content.read_shaders();
+                let declared = crate::shaders::global_values(self.content.shaders());
+                crate::shader_globals::refresh(&mut self.engine.world, declared);
+            }
         }
         // The language the player chose last time, kept beside the saves, over the system's.
         if let Some(saved) = voxear_scripting::saved_language()

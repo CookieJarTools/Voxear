@@ -619,6 +619,10 @@ impl Editor {
         if let Some(localization) = self.game.engine.world.resource::<voxear_engine::localization::Localization>() {
             engine.world.insert_resource(localization.clone());
         }
+        // The global shader values, each at its default, as a built game starts with them.
+        if let Some(globals) = self.game.engine.world.resource::<voxear_engine::shader_globals::ShaderGlobals>() {
+            voxear_engine::shader_globals::refresh(&mut engine.world, globals.declared.clone());
+        }
         if let Some(scripts) = self.play.scripts.take() {
             engine.set_scripts(scripts);
         }

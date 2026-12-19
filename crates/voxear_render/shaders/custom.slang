@@ -64,6 +64,8 @@ static const float SOLID_THICKNESS = 1000.0;
 // the world's middle moves with the camera, and as exact far out. Then the
 // four values its shader's `varying` worked out at the triangle's corners,
 // in between as this pixel lies between them; 0 for a shader without one.
+// Last, the four numbers its Obj's renderer gives it, its Custom: 0 unless
+// a script, the Inspector or a scene sets them.
 struct SurfaceInput
 {
     float2 uv;
@@ -76,6 +78,7 @@ struct SurfaceInput
     bool glass;
     float3 levelPosition;
     float4 varying;
+    float4 custom;
 };
 
 // A surface as `surface` sets it, starting as the material's own: its
@@ -106,7 +109,8 @@ SurfaceOutput materialSurface(float3 color, float alpha, float3 normal, float me
 
 // A vertex, for `vertex`: its place and normal in the world, its UV, the
 // Obj's place and the time in seconds; and its place measured from the
-// level's middle, wrapped every 4096 metres, as SurfaceInput's.
+// level's middle, wrapped every 4096 metres, as SurfaceInput's; and its
+// Obj's renderer's Custom, as SurfaceInput's.
 struct VertexInput
 {
     float3 position;
@@ -115,6 +119,7 @@ struct VertexInput
     float3 objectPosition;
     float time;
     float3 levelPosition;
+    float4 custom;
 };
 
 // A light falling on a surface, for `light`: the way to it, its colour as

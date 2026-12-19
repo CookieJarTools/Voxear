@@ -297,7 +297,7 @@ fn give_looks(world: &mut World, content: &mut Content, renderer: &mut Renderer)
         let Some(material) = material else { continue };
         world.insert(
             entity,
-            MeshRenderer { mesh: cube, material, lod_bias: 0.0, forced_lod: None, lod_transitions: None },
+            MeshRenderer::new(cube, material),
         );
     }
     world.insert_resource(looks);

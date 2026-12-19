@@ -295,6 +295,9 @@ pub struct MeshRenderer {
     /// next showing below it. `None` leaves it to the engine, which switches
     /// by how much detail would show (and `lod_bias`).
     pub lod_transitions: Option<[f32; MAX_TRANSITIONS]>,
+    /// Four numbers of this Obj's own that its material's custom shader
+    /// reads, as a Model Renderer's (`ModelRenderer::custom`). 0 for none.
+    pub custom: [f32; 4],
 }
 impl Component for MeshRenderer {}
 
@@ -304,7 +307,7 @@ pub const MAX_TRANSITIONS: usize = crate::lod::MAX_LODS - 1;
 impl MeshRenderer {
     /// A mesh drawn with a material, its LODs picked by distance.
     pub fn new(mesh: MeshHandle, material: MaterialHandle) -> Self {
-        Self { mesh, material, lod_bias: 0.0, forced_lod: None, lod_transitions: None }
+        Self { mesh, material, lod_bias: 0.0, forced_lod: None, lod_transitions: None, custom: [0.0; 4] }
     }
 
     /// Its LOD settings as the GPU reads them: flags with the forced LOD in,
@@ -1587,6 +1590,7 @@ fn mesh_instance(renderer: &MeshRenderer, model: Mat4) -> GpuInstance {
         lod_bias,
         lod_screen,
         fade: [0.0; 4],
+        custom: crate::model_renderer::gpu_custom(renderer.custom),
         ..GpuInstance::default()
     }
 }
@@ -1597,6 +1601,7 @@ fn model_instances(drawn: &crate::ModelRenderer, obj: Mat4) -> impl Iterator<Ite
     let (flags, lod_bias, lod_screen) = lod.lod_bits();
     let tints = drawn.gpu_tints();
     let glow = drawn.gpu_glow();
+    let custom = drawn.gpu_custom();
     let part = move |part: &crate::ModelPart| {
         let model = obj * part.transform;
         let normal = Mat3::from_mat4(model).inverse().transpose();
@@ -1611,6 +1616,7 @@ fn model_instances(drawn: &crate::ModelRenderer, obj: Mat4) -> impl Iterator<Ite
             lod_screen,
             fade: [0.0, 0.0, 0.0, glow],
             tints,
+            custom,
             ..GpuInstance::default()
         }
     };

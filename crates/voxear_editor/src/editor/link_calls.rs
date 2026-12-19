@@ -822,6 +822,8 @@ impl Editor {
             "asset.create" => self.asset_create(args, renderer),
             "material.get" => self.material_get(args),
             "material.set" => self.material_set(args, renderer),
+            "shader.globals" => self.shader_globals_get(),
+            "shader.global.set" => self.shader_global_set(args),
             "material.variant" => {
                 let (_, path, kind) = link::resolve_project_asset(&self.game, need(args, "asset")?)?;
                 if kind != AssetKind::Material {

@@ -151,6 +151,9 @@ pub const STANDARD_SHADER: u32 = 0;
 /// How many `float4`s of properties each material has for its custom
 /// shader, each property one.
 pub const MATERIAL_PROPERTIES: usize = 16;
+/// How many `float4`s of global values scripts can set for every custom
+/// shader to read (see `Renderer::set_shader_globals`).
+pub const SHADER_GLOBALS: usize = 64;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, bytemuck::Pod, bytemuck::Zeroable)]
@@ -207,6 +210,10 @@ pub struct GpuInstance {
     /// frame are baked clips' (see `baked_clips`), and 4 where last frame's
     /// were.
     pub bones_flags: u32,
+    /// Four numbers its Obj gives its material's custom shader, as
+    /// `SurfaceInput.custom` and `VertexInput.custom` (see
+    /// `ModelRenderer::custom`).
+    pub custom: [f32; 4],
 }
 
 impl GpuInstance {
@@ -1521,6 +1528,10 @@ pub struct GpuBuffers {
     /// The lights this view draws as glowing points far off (see
     /// `far_lights`), `push.max_draws` of them in their own pass.
     pub far_lights: u64,
+    /// This frame's global shader values, `SHADER_GLOBALS` of them, which
+    /// scripts set and every custom shader reads; 0 where none are (see
+    /// `Renderer::set_shader_globals`).
+    pub shader_globals: u64,
 }
 
 /// A decal as the GPU draws it: its box from a cube a unit across, and back;
@@ -2190,7 +2201,7 @@ mod tests {
         assert_eq!(size_of::<GpuMeshlet>(), 48);
         assert_eq!(size_of::<GpuMaterial>(), 112);
         // Three matrices, ids and flags, then where its LODs end.
-        assert_eq!(size_of::<GpuInstance>(), 192 + 32 + 16 + 16 + 16 + 16);
+        assert_eq!(size_of::<GpuInstance>(), 192 + 32 + 16 + 16 + 16 + 16 + 16);
         assert_eq!(size_of::<GpuLight>(), 96);
         // Two matrices, six planes, nine 16-byte rows, the cascades, then the
         // view matrix and three rows of clustering and timing.
@@ -2240,7 +2251,7 @@ mod tests {
         assert_eq!(size_of::<GpuDdgi>(), 48 * DDGI_CASCADES + 32 + 48);
         assert_eq!(size_of::<GpuLighting>(), lighting);
         assert_eq!(size_of::<GpuPost>(), post);
-        assert_eq!(size_of::<GpuBuffers>(), 102 * 8);
+        assert_eq!(size_of::<GpuBuffers>(), 103 * 8);
         assert_eq!(size_of::<GpuDecal>(), 176);
         assert_eq!(size_of::<GpuFarLight>(), 48);
         assert_eq!(size_of::<GpuPlant>(), 32);

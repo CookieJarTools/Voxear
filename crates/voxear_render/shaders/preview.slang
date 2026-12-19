@@ -39,7 +39,7 @@ PreviewOut previewVertex(uint vertexId : SV_VertexID)
     o.varying = 0.0;
     if (buffers()->materials[instance.material].shader != STANDARD_SHADER)
     {
-        VertexInput moved = { world.xyz, normalize(normal), v.uv, instance.model.c3.xyz, push.frame->time, world.xyz };
+        VertexInput moved = { world.xyz, normalize(normal), v.uv, instance.model.c3.xyz, push.frame->time, world.xyz, instance.custom };
         o.varying = customVarying(instance.material, moved);
         world.xyz += customVertex(instance.material, moved);
     }
@@ -76,7 +76,7 @@ float4 previewFragment(PreviewOut input) : SV_Target
         float3 world = input.world;
         float time = frame->time;
         float thick = SOLID_THICKNESS;
-        SurfaceInput at = { input.uv, world, normal, view, float3(0.0), time, thick, false, world, input.varying };
+        SurfaceInput at = { input.uv, world, normal, view, float3(0.0), time, thick, false, world, input.varying, float4(0.0) };
         customSurface(input.material, at, surface);
         if (material.alphaCutoff > 0.0 && surface.alpha < material.alphaCutoff)
         {

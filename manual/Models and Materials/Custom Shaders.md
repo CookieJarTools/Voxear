@@ -105,6 +105,7 @@ A shader has any of these three functions, each taking its struct, with the mate
 | `thickness` | For **Glass**, how far the view goes through it to what lies behind, in metres: shallow water at the shore, deep water further out. 1000 for anything else |
 | `levelPosition` | Its place measured from the level's middle, repeating every 4096 m. Read patterns from it, rather than from `position`, and they stay where they are when the [[Floating Origin]] moves the world's middle |
 | `varying` | The four numbers your `varying` function worked out at the triangle's corners, in between as the pixel lies between them; 0 without one |
+| `custom` | The four numbers the Obj's renderer gives it, its **Custom**: 0 unless set (see [Values from scripts](#values-from-scripts)) |
 
 `surface` starts as the material makes it, for you to change:
 
@@ -122,7 +123,7 @@ A shader has any of these three functions, each taking its struct, with the mate
 
 ### The vertex function
 
-`vertex(shader, input)` moves each vertex, for waving flags, bobbing buoys or swaying grass. It returns how far to move the vertex, in metres, in the world. `VertexInput` has the vertex's `position`, `normal` and `uv`, and the `objectPosition`, `time` and `levelPosition` as above.
+`vertex(shader, input)` moves each vertex, for waving flags, bobbing buoys or swaying grass. It returns how far to move the vertex, in metres, in the world. `VertexInput` has the vertex's `position`, `normal` and `uv`, and the `objectPosition`, `time`, `levelPosition` and `custom` as above.
 
 ```slang
 [MaxOffset(0.2)]
@@ -181,6 +182,68 @@ Divide the surface's colour by `PI`, as above, for a surface as bright as the St
 To hand the light function something the surface function worked out, such as how high on a wave a pixel is, put it in `surface.data`.
 
 Bounced light and reflections still light the surface as the Standard shader does.
+
+## Values from scripts
+
+Scripts hand shaders numbers two ways: global values, the same for every shader, and each renderer's own **Custom**.
+
+### Global values
+
+Declare them in a `.shader` file as a struct marked `[Globals]`, of properties alone, with no functions:
+
+```slang
+// Shaders/Madness.shader
+[Globals]
+struct Madness
+{
+    [Property, Range(0, 1)] float sanity = 1.0;
+    [Property, Color] float3 tint = float3(0.6, 0.3, 1.0);
+}
+```
+
+Every shader reads them as `Madness.now()`, so one value can tint and warp the whole world:
+
+```slang
+void surface(Stone shader, SurfaceInput input, inout SurfaceOutput surface)
+{
+    Madness madness = Madness.now();
+    float mad = 1.0 - madness.sanity;
+    surface.color = lerp(surface.color, surface.color * madness.tint, mad);
+}
+
+float3 vertex(Stone shader, VertexInput input)
+{
+    float mad = 1.0 - Madness.now().sanity;
+    return input.normal * sin(input.time * 3.0 + input.position.y * 4.0) * 0.05 * mad;
+}
+```
+
+A script sets them by name, from the `ShaderGlobals` class the engine makes from the struct, so a value renamed or taken away is an error where it is set:
+
+```csharp
+Shader.SetGlobal(ShaderGlobals.Madness.Sanity, player.Sanity);
+ShaderGlobals.Madness.Tint.Set(Color.Hex("#9a4dff"));
+```
+
+A value is held within its `Range`, and a colour within 0 and 1. Each starts at its default when the game does, and goes back to it when play stops. A project has up to 64 global values. Tools read and set them with the `shader.globals` and `shader.global.set` calls.
+
+### A renderer's Custom
+
+Each **Model Renderer** and **Mesh Renderer** has a **Custom** of four numbers of its own, which its materials' shaders read as `input.custom`, in `surface` and in `vertex`. One model drawn by two players' Objs can then look and move apart, as each player's fear does:
+
+```csharp
+var body = Obj.Model;
+body.Custom = new Vector4(fear, hitFlash, 0f, 0f);
+```
+
+```slang
+float3 vertex(Body shader, VertexInput input)
+{
+    return input.normal * sin(input.time * 20.0) * 0.02 * input.custom.x;
+}
+```
+
+Set it in the Inspector as **Custom**, or with `field.set`; the scene and its prefabs keep it. Shadows move with what `vertex` does with it. Far off, an Obj taken into the level's far meshes is drawn with the Custom it had at the bake. Once its Custom changes, its cell draws its Objs one by one, which costs more; turn **In far mesh** off for an Obj whose Custom changes as play goes on.
 
 ## Unlit shaders
 

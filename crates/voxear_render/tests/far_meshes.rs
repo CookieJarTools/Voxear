@@ -80,7 +80,7 @@ fn merged(
             sections: cell
                 .sections
                 .into_iter()
-                .map(|(_, mesh)| FarSection { mesh: Arc::new(mesh), material: far_material, tints: [0; 3] })
+                .map(|(_, mesh)| FarSection { mesh: Arc::new(mesh), material: far_material, tints: [0; 3], custom: [0.0; 4] })
                 .collect(),
         })
         .collect();

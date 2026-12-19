@@ -856,10 +856,12 @@ pub enum ComponentKind {
     VoxelVolume = 49,
     /// An Animator's Animation Graph: its parameters, and each layer's state.
     Animator = 50,
+    /// The project's global shader values, which no one Obj has.
+    ShaderGlobals = 51,
 }
 
 /// The most kinds `kind_value` answers.
-const KINDS: usize = 51;
+const KINDS: usize = 52;
 static KIND_VALUES: [std::sync::OnceLock<ComponentValues>; KINDS] = [const { std::sync::OnceLock::new() }; KINDS];
 
 /// Sets what answers a kind of component in scripts; the first set is kept.

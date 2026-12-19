@@ -41,9 +41,9 @@ use crate::scene_file::ModelSource;
 use crate::{content::Content, levels::Levels, prefab::ObjPath};
 
 const MAGIC: [u8; 4] = *b"VXFM";
-/// The file's version: 2 keeps where each Obj stood; 1, which is read
-/// still, did not.
-const VERSION: u16 = 2;
+/// The file's version: 3 keeps each look's custom values; 2, read still,
+/// where each Obj stood; 1, read still, neither.
+const VERSION: u16 = 3;
 const MOST_PAYLOAD: usize = 1 << 31;
 
 /// Where a level's far meshes are kept: beside it, named as it is, as
@@ -62,12 +62,14 @@ pub struct ObjPlace {
 
 /// What a far mesh is drawn with: the material of one part it was made
 /// from, by its Obj and the part's place in its Model Renderer, and the
-/// tints its Obj gives it.
+/// tints and custom values its Obj gives it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct FarLook {
     pub place: ObjPlace,
     pub part: u32,
     pub tints: [u32; 3],
+    /// As `ModelRenderer::gpu_custom`; 0 in a file before version 3.
+    pub custom: [f32; 4],
 }
 
 /// One cell as its file keeps it.
@@ -127,7 +129,7 @@ pub fn bake(levels: &Levels, world: &World, renderer: &Renderer, settings: &FarM
     let offset = voxear_scene::WorldOrigin::of(world).0.as_vec3();
     let mut meshes: HashMap<MeshHandle, Option<Arc<SourceMesh>>> = HashMap::new();
     let mut looks: Vec<FarLook> = Vec::new();
-    let mut look_of: HashMap<(MaterialHandle, [u32; 3]), u32> = HashMap::new();
+    let mut look_of: HashMap<(MaterialHandle, [u32; 3], [u32; 4]), u32> = HashMap::new();
     let mut objs: Vec<(ObjPlace, Mat4)> = Vec::new();
     let mut sources = Vec::new();
     let drawn = world.query_ref::<(Entity, &ModelRenderer, &Transform, Option<&WorldTransform>)>();
@@ -145,6 +147,7 @@ pub fn bake(levels: &Levels, world: &World, renderer: &Renderer, settings: &FarM
         );
         let matrix = Mat4::from_translation(offset) * matrix;
         let tints = model.gpu_tints();
+        let custom = model.gpu_custom();
         let obj = objs.len() as u32;
         let mut any = false;
         for (index, part) in model.parts.iter().enumerate() {
@@ -153,8 +156,8 @@ pub fn bake(levels: &Levels, world: &World, renderer: &Renderer, settings: &FarM
             }
             let mesh = meshes.entry(part.mesh).or_insert_with(|| renderer.mesh_source(part.mesh).map(Arc::new));
             let Some(mesh) = mesh.clone() else { continue };
-            let look = *look_of.entry((part.material, tints)).or_insert_with(|| {
-                looks.push(FarLook { place: place.clone(), part: index as u32, tints });
+            let look = *look_of.entry((part.material, tints, custom.map(f32::to_bits))).or_insert_with(|| {
+                looks.push(FarLook { place: place.clone(), part: index as u32, tints, custom });
                 looks.len() as u32 - 1
             });
             sources.push(FarSource { obj, look, model: matrix * part.transform, mesh });
@@ -240,12 +243,12 @@ pub fn put_on_level(levels: &Levels, world: &mut World, content: &mut Content) -
 /// gone is left out. Returns how many cells.
 pub fn put_on(levels: &Levels, world: &mut World, baked: &BakedFarMeshes, settings: FarMeshSettings) -> usize {
     let entity = |place: &ObjPlace| levels.obj_at(place.scene, &place.obj);
-    let looks: Vec<Option<(MaterialHandle, [u32; 3])>> = baked
+    let looks: Vec<Option<(MaterialHandle, [u32; 3], [f32; 4])>> = baked
         .looks
         .iter()
         .map(|look| {
             let model = world.get::<ModelRenderer>(entity(&look.place)?)?;
-            Some((model.parts.get(look.part as usize)?.material, look.tints))
+            Some((model.parts.get(look.part as usize)?.material, look.tints, look.custom))
         })
         .collect();
     let cells: Vec<FarCell> = baked
@@ -269,8 +272,8 @@ pub fn put_on(levels: &Levels, world: &mut World, baked: &BakedFarMeshes, settin
                 .sections
                 .iter()
                 .filter_map(|(look, mesh)| {
-                    let (material, tints) = looks.get(*look as usize).copied().flatten()?;
-                    Some(FarSection { mesh: Arc::new(mesh.clone()), material, tints })
+                    let (material, tints, custom) = looks.get(*look as usize).copied().flatten()?;
+                    Some(FarSection { mesh: Arc::new(mesh.clone()), material, tints, custom })
                 })
                 .collect(),
         })
@@ -312,6 +315,7 @@ pub fn write(baked: &BakedFarMeshes) -> Vec<u8> {
         place(&mut p, &look.place);
         u32s(&mut p, look.part);
         look.tints.iter().for_each(|&tint| u32s(&mut p, tint));
+        look.custom.iter().for_each(|&value| u32s(&mut p, value.to_bits()));
     }
     u32s(&mut p, baked.cells.len() as u32);
     for cell in &baked.cells {
@@ -359,7 +363,8 @@ pub fn read(file: &[u8]) -> Result<BakedFarMeshes> {
         let place = r.place()?;
         let part = r.u32()?;
         let tints = [r.u32()?, r.u32()?, r.u32()?];
-        baked.looks.push(FarLook { place, part, tints });
+        let custom = if version >= 3 { [r.f32()?, r.f32()?, r.f32()?, r.f32()?] } else { [0.0; 4] };
+        baked.looks.push(FarLook { place, part, tints, custom });
     }
     for _ in 0..r.u32()? {
         let (low, high, origin) = (r.vec3()?, r.vec3()?, r.vec3()?);
@@ -440,7 +445,7 @@ mod tests {
         let place = |path: &str| ObjPlace { scene, obj: ObjPath::parse(path).unwrap() };
         let cube = voxear_render::MeshData::cube();
         let baked = BakedFarMeshes {
-            looks: vec![FarLook { place: place("3"), part: 2, tints: [0, 0xff00ff00, 0] }],
+            looks: vec![FarLook { place: place("3"), part: 2, tints: [0, 0xff00ff00, 0], custom: [0.5, 0.0, -2.0, 1.0] }],
             cells: vec![FarFileCell {
                 low: Vec3::new(-1.0, 0.0, -2.0),
                 high: Vec3::new(30.0, 12.0, 40.0),

@@ -372,6 +372,7 @@ impl Previews {
             vertices: assets.vertices.address,
             materials: assets.materials.address,
             material_properties: assets.material_properties.address,
+            shader_globals: assets.shader_globals_at(slot),
             ..Default::default()
         };
         buffers.pointers.write(0, &[pointers]);

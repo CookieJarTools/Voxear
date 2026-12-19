@@ -2089,6 +2089,26 @@ pub const CALLS: &[CallInfo] = &[
         returns: "as material.get",
     },
     CallInfo {
+        name: "shader.globals",
+        about: "The project's global shader values, which its .shader files declare as structs marked [Globals] and \
+                every custom shader reads, as `Madness.now().sanity`: each by name, `Madness.sanity`, with its kind, \
+                default, range and what it is set to now, a colour as it looks.",
+        args: &[],
+        changes: false,
+        returns: "{ globals: [{ name, kind, value, default, range? }] }",
+    },
+    CallInfo {
+        name: "shader.global.set",
+        about: "Sets one global shader value for every custom shader, as a script's Shader.SetGlobal does: held \
+                within its range, a colour within 0 and 1. Set while playing, it lasts until play stops.",
+        args: &[
+            arg("name", ArgKind::Text, "As shader.globals names it: `Madness.sanity`."),
+            arg("value", ArgKind::Value, "A number, or a list of as many as the value holds."),
+        ],
+        changes: true,
+        returns: "{ name, kind, value, default, range? }",
+    },
+    CallInfo {
         name: "material.variant",
         about: "Makes a variant of a material beside it, as the Project panel's Create Material Variant does.",
         args: &[arg("asset", ArgKind::Asset, "")],

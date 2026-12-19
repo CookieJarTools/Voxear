@@ -77,7 +77,7 @@ float4 varyingAt(Frame* frame, VertexOut o, float3 origin)
     }
     float3 level = levelPosition(frame, o.worldPosition, 4096.0);
     float3 normal = normalizeOr(o.normal, float3(0.0, 1.0, 0.0));
-    VertexInput at = { o.worldPosition, normal, o.uv, origin, frame->time, level };
+    VertexInput at = { o.worldPosition, normal, o.uv, origin, frame->time, level, buffers()->instances[o.instance].custom };
     return customVarying(o.material, at);
 }
 
@@ -109,12 +109,12 @@ VertexOut forwardVertex(uint instanceIndex, uint lod, uint fade, uint cluster, u
     if (material.shader != STANDARD_SHADER)
     {
         float3 level = levelPosition(frame, world.xyz, 4096.0);
-        VertexInput now = { world.xyz, normal, v.uv, instance.model.c3.xyz, frame->time, level };
+        VertexInput now = { world.xyz, normal, v.uv, instance.model.c3.xyz, frame->time, level, instance.custom };
         moved = customVertex(instance.material, now);
         varying = customVarying(instance.material, now);
         world.xyz += moved;
         float3 levelBefore = levelPosition(frame, previous.xyz, 4096.0);
-        VertexInput before = { previous.xyz, normal, v.uv, instance.prevModel.c3.xyz, earlier, levelBefore };
+        VertexInput before = { previous.xyz, normal, v.uv, instance.prevModel.c3.xyz, earlier, levelBefore, instance.custom };
         previous.xyz += customVertex(instance.material, before);
     }
 
@@ -1453,7 +1453,7 @@ SurfaceOutput customSurfaceAt(Frame* frame, VertexOut input, SurfaceOutput surfa
     float3 level = levelPosition(frame, input.worldPosition, 4096.0);
     float3 normal = normalize(input.normal);
     float3 at0 = input.worldPosition;
-    SurfaceInput at = { input.uv, at0, normal, view, origin, frame->time, thickness, glass, level, input.varying };
+    SurfaceInput at = { input.uv, at0, normal, view, origin, frame->time, thickness, glass, level, input.varying, buffers()->instances[input.instance].custom };
     customSurface(input.material, at, surface);
     surface.normal = normalizeOr(surface.normal, at.normal);
     surface.metallic = saturate(surface.metallic);

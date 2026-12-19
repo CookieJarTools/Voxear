@@ -1952,6 +1952,10 @@ pub struct ModelData {
     /// (see `ModelRenderer::glow`).
     #[serde(default = "one_f32", skip_serializing_if = "is_one_f32")]
     pub glow: f32,
+    /// Four numbers its materials' custom shaders read, as
+    /// `SurfaceInput.custom` (see `ModelRenderer::custom`); 0 for none.
+    #[serde(default, skip_serializing_if = "is_zero_f32x4")]
+    pub custom: [f32; 4],
     /// Posed by the skeleton of the Obj it is under, bone by bone by name,
     /// as a part worn on a body.
     #[serde(default, skip_serializing_if = "is_false")]
@@ -2004,6 +2008,7 @@ impl Default for ModelData {
             tint2: white(),
             tint3: white(),
             glow: 1.0,
+            custom: [0.0; 4],
             follow_parent: false,
             far_mesh: true,
             sheet: None,
@@ -2218,6 +2223,10 @@ pub struct RendererData {
     /// engine switches them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub lod_transitions: Vec<f32>,
+    /// Four numbers its material's custom shader reads, as
+    /// `SurfaceInput.custom` (see `MeshRenderer::custom`); 0 for none.
+    #[serde(default, skip_serializing_if = "is_zero_f32x4")]
+    pub custom: [f32; 4],
 }
 
 impl RendererData {
@@ -3452,7 +3461,7 @@ pub(crate) fn capture_obj(world: &World, content: &Content, entity: Entity, ids:
         };
         let (lod_bias, force_lod, lod_transitions) =
             (r.lod_bias, r.forced_lod.map(i32::from), written_transitions(r.lod_transitions));
-        Some(RendererData { mesh, material, lod_bias, force_lod, lod_transitions })
+        Some(RendererData { mesh, material, lod_bias, force_lod, lod_transitions, custom: r.custom })
     });
     obj.audio = world.get::<AudioSource>(entity).map(|source| audio_source_data(content, source));
     obj.audio_listener = world.has::<AudioListener>(entity);
@@ -3864,6 +3873,10 @@ fn is_one_f32(v: &f32) -> bool {
 
 fn is_zero_f32(v: &f32) -> bool {
     *v == 0.0
+}
+
+fn is_zero_f32x4(v: &[f32; 4]) -> bool {
+    *v == [0.0; 4]
 }
 
 fn one_f32() -> f32 {

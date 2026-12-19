@@ -47,6 +47,7 @@ internal static unsafe class NativeComponent
 	public const int CameraRig = 48;
 	public const int VoxelVolume = 49;
 	public const int Animator = 50;
+	public const int ShaderGlobals = 51;
 
 	/// <summary>The value every kind reads as 1 when the Obj has one.</summary>
 	public const int Has = 0;

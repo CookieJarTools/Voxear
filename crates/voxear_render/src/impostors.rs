@@ -148,6 +148,7 @@ impl Bakes {
                     vertices: assets.vertices.address,
                     materials: assets.materials.address,
                     material_properties: assets.material_properties.address,
+                    shader_globals: assets.shader_globals_at(0),
                     ..GpuBuffers::default()
                 }],
             );

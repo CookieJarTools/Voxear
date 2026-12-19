@@ -47,6 +47,7 @@ mod level_edits;
 mod link_calls;
 mod material_drops;
 mod material_shaders;
+mod shader_global_calls;
 mod model_clips;
 mod animation_graph_calls;
 mod blend_shape_calls;

@@ -661,6 +661,38 @@ fn a_material_variant_takes_its_parents_values_and_writes_only_its_own() {
 }
 
 #[test]
+fn a_tool_sets_a_global_shader_value_and_a_renderers_custom() {
+    let dir = hello_copy();
+    let madness = "[Globals]\nstruct Madness\n{\n    [Property, Range(0, 1)] float sanity = 1.0;\n    \
+                   [Property, Color] float3 tint = float3(1.0, 1.0, 1.0);\n}\n";
+    std::fs::create_dir_all(dir.path().join("Shaders")).unwrap();
+    std::fs::write(dir.path().join("Shaders/Madness.shader"), madness).unwrap();
+    let Some((mut renderer, mut editor)) = open(dir.path()) else { return };
+    let listed = done(&mut editor, &mut renderer, "shader.globals", json!({}));
+    let sanity = json!({ "name": "Madness.sanity", "kind": "float", "value": 1.0, "default": 1.0, "range": [0.0, 1.0] });
+    assert_eq!(listed["globals"][0], sanity, "{listed}");
+    assert_eq!(listed["globals"][1]["kind"], "color");
+    let set = done(&mut editor, &mut renderer, "shader.global.set", json!({ "name": "Madness.sanity", "value": 3.0 }));
+    assert_eq!(set["value"], 1.0, "held in its range");
+    let set = done(&mut editor, &mut renderer, "shader.global.set", json!({ "name": "Madness.tint", "value": [0.5, 0.25, 0.0] }));
+    assert_eq!(set["value"], json!([0.5, 0.25, 0.0]));
+    let drawn = &editor.game.engine.world.resource::<voxear_render::ShaderGlobalValues>().unwrap().0;
+    assert!((drawn[1][0] - 0.214).abs() < 0.001, "drawn in linear light: {drawn:?}");
+    let unknown = ask(&mut editor, &mut renderer, "shader.global.set", json!({ "name": "Madness.fear", "value": 1.0 }));
+    assert!(unknown.unwrap_err().message.contains("Madness.sanity, Madness.tint"), "the names it has are listed");
+
+    // A Mesh Renderer's Custom, set as any field, and kept by the scene.
+    let cube = done(&mut editor, &mut renderer, "obj.create", json!({ "kind": "Cube", "name": "Wobbly" }))["obj"].clone();
+    let custom = json!({ "obj": cube, "component": "renderer", "field": "custom", "value": [0.5, 1.0, 0.0, 2.0] });
+    done(&mut editor, &mut renderer, "field.set", custom);
+    let read = done(&mut editor, &mut renderer, "obj.get", json!({ "obj": cube }));
+    assert_eq!(field(&read, "renderer", "custom")["value"], json!([0.5, 1.0, 0.0, 2.0]));
+    let saved = done(&mut editor, &mut renderer, "save", json!({}));
+    let scene = std::fs::read_to_string(dir.path().join(saved["saved"][0].as_str().unwrap())).unwrap();
+    assert!(scene.contains("custom = [0.5, 1.0, 0.0, 2.0]"), "{scene}");
+}
+
+#[test]
 fn a_box_models_sheet_goes_out_as_a_picture_and_comes_back_painted_and_a_colour_of_it_glows() {
     let dir = hello_copy();
     let Some((mut renderer, mut editor)) = open(dir.path()) else { return };

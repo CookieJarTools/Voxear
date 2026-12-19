@@ -27,6 +27,8 @@ const FOLLOWS: i32 = 6;
 const GLOW: i32 = 7;
 // Whether it is merged into the level's far meshes, 1 or 0.
 const FAR_MESH: i32 = 8;
+// The four numbers its materials' custom shaders read, as SurfaceInput.custom.
+const CUSTOM: i32 = 9;
 
 // What `texts` answers: the model, by GUID, and a model to draw in its place, which gives the Obj a Model Renderer
 // when it has none.
@@ -110,6 +112,11 @@ fn values(world: &mut World, entity: Entity, what: i32, written: Option<[f32; 4]
             let glow = set_glow(world, entity, glow);
             Some([glow, 0.0, 0.0, 0.0])
         }
+        (CUSTOM, None) => Some(match world.get::<ModelRenderer>(entity) {
+            Some(drawn) => drawn.custom,
+            None => world.get::<ModelSource>(entity)?.0.custom,
+        }),
+        (CUSTOM, Some(custom)) if has => Some(set_custom(world, entity, custom)),
         (FAR_MESH, None) => Some([f32::from(u8::from(world.get::<ModelSource>(entity)?.0.far_mesh)), 0.0, 0.0, 0.0]),
         (FAR_MESH, Some([on, ..])) if has => {
             let source = world.get_mut::<ModelSource>(entity)?;
@@ -192,6 +199,20 @@ pub fn set_glow(world: &mut World, entity: Entity, glow: f32) -> f32 {
         source.0.glow = glow;
     }
     glow
+}
+
+/// Sets the four numbers an Obj's Model Renderer gives its materials'
+/// custom shaders, any that are not a number as 0, and returns them. Kept
+/// for its scene too.
+pub fn set_custom(world: &mut World, entity: Entity, custom: [f32; 4]) -> [f32; 4] {
+    let custom = voxear_render::gpu_custom(custom);
+    if let Some(drawn) = world.get_mut::<ModelRenderer>(entity) {
+        drawn.custom = custom;
+    }
+    if let Some(source) = world.get_mut::<ModelSource>(entity) {
+        source.0.custom = custom;
+    }
+    custom
 }
 
 /// An Obj as a value scripts read: its id's two halves, bit for bit.
@@ -359,6 +380,7 @@ pub fn set_model(
     if let Some(drawn) = world.get::<ModelRenderer>(entity) {
         data.lod_bias = drawn.lod_bias;
         data.glow = drawn.glow;
+        data.custom = drawn.custom;
         for (slot, tint) in drawn.tints.iter().enumerate() {
             data.set_tint(slot, *tint);
         }

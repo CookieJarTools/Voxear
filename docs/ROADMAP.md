@@ -3192,6 +3192,22 @@ plain C# in a package (see Packages). They build on input and physics (M4) and, 
   `system.AnyOrder` in C#; `any_order` from `vox editor call`; `ParticleAnyOrder` as a resource puts every Alpha
   system in any order or none. Tests: which systems are still sorted; the Inspector's rows; the C# field; on a GPU,
   a red and a blue puff showing whichever is nearer, as the sorted pair does, the sky round them untouched.
+- **Values from scripts to custom shaders ✅.** Global values: a `.shader` file's struct marked `[Globals]`, of
+  properties alone, which every custom shader reads as `Madness.now()`, from a buffer of 64 `float4`s written once a
+  frame (`voxear_render::ShaderGlobalValues`, from `voxear_engine::shader_globals`). Scripts set them through the
+  `ShaderGlobals` class a source generator makes from the project's `.shader` files, so a value taken away is an
+  error where it is set: `Shader.SetGlobal(ShaderGlobals.Madness.Sanity, 0.3f)`, a number, a vector or a colour,
+  held in its range; they start at their defaults with each play. `shader.globals` and `shader.global.set` from
+  `vox editor call` and `vox mcp`. And each Model Renderer's and Mesh Renderer's **Custom**, four numbers of its
+  own carried in its instances, which shaders read as `SurfaceInput.custom` and `VertexInput.custom`: through
+  instancing, GPU skinning, shadows (a vertex function's wobble moves its shadow) and far meshes, whose looks keep
+  it (far meshes file version 3) and whose cells draw their Objs once it changes. `ModelRenderer.Custom` in C#;
+  the Inspector's Custom, scenes, prefabs and `field.set`. Manual: Custom Shaders' Values from scripts. Tests: the
+  `[Globals]` struct read and its code; values held and kept as shaders change; the generator's names and a value
+  taken away; a script setting both; on a GPU, one global value turning two shaders' materials red, and one model
+  drawn by two Objs in their own colours, one moved by its Custom, its shadow with it. Not yet: a renderer setting
+  any of its material's own properties for itself, a per-object property override, and a picker for a
+  `ShaderGlobal` field in the Inspector; global values in UI, look and particle shaders.
 
 ## M8 — Terrain (in progress)
 

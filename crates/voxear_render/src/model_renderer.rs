@@ -53,6 +53,10 @@ pub struct ModelRenderer {
     /// What the clip its Obj plays keys its glow to, times `glow`: 1 where
     /// the clip keys none (see `Clip::glow_at`).
     pub clip_glow: f32,
+    /// Four numbers of this Obj's own that its materials' custom shaders
+    /// read, as `SurfaceInput.custom` and `VertexInput.custom`: a player's
+    /// fear, a hit's flash, how hard it wobbles. 0 for none.
+    pub custom: [f32; 4],
 }
 
 /// Which of a Model Renderer's tints: without a tint mask the first tints
@@ -90,6 +94,12 @@ pub const MOST_INSTANCE_GLOW: f32 = 64.0;
 /// How many tints a Model Renderer has.
 pub const TINTS: usize = 3;
 
+/// Custom values as an instance carries them: any that are not a number
+/// are 0.
+pub fn gpu_custom(custom: [f32; 4]) -> [f32; 4] {
+    custom.map(|value| if value.is_finite() { value } else { 0.0 })
+}
+
 /// A tint that changes nothing.
 pub const NO_TINT: [f32; 3] = [1.0; 3];
 
@@ -106,6 +116,7 @@ impl ModelRenderer {
             box_model: false,
             glow: 1.0,
             clip_glow: 1.0,
+            custom: [0.0; 4],
         }
     }
 
@@ -114,6 +125,12 @@ impl ModelRenderer {
     pub fn gpu_glow(&self) -> f32 {
         let glow = self.glow * self.clip_glow;
         1.0 - if glow.is_finite() { glow.clamp(0.0, MOST_INSTANCE_GLOW) } else { 1.0 }
+    }
+
+    /// Its custom values as an instance carries them: any that are not a
+    /// number are 0.
+    pub fn gpu_custom(&self) -> [f32; 4] {
+        gpu_custom(self.custom)
     }
 
     /// Its tints as an instance carries them: each sRGB RGBA8 in its bits,

@@ -24,7 +24,7 @@ use crate::{
     cooked::{CookedModel, CookedTexture},
     gpu::{
         GpuMaterial, GpuMesh, GpuMeshLod, GpuMeshlet, MATERIAL_FOLIAGE, MATERIAL_GLASS, MATERIAL_NORMAL_MAP,
-        MATERIAL_PROPERTIES, STANDARD_SHADER,
+        MATERIAL_PROPERTIES, SHADER_GLOBALS, STANDARD_SHADER,
     },
     lod::{Lod, LodInfo, MAX_LODS, build_lods},
     mesh::{MeshData, MeshTriangles, Primitive, Vertex},
@@ -395,6 +395,9 @@ pub struct Assets {
     pub materials: Buffer,
     /// Each material's custom shader's properties, by its slot.
     pub material_properties: Buffer,
+    /// The global shader values, `SHADER_GLOBALS` for each frame in flight
+    /// (see `shader_globals_at`).
+    pub shader_globals: Buffer,
     /// Each skinned mesh's vertices' bones, one for each of its vertices,
     /// where its skin starts (see `skin_of`).
     pub skins: Buffer,
@@ -542,6 +545,21 @@ fn space_share(free: u64) -> u64 {
 }
 
 impl Assets {
+    /// Where frame in flight `slot`'s global shader values start.
+    pub fn shader_globals_at(&self, slot: usize) -> u64 {
+        self.shader_globals.address + (slot % FRAMES_IN_FLIGHT * SHADER_GLOBALS * 16) as u64
+    }
+
+    /// Writes frame in flight `slot`'s global shader values, the first
+    /// `SHADER_GLOBALS` of `values`, the rest 0.
+    pub fn write_shader_globals(&self, slot: usize, values: &[[f32; 4]]) {
+        let mut all = [[0.0f32; 4]; SHADER_GLOBALS];
+        for (slot, value) in all.iter_mut().zip(values) {
+            *slot = *value;
+        }
+        self.shader_globals.write((slot % FRAMES_IN_FLIGHT * SHADER_GLOBALS * 16) as u64, &all);
+    }
+
     /// `software_rays` keeps a hierarchy of each mesh's triangles, for the
     /// GI's rays to walk in a compute shader.
     pub fn new(gpu: &Gpu, bindless: &mut Bindless, software_rays: bool) -> Result<Self> {
@@ -581,6 +599,8 @@ impl Assets {
             gpu.create_buffer("materials", MAX_MATERIALS * size_of::<GpuMaterial>() as u64, storage, device_local)?;
         let property_bytes = MAX_MATERIALS * (MATERIAL_PROPERTIES * 16) as u64;
         let material_properties = gpu.create_buffer("material properties", property_bytes, storage, device_local)?;
+        let global_bytes = (FRAMES_IN_FLIGHT * SHADER_GLOBALS * 16) as u64;
+        let shader_globals = gpu.create_buffer("shader globals", global_bytes, storage, MemoryLocation::CpuToGpu)?;
 
         let mut assets = Self {
             vertices,
@@ -591,6 +611,7 @@ impl Assets {
             meshlet_triangles,
             materials,
             material_properties,
+            shader_globals,
             skins,
             skin_space: RangeAllocator::new(FIRST_SKIN_VERTICES),
             skins_kept: Vec::new(),
@@ -2061,7 +2082,7 @@ impl Assets {
             gpu.destroy_image(image);
         }
         let meshlets = [self.meshlets, self.meshlet_vertices, self.meshlet_triangles];
-        let materials = [self.materials, self.material_properties];
+        let materials = [self.materials, self.material_properties, self.shader_globals];
         let shared = [self.vertices, self.indices, self.meshes, self.skins, self.lightmap_uvs];
         for buffer in shared.into_iter().chain(materials).chain(meshlets).chain(buffers) {
             gpu.destroy_buffer(buffer);

@@ -1451,6 +1451,7 @@ pub fn model_renderer(content: &mut Content, renderer: &mut Renderer, data: &Mod
         animation,
         tints: data.tints(),
         glow: data.glow,
+        custom: voxear_render::gpu_custom(data.custom),
         masked,
         box_model,
         ..ModelRenderer::new(parts)
@@ -1538,6 +1539,7 @@ pub(crate) fn resolve_obj(
                 lod_bias: data.lod_bias,
                 forced_lod: data.forced_lod(),
                 lod_transitions: data.transitions(),
+                custom: voxear_render::gpu_custom(data.custom),
                 ..MeshRenderer::new(mesh, material)
             })
         }

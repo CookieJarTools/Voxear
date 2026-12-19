@@ -24,6 +24,7 @@ public readonly struct ModelRenderer : IEquatable<ModelRenderer>, IObjComponent
 	private const int FollowsValue = 6;
 	private const int GlowValue = 7;
 	private const int FarMeshValue = 8;
+	private const int CustomValue = 9;
 	private const int ModelText = 0;
 	private const int SetModelText = 1;
 	private const int PartNameText = 2;
@@ -101,6 +102,22 @@ public readonly struct ModelRenderer : IEquatable<ModelRenderer>, IObjComponent
 	{
 		get { return NativeComponent.Number(NativeComponent.ModelRenderer, Obj, GlowValue, 1f); }
 		set { NativeComponent.Set(NativeComponent.ModelRenderer, Obj, GlowValue, new Vector4(value, 0f, 0f, 0f)); }
+	}
+
+	/// <summary>
+	/// Four numbers of this Obj's own that its materials' custom shaders read, as <c>input.custom</c> in their
+	/// <c>surface</c> and <c>vertex</c> functions, so one model drawn by two Objs can look and move apart: a player's
+	/// fear, a hit's flash, how hard it wobbles. Zero unless set; kept when the scene is saved, and set in the
+	/// Inspector as Custom. Shadows move with what <c>vertex</c> does with it.
+	/// <code>
+	/// var body = Obj.Model;
+	/// body.Custom = new Vector4(fear, hitFlash, 0f, 0f);
+	/// </code>
+	/// </summary>
+	public Vector4 Custom
+	{
+		get { return NativeComponent.Get(NativeComponent.ModelRenderer, Obj, CustomValue, out var value) ? value : Vector4.Zero; }
+		set { NativeComponent.Set(NativeComponent.ModelRenderer, Obj, CustomValue, value); }
 	}
 
 	/// <summary>

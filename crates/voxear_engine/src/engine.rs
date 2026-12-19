@@ -120,6 +120,7 @@ impl Engine {
         crate::animation::pose_ops::register();
         crate::mesh_boxes::register();
         crate::model_renderers::register();
+        crate::shader_globals::register();
         crate::obj_hierarchy::register();
         crate::guns::register();
         crate::net::register();

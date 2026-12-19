@@ -575,6 +575,8 @@ pub enum Prop {
     Material,
     /// How soon a Mesh Renderer switches to simpler LODs.
     LodBias,
+    /// The four numbers a Mesh Renderer gives its material's custom shader.
+    Custom,
     LightKind,
     /// Whether a light's colour is its own, or a filter over a temperature.
     LightAppearance,
@@ -1109,6 +1111,8 @@ pub enum Prop {
     ModelLodBias,
     /// How much brighter or dimmer it glows than made.
     ModelGlow,
+    /// The four numbers it gives its materials' custom shaders.
+    ModelCustom,
     ModelParts,
     /// How much of one of its model's blend shapes it wears, by the shape's name.
     ModelShape(String),
@@ -1340,7 +1344,7 @@ impl Prop {
     /// The component the value belongs to.
     pub fn part(&self) -> Part {
         match self {
-            Prop::Mesh | Prop::Material | Prop::LodBias => Part::Renderer,
+            Prop::Mesh | Prop::Material | Prop::LodBias | Prop::Custom => Part::Renderer,
             Prop::Terrain(_) => Part::Terrain,
             Prop::BlockWorld(_) => Part::BlockWorld,
             Prop::Plants(_) => Part::Foliage,
@@ -1753,6 +1757,7 @@ impl Prop {
             | Prop::ModelSheet
             | Prop::ModelLodBias
             | Prop::ModelGlow
+            | Prop::ModelCustom
             | Prop::ModelParts
             | Prop::ModelShape(_) => Part::Model,
             Prop::Sound
@@ -1892,6 +1897,7 @@ impl Prop {
             Prop::Mesh => "mesh",
             Prop::Material => "material",
             Prop::LodBias => "lod_bias",
+            Prop::Custom => "custom",
             Prop::LightKind => "type",
             Prop::LightAppearance => "appearance",
             Prop::LightColor => "color",
@@ -2285,6 +2291,7 @@ impl Prop {
             Prop::ModelSheet => "sheet",
             Prop::ModelLodBias => "lod_bias",
             Prop::ModelGlow => "glow",
+            Prop::ModelCustom => "custom",
             Prop::ModelParts => "parts",
             Prop::ModelShape(name) => return format!("shapes.{name}"),
             Prop::FoliageFade => "fade_distance",
@@ -2662,7 +2669,7 @@ fn occlusion_props(occlusion: SoundOcclusion) -> Vec<Prop> {
 /// script, the fields it declares, then any others its scene sets.
 pub fn props(world: &World, entity: Entity, part: &Part, types: &ScriptTypes) -> Vec<Prop> {
     match part {
-        Part::Renderer => vec![Prop::Mesh, Prop::Material, Prop::LodBias],
+        Part::Renderer => vec![Prop::Mesh, Prop::Material, Prop::LodBias, Prop::Custom],
         Part::Terrain => crate::terrain_props::props(world, entity),
         Part::BlockWorld | Part::VoxelTerrain => crate::block_props::props(world, entity),
         Part::Light => world.get::<Light>(entity).map(crate::light_inspector::props).unwrap_or_default(),
@@ -3242,6 +3249,7 @@ pub fn props(world: &World, entity: Entity, part: &Part, types: &ScriptTypes) ->
             }
             props.extend([
                 Prop::ModelGlow,
+                Prop::ModelCustom,
                 Prop::ModelFollow,
                 Prop::ModelLodBias,
                 Prop::ModelFarMesh,
@@ -3447,6 +3455,7 @@ pub fn label(prop: &Prop) -> String {
         Prop::Mesh => "Mesh",
         Prop::Material => "Material",
         Prop::LodBias => "LOD Bias",
+        Prop::Custom => "Custom",
         Prop::LightKind => "Type",
         Prop::LightAppearance => "Appearance",
         Prop::LightColor => "Colour",
@@ -3848,6 +3857,7 @@ pub fn label(prop: &Prop) -> String {
         Prop::ModelSheet => "Sheet",
         Prop::ModelLodBias => "LOD bias",
         Prop::ModelGlow => "Glow",
+        Prop::ModelCustom => "Custom",
         Prop::ModelParts => "Parts",
         Prop::ModelShape(name) => return name.clone(),
         Prop::FoliageFade => "Fade distance",
@@ -4670,6 +4680,7 @@ pub fn get(game: &Game, types: &ScriptTypes, entity: Entity, prop: &Prop) -> Opt
             Value::Choice(index, LIGHT_KINDS.iter().map(|k| k.to_string()).collect())
         }
         Prop::LodBias => Value::Number(world.get::<MeshRenderer>(entity)?.lod_bias),
+        Prop::Custom => Value::Vector(world.get::<MeshRenderer>(entity)?.custom.to_vec()),
         Prop::LightColor => Value::Color(srgb(light()?.color.to_array()).map(round3)),
         Prop::LightAppearance => {
             let index = usize::from(light()?.temperature.is_some());
@@ -4701,6 +4712,13 @@ pub fn get(game: &Game, types: &ScriptTypes, entity: Entity, prop: &Prop) -> Opt
             Some(drawn) => drawn.glow,
             None => world.get::<ModelSource>(entity)?.0.glow,
         }),
+        Prop::ModelCustom => Value::Vector(
+            match world.get::<ModelRenderer>(entity) {
+                Some(drawn) => drawn.custom,
+                None => world.get::<ModelSource>(entity)?.0.custom,
+            }
+            .to_vec(),
+        ),
         Prop::ModelParts => Value::Fixed(world.get::<ModelRenderer>(entity)?.parts.len().to_string()),
         Prop::ModelShape(name) => Value::Number(voxear_engine::model_renderers::shape_weight(world, entity, name)),
         Prop::LightSoftness => Value::Number(light()?.softness),
@@ -6755,6 +6773,10 @@ fn set_component(world: &mut World, entity: Entity, prop: &Prop, value: Value) -
             voxear_engine::model_renderers::set_glow(world, entity, n);
             true
         }
+        (Prop::ModelCustom, Value::Vector(v)) if v.len() == 4 => {
+            voxear_engine::model_renderers::set_custom(world, entity, [v[0], v[1], v[2], v[3]]);
+            true
+        }
         (Prop::ModelShape(name), Value::Number(n)) => {
             voxear_engine::model_renderers::set_shape(world, entity, name, n);
             true
@@ -7197,6 +7219,9 @@ fn set_component(world: &mut World, entity: Entity, prop: &Prop, value: Value) -
             a.bus = if index == 1 { AudioBus::Music } else { AudioBus::Effects };
         }),
         (Prop::LodBias, Value::Number(n)) => with(world, entity, |r: &mut MeshRenderer| r.lod_bias = n.clamp(-8.0, 8.0)),
+        (Prop::Custom, Value::Vector(v)) if v.len() == 4 => {
+            with(world, entity, |r: &mut MeshRenderer| r.custom = voxear_render::gpu_custom([v[0], v[1], v[2], v[3]]))
+        }
         (Prop::LodMeasure, Value::Choice(index, _)) => with(world, entity, |group: &mut LodGroup| {
             group.set_measure(if index == 1 { LodMeasure::Distance } else { LodMeasure::ScreenSize });
         }),

@@ -297,6 +297,8 @@ struct Material
 
 static const uint STANDARD_SHADER = 0;
 static const uint MATERIAL_PROPERTIES = 16;
+// How many float4s of global values scripts can set for every custom shader to read (Buffers' shaderGlobals).
+static const uint SHADER_GLOBALS = 64;
 
 struct Instance
 {
@@ -336,6 +338,8 @@ struct Instance
     uint bonesBefore;
     uint skin;
     uint bonesFlags;
+    // Four numbers its Obj gives its material's custom shader (SurfaceInput.custom, VertexInput.custom).
+    float4 custom;
 };
 
 // An instance whose place in the list another Obj held last frame.
@@ -2910,6 +2914,9 @@ struct Buffers
     // The lights this view draws as glowing points far off, push.maxDraws of them in their own pass
     // (src/far_lights.rs, far_lights.slang).
     GpuFarLight* farLights;
+    // This frame's global shader values, SHADER_GLOBALS of them, which scripts set and every custom shader reads
+    // (custom.slang's shaderGlobal); null where none are.
+    float4* shaderGlobals;
 };
 
 static const uint PARTICLE_MOTION_TILE = 16;

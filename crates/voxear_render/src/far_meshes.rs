@@ -385,6 +385,8 @@ pub struct FarSection {
     pub material: MaterialHandle,
     /// As `ModelRenderer::gpu_tints`.
     pub tints: [u32; 3],
+    /// As `ModelRenderer::gpu_custom`.
+    pub custom: [f32; 4],
 }
 
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
@@ -531,6 +533,7 @@ pub(crate) fn choose(world: &World, camera: Vec3, uploaded: &[Vec<MeshHandle>]) 
                 mesh: mesh.0,
                 material: section.material.0,
                 tints: section.tints,
+                custom: section.custom,
                 ..GpuInstance::default()
             };
             choice.instances.push((instance, (index as u32) << 12 | at as u32));

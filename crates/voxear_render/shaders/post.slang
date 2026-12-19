@@ -360,6 +360,11 @@ float4 taaUpscaleFragment(PostOut input) : SV_Target
 {
     Frame* frame = push.frame;
     float2 drawnSize = float2(sizeOf(push.textures.x));
+    // How many output pixels a drawn one spans: samples are weighed by how far they fell from this pixel in output
+    // pixels, not drawn ones. Weighed by drawn pixels, each frame's colour here was a blur of its neighbours over
+    // about one and a half output pixels at three fifths' size, and the history built from those frames could not be
+    // sharper: a character close by, and the ivy on a wall, came out smeared.
+    float2 across = float2(sizeOf(push.textures.y)) / drawnSize;
     // Where this output pixel's middle lies among the drawn pixels.
     float2 at = input.uv * drawnSize;
     int2 base = int2(floor(at));
@@ -376,12 +381,14 @@ float4 taaUpscaleFragment(PostOut input) : SV_Target
         {
             int2 pixel = base + int2(x, y);
             float3 c = toYCoCg(compress(load(push.textures.x, pixel).rgb));
-            // Where the drawn pixel's sample fell, its jitter taken out.
+            // Where the drawn pixel's sample fell, its jitter taken out, in drawn pixels and in output ones. How
+            // much of this frame a pixel takes still goes by drawn pixels, so it keeps as much history as before.
             float2 offset = float2(pixel) + 0.5 - frame->jitter - at;
-            float weight = exp(-2.29 * dot(offset, offset));
+            float2 spread = offset * across;
+            float weight = exp(-2.29 * dot(spread, spread));
             sum += c * weight;
             weights += weight;
-            nearestWeight = max(nearestWeight, weight);
+            nearestWeight = max(nearestWeight, exp(-2.29 * dot(offset, offset)));
             first += c;
             second += c * c;
             float depth = load(push.textures.w, pixel).r;

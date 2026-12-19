@@ -1268,6 +1268,11 @@ Done:
   samples cover every output pixel. Depth of field and motion blur now run before TAA, as in Unreal, at the drawn
   size. On Hello at 1440p a frame takes 1.42 ms at 0.67 and 1.20 ms at 0.5, against 2.29 ms at full size.
   `vox render --render-scale` compares them.
+  - **Sharper below full size (2026-12-19).** The upscale's weights spread over drawn pixels, so at three fifths
+    each output pixel blurred over more than one and a half of its own: the zombie ruins at `balanced` looked soft
+    beside FSR at the same size. Now they spread over output pixels, while how much of the new frame is taken still
+    goes by the nearest drawn sample. A fine chequered wall at three fifths: sharpness 32.8 → 34.9 against 37.2 at
+    full size, and 8.1 → 5.1 apart from it on average. GPU test in `upscalers.rs`.
 - **Real-time voxel GI, first version:** `[post.global_illumination]`. A clipmap of three nested 64³ voxel grids
   round the camera, each with twice the last's voxel size, in two images used in turn. Each frame, after the
   opaque passes, compute passes shift last frame's voxels to the new origins and fade them, mark voxels where the

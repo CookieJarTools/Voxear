@@ -197,3 +197,95 @@ fn fsr_keeps_moving_sparks_where_they_are_rather_than_smearing_them() {
         "FSR shows the sparks as they are, neither lost nor smeared: {fsr} against {native}"
     );
 }
+
+/// A wall of small cubes, dark and light by turns, before the camera, and a
+/// bright cube rising slowly before it, as a damage number does, from below
+/// the middle of the view, `frames` frames after it set off; or the wall
+/// alone. Drawn as `quality` says, with Voxear's TAA.
+fn rising(renderer: &mut Renderer, quality: UpscaleQuality, frames: u32, riser: bool) -> Vec<u8> {
+    let anti_aliasing =
+        AntiAliasing { mode: AntiAliasingMode::Taa, quality: Some(quality), sharpness: 0.0, ..AntiAliasing::default() };
+    let mut post = PostProcess { anti_aliasing, ..PostProcess::neutral() };
+    post.ambient_occlusion.enabled = false;
+    post.contact_shadows.enabled = false;
+    post.reflections.enabled = false;
+    post.bloom.enabled = false;
+    let mut world = World::new();
+    world.spawn((Camera::default(), Transform::new(Vec3::new(0.0, 1.0, 0.0), Quat::IDENTITY, Vec3::ONE)));
+    let cube = renderer.primitive(Primitive::Cube).unwrap();
+    let dark = renderer.add_material(&MaterialDesc { base_color: [0.05, 0.04, 0.03, 1.0], ..MaterialDesc::default() });
+    let light = renderer.add_material(&MaterialDesc { base_color: [0.8, 0.7, 0.55, 1.0], ..MaterialDesc::default() });
+    let (dark, light) = (dark.unwrap(), light.unwrap());
+    for row in 0..28 {
+        for column in 0..48 {
+            let place = Vec3::new(-3.0 + column as f32 * 0.125, -0.75 + row as f32 * 0.125, 8.0);
+            let material = if (row + column) % 2 == 0 { dark } else { light };
+            world.spawn((MeshRenderer::new(cube, material), Transform::new(place, Quat::IDENTITY, Vec3::splat(0.125))));
+        }
+    }
+    let bright = MaterialDesc { base_color: [1.0; 4], emissive: [4.0; 3], ..MaterialDesc::default() };
+    let bright = renderer.add_material(&bright).unwrap();
+    let from = Vec3::new(0.0, 0.4, 6.0);
+    let mover = riser.then(|| {
+        world.spawn((MeshRenderer::new(cube, bright), Transform::new(from, Quat::IDENTITY, Vec3::splat(0.3))))
+    });
+    // A sun without shadows, so the cube leaves none of its own behind.
+    let sun = Quat::from_rotation_arc(Vec3::Z, Vec3::new(0.3, -0.6, 1.0).normalize());
+    let light = Light { shadows: false, ..Light::directional(Vec3::ONE, 2.5) };
+    world.spawn((light, Transform::new(Vec3::ZERO, sun, Vec3::ONE)));
+    world.insert_resource(post);
+    let mut time = 0.0;
+    // The wall settles first, then the cube rises a centimetre a frame.
+    for frame in 0..60 + frames {
+        if let Some(mover) = mover {
+            let risen = frame.saturating_sub(60) as f32 * 0.01;
+            world.get_mut::<Transform>(mover).unwrap().position = from + Vec3::Y * risen;
+        }
+        time += FRAME;
+        renderer.render(&world, time).expect("frame renders");
+    }
+    renderer.read_pixels().unwrap().2
+}
+
+/// The average difference per channel between two pictures within `area`,
+/// its left, top, right and bottom pixels.
+fn apart_in(a: &[u8], b: &[u8], [left, top, right, bottom]: [usize; 4]) -> f32 {
+    let mut total = 0i64;
+    for y in top..bottom {
+        let row = (y * SIZE.0 as usize + left) * 4..(y * SIZE.0 as usize + right) * 4;
+        total += a[row.clone()].iter().zip(&b[row]).map(|(a, b)| (i64::from(*a) - i64::from(*b)).abs()).sum::<i64>();
+    }
+    total as f32 / ((right - left) * (bottom - top) * 4) as f32
+}
+
+/// How sharp a picture is within `area`: the average difference between
+/// each pixel and the ones right of and below it, per channel.
+fn sharpness(pixels: &[u8], [left, top, right, bottom]: [usize; 4]) -> f32 {
+    let width = SIZE.0 as usize;
+    let at = |x: usize, y: usize, c: usize| f32::from(pixels[(y * width + x) * 4 + c]);
+    let mut total = 0.0;
+    for y in top..bottom {
+        for x in left..right {
+            for c in 0..3 {
+                total += (at(x, y, c) - at(x + 1, y, c)).abs() + (at(x, y, c) - at(x, y + 1, c)).abs();
+            }
+        }
+    }
+    total / ((right - left) * (bottom - top) * 3) as f32
+}
+
+#[test]
+fn voxears_own_upscale_from_three_fifths_keeps_fine_detail_nearly_as_sharp_as_full_size() {
+    let Some(mut renderer) = renderer() else { return };
+    let full = rising(&mut renderer, UpscaleQuality::Native, 30, false);
+    let balanced = rising(&mut renderer, UpscaleQuality::Balanced, 30, false);
+    keep("upscale voxear wall full size.png", &full);
+    keep("upscale voxear wall three fifths.png", &balanced);
+    // The wall's middle: squares five pixels across, under three as drawn at three fifths.
+    let wall = [240, 130, 400, 230];
+    let (full_sharp, sharp) = (sharpness(&full, wall), sharpness(&balanced, wall));
+    let from_full = apart_in(&full, &balanced, wall);
+    eprintln!("sharpness: {sharp:.2} at three fifths, {full_sharp:.2} full size; {from_full:.2} apart");
+    assert!(sharp > 0.92 * full_sharp, "fine detail stays sharp: {sharp} against {full_sharp} at full size");
+    assert!(from_full < 6.5, "and it is the wall's: {from_full} apart on average");
+}

@@ -29,13 +29,13 @@ lz4_flex.workspace = true
 zstd.workspace = true
 meshopt.workspace = true
 serde.workspace = true
+# Reads the names a glTF mesh gives its morph targets.
+serde_json.workspace = true
 toml.workspace = true
 toml_edit.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true
-# Reads the names a glTF mesh gives its morph targets.
-serde_json.workspace = true
 
 [dev-dependencies]
 voxear_core.workspace = true

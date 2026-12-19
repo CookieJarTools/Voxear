@@ -296,7 +296,7 @@ A lamp lights only what is within its **Range**. Past that, a real lamp still sh
 - **One way:** a spot light shows its point brightest from in front and dimly from behind; a rectangle or a disc, as a lit window, only from in front.
 - **By day** the points are still drawn, but against the daylight they barely show.
 
-In a world of blocks, every block that gives light, such as a torch, a lantern or lava, glows the same way in the world's **Light color**: blocks within four of each other glow as one point, as bright as their light added up, so a lava field glows as widely as it is.
+In a world of blocks, every block that gives light, such as a torch, a lantern or lava, glows the same way in the world's **Light color**: blocks within four of each other glow as one point, as bright as their light added up, so a lava field glows as widely as it is. A lantern, a torch or any block of parts too thin to draw far off still glows there, though the block itself is left out of the far ground.
 
 Turn a light's **Far glow** off for a lamp that should vanish when far off, such as a light inside a closed room:
 

@@ -1375,6 +1375,8 @@ smoke and particles, the **Far lights** pass draws each as six vertices added ov
   `light` by cubes of four a side (`ChunkMesh::glows`: the brightest's place and the light of all added), for the
   world's own chunks and its rings, a ring's chunk over the world's own columns left out; each is the world's glow
   colour times its light over 15, four times a block's area, reaching 15 blocks.
+  A far column lists its glows before its blocks of parts are turned to cubes or air (`far_block`), so a hanging
+  lantern dropped from the far ground keeps its glow.
 Settings: `[far_lights]` in Project Settings (`FarLightSettings`, `ProjectSettings.ChangeFarLights` in C#, the
 `far_lights` section of the editor's project settings calls) and each Light's `far_glow` (`Light.FarGlow`, the Far
 glow row, `far_glow` through `vox editor call`).

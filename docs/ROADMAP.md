@@ -4814,7 +4814,7 @@ placed can be moved or deleted and the ground comes back. The plan, with answers
   across and built on by hand anywhere (tested: made 20 km across, a block built 15 km out kept as the view leaves
   and comes back).
 
-## Far view (in progress)
+## Far view ✅ (done)
 
 Worlds that read to the horizon with no setup: what lies kilometres off keeps its shape, its lights and its depth, and
 the far detail levels do not show where they begin. The design is in [ARCHITECTURE.md](ARCHITECTURE.md) under Far
@@ -4829,8 +4829,9 @@ lights, Far shading and Distance haze.
   through `vox editor call` too. The pass costs 0.005 ms (least of 60 frames, 1080p, Greywater Basin at night with 540
   lamps). Tests: a lamp 300 m off glows, not with its far glow off or the project's setting off, not behind a wall;
   dimmer four times as far, brighter stronger; a chunk's glowing blocks gathered by cube; scene files and Light fields
-  keep the switch. Manual: Lights ▸ Lights far off. Not done: glowing blocks inside structures that a far ring builds
-  coarse are lost with the coarse blocks.
+  keep the switch. Manual: Lights ▸ Lights far off. A block of parts too thin to draw far off, as a hanging lantern,
+  is dropped from the far columns' blocks but keeps its glow there (test: lanterns hung near still glow from the
+  column drawn on past the world's own blocks once the camera is four columns off).
 - ~~**Distance haze under a gradient sky:**~~ done. The atmosphere's aerial perspective hazed far land, water, plants
   and particles, but a gradient sky, the default, hazed nothing. Now everything is hazed through one function under
   either sky: under a gradient one by the same air's extinction towards its horizon colour, set by the sky's Haze and
@@ -4859,8 +4860,12 @@ lights, Far shading and Distance haze.
   turned up drawn from above; the settings written, read back and kept in bounds. Manual: Lights ▸ Shadows far off.
   Not done: a small voxels world's ground is not in the map (its own far shadow stays); one height a column, so no
   overhangs.
-- **Far-view defaults:** a new world starts with its far rings, impostors, far grass, haze and far lights tuned to
-  work together.
+- ~~**Far-view defaults:**~~ done. A new endless world starts with its own blocks to 256 m, its rings to 16 km, the
+  haze closing in there, far lights to 20 km, far meshes from 300 m and far shading on. The Infinite World template's
+  villages hang lanterns in their houses' windows and under their wells' roofs, and its Lantern block, and the one
+  Starter Blocks makes, give light, so a village shows at night as warm points from 80 m to over 600 m off, where none
+  showed before. Test: every house and well of the template's villages holds a block that gives light. Manual: Block
+  Worlds, Blocks.
 
 ## M9 — Navigation, cameras and Timeline (in progress)
 

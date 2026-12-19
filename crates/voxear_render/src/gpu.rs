@@ -152,7 +152,7 @@ pub const STANDARD_SHADER: u32 = 0;
 /// shader, each property one.
 pub const MATERIAL_PROPERTIES: usize = 16;
 /// How many `float4`s of global values scripts can set for every custom
-/// shader to read (see `Renderer::set_shader_globals`).
+/// shader to read (see `ShaderGlobalValues`).
 pub const SHADER_GLOBALS: usize = 64;
 
 #[repr(C)]
@@ -1530,7 +1530,7 @@ pub struct GpuBuffers {
     pub far_lights: u64,
     /// This frame's global shader values, `SHADER_GLOBALS` of them, which
     /// scripts set and every custom shader reads; 0 where none are (see
-    /// `Renderer::set_shader_globals`).
+    /// `ShaderGlobalValues`).
     pub shader_globals: u64,
 }
 

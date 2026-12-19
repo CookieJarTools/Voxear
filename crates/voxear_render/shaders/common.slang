@@ -2915,7 +2915,7 @@ struct Buffers
     // (src/far_lights.rs, far_lights.slang).
     GpuFarLight* farLights;
     // This frame's global shader values, SHADER_GLOBALS of them, which scripts set and every custom shader reads
-    // (custom.slang's shaderGlobal); null where none are.
+    // (read through each [Globals] struct's now()); null where none are.
     float4* shaderGlobals;
 };
 

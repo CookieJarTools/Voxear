@@ -258,6 +258,34 @@ fn apart_in(a: &[u8], b: &[u8], [left, top, right, bottom]: [usize; 4]) -> f32 {
     total as f32 / ((right - left) * (bottom - top) * 4) as f32
 }
 
+#[test]
+fn taa_leaves_no_ghost_where_something_moving_on_its_own_has_moved_off() {
+    let Some(mut renderer) = renderer() else { return };
+    for (quality, name) in [(UpscaleQuality::Native, "full size"), (UpscaleQuality::Balanced, "three fifths")] {
+        let wall = rising(&mut renderer, quality, 45, false);
+        let start = rising(&mut renderer, quality, 1, true);
+        let risen = rising(&mut renderer, quality, 45, true);
+        keep(&format!("taa rising {name} start.png"), &start);
+        keep(&format!("taa rising {name} risen.png"), &risen);
+        // Where the cube stood as it set off: where the first frame is brighter than the wall alone.
+        let (width, height) = (SIZE.0 as usize, SIZE.1 as usize);
+        let differs = |x: usize, y: usize| {
+            (0..3).all(|c| i32::from(start[(y * width + x) * 4 + c]) > i32::from(wall[(y * width + x) * 4 + c]) + 60)
+        };
+        let marked: Vec<(usize, usize)> =
+            (0..height).flat_map(|y| (0..width).map(move |x| (x, y))).filter(|&(x, y)| differs(x, y)).collect();
+        assert!(!marked.is_empty(), "the cube shows as it sets off ({name})");
+        let left = marked.iter().map(|at| at.0).min().unwrap();
+        let right = marked.iter().map(|at| at.0).max().unwrap() + 1;
+        let top = marked.iter().map(|at| at.1).min().unwrap();
+        let bottom = marked.iter().map(|at| at.1).max().unwrap() + 1;
+        let (left_behind, elsewhere) =
+            (apart_in(&risen, &wall, [left, top, right, bottom]), apart_in(&risen, &wall, [0, 0, width / 4, height]));
+        eprintln!("{name}: where it set off {left_behind:.2} from the wall alone, elsewhere {elsewhere:.2}");
+        assert!(left_behind < elsewhere + 3.0, "{name}: no ghost where it set off: {left_behind} against {elsewhere}");
+    }
+}
+
 /// How sharp a picture is within `area`: the average difference between
 /// each pixel and the ones right of and below it, per channel.
 fn sharpness(pixels: &[u8], [left, top, right, bottom]: [usize; 4]) -> f32 {

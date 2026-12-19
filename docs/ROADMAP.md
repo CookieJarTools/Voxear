@@ -1273,6 +1273,12 @@ Done:
     beside FSR at the same size. Now they spread over output pixels, while how much of the new frame is taken still
     goes by the nearest drawn sample. A fine chequered wall at three fifths: sharpness 32.8 → 34.9 against 37.2 at
     full size, and 8.1 → 5.1 apart from it on average. GPU test in `upscalers.rs`.
+  - **No ghost where something moved off (2026-12-19).** Something moving on its own, as a damage number rising
+    over a wall, left a grey copy of itself behind for half a second: the wall it uncovered kept the number's history
+    within the wide box a still picture gets. TAA now marks in its history's alpha where a pixel moved on its own,
+    fading over ten frames or so; a marked pixel that has stopped moving takes a narrow box and keeps less history
+    until the mark fades. Leaves swaying on their own still move, and are not taken for it. A cube rising over a
+    chequered wall: what it leaves behind 11.2 → 0.8 at full size (0.3 elsewhere). GPU test in `upscalers.rs`.
 - **Real-time voxel GI, first version:** `[post.global_illumination]`. A clipmap of three nested 64³ voxel grids
   round the camera, each with twice the last's voxel size, in two images used in turn. Each frame, after the
   opaque passes, compute passes shift last frame's voxels to the new origins and fade them, mark voxels where the

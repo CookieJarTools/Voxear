@@ -285,6 +285,36 @@ float particleMotionAt(Frame* frame, int2 pixel)
     return at < PARTICLE_MOTION_TILES ? float(buffers()->particleMotion[at]) / 255.0 : 0.0;
 }
 
+// Where something moved on its own across a pixel, its history holds it; once it has moved off, the pixel shows what
+// stands still behind it, and that still pixel's wide box kept the old colour as a ghost: a damage number rising left a
+// grey copy of itself on the wall below it for half a second. TAA marks in its history's alpha how much a pixel moved
+// on its own, fading over ten frames or so after; a pixel whose history is marked and which hardly moves on its own now
+// is one just uncovered, and takes a narrow box and keeps less of its history until the mark has faded. Leaves swaying
+// by a fraction of a pixel still move on their own, a little more one frame than the next, and are not taken for it.
+static const float UNCOVERED_KEEP = 0.5;
+static const float UNCOVERED_CLIP = 0.75;
+// How much of its mark a pixel's history keeps each frame.
+static const float MARK_FADE = 0.85;
+
+// How much a pixel moves on its own, `own` pixels a frame, as TAA marks it in its history.
+float movedMark(float own)
+{
+    return saturate(own / OWN_MOTION_PIXELS);
+}
+
+// How much a pixel was just uncovered, from its history's mark and how much it moves on its own now: in full for the
+// first four frames or so after something moved off it, none after ten.
+float uncoveredBy(float was, float moving)
+{
+    return saturate((was - 0.2) / 0.4) * saturate(1.0 - moving * 4.0);
+}
+
+// What a pixel marks in its history: how much it moves on its own now, or its history's mark, fading.
+float markOf(float moving, float was)
+{
+    return max(moving, was * MARK_FADE);
+}
+
 float historyClip(float depth, float own, float speed)
 {
     float still = (1.0 - saturate(own / OWN_MOTION_PIXELS)) * (1.0 - saturate(speed / HISTORY_CLIP_SPEED));
@@ -321,32 +351,32 @@ float4 taaFragment(PostOut input) : SV_Target
             nearest = max(nearest, depth);
         }
     }
-    if (frame->taaReset != 0)
-    {
-        return float4(expand(fromYCoCg(centre)), 1.0);
-    }
-
     float2 velocity = load(push.textures.z, pixel + nearestOffset).xy;
+    float2 size = float2(frame->viewport);
+    float own = ownMotion(frame, pixel + nearestOffset, size, velocity, nearest);
+    float moving = movedMark(own);
     float2 historyUv = input.uv - velocity;
-    if (any(historyUv < 0.0) || any(historyUv > 1.0))
+    if (frame->taaReset != 0 || any(historyUv < 0.0) || any(historyUv > 1.0))
     {
-        return float4(expand(fromYCoCg(centre)), 1.0);
+        return float4(expand(fromYCoCg(centre)), moving);
     }
 
     float3 mean = first / 9.0;
     float3 deviation = sqrt(max(second / 9.0 - mean * mean, 0.0));
-    float3 history = toYCoCg(compress(sampleHistory(push.textures.y, historyUv, float2(frame->viewport))));
-    float2 size = float2(frame->viewport);
+    float3 history = toYCoCg(compress(sampleHistory(push.textures.y, historyUv, size)));
+    float was = sampleLinear(push.textures.y, historyUv).a;
+    float uncovered = uncoveredBy(was, moving);
     float speed = length(velocity * size);
-    float own = ownMotion(frame, pixel + nearestOffset, size, velocity, nearest);
     float sparks = particleMotionAt(frame, pixel);
-    float clip = lerp(historyClip(nearest, own, speed), PARTICLE_MOTION_CLIP, sparks);
+    float clip = lerp(historyClip(nearest, own, speed), UNCOVERED_CLIP, uncovered);
+    clip = lerp(clip, PARTICLE_MOTION_CLIP, sparks);
     history = clipToBox(history, mean - clip * deviation, mean + clip * deviation);
 
-    // Keep less history when things move fast, so motion stays crisp, and where they move on their own.
+    // Keep less history when things move fast, so motion stays crisp, where they move on their own, and where they
+    // just moved off.
     float keep = frame->post.taaHistory * lerp(1.0, 0.8, saturate(speed / 32.0)) * mirrorKeep(frame, pixel);
-    keep *= ownMotionKeep(own) * lerp(1.0, PARTICLE_MOTION_KEEP, sparks);
-    return float4(expand(fromYCoCg(lerp(centre, history, keep))), 1.0);
+    keep *= ownMotionKeep(own) * lerp(1.0, PARTICLE_MOTION_KEEP, sparks) * lerp(1.0, UNCOVERED_KEEP, uncovered);
+    return float4(expand(fromYCoCg(lerp(centre, history, keep))), markOf(moving, was));
 }
 
 // TAA that upscales: the scene drawn smaller than the output, each output
@@ -397,32 +427,31 @@ float4 taaUpscaleFragment(PostOut input) : SV_Target
         }
     }
     float3 current = sum / max(weights, 1e-5);
-    if (frame->taaReset != 0)
-    {
-        return float4(expand(fromYCoCg(current)), 1.0);
-    }
-
     float2 velocity = load(push.textures.z, nearestPixel).xy;
+    float own = ownMotion(frame, nearestPixel, drawnSize, velocity, nearest);
+    float moving = movedMark(own);
     float2 historyUv = input.uv - velocity;
-    if (any(historyUv < 0.0) || any(historyUv > 1.0))
+    if (frame->taaReset != 0 || any(historyUv < 0.0) || any(historyUv > 1.0))
     {
-        return float4(expand(fromYCoCg(current)), 1.0);
+        return float4(expand(fromYCoCg(current)), moving);
     }
     float3 mean = first / 9.0;
     float3 deviation = sqrt(max(second / 9.0 - mean * mean, 0.0));
     float2 outputSize = float2(sizeOf(push.textures.y));
     float3 history = toYCoCg(compress(sampleHistory(push.textures.y, historyUv, outputSize)));
+    float was = sampleLinear(push.textures.y, historyUv).a;
+    float uncovered = uncoveredBy(was, moving);
     float speed = length(velocity * outputSize);
-    float own = ownMotion(frame, nearestPixel, drawnSize, velocity, nearest);
     float sparks = particleMotionAt(frame, nearestPixel);
-    float clip = lerp(historyClip(nearest, own, speed), PARTICLE_MOTION_CLIP, sparks);
+    float clip = lerp(historyClip(nearest, own, speed), UNCOVERED_CLIP, uncovered);
+    clip = lerp(clip, PARTICLE_MOTION_CLIP, sparks);
     history = clipToBox(history, mean - clip * deviation, mean + clip * deviation);
 
     float keep = frame->post.taaHistory * lerp(1.0, 0.8, saturate(speed / 32.0)) * mirrorKeep(frame, mirrorPixel(frame, input.uv));
-    keep *= ownMotionKeep(own) * lerp(1.0, PARTICLE_MOTION_KEEP, sparks);
+    keep *= ownMotionKeep(own) * lerp(1.0, PARTICLE_MOTION_KEEP, sparks) * lerp(1.0, UNCOVERED_KEEP, uncovered);
     // A sample right on the pixel counts in full; one a pixel away, hardly.
     float fresh = (1.0 - keep) * nearestWeight;
-    return float4(expand(fromYCoCg(lerp(history, current, fresh))), 1.0);
+    return float4(expand(fromYCoCg(lerp(history, current, fresh))), markOf(moving, was));
 }
 
 // ---------------------------------------------------------------- Depth of field

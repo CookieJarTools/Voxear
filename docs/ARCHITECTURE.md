@@ -5297,7 +5297,10 @@ does not hide it, so leaves keep their faces against leaves and a trunk keeps it
 the sights between a chunk's sides use `hides` too. Drawing needs no second pass or pipeline: `blocks.slang` reads
 the face's surface's material and discards under its cutoff inside `terrainShading`, which the depth pass and the
 shaded pass both call, so the two agree. The shadow pass has a fragment stage of its own for it
-(`blockShadowFragment`), which returns at once for a face that is not cut out and else samples the same picture.
+(`blockShadowFragment`), which returns at once for a face that is not cut out and else samples the same picture. A far ring's
+faces are made with such blocks hiding what is behind them (`blocks::ring_faces`; their light still passes them), so a
+crown there is its outside alone: so far off a leaf picture's clear parts are under a pixel, and the faces within
+were never seen but were drawn, about 1.5 ms of the depth pass over a wood. Blocks whose faces join keep theirs.
 
 **Dungeons.** A structure with a `[dungeon]` section (`voxear_terrain::blocks::dungeon`) is planned once for each
 site and kept, by a key of its settings, the generator, the world's corner and lowest block and the site

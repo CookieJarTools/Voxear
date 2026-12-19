@@ -267,6 +267,18 @@ pub fn far_faces(faces: &[BlockFaces]) -> Vec<BlockFaces> {
         .collect()
 }
 
+/// A world's blocks as its far rings' faces are made from them (see
+/// `stream`): as [`far_faces`] has them, and a block cut out, as leaves
+/// are, hiding what is behind it as ground does, so a crown is its outside
+/// alone. So far off the clear parts of a leaf's picture are smaller than a
+/// pixel: no face within a crown was seen, though each was drawn. A block
+/// whose faces join, as panes of glass do, is seen through still.
+pub fn ring_faces(faces: &[BlockFaces]) -> Vec<BlockFaces> {
+    let solid = |kind: &BlockFaces| kind.see_through && !kind.water && kind.connects == 0;
+    let solid_or_not = |kind: BlockFaces| if solid(&kind) { BlockFaces { see_through: false, ..kind } } else { kind };
+    far_faces(faces).into_iter().map(solid_or_not).collect()
+}
+
 /// Block `block` as a world's far rings hold it: air for a block of parts
 /// that is too thin to see from so far, as a lever, a pane or a door is.
 pub fn far_block(faces: &[BlockFaces], block: BlockId) -> BlockId {
@@ -1367,6 +1379,17 @@ pub fn ground_top(blocks: &BlockMap, faces: &[BlockFaces], at: [i32; 3], (x, z):
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_far_ring_draws_leaves_as_solid_and_glass_and_water_as_they_are() {
+        let leaves = BlockFaces { see_through: true, ..BlockFaces::new(3, 3, 3) };
+        let glass = BlockFaces { see_through: true, connects: 7, ..BlockFaces::new(4, 4, 4) };
+        let faces = [BlockFaces::default(), BlockFaces::new(1, 1, 1), leaves, glass, BlockFaces::water(0)];
+        let ring = ring_faces(&faces);
+        let seen_through: Vec<bool> = ring.iter().map(|kind| kind.see_through).collect();
+        assert_eq!(seen_through, [false, false, false, true, faces[4].see_through]);
+        assert!(ring[4].water);
+    }
 
     #[test]
     fn a_ray_meets_a_slab_on_its_top_and_passes_its_empty_half_and_the_ground_on_it_is_half_a_block_down() {

@@ -27,6 +27,8 @@
 //! where it meets air, water or another block seen through, its own kind
 //! too, so a crown of leaves is leaves all the way in. It is ground in
 //! every other way: it closes corners in, and is stood on.
+//! A far ring's faces are made with it hiding what is behind it
+//! (`blocks::ring_faces`), so there a crown is its outside alone.
 //!
 //! A block with faces that join (`BlockFaces::connects`), as panes of glass
 //! do, shows no face towards another of its kind, seen through or not, and

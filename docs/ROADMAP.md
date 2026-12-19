@@ -3828,10 +3828,14 @@ is worked out on the CPU, the same on every machine; drawing, culling and erosio
     lit pass, lighting the blocks past 160 m is 2.7 ms and the sun's soft shadow 1.9 ms. Now the sun's shadows'
     reach is looked up once, and not where a face is shaded, and where a pixel is wider than the soft edge the
     shadow is one filtered tap: lit blocks 8.1 → 7.2 ms on High and 9.7 → 9.0 on Ultra, the frame 15.2 → 14.1-14.6
-    and 18.3 → 17.5. Still far from 144 fps (6.9 ms): what is left is near triangles in the depth pass (leaves are
-    leaves all the way in, every face between two leaf blocks drawn and cut out) and the lit pass's per-pixel cost;
-    a leaf's light through it read in one tap and contact shadows left out gained nothing measurable, the clouds'
-    shadow left out 0.2 ms.
+    and 18.3 → 17.5. The faces between leaf blocks were most of the depth pass, and most of them in the far rings,
+    where a leaf picture's clear parts are under a pixel: there a crown is now meshed as its outside alone, its light
+    still through it. Depth first 4.7 → 3.2 ms on High and 5.9 → 4.3 on Ultra, the frame 14.4-14.9 → 12.2-13.1 and
+    17.2-18.2 → 14.9-15.0, the picture the same close up. Still short of 144 fps (6.9 ms): what is left is the lit
+    pass's per-pixel cost (lighting past 160 m 2.7 ms on Ultra, the sun's soft shadow 1.9) and the depth pass's
+    remaining triangles. Crowns solid near too gained 0.2-0.7 ms more but would show sky through a near crown's gaps,
+    so it is not done; a leaf's light through it read in one tap and contact shadows left out gained nothing
+    measurable, the clouds' shadow left out 0.2 ms.
   - ~~**Biome tints:**~~ done: a block's new **Tint** (None, Grass, Grass Top, Foliage) has its colour take the
     biome it stands in, from each biome's new grass and foliage tints, fading from one biome's to the next: the
     generator's biomes on a lattice every 4 blocks, each point averaged with those 3 each way round it

@@ -1614,6 +1614,8 @@ impl BlockStreamer {
                             alone.put_chunk(*key, chunk.clone());
                         }
                         let far = if any_part { super::far_faces(&making.faces) } else { making.faces.to_vec() };
+                        // A ring's faces with its leaves solid; its light still through them.
+                        let drawn = if level > 0 { super::ring_faces(&making.faces) } else { far.clone() };
                         // Its light from its own blocks alone, the columns beside it taken to be open sky.
                         let lit = match (making.file.smooth, heights(&alone)) {
                             (false, Some(heights)) => Some(light_column(&alone, &far, at, heights).1),
@@ -1623,7 +1625,7 @@ impl BlockStreamer {
                             .iter()
                             .map(|(key, _)| {
                                 let light = lit.as_ref().map(|lit| lit as &dyn LightAt);
-                                let mesh = mesh_lit(&alone, *key, &far, making.file.smooth, &|c| c == at, light);
+                                let mesh = mesh_lit(&alone, *key, &drawn, making.file.smooth, &|c| c == at, light);
                                 (*key, mesh)
                             })
                             .collect()

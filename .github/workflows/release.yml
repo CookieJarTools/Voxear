@@ -2,8 +2,8 @@
 #
 # Run it from the Actions tab: Release, then Run workflow. It picks the next free version itself: a nightly is
 # today's (`<version>-nightly.<YYYYMMDD>`, then `.2`, `.3` for more the same day), a beta the next `-beta.N`, and a
-# stable the plain version. The version comes from the roadmap (`tools/milestone-version.py`: 0.<milestones done>,
-# 1.0 once M12 is done); give one only to choose it. Both platforms are packaged with `voxear-dist` under one
+# stable the plain version. The version comes from the roadmap (`tools/milestone-version.py`: 0.<N> once M0 to M<N>
+# are all done, 1.0 once M12 is); give one only to choose it. Both platforms are packaged with `voxear-dist` under one
 # version, and their archives are kept as this run's artifacts. Publish is ticked unless you untick it: untick it to
 # build without releasing, and the archives can then be signed and listed by hand with the launcher repository's
 # `voxear-release engine add`.
@@ -70,7 +70,7 @@ jobs:
           VERSION: ${{ inputs.version }}
           GH_TOKEN: ${{ secrets.VOXEAR_RELEASES_TOKEN || github.token }}
         run: |
-          # 0.<milestones done>.<patch> from the roadmap, 1.0 once M12 is done (tools/milestone-version.py).
+          # 0.<N>.<patch> once M0 to M<N> are all done on the roadmap, 1.0 once M12 is (tools/milestone-version.py).
           base=$(python3 tools/milestone-version.py)
           python3 tools/milestone-version.py --check || echo "::warning::Cargo.toml's version is behind the roadmap's $base"
           # The versions already published, so a run left to choose takes the next free one.

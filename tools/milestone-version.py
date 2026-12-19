@@ -5,10 +5,11 @@
     tools/milestone-version.py --check   # fails when Cargo.toml's version differs
     tools/milestone-version.py --write   # sets it in Cargo.toml and Cargo.lock
 
-Until M12 is done the version is 0.<milestones done>.<patch>, counting M0 to M12 headings marked done (✅).
-Once M12 is done it is 1.0.<patch>. The patch is kept while the minor stays the same and goes back to 0 when it
-moves, so a stable release between milestones can still raise it by hand. Nightlies and betas add their own tag
-after it (see .github/workflows/release.yml).
+The version is 0.<N>.<patch>, where M<N> is the last milestone that is done (✅) with every milestone before it
+done too: finishing M9 while M8 is open leaves it where it was. A milestone marked continuous (the editor, M3) is
+never finished and does not hold it back. Once M12 is done that way it is 1.0.<patch>. The patch is kept while
+the minor stays the same and goes back to 0 when it moves, so a stable release between milestones can still raise
+it by hand. Nightlies and betas add their own tag after it (see .github/workflows/release.yml).
 """
 
 import argparse
@@ -26,13 +27,18 @@ HEADING = re.compile(r"^## M(\d+) — .*$", re.MULTILINE)
 WORKSPACE_VERSION = re.compile(r'^(\[workspace\.package\]\n(?:.*\n)*?version = ")([^"]+)(")', re.MULTILINE)
 
 
-def done_milestones() -> list[int]:
-    done = []
-    for match in HEADING.finditer(ROADMAP.read_text(encoding="utf-8")):
-        number = int(match.group(1))
-        if number <= LAST and "✅" in match.group(0):
-            done.append(number)
-    return done
+def done_in_order() -> int:
+    """The last milestone done with every one before it done, or -1."""
+    headings = {int(m.group(1)): m.group(0) for m in HEADING.finditer(ROADMAP.read_text(encoding="utf-8"))}
+    last = -1
+    for number in range(LAST + 1):
+        heading = headings.get(number, "")
+        if "(continuous)" in heading:
+            continue
+        if "✅" not in heading:
+            break
+        last = number
+    return last
 
 
 def current() -> str:
@@ -43,8 +49,8 @@ def current() -> str:
 
 
 def wanted(now: str) -> str:
-    done = done_milestones()
-    major, minor = (1, 0) if LAST in done else (0, len(done))
+    done = done_in_order()
+    major, minor = (1, 0) if done == LAST else (0, max(done, 0))
     parts = now.split("-")[0].split(".")
     same = len(parts) == 3 and parts[0] == str(major) and parts[1] == str(minor)
     patch = parts[2] if same else "0"

@@ -190,6 +190,8 @@ pub struct NavAgentState {
     /// What the way was found in, to notice a change on it.
     found: Option<Found>,
     asked: Option<Asked>,
+    /// A way over voxel ground being looked for, on navigation's threads.
+    asked_way: Option<AskedWay>,
     /// Where the way asked for goes, as a block of its world.
     asked_to: Option<[i32; 3]>,
     search_in: f32,
@@ -238,7 +240,7 @@ pub fn open_doors(world: &mut World, content: &mut crate::Content) {
 impl NavAgentState {
     /// Whether a way is being looked for.
     pub fn pending(&self) -> bool {
-        self.asked.is_some()
+        self.asked.is_some() || self.asked_way.is_some()
     }
 
     /// Whether it has a way to walk.
@@ -271,6 +273,22 @@ struct Asked(Arc<Job<FoundPath>>, u32);
 impl std::fmt::Debug for Asked {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("Asked")
+    }
+}
+
+/// A search over voxel ground asked for, where to, and how many steps it
+/// has been waited for.
+#[derive(Clone)]
+struct AskedWay(Arc<Job<Option<crate::voxel_ways::VoxelWay>>>, Vec3, u32);
+
+/// How many steps a search over voxel ground waits for navigation's threads
+/// before it is done on the main thread: one may look at tens of thousands
+/// of places, so the main thread takes it only when they are kept busy.
+const WAYS_WAIT: u32 = 30;
+
+impl std::fmt::Debug for AskedWay {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("AskedWay")
     }
 }
 
@@ -614,7 +632,7 @@ pub fn step_agents(world: &mut World, delta: f32) {
             plan_mesh(world, &agent, &mut state, mesh, *offset, dimension, &portals, layer, at, delta, &mut budget);
         } else if voxel_ground.contains(&dimension) {
             // On an endless Voxel Volume's ground: by the ways found over it (see `voxel_ways`).
-            plan_voxels(world, &agent, &mut state, (at, dimension, layer), (height, radius), delta);
+            plan_voxels(world, &agent, &mut state, (at, dimension, layer), (height, radius), delta, &mut budget);
         } else {
             state.wanted = Vec3::ZERO;
         }
@@ -1024,6 +1042,13 @@ fn plan_mesh(
 /// Plans an agent's way over an endless Voxel Volume's ground, by the
 /// world's [`crate::voxel_ways::VoxelWays`]: asked again when it is sent
 /// elsewhere, and every so often on the way. It goes round other agents.
+///
+/// The search is done on navigation's threads, as many begun a step as the
+/// budget allows, and taken once done; until then the agent walks the way
+/// it had, or straight for where it is sent. A shot that sets a whole
+/// horde after the player so asks for their ways over a few steps, not all
+/// in one.
+#[allow(clippy::too_many_arguments)]
 fn plan_voxels(
     world: &World,
     agent: &NavAgent,
@@ -1031,27 +1056,26 @@ fn plan_voxels(
     (at, dimension, layer): (Vec3, DimensionId, u8),
     (height, radius): (f32, f32),
     delta: f32,
+    budget: &mut Budget,
 ) {
     let asked_before = state.planned_for;
     state.planned_for = agent.destination.filter(|_| !agent.stopped);
     let Some(destination) = state.planned_for else {
-        state.corners.clear();
+        (state.corners, state.asked_way) = (Vec::new(), None);
         (state.wanted, state.arrived, state.status) = (Vec3::ZERO, true, PathStatus::None);
         return;
     };
-    state.search_in -= delta;
-    if asked_before != Some(destination) || state.search_in <= 0.0 || state.corners.is_empty() {
-        state.search_in = SEARCH_EVERY;
-        let walker = crate::voxel_ways::VoxelWalker {
-            height,
-            radius,
-            swims: agent.swims,
-            jumps: agent.jumps,
-            climbs: agent.climbs,
-            layer,
-            agent_type: agent.agent_type,
-        };
-        let found = crate::voxel_ways::finder(world).way(world, dimension, at, destination, &walker);
+    // The way asked for: done by now on a thread, or done here once the threads have kept it waiting a while.
+    let taken = state.asked_way.take().and_then(|AskedWay(job, to, waited)| {
+        let here = !job.is_done() && !job.is_begun() && waited >= WAYS_WAIT && budget.taken_here > 0;
+        if !job.is_done() && !here {
+            state.asked_way = Some(AskedWay(job, to, waited + 1));
+            return None;
+        }
+        budget.taken_here -= usize::from(here);
+        Some((job.take().flatten(), to))
+    });
+    if let Some((found, to)) = taken {
         let (corners, status, jumps, links) = match found {
             Some(way) if way.corners.len() >= 2 => {
                 let status = if way.complete { PathStatus::Complete } else { PathStatus::Partial };
@@ -1065,6 +1089,32 @@ fn plan_voxels(
         state.cost = corners.windows(2).map(|pair| pair[0].distance(pair[1])).sum();
         (state.jumps, state.doors, state.links) = (jumps, Vec::new(), links);
         (state.corners, state.next, state.status) = (corners, 1, status);
+        // Found for where it was sent before: asked for again below.
+        if to != destination {
+            state.search_in = 0.0;
+        }
+    }
+    state.search_in -= delta;
+    let moved = asked_before != Some(destination);
+    let wanted = moved || state.search_in <= 0.0 || state.corners.is_empty();
+    if state.asked_way.is_none() && wanted && budget.asked > 0 {
+        budget.asked -= 1;
+        state.search_in = SEARCH_EVERY;
+        let walker = crate::voxel_ways::VoxelWalker {
+            height,
+            radius,
+            swims: agent.swims,
+            jumps: agent.jumps,
+            climbs: agent.climbs,
+            layer,
+            agent_type: agent.agent_type,
+        };
+        let search = crate::voxel_ways::finder(world).search(world, dimension, at, destination, &walker);
+        state.asked_way = Some(AskedWay(Job::start(search), destination, 0));
+    }
+    // Sent somewhere new and its way not found yet: straight for it meanwhile, from where it stands.
+    if state.corners.is_empty() || moved && state.asked_way.is_some() && state.status == PathStatus::None {
+        (state.corners, state.next) = (vec![at, destination], 1);
     }
     let steering = Steering {
         speed: agent.speed,
@@ -1077,8 +1127,11 @@ fn plan_voxels(
     state.next = steer::next_corner(at, &corners, state.next.max(1).min(corners.len() - 1), &steering);
     let wanted = steer::wanted(at, &corners, state.next, &steering);
     state.wanted = Vec3::new(wanted.x, 0.0, wanted.y);
+    // Not there while the way it walks still leads where it was sent before.
+    let leads_there = corners.last().is_some_and(|end| steer::flat(*end - destination).length() < 0.5);
     state.arrived = steer::remaining(at, &corners, state.next) <= agent.stopping_distance + 0.15
-        && matches!(state.status, PathStatus::Complete | PathStatus::None);
+        && matches!(state.status, PathStatus::Complete | PathStatus::None)
+        && (state.asked_way.is_none() || leads_there);
 }
 
 /// Moves an agent by the velocity chosen for it, as it moves, and keeps

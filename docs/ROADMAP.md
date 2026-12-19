@@ -5020,6 +5020,13 @@ lights, Far shading and Distance haze.
     blocks (tests: through an L of tunnel underground, over a ladder across a wall, out to sea from an island's shore).
     Tests: ways round a wall and round its other end once that is shut, round a pit, a mob walking round a
     wall on a generator's hills.
+    Searches over voxel ground are done on navigation's threads, as many begun a step as **Searches a Step**
+    allows, the agent walking its last way meanwhile (`VoxelWays::search`); a search waits half a second for the
+    threads before the main thread takes it. Each was done on the main thread when asked for, and a shot that set
+    a horde after the player asked for them all in one step: CubeGame's Zombie Ruins, the editor playing with
+    zombies shot every 3 s, Nav Agents worst 48.5 → 0.72 ms, 99th in 100 19.3 → 0.18 ms, frames over 10 ms
+    152 → 0 (`tools/cubegame-perf.py --shoot --watch "Nav Agents"`). Test: a flock of 24 sent at once has its
+    ways found off the game's thread and gets there.
 - Crowds: hundreds of characters near and thousands in the world, in stages (the research, measured limits and
   the plan: `docs/research/crowds.md`):
   - [x] **Box characters posed by their bones where they are drawn.** A skinned mesh whose every vertex is bound

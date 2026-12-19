@@ -5,6 +5,7 @@
     tools/cubegame-perf.py --vox ... --only editor --level "Greywater Basin"
     tools/cubegame-perf.py --vox ... --save before.json
     tools/cubegame-perf.py --vox ... --compare before.json              # the same table beside the earlier run
+    tools/cubegame-perf.py --vox ... --shoot --watch "Nav Agents"       # zombies shot too; one sample's worst frames
 
 Each level is measured twice: as the game draws it (`vox render --profile-out`, 1080p) and as the editor plays it (a
 headless `vox editor serve`, the Profiler's frames read for a while). The project is copied first, without its kept
@@ -65,18 +66,60 @@ public sealed class PerfHunt : Behaviour
 		since = 0f;
 		Noises.Make(player.WorldPosition, 200f);
 		var zombies = Shootables.All.OfType<Zombie>().Where(zombie => !zombie.Down).Select(zombie => Vector3.Distance(zombie.Obj.WorldPosition, player.WorldPosition)).ToList();
-		Log.Info($"perf hunt: {Time.Elapsed:F0} s, {zombies.Count} zombies walking, {zombies.Count(d => d < 10f)} within 10 m, {zombies.Count(d => d < 40f)} within 40 m");
+		var nearest = zombies.Count > 0 ? zombies.Min() : float.NaN;
+		Log.Info($"perf hunt: {Time.Elapsed:F0} s, {zombies.Count} zombies walking, {zombies.Count(d => d < 10f)} within 10 m, {zombies.Count(d => d < 40f)} within 40 m, the nearest {nearest:F0} m off");
 	}
 }
 """
 HUNT_OBJ = '\n[[obj]]\nid = 9001\nname = "Perf Hunt"\nbehaviours = ["CubeGame.PerfShots.PerfHunt"]\n'
+
+SHOOT = """using System.Linq;
+using System.Numerics;
+using CubeGame.Guns.Rules;
+using CubeGame.Zombies;
+using Voxear;
+
+namespace CubeGame.PerfShots;
+
+/// <summary>Performance runs only (tools/cubegame-perf.py --shoot): every few seconds a shot at the nearest zombie
+/// standing within 60 m of the player, as the player's gun lands one, which sets its horde hunting.</summary>
+public sealed class PerfShoot : Behaviour
+{
+	private float since;
+
+	protected override void Update()
+	{
+		since += Time.Delta;
+		var player = Obj.Find("Player");
+		var every = float.TryParse(System.Environment.GetEnvironmentVariable("PERF_SHOOT_EVERY"), out var set) ? set : 3f;
+		if (since < every || !player.IsValid)
+		{
+			return;
+		}
+
+		since = 0f;
+		var at = player.WorldPosition;
+		var zombie = Shootables.All.OfType<Zombie>().Where(zombie => !zombie.Down)
+			.Where(zombie => Vector3.Distance(zombie.Obj.WorldPosition, at) < 60f)
+			.MinBy(zombie => Vector3.Distance(zombie.Obj.WorldPosition, at));
+		if (zombie is null)
+		{
+			return;
+		}
+
+		zombie.Hit(zombie.Middle, 20f);
+		Log.Info($"perf shoot: {Time.Elapsed:F1} s, shot a zombie {Vector3.Distance(zombie.Obj.WorldPosition, at):F0} m off");
+	}
+}
+"""
+SHOOT_OBJ = '\n[[obj]]\nid = 9002\nname = "Perf Shoot"\nbehaviours = ["CubeGame.PerfShots.PerfShoot"]\n'
 HUNT_SCENES = ["Scenes/Zombie Ruins Test.scene", "Scenes/Basin Zombies.scene"]
 
 
-def copy_project(source: Path, work: Path, cold: bool, baked: bool) -> Path:
-    """A copy of the project to measure, with Perf Hunt added; made again from the source each run. The copy's import
-    cache stays from run to run, as a project's does from session to session, unless `cold`; its kept voxel columns
-    are copied only where `baked`."""
+def copy_project(source: Path, work: Path, cold: bool, baked: bool, shoot: bool = False) -> Path:
+    """A copy of the project to measure, with Perf Hunt added, and Perf Shoot where `shoot`; made again from the source
+    each run. The copy's import cache stays from run to run, as a project's does from session to session, unless
+    `cold`; its kept voxel columns are copied only where `baked`."""
     copy = work / "CubeGame"
     work.mkdir(parents=True, exist_ok=True)
     left_out = ["--exclude=.voxear/Editor", "--exclude=.voxear/Backups", "--exclude=.git"]
@@ -95,6 +138,12 @@ def copy_project(source: Path, work: Path, cold: bool, baked: bool) -> Path:
         path = copy / scene
         if path.exists() and "Perf Hunt" not in path.read_text():
             path.write_text(path.read_text() + HUNT_OBJ)
+    if shoot:
+        (copy / "Scripts" / "PerfShots" / "PerfShoot.cs").write_text(SHOOT)
+        for scene in HUNT_SCENES:
+            path = copy / scene
+            if path.exists() and "Perf Shoot" not in path.read_text():
+                path.write_text(path.read_text() + SHOOT_OBJ)
     return copy
 
 
@@ -206,6 +255,18 @@ def summary(frames):
     }
 
 
+def watched(frames, name):
+    """One sample's time in each frame, wherever it is in the frame's tree: its worst, 99th and 90th in 100, median,
+    and in how many frames it took over 10 ms."""
+    values = sorted(sum(sample["ms"] for sample in frame.get("samples", []) if sample["name"] == name)
+                    for frame in frames)
+    if not values:
+        return {}
+    at = lambda share: values[min(len(values) - 1, int(len(values) * share))]
+    return {"worst": values[-1], "p99": at(0.99), "p90": at(0.9), "median": statistics.median(values),
+            "over 10 ms": sum(1 for value in values if value > 10.0)}
+
+
 def hitches(frames, count=3):
     """The longest frames of a run past its first few, each with what took most in it: what stops the game for a
     moment, as the first of a kind of zombie coming does."""
@@ -243,6 +304,12 @@ def show(name, now, before):
         was = f"  (was {old[done]:.2f})" if done in old else ""
         print(f"    {ms:7.3f}  {done}{was}")
     old = [hitch["ms"] for hitch in before.get("hitches", [])] if before else []
+    for name, figures in now.get("watched", {}).items():
+        was = before.get("watched", {}).get(name) if before else None
+        line = "  ".join(f"{key} {value:.2f}" if isinstance(value, float) else f"{key} {value}" for key, value in figures.items())
+        print(f"  {name}, ms a frame over the whole run:  {line}")
+        if was:
+            print("    (was " + "  ".join(f"{key} {value:.2f}" if isinstance(value, float) else f"{key} {value}" for key, value in was.items()) + ")")
     print("  Longest frames:" + (f"  (were {', '.join(f'{ms:.0f}' for ms in old)} ms)" if old else ""))
     for hitch in now.get("hitches", []):
         took = "; ".join(f"{name} {ms:.1f}" for name, ms in hitch["top"])
@@ -264,10 +331,14 @@ def main():
     parser.add_argument("--read", type=float, default=25, help="seconds the editor's Profiler is read for")
     parser.add_argument("--save", help="write the summaries here, to compare against later")
     parser.add_argument("--compare", help="a file --save wrote, shown beside this run")
+    parser.add_argument("--shoot", action="store_true", help="shoot the nearest zombie every few seconds too "
+                        "(PERF_SHOOT_EVERY seconds, 3 when unset), as the player does")
+    parser.add_argument("--watch", action="append", default=[], help="a CPU sample, as \"Nav Agents\", whose worst, "
+                        "99th in 100 and median over every frame of the run are shown")
     args = parser.parse_args()
 
     work = Path(args.work)
-    copy = copy_project(Path(args.project), work, args.cold, args.baked)
+    copy = copy_project(Path(args.project), work, args.cold, args.baked, args.shoot)
     out = work / "out"
     out.mkdir(exist_ok=True)
     before = json.loads(Path(args.compare).read_text()) if args.compare else {}
@@ -275,11 +346,13 @@ def main():
     for level in args.level or LEVELS:
         if args.only in (None, "render"):
             frames = render(args.vox, copy, level, args.frames, out)
-            results[f"{level}, render"] = dict(summary(frames[-600:]), hitches=hitches(frames))
+            results[f"{level}, render"] = dict(summary(frames[-600:]), hitches=hitches(frames),
+                                               watched={name: watched(frames[5:], name) for name in args.watch})
             show(f"{level}, render", results[f"{level}, render"], before.get(f"{level}, render"))
         if args.only in (None, "editor"):
             played, settled = editor(args.vox, copy, level, args.settle, args.read, out)
-            results[f"{level}, editor"] = dict(summary(settled), hitches=hitches(played))
+            results[f"{level}, editor"] = dict(summary(settled), hitches=hitches(played),
+                                               watched={name: watched(played[5:], name) for name in args.watch})
             show(f"{level}, editor", results[f"{level}, editor"], before.get(f"{level}, editor"))
     if args.save:
         Path(args.save).write_text(json.dumps(results, indent=1))

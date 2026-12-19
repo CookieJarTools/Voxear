@@ -426,11 +426,28 @@ impl VoxelWays for Finder {
         to: Vec3,
         walking: &VoxelWalker,
     ) -> Option<VoxelWay> {
+        self.search(world, dimension, from, to, walking)()
+    }
+
+    /// Marks the cells along the way wanted and gathers the agent's links,
+    /// areas and obstacles here; the search over the cells as they are made
+    /// now is left to the caller.
+    fn search(
+        &self,
+        world: &World,
+        dimension: DimensionId,
+        from: Vec3,
+        to: Vec3,
+        walking: &VoxelWalker,
+    ) -> crate::voxel_ways::VoxelSearch {
+        voxear_core::profile_scope!("Voxel Way Asked");
         let straight = Some(VoxelWay::straight(vec![from, to], true));
         let kind = crate::navigation::agent_type(world, walking.agent_type);
-        let (nav, ask, ground) = {
-            let mut grounds = self.0.lock().ok()?;
-            let ground = grounds.grounds.values_mut().find(|ground| ground.dimension == dimension)?;
+        let made = {
+            let Ok(mut grounds) = self.0.lock() else { return Box::new(|| None) };
+            let Some(ground) = grounds.grounds.values_mut().find(|ground| ground.dimension == dimension) else {
+                return Box::new(|| None);
+            };
             let (corner, size) = (ground.corner, ground.size);
             let jump = if walking.jumps { voxear_nav::blocks::walking::MOST_JUMP } else { 0 };
             let walker = walker_of(walking.height, walking.radius, kind.step.max(0.05), size)
@@ -473,31 +490,34 @@ impl VoxelWays for Finder {
             ask.links = links;
             (ground.builder.nav().clone(), ask, (corner, size, walker))
         };
-        let found = find_path(&nav, &ask);
-        let (corner, size, walker) = ground;
-        let world = |at: [f32; 3]| {
-            let middle = walker.middle();
-            corner + Vec3::new(at[0] + middle, at[1], at[2] + middle) * size
-        };
-        match found.status {
-            // Where it stands has no cells yet: straight there until it has.
-            PathStatus::None => straight,
-            status => {
-                let mut corners: Vec<Vec3> = found.corners.iter().map(|at| world(*at)).collect();
-                let (mut jumps, mut links) = (found.jumps, found.links);
-                if let Some(first) = corners.first_mut() {
-                    *first = from;
+        let (nav, ask, (corner, size, walker)) = made;
+        Box::new(move || {
+            voxear_core::profile_scope!("Voxel Way Search");
+            let found = find_path(&nav, &ask);
+            let world = |at: [f32; 3]| {
+                let middle = walker.middle();
+                corner + Vec3::new(at[0] + middle, at[1], at[2] + middle) * size
+            };
+            match found.status {
+                // Where it stands has no cells yet: straight there until it has.
+                PathStatus::None => straight,
+                status => {
+                    let mut corners: Vec<Vec3> = found.corners.iter().map(|at| world(*at)).collect();
+                    let (mut jumps, mut links) = (found.jumps, found.links);
+                    if let Some(first) = corners.first_mut() {
+                        *first = from;
+                    }
+                    if corners.len() < 2 {
+                        corners.push(to);
+                        jumps.push(false);
+                        links.push(None);
+                    }
+                    jumps.resize(corners.len(), false);
+                    links.resize(corners.len(), None);
+                    Some(VoxelWay { corners, complete: status == PathStatus::Complete, jumps, links })
                 }
-                if corners.len() < 2 {
-                    corners.push(to);
-                    jumps.push(false);
-                    links.push(None);
-                }
-                jumps.resize(corners.len(), false);
-                links.resize(corners.len(), None);
-                Some(VoxelWay { corners, complete: status == PathStatus::Complete, jumps, links })
             }
-        }
+        })
     }
 }
 

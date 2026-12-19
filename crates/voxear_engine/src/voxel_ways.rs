@@ -53,6 +53,10 @@ impl VoxelWalker {
     }
 }
 
+/// A search for a way, made ready on the main thread and done wherever it
+/// is called: on navigation's threads, for Nav Agents.
+pub type VoxelSearch = Box<dyn FnOnce() -> Option<VoxelWay> + Send>;
+
 /// What finds ways over voxel ground.
 pub trait VoxelWays: Send + Sync {
     /// A way over the ground of dimension `dimension` from `from` to `to`,
@@ -66,6 +70,14 @@ pub trait VoxelWays: Send + Sync {
         to: Vec3,
         walker: &VoxelWalker,
     ) -> Option<VoxelWay>;
+
+    /// The same search as [`way`](Self::way), with what it needs of the
+    /// world gathered now and the search itself left to whoever calls it,
+    /// so it can be done on another thread. Found at once by default.
+    fn search(&self, world: &World, dimension: DimensionId, from: Vec3, to: Vec3, walker: &VoxelWalker) -> VoxelSearch {
+        let found = self.way(world, dimension, from, to, walker);
+        Box::new(move || found)
+    }
 }
 
 /// Straight there, whatever stands in the way.

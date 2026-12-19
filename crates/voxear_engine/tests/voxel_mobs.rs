@@ -255,3 +255,98 @@ fn a_mob_sent_past_a_wall_on_a_volume_walks_round_it_by_the_ways_found_over_its_
     let off = Vec3::new(at.x - goal.x, 0.0, at.z - goal.z).length();
     assert!(off < 1.0, "it got there: {at} for {goal}");
 }
+
+/// Ways that take a while to find, as a long search over voxel ground does, each noting whether it was found on the
+/// thread the game ticks on.
+struct Slow(std::sync::Arc<SlowCounts>);
+
+struct SlowCounts {
+    game: std::thread::ThreadId,
+    found: std::sync::atomic::AtomicUsize,
+    on_game: std::sync::atomic::AtomicUsize,
+}
+
+impl voxear_engine::voxel_ways::VoxelWays for Slow {
+    fn way(
+        &self,
+        world: &voxear_ecs::World,
+        dimension: voxear_scene::DimensionId,
+        from: Vec3,
+        to: Vec3,
+        walker: &voxear_engine::voxel_ways::VoxelWalker,
+    ) -> Option<voxear_engine::voxel_ways::VoxelWay> {
+        self.search(world, dimension, from, to, walker)()
+    }
+
+    fn search(
+        &self,
+        _: &voxear_ecs::World,
+        _: voxear_scene::DimensionId,
+        from: Vec3,
+        to: Vec3,
+        _: &voxear_engine::voxel_ways::VoxelWalker,
+    ) -> voxear_engine::voxel_ways::VoxelSearch {
+        let counts = self.0.clone();
+        Box::new(move || {
+            std::thread::sleep(std::time::Duration::from_millis(4));
+            counts.found.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            if std::thread::current().id() == counts.game {
+                counts.on_game.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            }
+            Some(voxear_engine::voxel_ways::VoxelWay::straight(vec![from, to], true))
+        })
+    }
+}
+
+#[test]
+fn a_flock_sent_at_once_on_a_volume_has_its_ways_found_off_the_games_thread_and_gets_there() {
+    let (_dir, mut game) = game();
+    let counts = std::sync::Arc::new(SlowCounts {
+        game: std::thread::current().id(),
+        found: Default::default(),
+        on_game: Default::default(),
+    });
+    voxear_engine::voxel_ways::set(&mut game.engine.world, std::sync::Arc::new(Slow(counts.clone())));
+    let flock: Vec<Entity> = (0..24)
+        .map(|n| {
+            let position = Vec3::new(-10.0 - (n % 6) as f32 * 1.5, 50.0, (n / 6) as f32 * 1.5);
+            let placed = voxear_scene::Placement { position, rotation: Default::default() };
+            let sheep = game.instantiate("Mobs/Sheep.prefab", None, Some(placed), None).unwrap();
+            game.engine.world.get_mut::<BlockMob>(sheep).unwrap().wander = 0.0;
+            sheep
+        })
+        .collect();
+    for _ in 0..120 {
+        game.tick(1.0 / 60.0, None);
+    }
+    let goal = Vec3::new(-14.0, 0.0, 12.0);
+    let starts: Vec<Vec3> =
+        flock.iter().map(|sheep| game.engine.world.get::<Transform>(*sheep).unwrap().position).collect();
+    for sheep in &flock {
+        game.engine.world.get_mut::<BlockMob>(*sheep).unwrap().move_to(goal);
+    }
+    let (found, on_game) = (
+        counts.found.load(std::sync::atomic::Ordering::Relaxed),
+        counts.on_game.load(std::sync::atomic::Ordering::Relaxed),
+    );
+    // The step they are all sent in begins every search and waits for none: 24 of 4 ms here would be 96.
+    let began = std::time::Instant::now();
+    game.tick(1.0 / 60.0, None);
+    let took = began.elapsed();
+    for _ in 0..600 {
+        game.tick(1.0 / 60.0, None);
+    }
+    let found = counts.found.load(std::sync::atomic::Ordering::Relaxed) - found;
+    let on_game = counts.on_game.load(std::sync::atomic::Ordering::Relaxed) - on_game;
+    assert!(found >= flock.len(), "a way was found for each of them: {found}");
+    assert_eq!(on_game, 0, "none was found on the game's thread, of {found}");
+    assert!(took < std::time::Duration::from_millis(60), "the step they were sent in took {took:?}");
+    for (sheep, start) in flock.iter().zip(starts) {
+        let at = game.engine.world.get::<Transform>(*sheep).unwrap().position;
+        let (was, now) = (
+            Vec3::new(start.x - goal.x, 0.0, start.z - goal.z).length(),
+            Vec3::new(at.x - goal.x, 0.0, at.z - goal.z).length(),
+        );
+        assert!(now < was - 3.0 || now < 3.0, "each walked toward the goal: {start} to {at}, for {goal}");
+    }
+}

@@ -449,7 +449,8 @@ float4 hazeOver(Frame* frame, float2 screenUv, float metres)
     {
         through *= exp(-3.912 * metres / air.visibility);
     }
-    return float4(frame->skyHorizon * (1.0 - through), through);
+    // The air scatters the sky's light: as the sky's Ambient dims it, so it dims the haze, never past the horizon.
+    return float4(frame->skyHorizon * saturate(frame->ambient) * (1.0 - through), through);
 }
 
 // `color`, the light of a point `metres` away seen at `screenUv`, through the air in front of it (hazeOver).

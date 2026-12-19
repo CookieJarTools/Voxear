@@ -4772,14 +4772,15 @@ lights, Far shading and Distance haze.
 
 - ~~**Far lights:**~~ done. Every lamp, lit window and torch past its range still shows as a small glowing point in
   its own colour and brightness, dimmed with distance, by the haze and fog between and behind anything nearer; spot
-  and panel lights mostly from in front. A world of blocks' glowing blocks show the same way, gathered by cubes of
-  four blocks, out over its far rings. On for every light; Far glow on each light (`far_glow`, `Light.FarGlow`) and
-  Project Settings ▸ Graphics ▸ Far Lights (`[far_lights]`: enabled, strength, size, distance;
-  `ProjectSettings.ChangeFarLights`) turn it off or tune it, through `vox editor call` too. The pass costs 0.005 ms
-  (least of 60 frames, 1080p, Greywater Basin at night with 540 lamps). Tests: a lamp 300 m off glows, not with its
-  far glow off or the project's setting off, not behind a wall; dimmer four times as far, brighter stronger; a
-  chunk's glowing blocks gathered by cube; scene files and Light fields keep the switch. Manual: Lights ▸ Lights far
-  off. Not done: glowing blocks inside structures that a far ring builds coarse are lost with the coarse blocks.
+  lights mostly from in front, panel lights only from in front; none within its range, where it lights a room. A world
+  of blocks' glowing blocks show the same way, gathered by cubes of four blocks, out over its far rings. On for every
+  light; Far glow on each light (`far_glow`, `Light.FarGlow`) and Project Settings ▸ Graphics ▸ Far Lights
+  (`[far_lights]`: enabled, strength, size, distance; `ProjectSettings.ChangeFarLights`) turn it off or tune it,
+  through `vox editor call` too. The pass costs 0.005 ms (least of 60 frames, 1080p, Greywater Basin at night with 540
+  lamps). Tests: a lamp 300 m off glows, not with its far glow off or the project's setting off, not behind a wall;
+  dimmer four times as far, brighter stronger; a chunk's glowing blocks gathered by cube; scene files and Light fields
+  keep the switch. Manual: Lights ▸ Lights far off. Not done: glowing blocks inside structures that a far ring builds
+  coarse are lost with the coarse blocks.
 - ~~**Distance haze under a gradient sky:**~~ done. The atmosphere's aerial perspective hazed far land, water, plants
   and particles, but a gradient sky, the default, hazed nothing. Now everything is hazed through one function under
   either sky: under a gradient one by the same air's extinction towards its horizon colour, set by the sky's Haze and

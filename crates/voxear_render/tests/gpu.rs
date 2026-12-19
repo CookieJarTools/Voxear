@@ -1698,6 +1698,8 @@ fn lamp_render_with(mut renderer: Renderer, lights: &[(Light, Transform)]) -> Op
     world.insert_resource(Sky { ambient: 0.0, ..Sky::default() });
     let anti_aliasing = AntiAliasing { mode: AntiAliasingMode::Off, ..AntiAliasing::default() };
     world.insert_resource(PostProcess { anti_aliasing, ..PostProcess::neutral() });
+    // The floor's light is measured, not the lamp's: a lamp past its range would show as a point over it.
+    world.insert_resource(voxear_render::far_lights::FarLights { enabled: false, ..Default::default() });
     run(&mut renderer, &world, &mut 0.0, 3);
     Some(renderer.read_pixels().unwrap().2)
 }

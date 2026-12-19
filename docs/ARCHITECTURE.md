@@ -1347,8 +1347,8 @@ foundations Nanite is built on, so this is a later step rather than a rewrite:
 **Far lights** *(implemented)*. A lamp past its range lights nothing round it, yet a real one still shows as a point
 of light, so every local light with `far_glow` (on by default) keeps one (`src/far_lights.rs`,
 `shaders/far_lights.slang`). Extraction lists them beside the clustered lights (`ExtractedFrame::far_lights`), and each
-view keeps the nearest 16,384 it shows any of (`far_lights::for_view`): faded in from half its range to one and a half
-times, out over the last fifth of `[far_lights] distance`, times the project's strength. After the fog and before the
+view keeps the nearest 16,384 it shows any of (`far_lights::for_view`): faded in from its range to twice it (none
+within it, where a lamp lights a room or a fill light is hidden), out over the last fifth of `[far_lights] distance`, times the project's strength. After the fog and before the
 smoke and particles, the **Far lights** pass draws each as six vertices added over the HDR colour:
 - the vertex shader reads the depth at four places round the light's pixel and keeps the share where nothing nearer
   stands (less 0.5 m and 0.4% of the distance, for the lamp's own housing and coarse ground far off);
@@ -1357,7 +1357,7 @@ smoke and particles, the **Far lights** pass draws each as six vertices added ov
 - its light is what the lamp gives at the eye, `I / d²`, spread over a Gaussian blur of `size` pixels at 1080 rows:
   a pixel there is `1 / lodScale²` of the sky across, so the point is as bright at every size of screen, and never
   brighter than a few-centimetre bulb's (100 × its intensity);
-- spot, rectangle and disc lights show from in front, a tenth as bright from behind.
+- spot lights show from in front, a tenth as bright from behind; rectangle and disc lights only from in front.
 - a world of blocks' glowing blocks join them (`far_lights::block_glows`): the mesher lists each chunk's blocks with
   `light` by cubes of four a side (`ChunkMesh::glows`: the brightest's place and the light of all added), for the
   world's own chunks and its rings, a ring's chunk over the world's own columns left out; each is the world's glow

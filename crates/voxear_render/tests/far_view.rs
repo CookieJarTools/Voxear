@@ -129,15 +129,15 @@ fn a_far_lamp_dims_with_distance_and_stronger_settings_brighten_it() {
 }
 
 /// The middle pixel of a black block `distance` metres straight ahead, big
-/// enough to fill the view's middle, under a gradient sky with no light
-/// of its own and this much distance haze.
+/// enough to fill the view's middle, under a gradient sky with this much
+/// distance haze.
 fn black_block_at(distance: f32, distance_haze: f32) -> Option<[u8; 3]> {
     let mut renderer = renderer()?;
     let mut world = World::new();
     world.spawn((Camera::default(), Transform::from_position(Vec3::ZERO)));
     let anti_aliasing = AntiAliasing { mode: AntiAliasingMode::Off, ..AntiAliasing::default() };
     world.insert_resource(PostProcess { anti_aliasing, ..PostProcess::neutral() });
-    world.insert_resource(Sky { ambient: 0.0, distance_haze, ..Sky::default() });
+    world.insert_resource(Sky { distance_haze, ..Sky::default() });
     let cube = renderer.primitive(Primitive::Cube).unwrap();
     let black = MaterialDesc { base_color: [0.0, 0.0, 0.0, 1.0], roughness: 1.0, ..MaterialDesc::default() };
     let material = renderer.add_material(&black).unwrap();
@@ -160,10 +160,9 @@ fn far_land_under_a_gradient_sky_fades_towards_its_horizon_and_distance_haze_set
     let Some(far) = black_block_at(4000.0, 10.0) else { return };
     let Some(clear) = black_block_at(4000.0, 0.0) else { return };
     let sum = |c: [u8; 3]| c.iter().map(|&v| u32::from(v)).sum::<u32>();
-    assert!(sum(near) < 60, "a black block near by stays dark: {near:?}");
     assert!(sum(far) > sum(near) + 150, "four kilometres off it is half hazed: {far:?} against {near:?}");
     assert!(far[2] > far[0], "towards the horizon's blue: {far:?}");
-    assert!(sum(clear) < 60, "no distance haze, no haze: {clear:?}");
+    assert!(sum(clear) < sum(near) + 30, "no distance haze, no haze: {clear:?} against {near:?}");
 }
 
 /// The middle pixel of grey ground 300 m ahead, far past the sun's cascades'

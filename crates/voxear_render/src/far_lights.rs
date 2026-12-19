@@ -46,14 +46,14 @@ impl Default for FarLights {
     }
 }
 
-/// How far past its range, as a share of it, a light's point takes to
-/// fade in: from half its range, where what it lights still shows it, to
-/// one and a half times.
-const FADE_IN: (f32, f32) = (0.5, 1.5);
+/// Where a light's point fades in, as shares of its range: from its range,
+/// within which it lights what is round it, and a lamp lighting a room or a
+/// light hidden to fill the shade shows no point, to twice as far.
+const FADE_IN: (f32, f32) = (1.0, 2.0);
 
 /// How much of a far light shows at `distance` from the camera, for its
-/// `range`, as `settings` draw them: nothing nearer than half its range,
-/// all of it from half again past it, fading out over the last fifth of the
+/// `range`, as `settings` draw them: nothing within its range, all of it
+/// from twice as far, fading out over the last fifth of the
 /// settings' distance.
 pub fn shown(distance: f32, range: f32, settings: &FarLights) -> f32 {
     let range = range.max(0.0);
@@ -61,6 +61,11 @@ pub fn shown(distance: f32, range: f32, settings: &FarLights) -> f32 {
     let far = 1.0 - smoothstep(settings.distance * 0.8, settings.distance, distance);
     near * far
 }
+
+/// `GpuFarLight::one_way` for a spot light, seen a tenth as bright from behind.
+pub const ONE_WAY_SPOT: u32 = 1;
+/// `GpuFarLight::one_way` for a rectangle or a disc, seen only from in front.
+pub const ONE_WAY_PANEL: u32 = 2;
 
 /// A far light for a local light as the shaders shade it, `None` where it
 /// gives no light. Its colour is the light's radiance; `size` is filled in
@@ -70,13 +75,18 @@ pub fn far_light(light: &GpuLight) -> Option<GpuFarLight> {
     if color.max_element() <= 0.0 {
         return None;
     }
-    // Spot lights and area lights shine one way; the rest all round.
-    let one_way = matches!(light.kind, LIGHT_SPOT | LIGHT_RECTANGLE | LIGHT_DISC);
+    // Spot lights shine one way, their lamp still seen dimly from behind; a rectangle or a disc only from in
+    // front; the rest all round.
+    let one_way = match light.kind {
+        LIGHT_SPOT => ONE_WAY_SPOT,
+        LIGHT_RECTANGLE | LIGHT_DISC => ONE_WAY_PANEL,
+        _ => 0,
+    };
     Some(GpuFarLight {
         position: light.position,
         range: light.range,
         color: light.color,
-        one_way: u32::from(one_way),
+        one_way,
         direction: light.direction,
         size: 0.0,
     })
@@ -129,7 +139,8 @@ pub fn block_glows(world: &voxear_ecs::World) -> Vec<GpuFarLight> {
             if mesh.glows.is_empty() {
                 continue;
             }
-            if level > 0 && blocks.columns.as_ref().is_some_and(|own| own.contains(&[key[0] << level, key[2] << level])) {
+            if level > 0 && blocks.columns.as_ref().is_some_and(|own| own.contains(&[key[0] << level, key[2] << level]))
+            {
                 continue;
             }
             let block = size * (1u32 << level) as f32;
@@ -230,7 +241,8 @@ mod tests {
     fn a_light_glows_only_past_where_it_lights_and_within_the_distance() {
         let settings = FarLights::default();
         assert_eq!(shown(4.0, 10.0, &settings), 0.0, "near, what it lights shows it");
-        assert!(shown(10.0, 10.0, &settings) > 0.0 && shown(10.0, 10.0, &settings) < 1.0, "fading in at its range");
+        assert_eq!(shown(10.0, 10.0, &settings), 0.0, "none within its range");
+        assert!(shown(15.0, 10.0, &settings) > 0.0 && shown(15.0, 10.0, &settings) < 1.0, "fading in past it");
         assert_eq!(shown(500.0, 10.0, &settings), 1.0);
         assert!(shown(18_000.0, 10.0, &settings) < 1.0, "fading out near the distance");
         assert_eq!(shown(25_000.0, 10.0, &settings), 0.0);
@@ -255,7 +267,9 @@ mod tests {
     #[test]
     fn a_dark_light_has_no_far_light_and_spot_and_area_lights_shine_one_way() {
         let light = GpuLight { color: [1.0, 1.0, 1.0], kind: LIGHT_SPOT, ..GpuLight::default() };
-        assert_eq!(far_light(&light).unwrap().one_way, 1);
+        assert_eq!(far_light(&light).unwrap().one_way, ONE_WAY_SPOT);
+        let panel = GpuLight { kind: LIGHT_RECTANGLE, ..light };
+        assert_eq!(far_light(&panel).unwrap().one_way, ONE_WAY_PANEL);
         assert_eq!(far_light(&GpuLight { color: [1.0; 3], ..GpuLight::default() }).unwrap().one_way, 0);
         assert!(far_light(&GpuLight::default()).is_none());
     }

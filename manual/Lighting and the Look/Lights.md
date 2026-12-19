@@ -290,10 +290,10 @@ protected override void Update()
 A lamp lights only what is within its **Range**. Past that, a real lamp still shows as a point of light: a town at night reads from kilometres away by its street lamps and windows. Every point, spot, rectangle, disc and tube light does the same, with nothing to set up.
 
 - **As bright as the light:** each point carries the light that lamp gives at that distance, from its colour and intensity, so a bright lamp shows further than a candle.
-- **Fades in past its range:** from half its range to half again beyond it, where what it lights stops showing it.
+- **Fades in past its range:** from its range, where what it lights stops showing it, to twice as far. A light lighting a room, or one hidden to light the shade, shows no point.
 - **Through the air:** the haze and the fog dim it as they dim anything that far off, so lamps across a foggy valley fade first.
 - **Hidden behind things:** a hill, a wall or the ground in front of a lamp hides its point.
-- **One way:** a spot light, a rectangle or a disc shows its point brightest from in front, as a lit window does, and dimly from behind.
+- **One way:** a spot light shows its point brightest from in front and dimly from behind; a rectangle or a disc, as a lit window, only from in front.
 - **By day** the points are still drawn, but against the daylight they barely show.
 
 In a world of blocks, every block that gives light, such as a torch, a lantern or lava, glows the same way in the world's **Light color**: blocks within four of each other glow as one point, as bright as their light added up, so a lava field glows as widely as it is.

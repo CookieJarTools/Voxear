@@ -56,8 +56,9 @@ FarLightOut farLightVertex(uint vertexId : SV_VertexID, uint instance : SV_Insta
     float3 eye = eyeFor(frame, light.position);
     float3 ray = light.position - eye;
     float distance = max(length(ray), 1e-3);
-    // A spot or area light seen from behind shows little of its lamp.
-    float facing = light.oneWay != 0u ? lerp(0.1, 1.0, saturate(dot(light.direction, -ray / distance))) : 1.0;
+    // A spot light seen from behind shows little of its lamp, a rectangle or a disc nothing (oneWay 1 and 2).
+    float behind = light.oneWay == 1u ? 0.1 : 0.0;
+    float facing = light.oneWay != 0u ? lerp(behind, 1.0, saturate(dot(light.direction, -ray / distance))) : 1.0;
     // Its blur's width in pixels, as wide at every size of screen.
     // No narrower than a pixel or so, so the pixels it falls on add up to all its light.
     float sigma = max(light.size * 0.5 * float(frame->viewport.y) / 1080.0, 0.6);

@@ -1541,7 +1541,8 @@ pub struct GpuDecal {
 /// A light drawn as a glowing point far off (`shaders/far_lights.slang`):
 /// where it is, how far it lights, its radiance, already faded for the
 /// view, whether it shines one way only, along `direction`, as spot and
-/// area lights do, and how wide its point is in pixels at 1080 rows.
+/// area lights do (`far_lights::ONE_WAY_SPOT` and `ONE_WAY_PANEL`), and how
+/// wide its point is in pixels at 1080 rows.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct GpuFarLight {

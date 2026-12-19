@@ -1522,7 +1522,8 @@ fn a_smooth_world_without_end_runs_to_the_horizon_with_no_gaps_where_its_rings_m
     let towards_sun = Vec3::new(0.3, 0.35, 1.0).normalize();
     let sun = Quat::from_rotation_arc(Vec3::Z, -towards_sun);
     world.spawn((Light::directional(Vec3::ONE, 3.0), Transform::new(Vec3::ZERO, sun, Vec3::ONE)));
-    world.insert_resource(Sky { ambient: 0.3, ..Sky::default() });
+    // No distance haze: far ground hazed towards the sky's blue would read as sky through a gap.
+    world.insert_resource(Sky { ambient: 0.3, distance_haze: 0.0, ..Sky::default() });
     let anti_aliasing = AntiAliasing { mode: AntiAliasingMode::Off, ..AntiAliasing::default() };
     world.insert_resource(PostProcess { anti_aliasing, ..PostProcess::neutral() });
     let pixels = render(&mut renderer, &world, 6);
@@ -1611,7 +1612,8 @@ fn mountains_stand_on_the_horizon_sixteen_kilometres_off_with_no_gaps_where_the_
     let towards_sun = Vec3::new(0.3, 0.35, 1.0).normalize();
     let sun = Quat::from_rotation_arc(Vec3::Z, -towards_sun);
     world.spawn((Light::directional(Vec3::ONE, 3.0), Transform::new(Vec3::ZERO, sun, Vec3::ONE)));
-    world.insert_resource(Sky { ambient: 0.3, ..Sky::default() });
+    // No distance haze: far ground hazed towards the sky's blue would read as sky through a gap.
+    world.insert_resource(Sky { ambient: 0.3, distance_haze: 0.0, ..Sky::default() });
     let anti_aliasing = AntiAliasing { mode: AntiAliasingMode::Off, ..AntiAliasing::default() };
     world.insert_resource(PostProcess { anti_aliasing, ..PostProcess::neutral() });
     let pixels = render(&mut renderer, &world, 6);

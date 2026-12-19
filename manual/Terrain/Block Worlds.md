@@ -222,6 +222,11 @@ Far off, a world looks as it does near:
 - **Trees** past where the sun's shadows reach take as much of the sun as a tree's leaves near take between them, most of them shaded by the others, so far crowns are not flat, sunlit boxes beside the shaded ones near.
 - **Ground** past where a Foliage's plants, or the ground cover its blocks grow, are drawn takes their colour, as much as they would hide of it seen from the camera: less from above, most of it at a low angle, so a meadow of red flowers stays reddish and grass stays as green as its tufts made it. Where the small cubes of its faces still show, the plants stand among them first, a small cube each, and further on, or in a world without small cubes, in cells about as small, so the meadow keeps its grain where the tufts end, and further still in patches about a tuft wide, some lighter and some darker. Their colour is their box model's, and only the tops of the blocks they grow on take it. A plant of any other model colours nothing.
 
+- **Haze** builds up over the distance under either sky, and closes in where the far view ends, so the last rings fade into the sky (see [[The Sky#Haze]]).
+- **Lights** show as small points once they are too far off to light anything, a lamp's and a glowing block's alike, so a village with torches or lit windows reads at night from kilometres away (see [[Lights#Lights far off]]).
+
+A new world has all of this from the start, set to meet: its own blocks out to 256 m, the far view to 16 km, the haze closing in there, and lights shown as points out to 20 km, past the far view's edge. Nothing needs setting up; each part has its own settings where it is described.
+
 What you build is kept as it goes out of reach and made again as it comes back, and saving keeps it all, near or away, in its `.blocks` file. In a game it is made round the camera; in the editor, round where the Scene view looks from.
 
 With the [[Floating Origin]] switched on, positions stay exact however far the camera goes: the world's middle moves along with it, and the chunks already made stay as they were.

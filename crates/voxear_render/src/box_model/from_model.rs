@@ -3,20 +3,22 @@
 //! skeleton and plays its clips, as an animal bought with its animations
 //! becomes a blocky one for a world of blocks.
 //!
-//! The model is voxelised whole as it is drawn at rest, at a size
-//! of cubes a metre or cubes across its longest side, solid all through
-//! and coloured from its pictures, as a Voxel Print is. Each cube then goes
-//! to the bone that moves its part of the skin most: where a triangle
-//! passes through a cube, the triangle's skin weights at its point nearest
-//! the cube's middle count for their bones, the nearer triangles counting
-//! more; a cube inside goes to the bone of the skin nearest it. So a cube
-//! at a knee goes to the thigh or the shin, whichever it lies nearer.
+//! The model is voxelised whole in the pose that spreads its skin widest
+//! of its rest, how it was bound and moments of its clips (a wing folded at
+//! rest is made open, as rigid cubes cannot stretch it open again), at a
+//! size of cubes a metre or cubes across its longest side, solid all
+//! through and coloured from its pictures, as a Voxel Print is. Each cube
+//! the skin passes through then goes to whichever of the bones the skin
+//! weights there move it by keeps it nearest where the skin goes through
+//! its clips, and skin two bones share to bones moving part of the way
+//! from one to the other; a cube inside goes to the bone of the skin
+//! nearest it.
 //! With `overlap`, each bone's cubes also take in those of its parent and
 //! children a cube or more round them, so a bent knee or elbow shows no
 //! gap.
 //!
 //! Every bone of the source becomes a bone of the box model, its pivot
-//! where the source bone stands at rest, standing straight in
+//! where the source bone stands in that pose, standing straight in
 //! the model's space: what turns a box model's bones about its own X, as
 //! Mob Motion does a leg's, turns this one's as it would a hand-made one's.
 //! A bone's cubes are one sculpted box on it.
@@ -87,16 +89,21 @@ pub struct FromModel {
     /// Whether its bones are given roles from their names, so Mob Motion
     /// and Block Mob can walk it without clips.
     pub roles: bool,
+    /// Whether skin two bones share, as a wing's membrane between its
+    /// fingers or the skin round a shoulder, goes to bones of its own that
+    /// move a quarter or half of the way from one to the other, so it
+    /// stretches across in steps rather than tearing open.
+    pub in_between: bool,
 }
 
 impl Default for FromModel {
     fn default() -> Self {
-        Self { cubes: 32, measure: CubeMeasure::Across, colours: 32, overlap: 1, roles: true }
+        Self { cubes: 32, measure: CubeMeasure::Across, colours: 32, overlap: 1, roles: true, in_between: true }
     }
 }
 
 /// The most cubes across or a metre [`from_model`] makes.
-pub const MOST_CUBES: u32 = 256;
+pub const MOST_CUBES: u32 = 512;
 
 /// The most colours a box model made from a model has.
 pub const MOST_MADE_COLOURS: u32 = 128;
@@ -132,47 +139,6 @@ pub fn from_model(
     if skeleton.bones.len() > MOST_BONES {
         bail!("the model has {} bones, more than a box model's {MOST_BONES}", skeleton.bones.len());
     }
-    // The skin as the model is drawn when nothing animates it: each point moved from where it was bound to its
-    // bones as they stand at rest, as a file whose axes differ from the engine's is stood up by its skeleton.
-    // Each skin by its own binds: a model's eyes or horns may be bound apart from its body, in another pose.
-    let rest = skeleton.model_matrices(&skeleton.rest());
-    let skins = model.animation.as_ref().map_or(&[][..], |animation| &animation.skins[..]);
-    let at_rest_by: Vec<Vec<Mat4>> = (0..skins.len().max(1))
-        .map(|skin| {
-            let binds = bind_matrices(skins.get(skin), &skeleton);
-            rest.iter().zip(&binds).map(|(rest, bind)| *rest * bind.inverse()).collect()
-        })
-        .collect();
-    for ((point, bones), skin) in surface.points.iter_mut().zip(&point_bones).zip(&point_skins) {
-        let at_rest = &at_rest_by[skin.unwrap_or(0).min(at_rest_by.len() - 1)];
-        let weighed: f32 = bones.iter().map(|(_, weight)| weight).sum();
-        let moving = bones.iter().filter(|(bone, weight)| *weight > 0.0 && usize::from(*bone) < at_rest.len());
-        if weighed > 0.0 {
-            let moved = moving.fold(Vec3::ZERO, |sum, &(bone, weight)| {
-                sum + at_rest[usize::from(bone)].transform_point3(*point) * weight
-            });
-            *point = moved / weighed;
-        }
-    }
-
-    // Cubes a metre, from the model's size where it is measured across.
-    let (low, high) = bounds(&surface);
-    let longest = (high - low).max_element().max(1e-4);
-    let cubes = settings.cubes.clamp(1, MOST_CUBES) as f32;
-    let per = match settings.measure {
-        CubeMeasure::Across => cubes / longest,
-        CubeMeasure::PerMetre => cubes,
-    };
-    surface.points.iter_mut().for_each(|point| *point *= per);
-    let print_settings = VoxelPrintSettings {
-        voxels_per_metre: 1,
-        scale: 1.0,
-        colours: settings.colours.clamp(1, MOST_MADE_COLOURS),
-        fill: VoxelPrintFill::Solid,
-        ..VoxelPrintSettings::default()
-    };
-    let print = voxelize::voxelize(&surface, &paints, &print_settings)?;
-
     // Its own clips, then those of the other files, fitted to its skeleton where they can be.
     let itself: Vec<Option<usize>> = (0..skeleton.bones.len()).map(Some).collect();
     let own = model.animation.iter().map(|animation| (String::new(), animation));
@@ -194,15 +160,81 @@ pub fn from_model(
         takes.push(take);
     }
 
+    // The skin posed as the model is drawn at rest, or as it was bound or as a clip moves it where that spreads it
+    // wider: a wing folded at rest but open in flight keeps its membrane, which rigid cubes could not stretch open
+    // again, and folded overlaps itself rather than tearing. A clip's pose stands where the model stands at rest.
+    // Each point is moved from where it was bound to its bones in that pose, as a file whose axes differ from the
+    // engine's is stood up by its skeleton.
+    let skins = model.animation.as_ref().map_or(&[][..], |animation| &animation.skins[..]);
+    let at_rest = skeleton.model_matrices(&skeleton.rest());
+    let bound = skeleton.model_matrices(&bound_pose(skins.first(), &skeleton));
+    let clips = moments(&takes, &skeleton, &at_rest).into_iter().map(|moves| {
+        let moved: Vec<Mat4> = moves.iter().zip(&at_rest).map(|(moves, rest)| *moves * *rest).collect();
+        standing(&moved, &at_rest, &skeleton)
+    });
+    let skin = PointSkins { bones: &point_bones, skins: &point_skins };
+    let spread = |pose: &[Mat4]| area(&posed(&surface.points, &skin, skins, &skeleton, pose), &surface.triangles);
+    let at_rest_spread = spread(&at_rest);
+    let mut rest = at_rest.clone();
+    let mut widest = at_rest_spread * WIDER_POSE;
+    for pose in std::iter::once(bound).chain(clips) {
+        let wide = spread(&pose);
+        if wide > widest {
+            (rest, widest) = (pose, wide);
+        }
+    }
+    surface.points = posed(&surface.points, &skin, skins, &skeleton, &rest);
+
+    // Cubes a metre, from the model's size where it is measured across.
+    let (low, high) = bounds(&surface);
+    let longest = (high - low).max_element().max(1e-4);
+    let cubes = settings.cubes.clamp(1, MOST_CUBES) as f32;
+    let per = match settings.measure {
+        CubeMeasure::Across => cubes / longest,
+        CubeMeasure::PerMetre => cubes,
+    };
+    surface.points.iter_mut().for_each(|point| *point *= per);
+    let print_settings = VoxelPrintSettings {
+        voxels_per_metre: 1,
+        scale: 1.0,
+        colours: settings.colours.clamp(1, MOST_MADE_COLOURS),
+        fill: VoxelPrintFill::Solid,
+        ..VoxelPrintSettings::default()
+    };
+    let print = voxelize::voxelize(&surface, &paints, &print_settings)?;
+
     let grid = Grid { size: print.size, solid: |cell: [i32; 3]| print.get(cell) != 0 };
     let parents: Vec<Option<usize>> = skeleton.bones.iter().map(|bone| bone.parent).collect();
     let skin = Skinned { points: &surface.points, triangles: &surface.triangles, bones: &point_bones };
     let moves = moments(&takes, &skeleton, &rest);
-    let owners = owners(&grid, &skin, &parents, &moves, print.origin, per);
-    let cells = cells_of_bones(&grid, &owners, &parents, settings.overlap);
+    let first = skeleton.bones.len();
+    let room = if settings.in_between { MOST_BONES.saturating_sub(first) } else { 0 };
+    let between = Between { first, room, fewest: FEWEST_BETWEEN };
+    let (owners, blends) = owners(&grid, &skin, &parents, &moves, (print.origin, per), &between);
+    // A bone between two joins both, and the others between the same two.
+    let mut all_parents = parents.clone();
+    all_parents.extend(blends.iter().map(|blend| Some(usize::from(blend.from))));
+    let mut links: Vec<(usize, usize)> = Vec::new();
+    for (index, blend) in blends.iter().enumerate() {
+        links.push((first + index, usize::from(blend.to)));
+        for (other, same) in blends.iter().enumerate().skip(index + 1) {
+            if (same.from, same.to) == (blend.from, blend.to) {
+                links.push((first + index, first + other));
+            }
+        }
+    }
+    let cells = cells_of_bones(&grid, &owners, &all_parents, &links, settings.overlap);
 
-    // Pivots in pixels in the model's space, where each bone stood as the skin was bound.
-    let pivots: Vec<Vec3> = rest.iter().map(|place| place.w_axis.truncate() * per).collect();
+    // Pivots in pixels in the model's space: where each bone stood as the skin was bound, and a bone between two
+    // in the middle of its cubes.
+    let mut pivots: Vec<Vec3> = rest.iter().map(|place| place.w_axis.truncate() * per).collect();
+    for index in first..first + blends.len() {
+        let middle = cells[index]
+            .iter()
+            .fold(Vec3::ZERO, |sum, &cell| sum + Vec3::from(grid.cell(cell).map(|v| v as f32 + 0.5)) - print.origin);
+        pivots.push((middle / cells[index].len().max(1) as f32).round());
+    }
+    let blend_at: Vec<Vec3> = pivots[first..].iter().map(|pivot| *pivot / per).collect();
     let mut made = BoxModel {
         pixels_per_block: per,
         sheet: Sheet::filled(16, 16, [0; 4]),
@@ -216,6 +248,17 @@ pub fn from_model(
         };
         let mut made_bone = BoxBone::new(&bone.name, bone.parent, pivot);
         if let Some(sculpted) = sculpted_box(&cells[index], &print, pivots[index]) {
+            made_bone.boxes.push(sculpted?);
+        }
+        made.bones.push(made_bone);
+    }
+    for (index, blend) in blends.iter().enumerate() {
+        let (from, to) = (usize::from(blend.from), usize::from(blend.to));
+        let part = (blend.part * 100.0).round();
+        let name = format!("{} to {} {part}%", skeleton.bones[from].name, skeleton.bones[to].name);
+        let at = first + index;
+        let mut made_bone = BoxBone::new(&name, Some(from), pivots[at] - pivots[from]);
+        if let Some(sculpted) = sculpted_box(&cells[at], &print, pivots[at]) {
             made_bone.boxes.push(sculpted?);
         }
         made.bones.push(made_bone);
@@ -241,7 +284,8 @@ pub fn from_model(
                 count += 1;
                 name = format!("{base} {count}");
             }
-            let baked = bake_clip(&name, clip, &source, &skeleton, &rest, &made, per);
+            let between = Blends { blends: &blends, at: &blend_at };
+            let baked = bake_clip(&name, clip, (&source, &skeleton, &rest), &between, &made, per);
             // Another model beside it, as the same character in other colours, repeats the take it was bound in.
             if !take.file.is_empty() && made.clips.iter().any(|made| same_moves(made, &baked)) {
                 names.remove(&name);
@@ -335,6 +379,75 @@ fn bind_matrices(skin: Option<&Skin>, skeleton: &Skeleton) -> Vec<Mat4> {
     out
 }
 
+/// How much more of its skin a model must spread in another pose than at
+/// rest to be made in it: a little, so a model whose clips barely spread it
+/// is made at rest.
+const WIDER_POSE: f32 = 1.05;
+
+/// The bones each point of a model's skin is moved by, and the skin it was
+/// bound by.
+struct PointSkins<'a> {
+    bones: &'a [PointBones],
+    skins: &'a [Option<usize>],
+}
+
+/// `points` moved from where they were bound to their bones as they stand
+/// in `pose`, the bones' places in the model's space. Each skin by its own
+/// binds: a model's eyes or horns may be bound apart from its body.
+fn posed(points: &[Vec3], skin: &PointSkins, skins: &[Skin], skeleton: &Skeleton, pose: &[Mat4]) -> Vec<Vec3> {
+    let by_skin: Vec<Vec<Mat4>> = (0..skins.len().max(1))
+        .map(|index| {
+            let binds = bind_matrices(skins.get(index), skeleton);
+            pose.iter().zip(&binds).map(|(pose, bind)| *pose * bind.inverse()).collect()
+        })
+        .collect();
+    let mut out = points.to_vec();
+    for ((point, bones), index) in out.iter_mut().zip(skin.bones).zip(skin.skins) {
+        let moves = &by_skin[index.unwrap_or(0).min(by_skin.len() - 1)];
+        let weighed: f32 = bones.iter().map(|(_, weight)| weight).sum();
+        let moving = bones.iter().filter(|(bone, weight)| *weight > 0.0 && usize::from(*bone) < moves.len());
+        if weighed > 0.0 {
+            let moved = moving.fold(Vec3::ZERO, |sum, &(bone, weight)| {
+                sum + moves[usize::from(bone)].transform_point3(*point) * weight
+            });
+            *point = moved / weighed;
+        }
+    }
+    out
+}
+
+/// `moved`, the places of a skeleton's bones, moved so each top bone stands
+/// where it does `at_rest`, its bones with it.
+fn standing(moved: &[Mat4], at_rest: &[Mat4], skeleton: &Skeleton) -> Vec<Mat4> {
+    let mut tops: Vec<usize> = Vec::with_capacity(moved.len());
+    for (index, bone) in skeleton.bones.iter().enumerate() {
+        tops.push(bone.parent.map_or(index, |parent| tops[parent]));
+    }
+    let back: Vec<Mat4> = (0..moved.len()).map(|top| at_rest[top] * moved[top].inverse()).collect();
+    moved.iter().zip(&tops).map(|(moved, &top)| back[top] * *moved).collect()
+}
+
+/// The skeleton's pose as `skin` was bound to it: each bone where it was
+/// bound from its parent, a top bone where it stands at rest.
+fn bound_pose(skin: Option<&Skin>, skeleton: &Skeleton) -> Vec<BonePose> {
+    let binds = bind_matrices(skin, skeleton);
+    let pose = skeleton.bones.iter().enumerate().map(|(index, bone)| match bone.parent {
+        None => bone.rest,
+        Some(parent) => {
+            let (scale, rotation, translation) =
+                (binds[parent].inverse() * binds[index]).to_scale_rotation_translation();
+            BonePose { translation, rotation, scale }
+        }
+    });
+    pose.collect()
+}
+
+/// How much area `triangles` of `points` cover.
+fn area(points: &[Vec3], triangles: &[[u32; 3]]) -> f32 {
+    let corner = |index: u32| points[index as usize];
+    triangles.iter().map(|&[a, b, c]| (corner(b) - corner(a)).cross(corner(c) - corner(a)).length() * 0.5).sum()
+}
+
 /// The voxels a model was made into, as the bone split reads them.
 struct Grid<F: Fn([i32; 3]) -> bool> {
     size: [u32; 3],
@@ -407,9 +520,9 @@ fn owners<F: Fn([i32; 3]) -> bool>(
     skin: &Skinned,
     parents: &[Option<usize>],
     moves: &[Vec<Mat4>],
-    origin: Vec3,
-    per: f32,
-) -> HashMap<u32, u16> {
+    (origin, per): (Vec3, f32),
+    between: &Between,
+) -> (HashMap<u32, u16>, Vec<Blend>) {
     let Skinned { points, triangles, bones: point_bones } = *skin;
     let mut votes: HashMap<u32, HashMap<u16, f32>> = HashMap::new();
     for triangle in triangles {
@@ -443,11 +556,18 @@ fn owners<F: Fn([i32; 3]) -> bool>(
             }
         }
     }
-    let mut owners: HashMap<u32, u16> = votes
+    let votes: Vec<(u32, Vec<(u16, f32)>)> = votes
         .into_iter()
         .map(|(cell, vote)| {
             let mut vote: Vec<(u16, f32)> = vote.into_iter().collect();
             vote.sort_unstable_by_key(|(bone, _)| *bone);
+            (cell, vote)
+        })
+        .collect();
+    let mut owners: HashMap<u32, u16> = votes
+        .iter()
+        .map(|(cell, vote)| {
+            let (cell, vote) = (*cell, vote.clone());
             if !moves.is_empty() && vote.len() > 1 {
                 let at = (Vec3::from(grid.cell(cell).map(|v| v as f32 + 0.5)) - origin) / per;
                 return (cell, keeps_nearest(&vote, at, moves));
@@ -466,6 +586,7 @@ fn owners<F: Fn([i32; 3]) -> bool>(
             (cell, bone)
         })
         .collect();
+    let blends = in_between(&mut owners, &votes, between);
     // Inwards from the skin, a face at a time.
     let mut front: Vec<u32> = owners.keys().copied().collect();
     front.sort_unstable();
@@ -484,7 +605,64 @@ fn owners<F: Fn([i32; 3]) -> bool>(
         next.sort_unstable();
         front = next;
     }
-    owners
+    (owners, blends)
+}
+
+/// How few cubes a bone between two needs to be worth one.
+const FEWEST_BETWEEN: usize = 4;
+
+/// Where bones between two go: after the `first` bones, `room` of them at
+/// most, each of `fewest` cubes or more.
+struct Between {
+    first: usize,
+    room: usize,
+    fewest: usize,
+}
+
+/// A bone between two: it moves `part` of the way from bone `from` to bone
+/// `to`, as a quarter or a half.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Blend {
+    from: u16,
+    to: u16,
+    part: f32,
+}
+
+/// Gives the skin cubes two bones share, by the skin weights there, to
+/// bones between them, the most cubes first, as many bones as there is
+/// room for: each cube whose second bone has a quarter or more of the
+/// two's share to the bone a quarter or half of the way to it.
+fn in_between(owners: &mut HashMap<u32, u16>, votes: &[(u32, Vec<(u16, f32)>)], between: &Between) -> Vec<Blend> {
+    if between.room == 0 {
+        return Vec::new();
+    }
+    let mut groups: HashMap<(u16, u16, u8), Vec<u32>> = HashMap::new();
+    for (cell, vote) in votes {
+        let mut ranked = vote.clone();
+        ranked.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
+        let [(first, most), (second, next), ..] = ranked[..] else { continue };
+        let quarters = (next / (most + next) * 4.0).round() as u8;
+        // Half way is the same from either end: from the lower bone.
+        let key = match quarters {
+            0 => continue,
+            2 => (first.min(second), first.max(second), 2),
+            _ => (first, second, 1),
+        };
+        groups.entry(key).or_default().push(*cell);
+    }
+    let mut groups: Vec<((u16, u16, u8), Vec<u32>)> =
+        groups.into_iter().filter(|(_, cells)| cells.len() >= between.fewest).collect();
+    groups.sort_by(|a, b| b.1.len().cmp(&a.1.len()).then(a.0.cmp(&b.0)));
+    groups.truncate(between.room);
+    let mut blends = Vec::with_capacity(groups.len());
+    for ((from, to, quarters), cells) in groups {
+        let bone = (between.first + blends.len()) as u16;
+        for cell in cells {
+            owners.insert(cell, bone);
+        }
+        blends.push(Blend { from, to, part: f32::from(quarters) / 4.0 });
+    }
+    blends
 }
 
 /// Each bone's cells: its own, and with `overlap`, those of its parent and
@@ -493,6 +671,7 @@ fn cells_of_bones<F: Fn([i32; 3]) -> bool>(
     grid: &Grid<F>,
     owners: &HashMap<u32, u16>,
     parents: &[Option<usize>],
+    links: &[(usize, usize)],
     overlap: u32,
 ) -> Vec<Vec<u32>> {
     let mut cells: Vec<Vec<u32>> = vec![Vec::new(); parents.len()];
@@ -501,7 +680,9 @@ fn cells_of_bones<F: Fn([i32; 3]) -> bool>(
             list.push(cell);
         }
     }
-    let joined = |a: usize, b: usize| parents[a] == Some(b) || parents[b] == Some(a);
+    let joined = |a: usize, b: usize| {
+        parents[a] == Some(b) || parents[b] == Some(a) || links.contains(&(a, b)) || links.contains(&(b, a))
+    };
     for (bone, list) in cells.iter_mut().enumerate() {
         list.sort_unstable();
         let mut have: HashSet<u32> = list.iter().copied().collect();
@@ -606,6 +787,13 @@ fn moments(takes: &[Take], skeleton: &Skeleton, rest: &[Mat4]) -> Vec<Vec<Mat4>>
     moments
 }
 
+/// The bones between two, and where each stands at rest, in metres in the
+/// model's space.
+struct Blends<'a> {
+    blends: &'a [Blend],
+    at: &'a [Vec3],
+}
+
 /// The skeleton a clip was made for, and for each of the box model's bones
 /// the one of that skeleton of its name.
 struct Source<'a> {
@@ -620,9 +808,8 @@ struct Source<'a> {
 fn bake_clip(
     name: &str,
     clip: &Clip,
-    source: &Source,
-    skeleton: &Skeleton,
-    rest: &[Mat4],
+    (source, skeleton, rest): (&Source, &Skeleton, &[Mat4]),
+    between: &Blends,
     made: &BoxModel,
     per: f32,
 ) -> BoxClip {
@@ -632,7 +819,7 @@ fn bake_clip(
     let unbinds: Vec<Mat4> =
         rest.iter().map(|place| place.inverse() * Mat4::from_translation(place.w_axis.truncate())).collect();
     let mut sampled = source.skeleton.rest();
-    let mut tracks: Vec<Vec<BoxKey>> = vec![Vec::with_capacity(steps + 1); skeleton.bones.len()];
+    let mut tracks: Vec<Vec<BoxKey>> = vec![Vec::with_capacity(steps + 1); made.bones.len()];
     for step in 0..=steps {
         let time = (step as f32 * KEY_STEP).min(duration);
         clip.sample(time, false, &mut sampled);
@@ -644,7 +831,18 @@ fn bake_clip(
             .collect();
         let moved = skeleton.model_matrices(&pose);
         // Each box bone where the source's bone moves what was bound to it.
-        let placed: Vec<Mat4> = moved.iter().zip(&unbinds).map(|(moved, unbind)| *moved * *unbind).collect();
+        let mut placed: Vec<Mat4> = moved.iter().zip(&unbinds).map(|(moved, unbind)| *moved * *unbind).collect();
+        // Each bone between two turned that part of the way from one's turn to the other's, and moved as far
+        // between where each would take it.
+        for (blend, &at) in between.blends.iter().zip(between.at) {
+            let [from, to] = [blend.from, blend.to].map(|bone| {
+                let bone = usize::from(bone);
+                placed[bone] * Mat4::from_translation(-rest[bone].w_axis.truncate())
+            });
+            let turn = from.to_scale_rotation_translation().1.slerp(to.to_scale_rotation_translation().1, blend.part);
+            let goes = from.transform_point3(at).lerp(to.transform_point3(at), blend.part);
+            placed.push(Mat4::from_rotation_translation(turn.normalize(), goes));
+        }
         for (index, bone) in made.bones.iter().enumerate() {
             let local = match bone.parent {
                 Some(parent) => placed[parent].inverse() * placed[index],
@@ -759,7 +957,14 @@ fn give_roles(model: &mut BoxModel) {
     for (index, role) in roles.into_iter().enumerate() {
         model.bones[index].role = role;
     }
-    // An arm limb whose lowest bone stands near the ground walks.
+    // How tall it stands, by its bones that are not arms: a wing raised at rest is no measure.
+    let standing = (0..model.bones.len()).filter(|&bone| model.bones[bone].role != BoneRole::Arm);
+    let (low, high) = standing.fold((f32::INFINITY, f32::NEG_INFINITY), |(low, high), bone| {
+        (low.min(rest[bone].w_axis.y), high.max(rest[bone].w_axis.y))
+    });
+    let tall = (high - low).max(0.0);
+    // An arm limb whose lowest bone stands near the ground walks; one that reaches out further than the body
+    // stands tall is a wing, as a wyvern's arms are.
     let count = model.bones.len();
     for top in 0..count {
         let is_top = model.bones[top].role == BoneRole::Arm
@@ -769,11 +974,16 @@ fn give_roles(model: &mut BoxModel) {
         }
         let limb: Vec<usize> = (top..count).filter(|&bone| bone == top || under(model, bone, top)).collect();
         let reaches = limb.iter().any(|&bone| rest[bone].w_axis.y <= ground);
-        if reaches {
-            for bone in limb {
-                if model.bones[bone].role == BoneRole::Arm {
-                    model.bones[bone].role = BoneRole::Leg;
-                }
+        let from = rest[top].w_axis.truncate();
+        let out = limb.iter().map(|&bone| (rest[bone].w_axis.truncate() - from).length()).fold(0.0, f32::max);
+        let role = match (reaches, out > tall) {
+            (true, _) => BoneRole::Leg,
+            (false, true) => BoneRole::Wing,
+            (false, false) => continue,
+        };
+        for bone in limb {
+            if model.bones[bone].role == BoneRole::Arm {
+                model.bones[bone].role = role;
             }
         }
     }
@@ -852,7 +1062,7 @@ mod tests {
             vec![first, first, first, second, second, second, first, first, first, second, second, second];
         let triangles = vec![[0, 1, 2], [3, 4, 5], [6, 7, 8], [9, 10, 11]];
         let skin = Skinned { points: &points, triangles: &triangles, bones: &point_bones };
-        let owners = owners(&grid, &skin, &[None, Some(0)], &[], Vec3::ZERO, 1.0);
+        let owners = owners(&grid, &skin, &[None, Some(0)], &[], (Vec3::ZERO, 1.0), &NONE_BETWEEN).0;
         let owner = |cell| owners[&grid.index(cell)];
         assert_eq!(owners.len(), 24, "every solid cell has a bone");
         assert_eq!(owner([0, 2, 0]), 0, "the left of the top");
@@ -868,12 +1078,36 @@ mod tests {
         let grid = grid_of([1, 1, 1], &solid);
         let points = vec![Vec3::new(0.0, 0.5, 0.5), Vec3::new(1.0, 0.5, 0.5), Vec3::new(1.0, 0.5, 0.6)];
         let split = [(2, 0.3), (5, 0.7), (0, 0.0), (0, 0.0)];
-        let owners_of =
-            |parents: &[Option<usize>]| owners(&grid, &skin(&points, &[split; 3]), parents, &[], Vec3::ZERO, 1.0);
+        let owners_of = |parents: &[Option<usize>]| {
+            owners(&grid, &skin(&points, &[split; 3]), parents, &[], (Vec3::ZERO, 1.0), &NONE_BETWEEN).0
+        };
         assert_eq!(owners_of(&[None; 6])[&0], 5);
         // Bone 5 a child of 2: 2's share is less than half of 5's, so 5 still takes it.
         let parents = [None, None, None, None, None, Some(2)];
         assert_eq!(owners_of(&parents)[&0], 5);
+    }
+
+    const NONE_BETWEEN: Between = Between { first: 0, room: 0, fewest: 1 };
+
+    #[test]
+    fn skin_two_bones_share_goes_to_bones_between_them_the_most_cubes_first() {
+        // Bones 0 and 1. Cells 0 and 1 are 0's alone, 2 and 3 a quarter 1's, 4 half each, 5 three quarters 1's.
+        let shares = [1.0, 1.0, 0.75, 0.75, 0.5, 0.25];
+        let votes: Vec<(u32, Vec<(u16, f32)>)> =
+            shares.iter().enumerate().map(|(cell, &zero)| (cell as u32, vec![(0, zero), (1, 1.0 - zero)])).collect();
+        let fresh = || -> HashMap<u32, u16> { (0..6).map(|cell| (cell, 0)).collect() };
+        let mut owners = fresh();
+        let blends = in_between(&mut owners, &votes, &Between { first: 2, room: 8, fewest: 1 });
+        let quarter = Blend { from: 0, to: 1, part: 0.25 };
+        let half = Blend { from: 0, to: 1, part: 0.5 };
+        let back = Blend { from: 1, to: 0, part: 0.25 };
+        assert_eq!(blends, [quarter, half, back], "the quarter of two cubes first, then by their bones");
+        let got: Vec<u16> = (0..6).map(|cell| owners[&cell]).collect();
+        assert_eq!(got, [0, 0, 2, 2, 3, 4]);
+        // Room for one: the group of most cubes takes it, the rest stay as they were.
+        let mut owners = fresh();
+        assert_eq!(in_between(&mut owners, &votes, &Between { first: 2, room: 1, fewest: 1 }), [quarter]);
+        assert_eq!((0..6).map(|cell| owners[&cell]).collect::<Vec<_>>(), [0, 0, 2, 2, 0, 0]);
     }
 
     /// One triangle across the first cell, its points moved by `bones`.
@@ -893,11 +1127,11 @@ mod tests {
         let folded = Mat4::from_translation(Vec3::Y);
         let moves = vec![vec![Mat4::IDENTITY, folded, folded]];
         assert_eq!(
-            owners(&grid, &skin(&points, &[split; 3]), &parents, &[], Vec3::ZERO, 1.0)[&0],
+            owners(&grid, &skin(&points, &[split; 3]), &parents, &[], (Vec3::ZERO, 1.0), &NONE_BETWEEN).0[&0],
             0,
             "by shares, the arm"
         );
-        let owners = owners(&grid, &skin(&points, &[split; 3]), &parents, &moves, Vec3::ZERO, 1.0);
+        let owners = owners(&grid, &skin(&points, &[split; 3]), &parents, &moves, (Vec3::ZERO, 1.0), &NONE_BETWEEN).0;
         assert_eq!(owners[&0], 1, "as it moves, the finger");
     }
 
@@ -908,7 +1142,7 @@ mod tests {
         let points = vec![Vec3::new(0.0, 0.5, 0.5), Vec3::new(1.0, 0.5, 0.5), Vec3::new(1.0, 0.5, 0.6)];
         let split = [(1, 0.4), (2, 0.6), (0, 0.0), (0, 0.0)];
         let parents = [None, None, Some(1)];
-        let owners = owners(&grid, &skin(&points, &[split; 3]), &parents, &[], Vec3::ZERO, 1.0);
+        let owners = owners(&grid, &skin(&points, &[split; 3]), &parents, &[], (Vec3::ZERO, 1.0), &NONE_BETWEEN).0;
         assert_eq!(owners[&0], 1, "a hip's cube the leg moves a little more of stays on the body");
     }
 
@@ -919,9 +1153,9 @@ mod tests {
         let grid = grid_of([6, 1, 1], &solid);
         let owners: HashMap<u32, u16> = [(0, 0), (1, 0), (2, 1), (3, 1), (4, 2), (5, 2)].into();
         let parents = [None, Some(0), None];
-        let none = cells_of_bones(&grid, &owners, &parents, 0);
+        let none = cells_of_bones(&grid, &owners, &parents, &[], 0);
         assert_eq!(none[1], vec![2, 3]);
-        let one = cells_of_bones(&grid, &owners, &parents, 1);
+        let one = cells_of_bones(&grid, &owners, &parents, &[], 1);
         assert_eq!(one[0], vec![0, 1, 2], "the parent takes in its child's first cell");
         assert_eq!(one[1], vec![2, 3, 1], "the child its parent's last, and not bone 2's");
         assert_eq!(one[2], vec![4, 5]);
@@ -964,6 +1198,24 @@ mod tests {
         };
         assert!(same_moves(&clip("Take 001", 90.0), &clip("Unka Toon", 90.0)));
         assert!(!same_moves(&clip("Take 001", 90.0), &clip("Walk", 45.0)));
+    }
+
+    #[test]
+    fn arms_that_reach_the_ground_are_legs_and_arms_that_reach_out_past_its_height_wings() {
+        // A body a metre up on a leg, with an arm off its side reaching `out` pixels of 16 a metre.
+        let made = |out: f32, down: f32| {
+            let mut model = BoxModel { pixels_per_block: 16.0, ..BoxModel::default() };
+            model.bones.push(BoxBone::new("Spine", None, Vec3::new(0.0, 16.0, 0.0)));
+            model.bones.push(BoxBone::new("L Thigh", Some(0), Vec3::ZERO));
+            model.bones.push(BoxBone::new("L Foot", Some(1), Vec3::new(0.0, -16.0, 0.0)));
+            model.bones.push(BoxBone::new("L UpperArm", Some(0), Vec3::new(2.0, 0.0, 0.0)));
+            model.bones.push(BoxBone::new("L Hand", Some(3), Vec3::new(out, -down, 0.0)));
+            give_roles(&mut model);
+            model.bones[4].role
+        };
+        assert_eq!(made(8.0, 0.0), BoneRole::Arm, "half its height out: an arm");
+        assert_eq!(made(40.0, 0.0), BoneRole::Wing, "two and a half times its height out: a wing");
+        assert_eq!(made(2.0, 15.0), BoneRole::Leg, "down to the ground: a leg");
     }
 
     #[test]

@@ -135,6 +135,9 @@ impl Editor {
         if let Some(roles) = opt_bool(args, "roles") {
             settings.roles = roles;
         }
+        if let Some(in_between) = opt_bool(args, "in_between") {
+            settings.in_between = in_between;
+        }
         source.clips = match args.get("clips").filter(|clips| !clips.is_null()) {
             Some(clips) => {
                 let clips = clips.as_array().ok_or_else(|| bad("`clips` is a list of models"))?;

@@ -38,8 +38,18 @@ fn a_skinned_model_becomes_cubes_on_its_bones_and_an_animator_plays_its_clip() {
     let dir = project();
     let mut content = Content::open(dir.path()).unwrap();
     let guid = content.db().guid_of("Models/Bar.gltf").expect("the glTF is in the project");
-    let source = BoxModelSource { model: guid.to_string(), ..BoxModelSource::default() };
+    // Made with the bar's shared skin left to one bone or the other, then with bones between them.
+    let mut source = BoxModelSource { model: guid.to_string(), ..BoxModelSource::default() };
+    source.settings.in_between = false;
     let made = box_models_from::make(&content, &source).unwrap();
+    source.settings.in_between = true;
+    let between = box_models_from::make(&content, &source).unwrap();
+    let names: Vec<&str> = between.bones[2..].iter().map(|bone| bone.name.as_str()).collect();
+    assert!(!names.is_empty(), "the skin both move goes to bones between them");
+    assert!(names.iter().all(|name| name.starts_with("Body to Leg") || name.starts_with("Leg to Body")), "{names:?}");
+    assert!(between.bones[2..].iter().all(|bone| bone.parent.is_some_and(|parent| parent < 2)));
+    let kicked = &between.clips[0];
+    assert!(kicked.tracks.iter().any(|track| track.bone.starts_with("Body to Leg")), "turned part of the way");
 
     // 32 cubes across its metre; each bone's cubes one sculpted box. The leg's is the lower half and a cube over:
     // as the Kick moves it, each cube goes with the bone that keeps it nearer where the skin goes.

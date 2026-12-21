@@ -173,17 +173,31 @@ pub fn from_model(
         standing(&moved, &at_rest, &skeleton)
     });
     let skin = PointSkins { bones: &point_bones, skins: &point_skins };
-    let spread = |pose: &[Mat4]| area(&posed(&surface.points, &skin, skins, &skeleton, pose), &surface.triangles);
-    let at_rest_spread = spread(&at_rest);
+    // A pose that reaches far past the model at rest, as an effect a clip flings or grows, is no shape of it.
+    let spread = |pose: &[Mat4]| {
+        let points = posed(&surface.points, &skin, skins, &skeleton, pose);
+        (area(&points, &surface.triangles), reach(&points, &surface.triangles))
+    };
+    let (at_rest_spread, at_rest_reach) = spread(&at_rest);
     let mut rest = at_rest.clone();
     let mut widest = at_rest_spread * WIDER_POSE;
     for pose in std::iter::once(bound).chain(clips) {
-        let wide = spread(&pose);
-        if wide > widest {
+        let (wide, reaches) = spread(&pose);
+        if wide > widest && reaches <= at_rest_reach * FURTHEST_POSE {
             (rest, widest) = (pose, wide);
         }
     }
     surface.points = posed(&surface.points, &skin, skins, &skeleton, &rest);
+    // Each bone stands and turns as in that pose but keeps its scale at rest, which its clips move it from: a
+    // pack may bind an eye a hundred times over, centimetres to metres, that its clips never scale.
+    let rest: Vec<Mat4> = rest
+        .iter()
+        .zip(&at_rest)
+        .map(|(made, at_rest)| {
+            let (_, turn, at) = made.to_scale_rotation_translation();
+            Mat4::from_scale_rotation_translation(at_rest.to_scale_rotation_translation().0, turn, at)
+        })
+        .collect();
 
     // Cubes a metre, from the model's size where it is measured across.
     let (low, high) = bounds(&surface);
@@ -384,6 +398,10 @@ fn bind_matrices(skin: Option<&Skin>, skeleton: &Skeleton) -> Vec<Mat4> {
 /// is made at rest.
 const WIDER_POSE: f32 = 1.05;
 
+/// How much further than at rest a pose the model is made in may reach,
+/// across its longest side.
+const FURTHEST_POSE: f32 = 1.5;
+
 /// The bones each point of a model's skin is moved by, and the skin it was
 /// bound by.
 struct PointSkins<'a> {
@@ -440,6 +458,16 @@ fn bound_pose(skin: Option<&Skin>, skeleton: &Skeleton) -> Vec<BonePose> {
         }
     });
     pose.collect()
+}
+
+/// How far `triangles` of `points` reach across their longest side.
+fn reach(points: &[Vec3], triangles: &[[u32; 3]]) -> f32 {
+    let mut low = Vec3::splat(f32::MAX);
+    let mut high = Vec3::splat(f32::MIN);
+    for &point in triangles.iter().flatten().map(|&i| &points[i as usize]) {
+        (low, high) = (low.min(point), high.max(point));
+    }
+    (high - low).max_element().max(0.0)
 }
 
 /// How much area `triangles` of `points` cover.

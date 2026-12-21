@@ -1349,6 +1349,46 @@ fn a_tool_ties_a_rope_to_what_was_built_which_the_inspector_sets_and_the_scene_s
     assert!(entity.is_err() || editor.game.engine.world.get::<voxear_engine::voxel_ropes::VoxelRope>(entity.unwrap()).is_none(), "the rope is gone");
 }
 
+#[path = "../../voxear_engine/tests/support/skinned_bar.rs"]
+mod skinned_bar;
+
+#[test]
+fn a_tool_makes_a_box_model_of_cubes_from_a_rigged_model_with_its_clips_and_those_beside_it() {
+    let dir = hello_copy();
+    // A skinned bar with a clip, and beside it a file of its name with another of the same bones.
+    let (gltf, bin) = skinned_bar::bar();
+    std::fs::write(dir.path().join("Models/Bar.gltf"), &gltf).unwrap();
+    std::fs::write(dir.path().join("Models/Bar_Again.gltf"), &gltf).unwrap();
+    std::fs::write(dir.path().join("Models/Bar.bin"), bin).unwrap();
+    let Some((mut renderer, mut editor)) = open(dir.path()) else { return };
+    let args = json!({ "model": "Models/Bar.gltf", "cubes": 16 });
+    let made = done(&mut editor, &mut renderer, "box_model.make_from_model", args);
+    assert_eq!(made["asset"]["path"], "Models/Bar.boxmodel", "{made}");
+    assert_eq!(made["cubes_per_metre"].as_f64().map(f64::round), Some(16.0), "{made}");
+    let clips: Vec<&str> = made["clips"].as_array().unwrap().iter().filter_map(|clip| clip["name"].as_str()).collect();
+    assert_eq!(clips, ["Kick", "Bar_Again"], "its own, then the one beside it, named by its file");
+    let roles = made["roles"].to_string();
+    assert!(roles.contains("Leg") && roles.contains("Body"), "{roles}");
+    let text = std::fs::read_to_string(dir.path().join("Models/Bar.boxmodel")).unwrap();
+    let model = voxear_render::BoxModel::parse(&text).unwrap();
+    assert!(model.boxes().all(|(_, _, sculpted)| sculpted.voxels.is_some()), "every box sculpted from cubes");
+    // Made on a thread of its own, as the Project panel's Make Box Model makes it, with no clips but its own.
+    let background =
+        json!({ "model": "Models/Bar.gltf", "path": "Models/Bar Fine.boxmodel", "clips": [], "background": true });
+    let making = done(&mut editor, &mut renderer, "box_model.make_from_model", background);
+    assert_eq!(making["making"]["path"], "Models/Bar Fine.boxmodel", "{making}");
+    let mut waited = 0;
+    while editor.is_making_box_models() {
+        frames(&mut editor, &mut renderer, 1);
+        waited += 1;
+        assert!(waited < 600, "made within 600 frames");
+    }
+    let text = std::fs::read_to_string(dir.path().join("Models/Bar Fine.boxmodel")).unwrap();
+    assert_eq!(voxear_render::BoxModel::parse(&text).unwrap().clips.len(), 1);
+    let wrong = json!({ "model": "Models/Bar.boxmodel" });
+    assert!(ask(&mut editor, &mut renderer, "box_model.make_from_model", wrong).is_err(), "a box model already");
+}
+
 #[test]
 fn a_tool_makes_a_voxel_print_of_a_model_and_prints_it_into_an_endless_volume_one_step_to_undo() {
     let dir = hello_copy();

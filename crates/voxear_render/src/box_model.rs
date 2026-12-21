@@ -64,6 +64,7 @@ const PLANT_LOD_PROGRESS: f32 = 0.15;
 
 mod clips;
 mod edit;
+mod from_model;
 mod glow;
 mod layer;
 mod paint;
@@ -74,6 +75,10 @@ mod voxels;
 
 pub use clips::{BoxClip, BoxKey, BoxTrack, Ease, GlowKey, KEY_STEP, LONGEST_CLIP, MOST_CLIP_GLOW, on_step};
 pub use edit::BoxHit;
+pub use from_model::{
+    CubeMeasure, FitClip, FromModel, MOST_CUBES, MOST_MADE_COLOURS, from_model as box_model_from_model,
+    from_model_file as box_model_from_model_file, role_of,
+};
 pub use glow::{BoxGlow, GlowLook, MOST_GLOW};
 
 pub use plant_cubes::PlantCubes;

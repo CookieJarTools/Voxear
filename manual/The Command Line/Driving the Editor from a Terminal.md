@@ -250,6 +250,7 @@ An error has a `kind` a script can test for: `no_such_obj`, `no_such_component`,
 | `particles.bake_flipbook` | Bake a six-way flipbook of an explosion, smoke or fire from the engine's own simulation into two pictures of the project, and give them to a Particle System (see [[Particle Systems#Baking your own flipbooks]]) |
 | `box_model.sheet_save`, `box_model.sheet_load` | Write a box model's sheet beside it as a picture, and paint its sheet from a picture, as the Model window's **Save Sheet** and a picture dropped on its sheet do |
 | `box_model.glow` | Have one colour of a box model glow, steady or moving, or stop glowing, as the Model window's **Glow** does |
+| `box_model.make_from_model` | Make a rigged, animated model into a box model of cubes that keeps its bones and plays its clips and those of the files beside it, as the Project panel's **Make Box Model** does (see [[Box Models#Box models from animated models]]) |
 | `play`, `pause`, `step`, `stop`, `game.console` | Run the game, and type into its console |
 | `console.read` | Read the Console's lines, from where the last read stopped |
 | `profiler.frames` | Read the Profiler's latest frames, each sample's time and each drawing pass's, from where the last read stopped |

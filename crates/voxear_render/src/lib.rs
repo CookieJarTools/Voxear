@@ -140,6 +140,11 @@ pub use box_model::{
     GlowKey, GlowLook, KEY_STEP, LARGEST_GRID, LONGEST_CLIP, MOST_CLIP_GLOW, MOST_COLORS, MOST_GLOW, MOST_WIND_BEND,
     ModelBox, Sheet, StarterPlant, Voxels, is_box_model, on_step,
 };
+pub use box_model::{
+    CubeMeasure, FitClip as BoxModelFitClip, FromModel as BoxModelFromModel, MOST_CUBES as MOST_BOX_MODEL_CUBES,
+    MOST_MADE_COLOURS as MOST_BOX_MODEL_COLOURS, box_model_from_model, box_model_from_model_file,
+    role_of as bone_role_of,
+};
 pub use capture::{Capture, CapturedImage};
 pub use cooked::{COOKED_VERSION, CookedModel};
 pub use crowd_search::{MOTION_FEATURES, MotionFound, MotionQuery, MotionRun, UNMATCHED};

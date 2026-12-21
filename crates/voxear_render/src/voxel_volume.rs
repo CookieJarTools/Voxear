@@ -49,7 +49,7 @@ mod rocks;
 mod shared;
 mod solid;
 mod trees;
-mod voxelize;
+pub(crate) mod voxelize;
 
 use std::{collections::HashMap, sync::Arc, thread::JoinHandle};
 

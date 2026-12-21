@@ -2238,6 +2238,24 @@ pub const CALLS: &[CallInfo] = &[
         returns: "{ asset, sheet: [width, height] }",
     },
     CallInfo {
+        name: "box_model.make_from_model",
+        about: "Makes a rigged, animated model (.gltf, .glb or .fbx) into a box model of cubes that keeps its skeleton and plays its clips: each cube goes to the bone that moves its part of the skin most, each bone's cubes one sculpted box on it, and every clip baked into the box model's own. Clips kept in other files of the same skeleton come too, matched by bone name: those given in `clips`, or unless it is given, the model files beside the model named as it is and then a `_`, `-` or space, as `Fox_Run.fbx` beside `Fox.fbx`. Kept beside the model unless `path` says.",
+        args: &[
+            arg("model", ArgKind::Asset, "The model to make a box model of."),
+            maybe("path", ArgKind::Text, "Where it is kept, a project path ending .boxmodel."),
+            maybe("cubes", ArgKind::Whole, "How many cubes, across its longest side or a metre as `measure` says, up to 256: 32 unless given."),
+            maybe("measure", ArgKind::Choice(&["across", "per_metre"]), "Whether `cubes` is across the model's longest side or a metre: across unless given."),
+            maybe("colours", ArgKind::Whole, "The most colours its cubes are in, up to 128: 32 unless given."),
+            maybe("overlap", ArgKind::Whole, "How many cubes round each bone's own it takes in of the bones it joins, so bent knees and elbows show no gaps: 1 unless given, 0 for none."),
+            maybe("roles", ArgKind::Toggle, "Whether its bones take roles from their names (legs, arms, head, tail, wings, body), so Mob Motion and Block Mob walk it without clips: true unless given."),
+            maybe("clips", ArgKind::Value, "Model files whose clips it plays too: [<asset>, …]. Left out, those beside the model of its name; [] for none."),
+            maybe("pictures", ArgKind::Value, "Pictures its parts are coloured from in place of their own: [{ \"part\": \"material0\", \"picture\": <asset> }]."),
+            maybe("background", ArgKind::Toggle, "True to make it on a thread of its own, as the Project panel's Make Box Model does: the answer says it is begun."),
+        ],
+        changes: true,
+        returns: "{ asset: { guid, path }, bones, boxes, cubes_per_metre, colours, clips: [{ name, length, looping }], roles: [{ bone, role }] }",
+    },
+    CallInfo {
         name: "box_model.glow",
         about: "Has every pixel and cube of one colour of a box model glow, and saves the model; a strength of 0 stops it glowing. 1 is as bright as the colour itself. A glowing colour keeps its own colour under an Obj's tints unless the Model window gives it one. Answers with every colour that glows.",
         args: &[

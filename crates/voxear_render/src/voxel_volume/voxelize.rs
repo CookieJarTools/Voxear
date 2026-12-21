@@ -264,7 +264,7 @@ fn rasterize(
 /// Whether the triangle `v`, its corners from a voxel's middle, passes
 /// through the voxel: no axis parts them, of the box's three, the
 /// triangle's face, and the nine across their edges.
-fn overlaps(v: [Vec3; 3]) -> bool {
+pub(crate) fn overlaps(v: [Vec3; 3]) -> bool {
     let half = 0.5;
     for axis in 0..3 {
         let (least, most) = (v[0][axis].min(v[1][axis]).min(v[2][axis]), v[0][axis].max(v[1][axis]).max(v[2][axis]));
@@ -297,7 +297,7 @@ fn overlaps(v: [Vec3; 3]) -> bool {
 
 /// The point of the triangle `a`, `b`, `c` nearest `p`, as how much of
 /// each corner it is.
-fn nearest_on(p: Vec3, a: Vec3, b: Vec3, c: Vec3) -> (f32, f32, f32) {
+pub(crate) fn nearest_on(p: Vec3, a: Vec3, b: Vec3, c: Vec3) -> (f32, f32, f32) {
     let (ab, ac, ap) = (b - a, c - a, p - a);
     let (d1, d2) = (ab.dot(ap), ac.dot(ap));
     if d1 <= 0.0 && d2 <= 0.0 {
@@ -523,25 +523,41 @@ pub fn print_model(
     settings: &VoxelPrintSettings,
     pictures: HashMap<String, Picture>,
 ) -> Result<VoxelPrint> {
+    let model = prepare_for_voxels(path, read)?;
+    let (surface, paints, _) = surface_of(&model, pictures);
+    voxelize(&surface, &paints, settings)
+}
+
+/// The model at `path` read as its import settings say, with its materials
+/// and without LODs, as it is made into voxels.
+pub(crate) fn prepare_for_voxels(
+    path: &str,
+    read: &mut crate::gltf_import::ReadFile,
+) -> Result<crate::gltf_import::PreparedModel> {
     let meta = voxear_assets::meta_path(std::path::Path::new(path)).to_string_lossy().into_owned();
     let import = read(&meta).map(|bytes| voxear_assets::ModelImport::from_meta(&String::from_utf8_lossy(&bytes)));
     let import =
         voxear_assets::ModelImport { lods: false, own_lods: false, materials: true, ..import.unwrap_or_default() };
-    let model = crate::gltf_import::prepare_with(path, read, &import)?;
-    let (surface, paints) = surface_of(&model, pictures);
-    voxelize(&surface, &paints, settings)
+    crate::gltf_import::prepare_with(path, read, &import)
 }
 
+/// The bones that move a point of a model, by their place in its skeleton,
+/// with how much each moves it; a point no skin moves has none.
+pub(crate) type PointBones = [(u16, f32); 4];
+
 /// A model's triangles, each part placed where the model puts it, and a
-/// paint for each of its materials, then one for parts with none.
-fn surface_of(
+/// paint for each of its materials, then one for parts with none; and for
+/// each point, the bones that move it.
+pub(crate) fn surface_of(
     model: &crate::gltf_import::PreparedModel,
     mut pictures: HashMap<String, Picture>,
-) -> (Surface, Vec<Paint>) {
+) -> (Surface, Vec<Paint>, Vec<PointBones>) {
     use crate::gltf_import::TextureFormat;
     let mut paints: Vec<Paint> = Vec::new();
     let mut paint_of: HashMap<Option<String>, u16> = HashMap::new();
     let mut surface = Surface::default();
+    let mut bones: Vec<PointBones> = Vec::new();
+    let skins = model.animation.as_ref().map_or(&[][..], |animation| &animation.skins[..]);
     for node in &model.nodes {
         let Some((mesh, _)) = model.meshes.get(node.mesh) else { continue };
         let paint = *paint_of.entry(node.material_part.clone()).or_insert_with(|| {
@@ -565,8 +581,19 @@ fn surface_of(
         let points: Vec<[f32; 3]> = mesh.vertices.iter().map(|v| v.position).collect();
         let uvs: Vec<[f32; 2]> = mesh.vertices.iter().map(|v| v.uv).collect();
         surface.add(place, &points, &uvs, &mesh.indices, paint);
+        let skin = node.skin.and_then(|skin| skins.get(skin));
+        for at in 0..points.len() {
+            let mut moved_by: PointBones = [(0, 0.0); 4];
+            if let (Some(skin), Some(vertex)) = (skin, mesh.skin.get(at)) {
+                for (slot, (joint, weight)) in moved_by.iter_mut().zip(vertex.joints.iter().zip(vertex.weights)) {
+                    let bone = skin.joints.get(usize::from(*joint)).copied().unwrap_or(0);
+                    *slot = (bone as u16, f32::from(weight) / f32::from(u16::MAX));
+                }
+            }
+            bones.push(moved_by);
+        }
     }
-    (surface, paints)
+    (surface, paints, bones)
 }
 
 #[cfg(test)]

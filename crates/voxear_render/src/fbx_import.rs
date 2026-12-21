@@ -367,7 +367,12 @@ fn read_animation(scene: &ufbx::Scene, space: Mat4, size: f32) -> (Option<ModelA
     let mut wanted = std::collections::HashSet::new();
     let used = scene.skin_deformers.iter().flat_map(|skin| skin.clusters.iter().filter_map(|c| c.bone_node.as_deref()));
     let named = scene.nodes.iter().filter(|node| node.bone.is_some()).map(|node| &**node);
-    for node in used.chain(named) {
+    // A file of clips alone, with no meshes and nothing it calls a bone, has the nodes its clips move.
+    let moved = match scene.meshes.is_empty() && used.clone().next().is_none() && named.clone().next().is_none() {
+        true => moved_nodes(scene),
+        false => Vec::new(),
+    };
+    for node in used.chain(named).chain(moved) {
         let mut at = Some(node);
         while let Some(node) = at.filter(|node| !node.is_root && wanted.insert(node.element.typed_id)) {
             at = node.parent.as_deref();
@@ -428,6 +433,19 @@ fn read_animation(scene: &ufbx::Scene, space: Mat4, size: f32) -> (Option<ModelA
     });
     let clips = clips.collect();
     (Some(ModelAnimation { skeleton, skins, clips }), skin_of)
+}
+
+/// The nodes any of the file's clips move, turn or size.
+fn moved_nodes(scene: &ufbx::Scene) -> Vec<&ufbx::Node> {
+    let transforms = ["Lcl Translation", "Lcl Rotation", "Lcl Scaling"];
+    let mut moved = std::collections::HashSet::new();
+    for stack in scene.anim_stacks.iter() {
+        for layer in stack.anim.layers.iter() {
+            let props = layer.anim_props.iter().filter(|prop| transforms.contains(&&*prop.prop_name));
+            moved.extend(props.map(|prop| prop.element.element_id));
+        }
+    }
+    scene.nodes.iter().filter(|node| moved.contains(&node.element.element_id)).map(|node| &**node).collect()
 }
 
 /// A mesh's blend shapes, by their channels' names: each channel's shape at
@@ -892,6 +910,17 @@ Connections:  {
         clip.sample(1.0, false, &mut pose);
         let root = pose[0].translation;
         assert!(root.distance(Vec3::new(0.0, 0.0, 1.5)) < 1e-3, "to the front, a metre and a half: {root}");
+    }
+
+    #[test]
+    fn a_file_of_clips_alone_has_the_nodes_they_move_as_its_bones() {
+        // As a program that calls its bones nulls writes a clip with no mesh: the same file, its bones not called so.
+        let nulls = WALK.replace("\"LimbNode\"", "\"Null\"").replace("TypeFlags: \"Skeleton\"", "TypeFlags: \"Null\"");
+        let model = floor(&nulls, &[]);
+        let animation = model.animation.expect("the nodes its clip moves");
+        let names: Vec<&str> = animation.skeleton.bones.iter().map(|bone| bone.name.as_str()).collect();
+        assert_eq!(names, ["root"], "the root its clip moves");
+        assert_eq!(animation.clips.len(), 1);
     }
 
     /// A hip, a thigh under it and a shin 45 centimetres below that, with

@@ -6,6 +6,7 @@ pub mod animation;
 pub mod audio;
 pub mod block_mob;
 pub mod block_tints;
+pub mod box_models_from;
 pub mod build_profile;
 pub mod camera_rigs;
 pub mod cameras;

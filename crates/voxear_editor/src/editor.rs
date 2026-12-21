@@ -3,6 +3,7 @@
 //! which looks through the level's. Play mode is in [`play`].
 
 mod biomes;
+mod box_models_from;
 mod block_plants;
 mod color_popup;
 mod component_clipboard;
@@ -388,6 +389,9 @@ pub struct Editor {
     tile_tools: crate::tile_brush::TileTools,
     /// Voxel Prints being made on threads of their own (see `voxel_prints`).
     print_jobs: Vec<voxel_prints::MakingPrint>,
+    /// Box models being made from models on threads of their own (see
+    /// `box_models_from`).
+    box_model_jobs: Vec<box_models_from::MakingBoxModel>,
     block_tools: crate::block_tools::BlockTools,
     /// The selected Foliage's brush (see `plants_tools`).
     plants_tools: crate::plants_tools::PlantsTools,
@@ -824,6 +828,7 @@ impl Editor {
             voxel_tools: Default::default(),
             tile_tools: Default::default(),
             print_jobs: Vec::new(),
+            box_model_jobs: Vec::new(),
             block_tools: Default::default(),
             plants_tools: Default::default(),
             field_drag_start: None,
@@ -1023,6 +1028,7 @@ impl Editor {
             }
         }
         self.finish_prints(renderer);
+        self.finish_box_models(renderer);
         let views = {
             profile_scope!("Editor");
             self.update_panels(renderer, delta)
@@ -1462,6 +1468,7 @@ impl Editor {
             ProjectEvent::NewDimension { folder, anchor } => self.browse_dimension_kinds(folder, anchor),
             ProjectEvent::NewDataAsset { folder, anchor } => self.browse_definitions(folder, anchor),
             ProjectEvent::MakeVoxelPrint(model) => self.make_print_of(&model, renderer),
+            ProjectEvent::MakeBoxModel(model) => self.make_box_model_of(&model),
             ProjectEvent::MakeMaterialVariant(material) => {
                 if let Err(error) = self.make_material_variant(&material, renderer) {
                     self.notify(&format!("Could not make a variant of {material}: {error:#}"));

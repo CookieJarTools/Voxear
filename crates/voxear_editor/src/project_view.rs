@@ -165,6 +165,9 @@ pub enum ProjectEvent {
     /// Make Voxel Print was chosen on the model at this path: the editor
     /// makes a print of it beside it.
     MakeVoxelPrint(String),
+    /// Make Box Model was chosen on the rigged model at this path: the
+    /// editor makes a box model of cubes of it beside it, with its clips.
+    MakeBoxModel(String),
     /// Create Material Variant was chosen on the material at this path: the
     /// editor makes a variant of it beside it.
     MakeMaterialVariant(String),
@@ -338,6 +341,7 @@ enum MenuAction {
     NewDimension,
     NewDataAsset,
     MakeVoxelPrint,
+    MakeBoxModel,
     MakeMaterialVariant,
 }
 
@@ -1298,6 +1302,7 @@ impl ProjectView {
             }
             if model {
                 menu.add(MenuItem::new("Make Voxel Print").enabled(open_to_new), MenuAction::MakeVoxelPrint);
+                menu.add(MenuItem::new("Make Box Model").enabled(open_to_new), MenuAction::MakeBoxModel);
             }
             if material {
                 let variant = MenuItem::new("Create Material Variant").enabled(open_to_new);
@@ -1446,6 +1451,7 @@ impl ProjectView {
             },
             MenuAction::OpenAdditively => vec![ProjectEvent::OpenAdditively(item)],
             MenuAction::MakeVoxelPrint => vec![ProjectEvent::MakeVoxelPrint(item.path.clone())],
+            MenuAction::MakeBoxModel => vec![ProjectEvent::MakeBoxModel(item.path.clone())],
             MenuAction::MakeMaterialVariant => vec![ProjectEvent::MakeMaterialVariant(item.path.clone())],
             MenuAction::Favourite => {
                 let mut contents = self.contents.borrow_mut();

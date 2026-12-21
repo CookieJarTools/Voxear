@@ -463,6 +463,46 @@ A box model's bones are a skeleton like any animated model's, and every box move
 
 To make one walk, add a [[Mob Motion]] to the Obj that draws it, and a [[Block Mobs|Block Mob]] to have it find its own way through a Block World. It animates the model from how the Obj moves, using the roles of its bones. The Model window's **Motion** mode shows the same motion on the model while you build it.
 
+## Box models from animated models
+
+An animal or character you bought or downloaded with its animations can become a box model of cubes that still plays its own clips. Right-click a rigged model (`.gltf`, `.glb` or `.fbx`) in the Project panel and choose **Make Box Model**. The box model is made on a thread of its own while you go on working, and saved beside the model with the model's name: `Fox.fbx` gives `Fox.boxmodel`. It is selected once it is made.
+
+What you get:
+
+- **Cubes.** The model is filled with cubes, 32 across its longest side, solid all through and coloured from its pictures, as a [[Voxel Prints|Voxel Print]] is. Its colours are cut down to the 32 that stand for it best.
+- **Its skeleton.** Every bone of the model becomes a bone of the box model, with the same name and parent, and turning about the point where the model's bone stood. Each bone carries its cubes as one sculpted box (see [[#Sculpting with cubes]]).
+- **Cubes on the right bones.** Each cube goes to the bone that moves that part of the model's skin most. A cube at a knee goes to the thigh or the shin, whichever it is nearer. Where a bone and its parent move the skin about equally, as at a hip, the cube stays with the parent, so a leg swings without taking the hip with it. Each bone also takes in the cubes of the bones it joins, one cube deep, so bent knees and elbows show no gaps.
+- **Its clips.** Every clip of the model comes across as a clip of the box model, keyed every twentieth of a second where it changes. They play on an [[Animator]] by name, and you can change them in the Model window like any clip. A clip that ends as it starts loops.
+- **Clips from the files beside it.** Packs often keep each animation in a file of its own, such as `Fox_Run.fbx` and `Fox_Idle.fbx` next to `Fox.fbx`. Model files in the same folder named as the model and then a `_`, `-` or space bring their clips too, so `Fox_Run.fbx` does but `FoxCorgi.fbx` does not. So do files in a folder next to it, such as `Fox/Animations` beside `Fox/Models`. Their bones are matched by name, and a file holding one clip names it: `Fox_Run`. They play as they would on the model itself: they turn its bones and keep their lengths, as an [[Animator]] plays a clip from another file.
+- **Roles.** Bones get roles from their names, so [[Mob Motion]] and [[Block Mobs|Block Mob]] can walk the box model without clips. Names with leg, thigh, foot or paw become legs; arm, hand or shoulder arms; and so on for the head, tail, wings and body. A front limb named as an arm that reaches the ground becomes a leg, as on a four-legged animal.
+
+32 cubes across suits a stocky animal seen from afar. A slim one keeps its legs and face better at 64 to 96: try a few sizes side by side and keep the one that reads best at the distance it is seen from.
+
+A box model made this way stands alone: it no longer needs the model it came from, and a build ships only the `.boxmodel`.
+
+Many packs keep their pictures beside the model instead of inside it. Those parts come out grey. Give each part its picture with `pictures`, as below; the part names are the ones the model's Inspector lists.
+
+`vox editor call` and `vox mcp` make one with every setting:
+
+```
+vox editor call box_model.make_from_model '{ "model": "Animals/Fox/Models/Fox.fbx" }'
+vox editor call box_model.make_from_model '{ "model": "Animals/Fox/Models/Fox.fbx", "cubes": 48, "colours": 48, "pictures": [{ "part": "material0", "picture": "Animals/Fox/Textures/Fox Orange.png" }] }'
+vox editor call box_model.make_from_model '{ "model": "Animals/Wolf.glb", "cubes": 16, "measure": "per_metre", "overlap": 0, "clips": [] }'
+```
+
+| Setting | What it does |
+| --- | --- |
+| `cubes` | How many cubes: across the model's longest side, or in a metre with `"measure": "per_metre"`. 32 unless given, at most 256 |
+| `colours` | The most colours its cubes are in, up to 128. 32 unless given |
+| `overlap` | How many cubes each bone takes in of the bones it joins, so joints show no gaps. 1 unless given, 0 for none |
+| `roles` | Whether bones take roles from their names. True unless given |
+| `clips` | Model files whose clips come too. Left out, the files beside the model as above; `[]` for none |
+| `pictures` | A picture for each part in place of its own: `[{ "part": "material0", "picture": <asset> }]` |
+| `path` | Where it is kept, beside the model unless given |
+| `background` | True to make it on a thread of its own, as the Project panel does |
+
+The answer lists the bones that took roles and every clip with its length and whether it loops. One part can be at most 256 cubes along any side. A larger one is refused with a message saying so: ask for fewer cubes.
+
 ## Still box models: crates, walls and buildings
 
 A box model with one bone and no clips is drawn as it stands, with no skin, as a model from a file is: nothing could move its boxes apart, so nothing is posed each frame. A building, a crate or a wall made in the Model window costs no more to draw than any still model, however many of them a city has.
@@ -477,3 +517,7 @@ To make one that things stand on and walk through, add a **Collider** with **Sha
 - On the timeline: zooming in on a long clip, copying keys, and moving several keys at once.
 - Rings that move or size a bone. Position and Scale are typed in the Inspector.
 - A cut-out face casts the shadow of the whole face, holes included.
+- **Make Box Model** in the Project panel takes the usual settings. Other sizes, colours and pictures are set through `box_model.make_from_model` for now, and there is no **Make Again** that remembers them.
+- A model's blend shapes, such as a face's, are not brought across to a box model made from it.
+- A take that a pack's own settings cut into several clips, as a run, a jump and a turn in one take, comes across as one clip.
+- Its cubes move whole with their bones, where a model's skin stretches, so joints that bend far look heavier than on the model.

@@ -2585,6 +2585,33 @@ The sea, lakes, rivers and lava, built in. Manual: `manual/Water`.
     model. `Scripts/Patrol.cs` walks them round their points, running every other leg, and stops to aim and fire on
     their Animators. Levels: Wasteland (the patrol) and Lineup (the two standing). Manual: Box Models, Mob Motion. Not
     done: walking while aiming, since a clip stops Mob Motion until it ends.
+  - ~~**Box models from animated models:**~~ done: a rigged `.gltf`, `.glb` or `.fbx` becomes a `.boxmodel` of
+    cubes that keeps its skeleton and plays its clips (`box_model/from_model.rs`). The model is voxelised whole as
+    it is drawn at rest, as a Voxel Print is (32 cubes across its longest side, or so many a metre; 32 colours);
+    each cube goes to the bone its triangles' skin weights favour where they pass through it, the nearer triangles
+    counting more, but to the bone's parent where the parent moves at least half as much of it (a hip stays on the
+    body as the leg swings), and a cube inside to the bone of the skin nearest it. Each bone also takes in a cube's
+    depth of the bones it joins (`overlap`), so bent joints show no gap. Every source bone is a box bone of its name
+    and parent, pivoted where it stands at rest and standing straight in the model's space, so Mob Motion turns it
+    as it would a hand-made one; a bone's cubes are one sculpted box. Clips are baked into the box model's own
+    (`BoxClip`) rather than played from the source by bone: a key every `KEY_STEP` where each box bone carries what
+    its source bone moved, keys a straight line gives dropped and bones that never move left out, so the `.boxmodel`
+    stands alone, ships without its source and its clips are edited in the Model window; a clip that ends as it
+    starts loops. Clips kept in other files of the same skeleton come too, fitted as the model itself plays them
+    (turning its bones, keeping their lengths): the model files named as it is and then a `_`, `-` or space, in its
+    folder or one beside it (`Fox_Run.fbx` by `Fox.fbx`), a file of one clip naming it. An FBX of clips alone whose
+    bones are nulls rather than bones (as one program writes them) now has the nodes its clips move as its
+    skeleton. Bones take roles from their names (leg, arm, head, tail, wing, body), an arm that reaches the ground a
+    leg, so Mob Motion and Block Mob walk it without clips. The Project panel's **Make Box Model** on a model makes
+    one on a thread of its own; `box_model.make_from_model` with every setting (`cubes`, `measure`, `colours`,
+    `overlap`, `roles`, `clips`, `pictures`, `path`, `background`). Tried on a bought fox of 35 bones and 15 clip
+    files in a private copy, at 32, 64 and 96 cubes across: its walk plays as the source's to a millimetre at every
+    bone, and 64 and up keep a slim animal's legs and face. Tests: the bone split, the parent keeping shared skin, the
+    overlap, the key thinning and the roles; a skinned glTF made into cubes and its clip played by an Animator; the
+    call in the editor, now and in the background, with a clip file beside it. Manual: Box Models, Driving the
+    Editor from a Terminal. Not done: settings in the Project panel's action and a Make Again that remembers them;
+    blend shapes; the clip ranges a pack's own settings cut a long take into (a take of many moves comes as one
+    clip).
 
 ## Gameplay kits: game-ready systems
 

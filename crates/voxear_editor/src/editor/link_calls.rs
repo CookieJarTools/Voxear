@@ -835,6 +835,7 @@ impl Editor {
             "asset.rename" | "asset.move" | "asset.duplicate" | "asset.delete" => self.asset_file(call, args, renderer),
             "box_model.sheet_save" | "box_model.sheet_load" => self.box_model_sheet(call, args, renderer),
             "box_model.glow" => self.box_model_glow(args, renderer),
+            "box_model.make_from_model" => self.box_model_make_from_model(args, renderer),
             "particles.bake_flipbook" => self.particles_bake_flipbook(args, renderer),
             "particles.emit" => self.particles_emit(args),
             "particles.report" => self.particles_report(renderer),

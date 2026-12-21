@@ -367,11 +367,20 @@ fn read_animation(scene: &ufbx::Scene, space: Mat4, size: f32) -> (Option<ModelA
     let mut wanted = std::collections::HashSet::new();
     let used = scene.skin_deformers.iter().flat_map(|skin| skin.clusters.iter().filter_map(|c| c.bone_node.as_deref()));
     let named = scene.nodes.iter().filter(|node| node.bone.is_some()).map(|node| &**node);
-    // A file of clips alone, with no meshes and nothing it calls a bone, has the nodes its clips move.
-    let moved = match scene.meshes.is_empty() && used.clone().next().is_none() && named.clone().next().is_none() {
-        true => moved_nodes(scene),
-        false => Vec::new(),
+    // The nodes its clips move are bones too where they are of a skeleton's tree, as some programs call only
+    // a body's head a bone and its spine, legs, wings and tail nulls; and all of them in a file of clips alone.
+    let top = |node: &ufbx::Node| {
+        let mut top = node.element.typed_id;
+        let mut at = node.parent.as_deref();
+        while let Some(parent) = at.filter(|parent| !parent.is_root) {
+            top = parent.element.typed_id;
+            at = parent.parent.as_deref();
+        }
+        top
     };
+    let trees: std::collections::HashSet<u32> = used.clone().chain(named.clone()).map(top).collect();
+    let moved: Vec<&ufbx::Node> =
+        moved_nodes(scene).into_iter().filter(|node| scene.meshes.is_empty() || trees.contains(&top(node))).collect();
     for node in used.chain(named).chain(moved) {
         let mut at = Some(node);
         while let Some(node) = at.filter(|node| !node.is_root && wanted.insert(node.element.typed_id)) {
@@ -921,6 +930,16 @@ Connections:  {
         let names: Vec<&str> = animation.skeleton.bones.iter().map(|bone| bone.name.as_str()).collect();
         assert_eq!(names, ["root"], "the root its clip moves");
         assert_eq!(animation.clips.len(), 1);
+
+        // Its hips called a bone and its legs nulls: the thigh its clip turns comes too, of the hips' tree.
+        let some = KICK
+            .replace("\"NodeAttribute::thigh\", \"LimbNode\"", "\"NodeAttribute::thigh\", \"Null\"")
+            .replace("\"Model::thigh\", \"LimbNode\"", "\"Model::thigh\", \"Null\"")
+            .replace("\"NodeAttribute::shin\", \"LimbNode\"", "\"NodeAttribute::shin\", \"Null\"")
+            .replace("\"Model::shin\", \"LimbNode\"", "\"Model::shin\", \"Null\"");
+        let animation = floor(&some, &[]).animation.expect("its bones");
+        let names: Vec<&str> = animation.skeleton.bones.iter().map(|bone| bone.name.as_str()).collect();
+        assert_eq!(names, ["hips", "thigh"], "the hips it calls a bone, and the thigh its clip moves");
     }
 
     /// A hip, a thigh under it and a shin 45 centimetres below that, with

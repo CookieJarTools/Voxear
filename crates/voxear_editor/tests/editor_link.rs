@@ -1355,10 +1355,14 @@ mod skinned_bar;
 #[test]
 fn a_tool_makes_a_box_model_of_cubes_from_a_rigged_model_with_its_clips_and_those_beside_it() {
     let dir = hello_copy();
-    // A skinned bar with a clip, and beside it a file of its name with another of the same bones.
+    // A skinned bar with a clip, and beside it a file of its name with another of the same bones: its kick
+    // stepped, where the first turns smoothly. A file beside that only repeats a clip brings nothing.
     let (gltf, bin) = skinned_bar::bar();
+    let stepped = gltf.replace("\"output\": 3 }", "\"output\": 3, \"interpolation\": \"STEP\" }");
+    assert_ne!(stepped, gltf, "the sampler stepped");
     std::fs::write(dir.path().join("Models/Bar.gltf"), &gltf).unwrap();
-    std::fs::write(dir.path().join("Models/Bar_Again.gltf"), &gltf).unwrap();
+    std::fs::write(dir.path().join("Models/Bar_Again.gltf"), &stepped).unwrap();
+    std::fs::write(dir.path().join("Models/Bar_Same.gltf"), &gltf).unwrap();
     std::fs::write(dir.path().join("Models/Bar.bin"), bin).unwrap();
     let Some((mut renderer, mut editor)) = open(dir.path()) else { return };
     let args = json!({ "model": "Models/Bar.gltf", "cubes": 16 });

@@ -41,8 +41,8 @@ fn a_skinned_model_becomes_cubes_on_its_bones_and_an_animator_plays_its_clip() {
     let source = BoxModelSource { model: guid.to_string(), ..BoxModelSource::default() };
     let made = box_models_from::make(&content, &source).unwrap();
 
-    // 32 cubes across its metre; each bone's cubes one sculpted box. The leg's is the lowest third and a cube
-    // over: above that the body moves at least half as much of the skin as the leg, and keeps it.
+    // 32 cubes across its metre; each bone's cubes one sculpted box. The leg's is the lower half and a cube over:
+    // as the Kick moves it, each cube goes with the bone that keeps it nearer where the skin goes.
     assert_eq!(made.pixels_per_block.round(), 32.0);
     let (body, leg) = (made.find_bone("Body").unwrap(), made.find_bone("Leg").unwrap());
     assert_eq!(made.bones[leg].parent, Some(body));
@@ -50,10 +50,10 @@ fn a_skinned_model_becomes_cubes_on_its_bones_and_an_animator_plays_its_clip() {
     assert_eq!(made.bones[leg].pivot, Vec3::ZERO, "at its parent's pivot");
     let [legs, upper] = [leg, body].map(|bone| made.bones[bone].boxes[0].clone());
     let voxels = legs.voxels.as_ref().expect("sculpted from cubes");
-    assert_eq!(legs.size[1], 12, "a third of the bar tall, and the overlap: {:?}", legs.size);
-    assert!(voxels.solid() > 6 * 6 * 11, "solid all through: {}", voxels.solid());
+    assert_eq!(legs.size[1], 17, "half the bar tall, and the overlap: {:?}", legs.size);
+    assert!(voxels.solid() > 6 * 6 * 16, "solid all through: {}", voxels.solid());
     assert!(legs.from.y <= -15.5 && legs.from.y >= -17.0, "from the foot up to its pivot: {}", legs.from.y);
-    assert!(upper.from.y >= -7.0 && upper.from.y <= -5.0, "the body's from a third of the way up: {}", upper.from.y);
+    assert!(upper.from.y >= -2.0 && upper.from.y <= 0.0, "the body's from its pivot up: {}", upper.from.y);
     assert_eq!((made.bones[leg].role, made.bones[body].role), (BoneRole::Leg, BoneRole::Body), "named so");
 
     // The clip comes too, keyed on the leg alone: a quarter turn forward about X at its end.

@@ -2590,8 +2590,8 @@ The sea, lakes, rivers and lava, built in. Manual: `manual/Water`.
     before it is fitted by name, where its limbs came out twisted (a horse's hind legs one behind the other). The bone
     the hips hang from travels as the clip has it whatever it is called, and a body of the clip's own size travels
     unscaled, whatever pose the file of clips stands in (one saved lying down sent a fighter getting up into the air).
-    The same body is
-    known by most bones and a leg being as long, as cameras and hand targets kept in a rig differ from file to file.
+    The same body is known by most bones and a leg being as long, as cameras and hand targets kept in a rig differ from
+    file to file.
     Tests: a body with two legs whose clip rolls every bone, and one getting up from the ground.
   - ~~**Box models from animated models:**~~ done: a rigged `.gltf`, `.glb` or `.fbx` becomes a `.boxmodel` of cubes
     that keeps its skeleton and plays its clips (`box_model/from_model.rs`). The model is voxelised whole as a Voxel

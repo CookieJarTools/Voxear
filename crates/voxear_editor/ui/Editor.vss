@@ -4912,9 +4912,11 @@ DockSpace .resizable-columns > .split-divider:active > .split-handle {
 /* A group of the Model window's bar: the buttons for shaping, or those for painting. */
 .model-bar-group {
     flex-direction: row;
+    flex-wrap: wrap;
     align-items: center;
     flex-shrink: 0;
-    column-gap: 4px;
+    max-width: 100%;
+    gap: 4px;
 }
 
 /* A colour to paint with: one of the sheet's own, or, larger, the one in hand. */

@@ -4229,7 +4229,11 @@ The flipbooks are baked by the engine (`six_way::SixWayBake`), from a small simu
 balls of gas set out from a point (an explosion, a puff) or a bed (fire), flung out against drag, rising, swelling
 and cooling, each with a heat that falls off by its own rate. A frame lays the balls into a grid, reads each cell
 through a swirl of noise and eats into the edges with smaller noise, so one ball's falloff turns into rolling,
-folded billows; the hotter the middle of a ball, the hotter the cell. Each of the six lights is then swept along
+folded billows; the hotter the middle of a ball, the hotter the cell. An explosion is nearly full size in its first
+few frames, and does not dim evenly: a cell burns bright or not at all, by broad and fine noise against a
+threshold that rises, so soot opens in the fire as holes, then leaves curls and at last cracks between black
+billows. That contrast is what makes it read as an explosion; a heat that fell off smoothly read as an orange
+cloud. Each of the six lights is then swept along
 its axis through the grid, the light left at each cell with a softer share kept for light scattered round, and
 each pixel marched front to back through it, adding each light as the smoke takes it, weighted forward from
 behind, and the temperature seen. Fire is not made of balls: rolling billows read as glowing smoke, so a frame of
@@ -4239,7 +4243,8 @@ in tongues; it is hottest low in its heart, and only gas hot enough to glow show
 a loop apart and blending the two. Flames are drawn **Upright** (`PARTICLES_UPRIGHT`: no turn of their own at the
 start, as every other flat particle has), added to what is behind and black but for their glow. Chose this over baking the volumetric smoke: the smoke's grid is a cloud that spreads to fill a room,
 with no fireball or billows, and a bake needs no GPU, so it runs in a test, a build or a thread. The renderer
-bakes its three built-in flipbooks (Fireball, Billow, Blaze; 8 by 8 frames of 64 pixels on a 48-cell grid) on a
+bakes its three built-in flipbooks (Fireball, 8 by 8 frames of 128 pixels on a 72-cell grid; Billow and Blaze, of
+64 pixels on a 48-cell grid) on a
 thread as it starts and uploads them when done (`Assets::take_flipbooks`); a frame that draws one before then
 waits for the bake once rather than drawing it plain. `particles.bake_flipbook` bakes a project's own, 128
 pixels a frame on a 96-cell grid unless told, and writes the two pictures.

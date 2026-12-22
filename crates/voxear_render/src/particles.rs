@@ -2648,6 +2648,10 @@ pub(crate) fn lights(
             }
             let [r, g, b] = system.color_gradient.at(0.0).unwrap_or([system.color[0], system.color[1], system.color[2]]);
             let color = Vec3::new(r, g, b) * (system.light * bright);
+            // Fire that glows by its temperature stands on where it is sent out from: its light is from its middle,
+            // not a spot on the ground under it.
+            let up = if system.emission > 0.0 { system.size[1].max(0.0) * 0.35 } else { 0.0 };
+            let position = position + Vec3::Y * up;
             let light = GpuLight {
                 position: position.to_array(),
                 range: system.light_range,

@@ -1,0 +1,5 @@
+# Voxear level
+format = 1
+
+[[scene]]
+scene = "c3b474cdb69440d6b47ad1117971b930"  # Scenes/Explosion.scene

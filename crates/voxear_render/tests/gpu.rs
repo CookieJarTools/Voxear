@@ -6114,7 +6114,7 @@ fn every_starter_plays_its_emitters_and_shows() {
             Starter::Rain | Starter::Snow => (4.0, 2.5),
             Starter::MuzzleFlash => (1.2, 0.0),
             Starter::Explosion => (0.3, 0.3),
-            Starter::Fireball => (0.3, 0.8),
+            Starter::Fireball | Starter::Grenade | Starter::GroundBlast => (0.3, 0.3),
             Starter::Blood | Starter::Mud => (0.6, 0.35),
             Starter::Clippings => (0.4, 0.15),
             Starter::Magic => (1.2, 2.0),

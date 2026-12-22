@@ -485,7 +485,7 @@ pub struct Assets {
     flipbook_bake: Option<std::thread::JoinHandle<()>>,
     /// The built-in meshes particles can be drawn as, in
     /// `BuiltinMesh::ALL`'s order.
-    pub particle_meshes: [MeshHandle; 4],
+    pub particle_meshes: [MeshHandle; crate::particle_meshes::BuiltinMesh::ALL.len()],
     /// Plants' impostors, baked and asked for (see `impostors`).
     pub impostors: crate::impostors::ImpostorTable,
     /// Plants' grids of cubes, for their voxel impostors (see
@@ -667,7 +667,7 @@ impl Assets {
                     }
                 })
                 .ok(),
-            particle_meshes: [MeshHandle(0); 4],
+            particle_meshes: [MeshHandle(0); crate::particle_meshes::BuiltinMesh::ALL.len()],
             lighting: HashMap::new(),
             lighting_room: [0; 2],
             retiring_meshes: Default::default(),

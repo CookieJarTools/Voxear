@@ -99,7 +99,11 @@ impl BuiltinTexture {
             Self::Blaze => SixWayKind::Fire,
             _ => return None,
         };
-        Some(SixWayBake::small(kind))
+        Some(match kind {
+            // Finer than the others: its fire is torn into thin bright curls, and it is drawn metres across.
+            SixWayKind::Explosion => SixWayBake { frame_size: 128, grid: 72, ..SixWayBake::of(kind) },
+            _ => SixWayBake::small(kind),
+        })
     }
 
     /// A six-way flipbook, baked the first time it is asked for.
@@ -452,10 +456,17 @@ pub enum Starter {
     Magic,
     Mud,
     Clippings,
-    /// An explosion of flipbooks lit from six sides: a fireball that rolls
-    /// up glowing and cools into smoke the sun and lamps light, with its
-    /// flash, sparks, debris and light.
+    /// A vehicle or a fuel tank going up, of flipbooks lit from six sides: a
+    /// first pop, then a white-hot fireball that breaks into curls of fire
+    /// and is black smoke within a second, throwing sparks, torn panels and
+    /// trails of smoke, with its light.
     Fireball,
+    /// A grenade: a hard flash, a small tight fireball gone in a second,
+    /// sparks, chips and a puff of grey smoke.
+    Grenade,
+    /// A shell striking the ground: hardly any fire, but a fan of sparks,
+    /// earth thrown up and dust that hangs and rolls out over the ground.
+    GroundBlast,
     /// A column of billowing smoke lit from six sides.
     SmokeCloud,
     /// A fire of flipbooks lit from six sides, glowing by their
@@ -464,7 +475,7 @@ pub enum Starter {
 }
 
 impl Starter {
-    pub const ALL: [Self; 15] = [
+    pub const ALL: [Self; 17] = [
         Self::Fire,
         Self::Smoke,
         Self::Sparks,
@@ -478,6 +489,8 @@ impl Starter {
         Self::Mud,
         Self::Clippings,
         Self::Fireball,
+        Self::Grenade,
+        Self::GroundBlast,
         Self::SmokeCloud,
         Self::Bonfire,
     ];
@@ -498,6 +511,8 @@ impl Starter {
             Self::Mud => "Mud",
             Self::Clippings => "Clippings",
             Self::Fireball => "Fireball",
+            Self::Grenade => "Grenade",
+            Self::GroundBlast => "Ground Blast",
             Self::SmokeCloud => "Smoke Cloud",
             Self::Bonfire => "Bonfire",
         }
@@ -820,6 +835,115 @@ impl Starter {
             friction: 0.3,
             ..glow
         };
+        // What the lit explosions are made of: each picks from these and says how many, how big and how far.
+        let once = ParticleSystem { rate: 0.0, looping: false, duration: 3.0, shape: EmitShape::Sphere, ..haze };
+        let flash = ParticleSystem {
+            texture: flare,
+            burst: 2,
+            lifetime: [0.07, 0.1],
+            speed: [0.0, 0.0],
+            size_end: 1.5,
+            color: [1.0, 0.75, 0.45, 1.0],
+            color_end: [1.0, 0.5, 0.15, 0.0],
+            intensity: 14.0,
+            shape: EmitShape::Point,
+            softness: 0.5,
+            blend: ParticleBlend::Additive,
+            lit: false,
+            ..once
+        };
+        let burning = ParticleSystem {
+            texture: ParticleTexture::Builtin(BuiltinTexture::Fireball),
+            animate: true,
+            size_end: 1.2,
+            // Its light is the colour of fire; what is left once it has burnt is soot.
+            color_gradient: Gradient::new(&[[0.0, 1.0, 0.5, 0.18], [0.03, 0.05, 0.045, 0.04], [1.0, 0.09, 0.085, 0.08]]),
+            opacity_curve: Curve::new(&[[0.0, 1.0], [0.6, 1.0], [1.0, 0.0]]),
+            emission: 14.0,
+            emission_ramp: Gradient::new(&[
+                [0.0, 0.0, 0.0, 0.0],
+                [0.15, 0.008, 0.0002, 0.0],
+                [0.35, 0.1, 0.012, 0.0],
+                [0.6, 0.5, 0.11, 0.0],
+                [1.0, 1.0, 0.46, 0.07],
+            ]),
+            gravity: -0.08,
+            drag: 3.5,
+            spin: 10.0,
+            softness: 0.4,
+            ..once
+        };
+        let soot = ParticleSystem {
+            texture: ParticleTexture::Builtin(BuiltinTexture::Billow),
+            animate: true,
+            lifetime: [4.5, 7.0],
+            speed: [0.8, 2.2],
+            size_end: 1.7,
+            color: [0.03, 0.028, 0.027, 0.92],
+            color_end: [0.06, 0.057, 0.055, 0.92],
+            opacity_curve: swell(0.12),
+            gravity: -0.05,
+            drag: 1.4,
+            spin: 9.0,
+            softness: 0.7,
+            wind: 0.6,
+            ..once
+        };
+        let trails = ParticleSystem {
+            texture: puff,
+            lifetime: [1.0, 1.7],
+            color: [0.03, 0.028, 0.027, 0.8],
+            color_end: [0.05, 0.047, 0.045, 0.8],
+            opacity_curve: Curve::new(&[[0.0, 1.0], [0.5, 0.8], [1.0, 0.0]]),
+            shape: EmitShape::Cone,
+            angle: 75.0,
+            radius: 0.4,
+            gravity: 1.0,
+            drag: 0.5,
+            trails: ParticleTrails::Particles,
+            trail_time: 0.5,
+            trail_width: 0.9,
+            ..once
+        };
+        let embers = ParticleSystem {
+            duration: 3.0,
+            lifetime: [0.3, 1.2],
+            shape: EmitShape::Sphere,
+            radius: 0.2,
+            drag: 1.6,
+            intensity: 10.0,
+            ..sparks
+        };
+        let debris = ParticleSystem {
+            mesh: Some(ParticleMesh::Builtin(BuiltinMesh::Chunk)),
+            lifetime: [1.8, 3.0],
+            speed: [4.0, 12.0],
+            size: [0.06, 0.2],
+            color: [0.09, 0.08, 0.07, 1.0],
+            color_end: [0.09, 0.08, 0.07, 1.0],
+            opacity_curve: Curve::new(&[[0.0, 1.0], [0.85, 1.0], [1.0, 0.0]]),
+            radius: 0.3,
+            gravity: 1.0,
+            drag: 0.2,
+            spin: 420.0,
+            softness: 0.0,
+            collision: ParticleCollision::Depth,
+            bounce: 0.3,
+            friction: 0.5,
+            ..once
+        };
+        let panels = ParticleSystem {
+            mesh: Some(ParticleMesh::Builtin(BuiltinMesh::Plate)),
+            lifetime: [2.2, 3.4],
+            speed: [5.0, 11.0],
+            size: [0.25, 0.75],
+            shape: EmitShape::Cone,
+            angle: 70.0,
+            spin: 300.0,
+            ..debris
+        };
+        // How long after a fireball's first pop the whole of it goes up.
+        const MAIN: f32 = 0.08;
         let emitters = match self {
             Self::Fire => vec![
                 named(
@@ -1343,64 +1467,151 @@ impl Starter {
                     },
                 ),
             ],
-            Self::Fireball => {
-                // The Explosion's flash, sparks and debris round a fireball and smoke lit from six sides.
-                let blast = Self::Explosion.make();
-                let of = |name: &str| blast.emitters.iter().find(|emitter| emitter.name == name).cloned();
-                let fireball = ParticleSystem {
-                    texture: ParticleTexture::Builtin(BuiltinTexture::Fireball),
-                    animate: true,
-                    rate: 0.0,
-                    burst: 9,
-                    looping: false,
-                    duration: 3.0,
-                    lifetime: [2.4, 3.0],
-                    speed: [0.6, 2.2],
-                    size: [3.4, 4.2],
-                    size_end: 1.6,
-                    color: [0.42, 0.4, 0.38, 1.0],
-                    color_end: [0.3, 0.29, 0.28, 1.0],
-                    opacity_curve: Curve::new(&[[0.0, 1.0], [0.7, 0.9], [1.0, 0.0]]),
-                    emission: 3.0,
-                    light: 60.0,
-                    light_range: 18.0,
-                    shape: EmitShape::Sphere,
-                    radius: 0.5,
-                    gravity: -0.12,
-                    drag: 2.2,
-                    spin: 14.0,
-                    softness: 0.9,
-                    ..haze
-                };
-                let smoke = ParticleSystem {
-                    texture: ParticleTexture::Builtin(BuiltinTexture::Billow),
-                    animate: true,
-                    burst: 10,
-                    rate: 0.0,
-                    looping: false,
-                    duration: 3.0,
-                    delay: 0.5,
-                    lifetime: [4.5, 6.5],
-                    speed: [0.8, 2.0],
-                    size: [3.0, 4.0],
-                    size_end: 1.8,
-                    color: [0.34, 0.33, 0.32, 0.9],
-                    opacity_curve: swell(0.15),
-                    shape: EmitShape::Sphere,
-                    radius: 0.8,
-                    gravity: -0.06,
-                    drag: 1.6,
-                    spin: 10.0,
-                    softness: 0.9,
-                    wind: 0.6,
-                    ..haze
-                };
-                let mut emitters: Vec<Emitter> = ["Flash"].into_iter().filter_map(of).collect();
-                emitters.push(named("Fireball", fireball));
-                emitters.push(named("Smoke", smoke));
-                emitters.extend(["Sparks", "Debris"].into_iter().filter_map(of));
-                emitters
-            }
+            Self::Fireball => vec![
+                // A small burst a moment before the whole of it goes up.
+                named(
+                    "Pop",
+                    ParticleSystem {
+                        burst: 2,
+                        size: [1.1, 1.5],
+                        lifetime: [0.5, 0.7],
+                        speed: [0.5, 1.5],
+                        radius: 0.25,
+                        light: 60.0,
+                        light_range: 14.0,
+                        ..burning
+                    },
+                ),
+                named("Flash", ParticleSystem { delay: MAIN, size: [6.0, 7.5], light: 900.0, light_range: 45.0, ..flash }),
+                named(
+                    "Fireball",
+                    ParticleSystem {
+                        delay: MAIN,
+                        burst: 5,
+                        size: [4.2, 6.2],
+                        lifetime: [1.9, 2.6],
+                        speed: [2.0, 5.5],
+                        radius: 0.8,
+                        light: 160.0,
+                        light_range: 30.0,
+                        ..burning
+                    },
+                ),
+                named(
+                    "Smoke",
+                    ParticleSystem { delay: MAIN + 0.35, burst: 7, size: [3.4, 4.6], radius: 1.1, ..soot },
+                ),
+                // Bits of it flung out over the top, each drawing smoke after it.
+                named(
+                    "Trails",
+                    ParticleSystem {
+                        delay: MAIN,
+                        burst: 9,
+                        size: [0.25, 0.45],
+                        speed: [9.0, 15.0],
+                        ..trails
+                    },
+                ),
+                named("Sparks", ParticleSystem { delay: MAIN, burst: 130, speed: [9.0, 26.0], ..embers }),
+                named("Panels", ParticleSystem { delay: MAIN, burst: 14, ..panels }),
+                named("Debris", ParticleSystem { delay: MAIN, burst: 30, ..debris }),
+            ],
+            Self::Grenade => vec![
+                named("Flash", ParticleSystem { size: [3.0, 3.8], light: 350.0, light_range: 26.0, ..flash }),
+                named(
+                    "Fireball",
+                    ParticleSystem {
+                        burst: 3,
+                        size: [2.0, 2.7],
+                        lifetime: [0.9, 1.3],
+                        speed: [0.5, 1.5],
+                        radius: 0.25,
+                        light: 60.0,
+                        light_range: 14.0,
+                        ..burning
+                    },
+                ),
+                named(
+                    "Smoke",
+                    ParticleSystem {
+                        delay: 0.3,
+                        burst: 5,
+                        size: [1.5, 2.1],
+                        lifetime: [2.0, 3.2],
+                        color: [0.09, 0.088, 0.085, 0.8],
+                        color_end: [0.13, 0.128, 0.125, 0.8],
+                        radius: 0.5,
+                        ..soot
+                    },
+                ),
+                named("Sparks", ParticleSystem { burst: 70, speed: [6.0, 20.0], lifetime: [0.2, 0.7], ..embers }),
+                named("Debris", ParticleSystem { burst: 16, size: [0.04, 0.1], ..debris }),
+            ],
+            Self::GroundBlast => vec![
+                named("Flash", ParticleSystem { size: [3.0, 4.0], light: 450.0, light_range: 30.0, ..flash }),
+                named(
+                    "Sparks",
+                    ParticleSystem {
+                        burst: 170,
+                        speed: [6.0, 24.0],
+                        shape: EmitShape::Cone,
+                        angle: 55.0,
+                        ..embers
+                    },
+                ),
+                named(
+                    "Earth",
+                    ParticleSystem {
+                        burst: 55,
+                        speed: [4.0, 13.0],
+                        color: [0.13, 0.1, 0.075, 1.0],
+                        color_end: [0.13, 0.1, 0.075, 1.0],
+                        shape: EmitShape::Cone,
+                        angle: 38.0,
+                        ..debris
+                    },
+                ),
+                // Thrown up in a column, slowing as it goes.
+                named(
+                    "Plume",
+                    ParticleSystem {
+                        burst: 16,
+                        size: [1.6, 2.6],
+                        size_end: 2.0,
+                        lifetime: [3.5, 5.5],
+                        speed: [3.0, 15.0],
+                        color: [0.1, 0.08, 0.062, 0.95],
+                        color_end: [0.16, 0.135, 0.11, 0.95],
+                        opacity_curve: swell(0.03),
+                        shape: EmitShape::Cone,
+                        angle: 20.0,
+                        radius: 0.4,
+                        gravity: 0.05,
+                        drag: 3.2,
+                        ..soot
+                    },
+                ),
+                // Swept out over the ground on every side, and left hanging there.
+                named(
+                    "Dust",
+                    ParticleSystem {
+                        burst: 18,
+                        size: [1.5, 2.3],
+                        size_end: 2.2,
+                        lifetime: [4.0, 6.5],
+                        speed: [4.0, 9.0],
+                        color: [0.2, 0.165, 0.13, 0.65],
+                        color_end: [0.24, 0.2, 0.16, 0.65],
+                        opacity_curve: swell(0.08),
+                        shape: EmitShape::Cone,
+                        angle: 88.0,
+                        radius: 0.3,
+                        gravity: -0.01,
+                        drag: 2.6,
+                        ..soot
+                    },
+                ),
+            ],
             Self::SmokeCloud => vec![named(
                 "Smoke",
                 ParticleSystem {
@@ -1485,6 +1696,17 @@ impl Starter {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn soot_and_dust_stay_dark_as_they_thin_away() {
+        for starter in [Starter::Fireball, Starter::Grenade, Starter::GroundBlast] {
+            for Emitter { name, system } in &starter.effect().emitters {
+                let smoke = system.texture == ParticleTexture::Builtin(BuiltinTexture::Billow);
+                let end = system.color_end;
+                assert!(!smoke || end[..3].iter().all(|&v| v < 0.3), "{} {name} pales to {end:?}", starter.name());
+            }
+        }
+    }
 
     #[test]
     fn references_read_back_as_written_and_say_what_is_wrong() {

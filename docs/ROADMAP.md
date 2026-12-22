@@ -3131,6 +3131,14 @@ plain C# in a package (see Packages). They build on input and physics (M4) and, 
   their colour ran to white over their lives. Tests: a bake whole at its base and in tongues at its top with
   nothing cold showing; the Inspector's row; the C# field; on a GPU, one of the Bonfire's flames orange and taller
   than wide.
+- **Explosions with fire and soot ✅.** The Fireball flipbook bursts out at once, burns white-hot, then goes to soot in
+  patches with curls of fire between them rather than dimming evenly, at twice the detail. The **Fireball** starter
+  is a vehicle or fuel tank going up: a first pop, the blast, torn panels, trails and black smoke within a second.
+  New **Grenade** and **Ground Blast** starters (C# `ParticleEffect.Grenade`, `GroundBlast`), and a **Plate** particle
+  mesh. Fire that glows by its temperature lights what is round it from its middle, not from the ground under it. A
+  burst with a **Delay** goes off: it was passed over when its system was stepped while it waited, so no explosion had
+  its smoke. `samples/Effects`' **Explosion** level plays the three with the air bent round them. Tests: soot beside
+  fire in the bake, a delayed burst, dark smoke, each starter drawn on a GPU.
 - **Particle sorting ✅.** Alpha particles are drawn the farthest first, so a near puff covers a far one whatever
   order they were sent out in. Only where blending needs it: Additive and Distortion particles, meshes and ribbons
   are not sorted. A compute pass sorts each system of up to 2,048 particles in one workgroup, 32 systems a view,

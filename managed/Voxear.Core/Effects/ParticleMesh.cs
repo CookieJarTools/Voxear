@@ -37,6 +37,9 @@ public readonly struct ParticleMesh : IEquatable<ParticleMesh>
 	/// <summary>A short rod: shell cases, splinters, twigs.</summary>
 	public static ParticleMesh Rod => new(Builtin + "rod");
 
+	/// <summary>A torn, bent sheet: a vehicle's panels, armour, roofing.</summary>
+	public static ParticleMesh Plate => new(Builtin + "plate");
+
 	/// <summary>Whether it names a mesh.</summary>
 	public bool IsSet => !string.IsNullOrEmpty(key);
 

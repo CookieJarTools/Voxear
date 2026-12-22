@@ -1,0 +1,224 @@
+# Voxear scene: an explosion that bends the air: a fireball with shockwaves and heat round it that part the picture's colours
+format = 1
+
+[post]
+preset = "voxear"
+
+# Colours part as a rainbow does, softer than red, green and blue.
+[post.distortion]
+colours = "spectrum"
+
+[[obj]]
+id = 1
+name = "Main Camera"
+position = [0.0, 2.6, -12.0]
+rotation = [7.0, 0.0, 0.0]
+camera = { fov = 55.0 }
+
+[[obj]]
+id = 2
+name = "Sun"
+rotation = [16.0, -62.0, 0.0]
+light = { type = "directional", color = [1.0, 0.82, 0.62], intensity = 3.0 }
+
+[[obj]]
+id = 3
+name = "Ground"
+scale = [200.0, 1.0, 200.0]
+[obj.renderer]
+mesh = "builtin:plane"
+material = { color = [0.36, 0.33, 0.29], roughness = 0.95 }
+
+[[obj]]
+id = 4
+name = "Wall"
+position = [0.0, 3.0, 10.0]
+scale = [26.0, 6.0, 0.6]
+[obj.renderer]
+mesh = "builtin:cube"
+material = { color = [0.45, 0.43, 0.4], roughness = 0.9 }
+
+[[obj]]
+id = 6
+name = "Lamp Post"
+position = [-2.6, 1.1, 1.6]
+scale = [0.12, 2.2, 0.12]
+[obj.renderer]
+mesh = "builtin:cube"
+material = { color = [0.12, 0.12, 0.12], roughness = 0.6 }
+
+[[obj]]
+id = 7
+name = "Lamp"
+position = [-2.6, 2.35, 1.6]
+light = { type = "point", color = [1.0, 0.7, 0.4], intensity = 16.0, range = 9.0 }
+
+[[obj]]
+id = 10
+name = "Bonfire"
+position = [6.0, 0.05, 2.0]
+[obj.particles]
+effect = "builtin:bonfire"
+
+[[obj]]
+id = 11
+name = "Log"
+position = [6.0, 0.12, 2.0]
+rotation = [0.0, 30.0, 0.0]
+scale = [1.4, 0.22, 0.22]
+[obj.renderer]
+mesh = "builtin:cube"
+material = { color = [0.16, 0.1, 0.06], roughness = 0.9 }
+
+[[obj]]
+id = 12
+name = "Log 2"
+position = [6.0, 0.12, 2.0]
+rotation = [0.0, -40.0, 0.0]
+scale = [1.4, 0.22, 0.22]
+[obj.renderer]
+mesh = "builtin:cube"
+material = { color = [0.16, 0.1, 0.06], roughness = 0.9 }
+
+[[obj]]
+id = 13
+name = "Crate"
+position = [-1.0, 0.5, 2.5]
+rotation = [0.0, 20.0, 0.0]
+[obj.renderer]
+mesh = "builtin:cube"
+material = { color = [0.5, 0.38, 0.24], roughness = 0.8 }
+
+[[obj]]
+id = 14
+name = "Crate 2"
+position = [3.4, 0.5, 0.8]
+rotation = [0.0, -15.0, 0.0]
+[obj.renderer]
+mesh = "builtin:cube"
+material = { color = [0.5, 0.38, 0.24], roughness = 0.8 }
+
+# Pale and dark posts before the wall: hard edges for the colours to part at.
+[[obj]]
+id = 20
+name = "Post"
+position = [-10.8, 2.0, 9.4]
+scale = [0.4, 4.0, 0.4]
+[obj.renderer]
+mesh = "builtin:cube"
+material = { color = [0.82, 0.8, 0.74], roughness = 0.8 }
+
+[[obj]]
+id = 21
+name = "Post"
+position = [-9.0, 2.0, 9.4]
+scale = [0.4, 4.0, 0.4]
+[obj.renderer]
+mesh = "builtin:cube"
+material = { color = [0.1, 0.11, 0.13], roughness = 0.8 }
+
+[[obj]]
+id = 22
+name = "Post"
+position = [-7.2, 2.0, 9.4]
+scale = [0.4, 4.0, 0.4]
+[obj.renderer]
+mesh = "builtin:cube"
+material = { color = [0.82, 0.8, 0.74], roughness = 0.8 }
+
+[[obj]]
+id = 23
+name = "Post"
+position = [-5.4, 2.0, 9.4]
+scale = [0.4, 4.0, 0.4]
+[obj.renderer]
+mesh = "builtin:cube"
+material = { color = [0.1, 0.11, 0.13], roughness = 0.8 }
+
+[[obj]]
+id = 24
+name = "Post"
+position = [-3.6, 2.0, 9.4]
+scale = [0.4, 4.0, 0.4]
+[obj.renderer]
+mesh = "builtin:cube"
+material = { color = [0.82, 0.8, 0.74], roughness = 0.8 }
+
+[[obj]]
+id = 25
+name = "Post"
+position = [-1.8, 2.0, 9.4]
+scale = [0.4, 4.0, 0.4]
+[obj.renderer]
+mesh = "builtin:cube"
+material = { color = [0.1, 0.11, 0.13], roughness = 0.8 }
+
+[[obj]]
+id = 26
+name = "Post"
+position = [0.0, 2.0, 9.4]
+scale = [0.4, 4.0, 0.4]
+[obj.renderer]
+mesh = "builtin:cube"
+material = { color = [0.82, 0.8, 0.74], roughness = 0.8 }
+
+[[obj]]
+id = 27
+name = "Post"
+position = [1.8, 2.0, 9.4]
+scale = [0.4, 4.0, 0.4]
+[obj.renderer]
+mesh = "builtin:cube"
+material = { color = [0.1, 0.11, 0.13], roughness = 0.8 }
+
+[[obj]]
+id = 28
+name = "Post"
+position = [3.6, 2.0, 9.4]
+scale = [0.4, 4.0, 0.4]
+[obj.renderer]
+mesh = "builtin:cube"
+material = { color = [0.82, 0.8, 0.74], roughness = 0.8 }
+
+[[obj]]
+id = 29
+name = "Post"
+position = [5.4, 2.0, 9.4]
+scale = [0.4, 4.0, 0.4]
+[obj.renderer]
+mesh = "builtin:cube"
+material = { color = [0.1, 0.11, 0.13], roughness = 0.8 }
+
+[[obj]]
+id = 30
+name = "Post"
+position = [7.2, 2.0, 9.4]
+scale = [0.4, 4.0, 0.4]
+[obj.renderer]
+mesh = "builtin:cube"
+material = { color = [0.82, 0.8, 0.74], roughness = 0.8 }
+
+[[obj]]
+id = 31
+name = "Post"
+position = [9.0, 2.0, 9.4]
+scale = [0.4, 4.0, 0.4]
+[obj.renderer]
+mesh = "builtin:cube"
+material = { color = [0.1, 0.11, 0.13], roughness = 0.8 }
+
+[[obj]]
+id = 32
+name = "Post"
+position = [10.8, 2.0, 9.4]
+scale = [0.4, 4.0, 0.4]
+[obj.renderer]
+mesh = "builtin:cube"
+material = { color = [0.82, 0.8, 0.74], roughness = 0.8 }
+
+# The explosion, every so often and on Space (Scripts/Explosion.cs).
+[[obj]]
+id = 40
+name = "Explosion"
+position = [0.6, 0.2, 4.5]
+behaviours = ["Effects.Explosion"]

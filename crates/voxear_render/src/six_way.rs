@@ -242,6 +242,12 @@ struct Billow {
     cools: f32,
 }
 
+/// How far an explosion has burst out by `t` of its bake, from 0 to 1:
+/// nearly all of it in the first few frames.
+fn burst_out(t: f32) -> f32 {
+    1.0 - (-28.0 * t).exp()
+}
+
 /// A bake's balls of gas, and the noise that folds them.
 struct Simulation {
     kind: SixWayKind,
@@ -293,7 +299,7 @@ impl Simulation {
                 let way = [across * v.cos(), u, across * v.sin()];
                 match kind {
                     SixWayKind::Explosion => {
-                        let up = [way[0], way[1] * 0.6 + 0.45, way[2]];
+                        let up = [way[0], way[1] * 0.7 + 0.25, way[2]];
                         let long = (up[0] * up[0] + up[1] * up[1] + up[2] * up[2]).sqrt().max(1e-4);
                         let speed = 0.5 + random(i, 2) * 1.3;
                         // The slowest are the core, the hottest and the longest to cool.
@@ -301,11 +307,12 @@ impl Simulation {
                         Billow {
                             from: way.map(|w| w * 0.08),
                             going: up.map(|w| w / long * speed),
-                            size: 0.07 + random(i, 3) * 0.07,
-                            grows: 1.5 + random(i, 4) * 1.2,
-                            born: random(i, 5) * 0.04,
-                            heat: heat * (0.75 + 0.25 * core),
-                            cools: 2.2 + random(i, 6) * 1.2 - core * 0.8,
+                            size: 0.1 + random(i, 3) * 0.1,
+                            grows: 0.7 + random(i, 4) * 0.7,
+                            born: 0.0,
+                            heat: heat * (0.8 + 0.2 * core),
+                            // How long it burns, against the others: some go to soot at once, some burn on.
+                            cools: random(i, 6) - core * 0.35,
                         }
                     }
                     SixWayKind::Smoke => Billow {
@@ -344,6 +351,10 @@ impl Simulation {
         };
         sim.fit();
         sim.refit();
+        if kind == SixWayKind::Explosion {
+            // Its swirls reach less far once the grid is smaller, so it fits closer still.
+            sim.refit();
+        }
         sim
     }
 
@@ -393,14 +404,12 @@ impl Simulation {
         let a = age;
         match self.kind {
             SixWayKind::Explosion => {
-                // Flung out and slowed by the air, then rising as hot gas does.
-                let flung = (1.0 - (-5.0 * a).exp()) / 5.0 * 1.6;
-                let risen = 0.55 * a * a;
+                // Flung out at once and stopped by the air, then swelling slowly and rising as hot gas does.
+                let flung = 0.3 * burst_out(a) + 0.1 * a;
+                let risen = 0.25 * a * a;
                 let at = [0, 1, 2].map(|k| billow.from[k] + billow.going[k] * flung + if k == 1 { risen } else { 0.0 });
-                let size = billow.size
-                    * (0.35 + 0.65 * smooth(0.0, 0.06, a))
-                    * (1.0 + billow.grows * (1.0 - (-3.0 * a).exp()));
-                (at, size, billow.heat * (-billow.cools * a).exp(), 1.0)
+                let size = billow.size * (0.3 + 0.7 * burst_out(a)) * (1.0 + billow.grows * (1.0 - (-2.5 * a).exp()));
+                (at, size, billow.heat * (1.0 - 0.3 * billow.cools), 1.0)
             }
             SixWayKind::Smoke => {
                 let flung = (1.0 - (-3.0 * a).exp()) / 3.0 * 1.5;
@@ -427,7 +436,7 @@ impl Simulation {
     /// How far it has thinned away at `t`: its threshold raised.
     fn thinned(&self, t: f32) -> f32 {
         match self.kind {
-            SixWayKind::Explosion => smooth(0.4, 1.0, t) * 0.75,
+            SixWayKind::Explosion => smooth(0.5, 1.0, t) * 0.55,
             SixWayKind::Smoke => smooth(0.45, 1.0, t) * 0.75,
             SixWayKind::Fire => 0.0,
         }
@@ -493,6 +502,9 @@ impl Simulation {
         }
         // Each cell reads them through swirls, then its edges are eaten into and folded by smaller noise. The noise
         // flows up as time goes on; in a loop it is read twice, a loop apart, and blended, so the end meets the start.
+        if self.kind == SixWayKind::Explosion {
+            return self.fill_blast(cells, t, &mass, &warmth);
+        }
         let thinned = self.thinned(t);
         let warp = 0.2 * self.detail / self.reach;
         let shaped = |p: [f32; 3], flow: f32| -> (f32, f32) {
@@ -530,6 +542,89 @@ impl Simulation {
                     let i = (z * n + y) * n + x;
                     cells.density[i] = thick;
                     cells.heat[i] = heat;
+                }
+            }
+        }
+    }
+
+    /// Fills `cells` with an explosion at `t`, its billows laid into `mass`
+    /// and `warmth`: curled by swirls within swirls and folded into lobes.
+    /// Its fire does not dim evenly: it burns bright or not at all, and
+    /// goes out from its lobes inward, so soot opens in it as holes, then
+    /// leaves curls and at last cracks of fire between black billows.
+    fn fill_blast(&self, cells: &mut Cells, t: f32, mass: &[f32], warmth: &[f32]) {
+        let n = cells.side as usize;
+        let thinned = self.thinned(t);
+        let detail = self.detail;
+        // The noise is flung out with the gas it folds.
+        let spread = 0.3 + 0.7 * burst_out(t) + 0.3 * t;
+        let lobes = |v: f32| 1.0 - (v * 2.0 - 1.0).abs();
+        let warped = |p: [f32; 3], scale: f32, by: f32, flow: f32| {
+            let swirl = [0u32, 1, 2].map(|k| {
+                let q = [p[0] * scale + k as f32 * 7.3, p[1] * scale - flow, p[2] * scale + k as f32 * 3.1];
+                self.noise.at(q) - 0.5
+            });
+            [0, 1, 2].map(|k| p[k] + swirl[k] * by)
+        };
+        // Which blocks of the grid hold any gas, or have some next to them that a swirl could bring in: the rest are
+        // passed over.
+        let block = (n as f32 * 0.09 * detail.max(1.0)).ceil() as usize;
+        let blocks = n.div_ceil(block);
+        let mut holds = vec![false; blocks * blocks * blocks];
+        for z in 0..n {
+            for y in 0..n {
+                let row = (z * n + y) * n;
+                let to = (z / block * blocks + y / block) * blocks;
+                (0..n).filter(|x| mass[row + x] > 0.0).for_each(|x| holds[to + x / block] = true);
+            }
+        }
+        let mut near = vec![false; holds.len()];
+        for i in (0..holds.len()).filter(|&i| holds[i]) {
+            let [xs, ys, zs] = [i % blocks, i / blocks % blocks, i / (blocks * blocks)]
+                .map(|c| c.saturating_sub(1)..(c + 2).min(blocks));
+            for (z, y) in zs.flat_map(|z| ys.clone().map(move |y| (z, y))) {
+                xs.clone().for_each(|x| near[(z * blocks + y) * blocks + x] = true);
+            }
+        }
+        // How much of it has gone to soot.
+        let sooted = smooth(-0.04, 0.45, t) * 1.05 + 0.3 * t;
+        for z in 0..n {
+            for y in 0..n {
+                for x in 0..n {
+                    let i = (z * n + y) * n + x;
+                    if !near[(z / block * blocks + y / block) * blocks + x / block] {
+                        (cells.density[i], cells.heat[i]) = (0.0, 0.0);
+                        continue;
+                    }
+                    let p = [x, y, z].map(|c| (c as f32 + 0.5) / n as f32);
+                    let blown = warped(p, 2.5, 0.16 * detail, t * 0.8);
+                    let at = blown.map(|v| v * n as f32 - 0.5);
+                    let mass_here = sample(mass, n, at);
+                    if mass_here <= 0.0 {
+                        (cells.density[i], cells.heat[i]) = (0.0, 0.0);
+                        continue;
+                    }
+                    // Where the gas here was before it was flung out, curled.
+                    let from = p.map(|v| (v - 0.5) / spread + 0.5);
+                    let curled = warped(warped(from, 3.5, 0.22 * detail, t * 1.2), 9.0, 0.06 * detail, t * 1.6);
+                    let fold = |scale: f32, by: f32| {
+                        lobes(self.noise.at([
+                            curled[0] * scale + by,
+                            curled[1] * scale - t + by,
+                            curled[2] * scale + by,
+                        ]))
+                    };
+                    let folds = fold(6.0, 11.0) * 0.5 + fold(12.5, 17.0) * 0.32 + fold(26.0, 5.0) * 0.18;
+                    let f = 1.0 - (-1.5 * mass_here).exp();
+                    let thick = ((f - 0.34 - thinned + (folds - 0.5) * 1.1 * detail) * 5.0).clamp(0.0, 1.0);
+                    // Broad patches that burn out early or late, and finer ones within them.
+                    let patch = self.noise.at(curled.map(|v| v * 4.0 + 23.0));
+                    let fine = 1.0 - (self.noise.at(curled.map(|v| v * 10.0 + 41.0)) * 2.0 - 1.0).abs();
+                    let warm = sample(warmth, n, at) / mass_here.max(1e-4);
+                    let left = patch * 0.75 + fine * 0.45 + (f - 0.6) * 0.35 - sooted + 0.12;
+                    let burning = smooth(0.0, 0.42, left);
+                    let heat = warm * burning * (0.7 + 0.3 * fine) * (1.0 - 0.4 * smooth(0.05, 0.5, t));
+                    (cells.density[i], cells.heat[i]) = (thick * self.density, heat.clamp(0.0, 1.0));
                 }
             }
         }
@@ -591,18 +686,35 @@ impl Simulation {
     }
 }
 
+/// The eight cells round a place in a grid, and each one's share of it.
+struct Near {
+    cells: [usize; 8],
+    shares: [f32; 8],
+}
+
+impl Near {
+    /// Round `at`, in cells, in a grid `n` a side.
+    fn new(n: usize, at: [f32; 3]) -> Self {
+        let c = at.map(|v| v.clamp(0.0, (n - 1) as f32));
+        let base = c.map(|v| (v as usize).min(n - 2));
+        let f = [0, 1, 2].map(|k| c[k] - base[k] as f32);
+        let side = |k: usize, far: usize| if far == 1 { f[k] } else { 1.0 - f[k] };
+        let first = (base[2] * n + base[1]) * n + base[0];
+        Self {
+            cells: std::array::from_fn(|i| first + (i & 1) + (i >> 1 & 1) * n + (i >> 2) * n * n),
+            shares: std::array::from_fn(|i| side(0, i & 1) * side(1, i >> 1 & 1) * side(2, i >> 2)),
+        }
+    }
+
+    /// The value there of `grid`, blended between the eight.
+    fn of(&self, grid: &[f32]) -> f32 {
+        self.cells.iter().zip(&self.shares).map(|(&cell, share)| grid[cell] * share).sum()
+    }
+}
+
 /// A grid's value at `at`, in cells, blended between the eight round it.
 fn sample(grid: &[f32], n: usize, at: [f32; 3]) -> f32 {
-    let c = at.map(|v| v.clamp(0.0, (n - 1) as f32));
-    let base = c.map(|v| (v.floor() as usize).min(n - 2));
-    let f = [0, 1, 2].map(|k| c[k] - base[k] as f32);
-    let get = |dx: usize, dy: usize, dz: usize| grid[((base[2] + dz) * n + base[1] + dy) * n + base[0] + dx];
-    let lerp = |a: f32, b: f32, t: f32| a + (b - a) * t;
-    let x00 = lerp(get(0, 0, 0), get(1, 0, 0), f[0]);
-    let x10 = lerp(get(0, 1, 0), get(1, 1, 0), f[0]);
-    let x01 = lerp(get(0, 0, 1), get(1, 0, 1), f[0]);
-    let x11 = lerp(get(0, 1, 1), get(1, 1, 1), f[0]);
-    lerp(lerp(x00, x10, f[1]), lerp(x01, x11, f[1]), f[2])
+    Near::new(n, at).of(grid)
 }
 
 /// Smooth noise from 0 to 1 that repeats every 32 units each way.
@@ -720,16 +832,18 @@ impl Cells {
                 let (mut through, mut light, mut warm) = (1.0f32, [0.0f32; 6], 0.0f32);
                 for k in (0..n).rev() {
                     let at = [gx, gy, k as f32];
-                    let d = sample(&self.density, n, at);
+                    // Read once for all of its grids: the eight cells round it and each one's share.
+                    let near = Near::new(n, at);
+                    let d = near.of(&self.density);
                     if d <= 0.0 {
                         continue;
                     }
                     let taken = 1.0 - (-d * step).exp();
                     let share = through * taken;
                     for (which, total) in light.iter_mut().enumerate() {
-                        *total += share * sample(&self.lit[which], n, at) * PHASE[which];
+                        *total += share * near.of(&self.lit[which]) * PHASE[which];
                     }
-                    warm += share * sample(&self.heat, n, at);
+                    warm += share * near.of(&self.heat);
                     through *= 1.0 - taken;
                     if through < 1e-3 {
                         break;
@@ -817,6 +931,25 @@ mod tests {
         let cold = tiny(SixWayKind::Smoke);
         let smoke_heat = (0..16).flat_map(|f| channel(&cold, 1, f, 3)).fold(0.0f32, f32::max);
         assert!(smoke_heat < 0.35, "smoke barely warms: {smoke_heat}");
+    }
+
+    #[test]
+    fn an_explosion_goes_to_soot_in_patches_not_evenly() {
+        let book =
+            SixWayBake { tiles: [8, 8], frame_size: 48, grid: 48, ..SixWayBake::of(SixWayKind::Explosion) }.bake_on(4);
+        // What share of what shows is bright fire, and what share is all but out.
+        let shares = |frame| {
+            let (alpha, heat) = (channel(&book, 0, frame, 3), channel(&book, 1, frame, 3));
+            let shown: Vec<f32> = alpha.iter().zip(&heat).filter(|&(&a, _)| a > 0.8).map(|(_, &h)| h).collect();
+            let share =
+                |of: &dyn Fn(f32) -> bool| shown.iter().filter(|&&h| of(h)).count() as f32 / shown.len().max(1) as f32;
+            (share(&|h| h > 0.4), share(&|h| h < 0.15))
+        };
+        let (burst, out) = (shares(4), shares(30));
+        let half = (5..30).map(shares).find(|half| half.0 > 0.2 && half.1 > 0.2);
+        assert!(burst.0 > 0.9, "it bursts out burning all over: {burst:?}");
+        assert!(half.is_some(), "on its way there, bright fire beside black soot");
+        assert!(out.1 > 0.9, "then it is soot: {out:?}");
     }
 
     #[test]

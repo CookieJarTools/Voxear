@@ -23,7 +23,9 @@ Every project has these starters:
 | Magic | Glowing motes that draw threads of light, round a pulsing light |
 | Mud | Clods and spatter thrown up, once |
 | Clippings | Bits of grass blades tossed up and fluttering down, once |
-| Fireball | An explosion [lit from six sides](#six-way-lighting): a fireball that rolls up glowing and cools into smoke the sun and lamps light, with its flash, sparks and debris, once |
+| Fireball | A vehicle or a fuel tank going up, [lit from six sides](#six-way-lighting): a first pop, then a white-hot fireball that breaks into curls of fire and is black smoke within a second, throwing sparks, torn panels and trails of smoke, once |
+| Grenade | A hard flash, a small tight fireball gone in a second, sparks, chips and a puff of grey smoke, once |
+| Ground Blast | A shell striking the ground: hardly any fire, but a fan of sparks, earth thrown up and dust that hangs and rolls out, once |
 | Smoke Cloud | A column of billowing smoke lit from six sides |
 | Bonfire | Upright tongues of flame that glow by their temperature, with smoke rising over them and embers |
 
@@ -268,7 +270,7 @@ Pick **Fireball**, **Smoke Cloud** or **Bonfire** as a Particle System's **Effec
 
 | Texture | What it is |
 | --- | --- |
-| Fireball | A fireball that bursts, rolls up, cools and leaves smoke, glowing by its temperature: 64 frames, played once over each particle's life |
+| Fireball | A fireball that bursts out all at once, goes to soot in patches with curls of fire between, and leaves smoke, glowing by its temperature: 64 frames, played once over each particle's life |
 | Billow | A puff of smoke that swells, billows and thins away: 64 frames |
 | Blaze | Tongues of flame licking up from a bed, glowing by their temperature, with no smoke of their own: 64 frames that loop. Draw it **Upright**, and for flames that are all glow, black, **Additive** and not **Lit**, as the Bonfire does |
 
@@ -325,6 +327,7 @@ On an RTX 3070 at 1280 by 720, about 1,200 smoke particles two to three metres a
 | Ball | A ball |
 | Chunk | A lump with flat faces, no two sides alike |
 | Rod | A short rod, three and a half times as long as it is wide |
+| Plate | A torn sheet, bent, with ragged corners: a vehicle's panels, armour, roofing |
 
 - **Size** is how wide each one is across its furthest corners, in metres, whatever size the model was made.
 - **Spin** is how fast each tumbles, in degrees a second, round an axis of its own. At 0 each keeps the turn it started with. A [simulated](#simulated-systems) one tumbles as fast as it is going, at its full Spin above a metre a second, so one that has landed lies still.

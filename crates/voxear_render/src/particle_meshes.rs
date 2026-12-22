@@ -33,10 +33,13 @@ pub enum BuiltinMesh {
     Chunk,
     /// A short rod: shell cases, splinters, twigs.
     Rod,
+    /// A torn sheet, bent, with ragged corners: a vehicle's panels, armour,
+    /// roofing.
+    Plate,
 }
 
 impl BuiltinMesh {
-    pub const ALL: [Self; 4] = [Self::Cube, Self::Ball, Self::Chunk, Self::Rod];
+    pub const ALL: [Self; 5] = [Self::Cube, Self::Ball, Self::Chunk, Self::Rod, Self::Plate];
 
     /// As the editor shows it.
     pub fn name(self) -> &'static str {
@@ -45,6 +48,7 @@ impl BuiltinMesh {
             Self::Ball => "Ball",
             Self::Chunk => "Chunk",
             Self::Rod => "Rod",
+            Self::Plate => "Plate",
         }
     }
 
@@ -64,6 +68,7 @@ impl BuiltinMesh {
             Self::Ball => MeshData::sphere(12, 6),
             Self::Chunk => chunk(),
             Self::Rod => rod(),
+            Self::Plate => plate(),
         }
     }
 }
@@ -180,6 +185,24 @@ fn rod() -> MeshData {
             let middle = Vec3::Y * end;
             face(&mut mesh, [middle, from * radius + middle, to * radius + middle]);
         }
+    }
+    mesh
+}
+
+/// A torn sheet: six ragged corners round a middle, one end bent up, with
+/// a little thickness.
+fn plate() -> MeshData {
+    let outline = [[-0.5, -0.2], [-0.12, -0.36], [0.42, -0.26], [0.5, 0.12], [0.08, 0.34], [-0.4, 0.26]];
+    let bent = |[x, z]: [f32; 2]| Vec3::new(x, 0.35 * x.max(0.0) * x.max(0.0) - 0.01, z);
+    let thick = Vec3::Y * 0.025;
+    let mut mesh = MeshData::default();
+    for (i, from) in outline.into_iter().enumerate() {
+        let (from, to) = (bent(from), bent(outline[(i + 1) % outline.len()]));
+        let middle = bent([0.0, 0.0]);
+        face(&mut mesh, [middle + thick, from + thick, to + thick]);
+        face(&mut mesh, [middle - thick, from - thick, to - thick]);
+        face(&mut mesh, [from - thick, to - thick, to + thick]);
+        face(&mut mesh, [from - thick, to + thick, from + thick]);
     }
     mesh
 }

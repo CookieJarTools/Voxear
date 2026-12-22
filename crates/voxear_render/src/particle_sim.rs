@@ -294,7 +294,9 @@ fn sent(system: &ParticleSystem, last: Option<f32>, now: f32, stopped: f32, owed
     }
     // The rounds that started in that time: each one's burst, as old as the latest.
     let rounds = if system.looping { (until / duration).floor() } else { 0.0 };
-    let first = if last.is_some() { (from / duration).floor() + 1.0 } else { (from / duration).ceil() };
+    // One last stepped while it waited out its Delay has had none of its rounds yet, not even its first.
+    let begun = last.is_some_and(|last| last >= 0.0);
+    let first = if begun { (from / duration).floor() + 1.0 } else { (from / duration).ceil() };
     if rounds >= first && system.burst > 0 {
         sent.burst = system.burst.saturating_mul((rounds - first + 1.0) as u32);
         sent.burst_age = now - rounds * duration;
@@ -1005,6 +1007,12 @@ mod tests {
         assert_eq!(round.burst, 8);
         assert!((round.burst_age - 0.1).abs() < 1e-5);
         assert_eq!(sent(&system, Some(1.1), 2.5, 1.5, &mut owed).burst, 0, "stopped before its next round");
+        // Stepped while it waits out its Delay: nothing until it starts, then its first round's burst, once.
+        let mut owed = 0.0;
+        assert_eq!(sent(&system, Some(-0.03), -0.01, f32::INFINITY, &mut owed).burst, 0, "still waiting");
+        assert_eq!(sent(&system, Some(-0.01), 0.01, f32::INFINITY, &mut owed).burst, 8, "it starts");
+        assert_eq!(sent(&system, Some(0.01), 0.03, f32::INFINITY, &mut owed).burst, 0, "once");
+        assert_eq!(sent(&system, Some(0.0), 0.02, f32::INFINITY, &mut owed).burst, 0, "stepped as it started");
         let once = ParticleSystem { looping: false, rate: 10.0, duration: 1.0, ..ParticleSystem::default() };
         let mut owed = 0.0;
         let last = sent(&once, Some(0.75), 1.5, f32::INFINITY, &mut owed);

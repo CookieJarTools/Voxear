@@ -73,10 +73,21 @@ public readonly struct ParticleEffect : IEquatable<ParticleEffect>, IAsset<Parti
 	public static ParticleEffect Clippings => new(Builtin + "clippings");
 
 	/// <summary>
-	/// An explosion lit by the scene: a fireball that rolls up glowing and cools into smoke the sun and lamps light from
-	/// six sides, with its flash, sparks and debris, once.
+	/// A vehicle or a fuel tank going up, lit by the scene: a first pop, then a white-hot fireball that breaks into curls
+	/// of fire and is black smoke within a second, throwing sparks, torn panels and trails of smoke, once.
 	/// </summary>
 	public static ParticleEffect Fireball => new(Builtin + "fireball");
+
+	/// <summary>
+	/// A grenade: a hard flash, a small tight fireball gone in a second, sparks, chips and a puff of grey smoke, once.
+	/// </summary>
+	public static ParticleEffect Grenade => new(Builtin + "grenade");
+
+	/// <summary>
+	/// A shell striking the ground: hardly any fire, but a fan of sparks, earth thrown up and dust that hangs and rolls
+	/// out over the ground, once.
+	/// </summary>
+	public static ParticleEffect GroundBlast => new(Builtin + "ground_blast");
 
 	/// <summary>A column of billowing smoke lit from six sides.</summary>
 	public static ParticleEffect SmokeCloud => new(Builtin + "smoke_cloud");

@@ -27,7 +27,11 @@ use std::sync::Arc;
 use anyhow::{Context, Result, ensure};
 use voxear_core::math::{Mat4, Vec3};
 
-use super::{BoxHit, BoxModel, BoxSkin, Face, ModelBox, Sheet, turned};
+use super::{
+    BoxHit, BoxModel, BoxSkin, Face, ModelBox, Sheet,
+    stretch::{Bend, Bends},
+    turned,
+};
 use crate::{
     mesh::{MeshData, Vertex},
     skeleton::SkinVertex,
@@ -52,6 +56,9 @@ const PLAIN: [u8; 4] = [200, 200, 200, 255];
 pub struct Voxels {
     size: [u32; 3],
     chunks: Vec<Option<Arc<Chunk>>>,
+    /// What moves each cube, where they stretch between bones (see
+    /// `stretch`).
+    bends: Option<Arc<Bends>>,
 }
 
 /// How many cubes a chunk has along each side, and in all.
@@ -78,7 +85,7 @@ impl Voxels {
     /// Every cube of a box of `size` there, in one colour.
     pub fn filled(size: [u32; 3], color: u8) -> Self {
         let full = (color != 0).then(|| Arc::new([color; CHUNK_CELLS]));
-        let mut voxels = Self { size, chunks: vec![full; count(chunks_of(size))] };
+        let mut voxels = Self { size, chunks: vec![full; count(chunks_of(size))], bends: None };
         // Chunks over the box's far sides hold no cubes past them.
         if color != 0 && size.iter().any(|side| side % CHUNK != 0) {
             voxels.clear_outside();
@@ -112,6 +119,26 @@ impl Voxels {
     /// The size of box its cubes fill.
     pub fn size(&self) -> [u32; 3] {
         self.size
+    }
+
+    pub(super) fn bends(&self) -> Option<&Bends> {
+        self.bends.as_deref()
+    }
+
+    pub(super) fn set_bends(&mut self, bends: Option<Bends>) {
+        self.bends = bends.map(Arc::new);
+    }
+
+    /// The bones that move a cube, where it has any but its box's.
+    pub fn bend(&self, cell: [u32; 3]) -> Option<Bend> {
+        self.bends()?.get(&(cell_index(self.size, cell) as u32)).copied()
+    }
+
+    /// Has a cube move with the bones `bend` says, its box drawn as one
+    /// skin with the model's others that have such cubes.
+    pub fn set_bend(&mut self, cell: [u32; 3], bend: Bend) {
+        let at = cell_index(self.size, cell) as u32;
+        Arc::make_mut(self.bends.get_or_insert_default()).insert(at, bend);
     }
 
     fn chunk_index(&self, chunk: [u32; 3]) -> usize {
@@ -260,10 +287,21 @@ impl Voxels {
         self.each(|cell, color| {
             made.set(to, std::array::from_fn(|axis| cell[axis] as i32 + shift[axis]), color);
         });
+        let moved = self.bends().map(|bends| {
+            let moved = bends.iter().filter_map(|(&at, &bend)| {
+                let cell = [at % size[0], at / size[0] % size[1], at / (size[0] * size[1])];
+                let now: [i32; 3] = std::array::from_fn(|axis| cell[axis] as i32 + shift[axis]);
+                let within = (0..3).all(|axis| (0..to[axis] as i32).contains(&now[axis]));
+                within.then(|| (cell_index(to, now.map(|at| at as u32)) as u32, bend))
+            });
+            moved.collect()
+        });
+        made.set_bends(moved);
         made
     }
 
-    /// The cubes turned over from left to right.
+    /// The cubes turned over from left to right, all moving with their box's
+    /// bone.
     pub fn mirrored(&self, size: [u32; 3]) -> Self {
         debug_assert_eq!(size, self.size);
         let mut made = Self::filled(size, 0);

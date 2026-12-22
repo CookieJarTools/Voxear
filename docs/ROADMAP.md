@@ -2585,19 +2585,27 @@ The sea, lakes, rivers and lava, built in. Manual: `manual/Water`.
     model. `Scripts/Patrol.cs` walks them round their points, running every other leg, and stops to aim and fire on
     their Animators. Levels: Wasteland (the patrol) and Lineup (the two standing). Manual: Box Models, Mob Motion. Not
     done: walking while aiming, since a clip stops Mob Motion until it ends.
+  - ~~**Clips saved with other axes:**~~ done (`retarget::rolled`): a clip from another file whose bones sit a square turn
+    round from the character's own axes, as a pack's clips saved Z up beside its model saved Y up, is turned to them
+    before it is fitted by name, where its limbs came out twisted (a horse's hind legs one behind the other). The bone
+    the hips hang from travels as the clip has it whatever it is called, and a body of the clip's own size travels
+    unscaled, whatever pose the file of clips stands in (one saved lying down sent a fighter getting up into the air).
+    The same body is
+    known by most bones and a leg being as long, as cameras and hand targets kept in a rig differ from file to file.
+    Tests: a body with two legs whose clip rolls every bone, and one getting up from the ground.
   - ~~**Box models from animated models:**~~ done: a rigged `.gltf`, `.glb` or `.fbx` becomes a `.boxmodel` of cubes
     that keeps its skeleton and plays its clips (`box_model/from_model.rs`). The model is voxelised whole as a Voxel
-    Print is (32 cubes across its longest side, up to 512, or so many a metre; 32 colours), in the pose that spreads its
-    skin widest of its rest, its bind and moments of its clips, standing where it stands at rest and keeping each bone's
-    scale at rest, a pose reaching over half again past it passed over (a wyvern bound with its wings folded is made
-    with them open, as rigid cubes can fold a membrane but not stretch it); each skin posed by its own binds (eyes and
-    horns may be bound apart from the body). A cube the skin passes through goes to whichever of the bones its
-    triangles' weights move it by keeps it nearest where the skin goes through moments of its clips (a hip stays on the
-    body as the leg swings; a wing's membrane folds with its fingers), or with no clips to the bone the weights favour
-    or its parent where that moves half as much; skin two bones share goes to bones of its own a quarter or half of the
-    way from one to the other (`in_between`), turned and moved that part of the way in every key, so a wing's membrane
-    stretches across in steps rather than tearing; a cube inside goes to the bone of the skin nearest it. Each bone also
-    takes in a cube's depth of the bones it joins (`overlap`), so bent joints show no gap. Every source bone is a box
+    Print is (32 cubes across its longest side, up to 512, or so many a metre; 32 colours), in the pose its
+    skins were bound in, each bone keeping its scale at rest and each skin posed by its own binds (eyes and horns may be
+    bound apart from the body). Its cubes stretch (`box_model/stretch.rs`): each cube that shows keeps up to four bones
+    and their shares from the skin through it (`Voxels::bend`, `bends` in the file), all such boxes are meshed as one
+    skin, and each corner is moved by the average of the cubes that touch it, so neighbours agree and nothing opens as a
+    joint bends or a wing spreads. A mesh with no skin, as a moose's antlers, goes with the bone of the skin nearest it.
+    Meshes can be left out (`leave_out`) or made items to wear (`items`): box models beside it on the same skeleton, in
+    cubes of the same size standing a little out, drawn by an Obj under it that follows its parent (`Horse
+    Saddle.boxmodel`). With `stretch` off, each cube goes whole with the one bone that keeps it nearest the skin through
+    the clips, skin two bones share to bones a quarter or half of the way between them (`in_between`), and each bone
+    takes in a cube's depth of the bones it joins (`overlap`). Every source bone is a box
     bone of its name and parent, pivoted where it stands at rest and standing straight in the model's space, so Mob
     Motion turns it as it would a hand-made one; a bone's cubes are one sculpted box. Clips are baked into the box
     model's own (`BoxClip`) rather than played from the source by bone: a key every `KEY_STEP` where each box bone
@@ -2611,13 +2619,16 @@ The sea, lakes, rivers and lava, built in. Manual: `manual/Water`.
     move in its skeleton's tree as bones. Bones take roles from their names (leg, arm, head, tail, wing, body), an arm
     that reaches the ground a leg and one reaching out further than the body stands tall a wing, so Mob Motion and Block
     Mob walk it without clips. The Project panel's **Make Box Model** on a model makes one on a thread of its own;
-    `box_model.make_from_model` with every setting (`cubes`, `measure`, `colours`, `overlap`, `roles`, `clips`,
-    `pictures`, `path`, `background`). Tried in private copies on a bought fox (35 bones, 15 clip files) at 32, 64 and
+    `box_model.make_from_model` with every setting (`cubes`, `measure`, `colours`, `stretch`, `items`, `leave_out`,
+    `overlap`, `in_between`, `roles`, `clips`, `pictures`, `path`, `background`). Tried in private copies on a bought
+    fox (35 bones, 15 clip files) at 32, 64 and
     96 cubes across, a winged dragon (103 bones, 21 clip files and four other models beside it) at 64 and 256, a wyvern
     whose arms are its wings (105 bones, 131 clip files in a shared folder) at 256 and 512, and a horse (136 clips), a
     moose, a bear whose eyes are bound a hundred times over and a sword fighter whose file carries slash effects at 128,
-    a second to six each: both walk as their sources do, and 64 and up keep a slim animal's legs and face. Tests: arms
-    that are wings, bones between two, the bone split, the membrane going with the fingers that fold it, the parent
+    a second to six each: both walk as their sources do, and 64 and up keep a slim animal's legs and face. Tests: a bent
+    bar with no open edge and no side inside it, bends kept in the file and following their bones as bones are moved, a
+    mesh left out, made an item and hung from the skin nearest it, arms that are wings, bones between two, the bone
+    split, the membrane going with the fingers that fold it, the parent
     keeping shared skin without clips, repeated clips left out, the overlap, the key thinning and the roles; an FBX
     whose legs are nulls; a skinned glTF made into cubes and its clip played by an Animator; the call in the editor, now
     and in the background, with a clip file beside it. Manual: Box Models, Driving the Editor from a Terminal. Not done:

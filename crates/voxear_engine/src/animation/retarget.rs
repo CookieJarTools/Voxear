@@ -5,7 +5,9 @@
 //! but for the root and hips, whose travel and height the clip gives,
 //! scaled by how much taller or shorter the character stands, and for bones
 //! that sit where the clip's do, which move as the clip moves them. Bones
-//! the clip does not have stay at rest.
+//! the clip does not have stay at rest. A clip whose file gives its bones
+//! other axes, as one saved with Z up beside a model saved with Y up, is
+//! first turned to the character's (see `rolled`).
 //!
 //! Between humanoids whose rigs name their bones otherwise, as
 //! `DEF-upper_arm.L` and `upperarm_l`, it goes by their parts (see `Rig`):
@@ -18,7 +20,7 @@
 
 use std::sync::{Arc, Weak};
 
-use voxear_core::math::{Mat4, Quat, Vec3};
+use voxear_core::math::{Mat3, Mat4, Quat, Vec3};
 use voxear_ecs::World;
 use voxear_render::{BonePose, Clip, ModelAnimation, Skeleton};
 
@@ -91,20 +93,45 @@ pub fn retarget(source: &Skeleton, clip: &Clip, target: &Skeleton) -> Clip {
     }
     let rest = target.rest();
     let from: Vec<Option<usize>> = target.bones.iter().map(|bone| source.find(&bone.name)).collect();
-    let source_rest = source.rest();
+    let roll = rolled(source, target, &from);
+    let in_ours = |bone: usize, pose: &BonePose| match roll {
+        Some(roll) => with_axes(pose, roll, source.bones[bone].parent.is_none()),
+        None => *pose,
+    };
+    let source_rest: Vec<BonePose> = source.rest().iter().enumerate().map(|(bone, pose)| in_ours(bone, pose)).collect();
+    // On a body of the clip's own size a bone also moves as the clip moves it where it is only as long as the clip's:
+    // a file of clips stands in one of their poses, its spine slid from where the character has it at rest.
+    let one_body = same_lengths(&source_rest, &rest, &from, target);
     let alike: Vec<bool> = from
         .iter()
         .zip(&rest)
         .map(|(from, at_rest)| {
-            from.is_some_and(|from| source_rest[from].translation.distance(at_rest.translation) < 1e-3)
+            from.is_some_and(|from| {
+                let (theirs, ours) = (source_rest[from].translation, at_rest.translation);
+                let as_long = (theirs.length() - ours.length()).abs() < 1e-3 + ours.length() * 0.01;
+                theirs.distance(ours) < 1e-3 || (one_body && as_long)
+            })
         })
         .collect();
-    let (hips, root) =
-        (named(target, &["hips", "pelvis"]), target.bones.iter().position(|b| b.name.eq_ignore_ascii_case("root")));
-    let scale = height(target).zip(height(source)).filter(|(_, was)| *was > 1e-3).map_or(1.0, |(now, was)| now / was);
+    let hips = named(target, &["hips", "pelvis"]);
+    // The root by name, or else the bone all the hips hang from, as a `CG` that carries the whole body.
+    let root = target.bones.iter().position(|bone| bone.name.eq_ignore_ascii_case("root")).or_else(|| {
+        let mut top = hips?;
+        while let Some(parent) = target.bones[top].parent {
+            top = parent;
+        }
+        Some(top)
+    });
+    // A body of the clip's own size travels as the clip does, whatever pose its file stands in: one saved lying down
+    // has its hips by the ground, and says nothing of how tall it is.
+    let scale = match one_body {
+        true => 1.0,
+        false => height(target).zip(height(source)).filter(|(_, was)| *was > 1e-3).map_or(1.0, |(now, was)| now / was),
+    };
     let mut poses = Vec::with_capacity(clip.frames * rest.len());
     for frame in 0..clip.frames {
-        let posed = clip.frame(frame);
+        let posed: Vec<BonePose> =
+            clip.frame(frame).iter().enumerate().map(|(bone, pose)| in_ours(bone, pose)).collect();
         poses.extend(rest.iter().enumerate().map(|(bone, at_rest)| {
             let Some((source, pose)) = from[bone].and_then(|source| Some((source, posed.get(source)?))) else {
                 return *at_rest;
@@ -123,6 +150,94 @@ pub fn retarget(source: &Skeleton, clip: &Clip, target: &Skeleton) -> Clip {
         keep_signs(&mut poses, frame, rest.len());
     }
     Clip { name: clip.name.clone(), frames: clip.frames, poses, glow: clip.glow.clone(), shapes: clip.shapes.clone() }
+}
+
+/// How much of the bones two skeletons share must agree for the skeletons
+/// to be one body: not all, as files of one body differ in the bones that
+/// help it, such as a camera or what the hands reach for.
+const MOST: f32 = 0.75;
+
+/// Whether two lengths, or two places a distance apart, are one within what
+/// files of one body differ by.
+fn about(off: f32, length: f32) -> bool {
+    off < 1e-3 + length * 0.02
+}
+
+/// The bones the two skeletons share that sit away from the bone they hang
+/// from, each as where it sits from it in the source and in the target.
+/// The hips are left out: how high a root has them is how the body stands,
+/// as low as the ground for one lying down, and not how large it is.
+fn places(source: &[BonePose], target: &[BonePose], from: &[Option<usize>], skeleton: &Skeleton) -> Vec<(Vec3, Vec3)> {
+    let hips = named(skeleton, &["hips", "pelvis"]);
+    let hung = (0..target.len()).filter(|&bone| skeleton.bones[bone].parent.is_some() && Some(bone) != hips);
+    hung.filter_map(|bone| Some((source[from[bone]?].translation, target[bone].translation)))
+        .filter(|(_, ours)| ours.length() > 1e-3)
+        .collect()
+}
+
+/// Whether two skeletons are one body: most of the bones they share as long
+/// in both, and their legs as long, which say how far the hips travel.
+fn same_lengths(source: &[BonePose], target: &[BonePose], from: &[Option<usize>], skeleton: &Skeleton) -> bool {
+    let places = places(source, target, from, skeleton);
+    let same = places.iter().filter(|(theirs, ours)| about((theirs.length() - ours.length()).abs(), ours.length()));
+    let legs = leg(skeleton).into_iter().filter_map(|bone| Some((source[from[bone]?], target[bone])));
+    let (theirs, ours) = legs
+        .fold((0.0, 0.0), |(theirs, ours), (a, b)| (theirs + a.translation.length(), ours + b.translation.length()));
+    !places.is_empty() && same.count() as f32 >= places.len() as f32 * MOST && about((theirs - ours).abs(), ours)
+}
+
+/// The bones of one leg, from a foot up to the one under the hips: none for
+/// a skeleton that has no foot under its hips by name.
+fn leg(skeleton: &Skeleton) -> Vec<usize> {
+    let Some(hips) = named(skeleton, &["hips", "pelvis"]) else { return Vec::new() };
+    let up = |bone: usize| std::iter::successors(Some(bone), |&at| skeleton.bones[at].parent);
+    let feet = (0..skeleton.bones.len()).filter(|&bone| skeleton.bones[bone].name.to_lowercase().contains("foot"));
+    let foot = feet.into_iter().find(|&foot| up(foot).any(|bone| bone == hips));
+    foot.map_or_else(Vec::new, |foot| up(foot).take_while(|&bone| bone != hips).collect())
+}
+
+/// The turn from the target's bones' own axes to the source's, where one of
+/// the square turns puts most bones' places from their parents in the source
+/// where the target has them, and more than sit there without it: `None` for
+/// skeletons whose axes agree, or whose bones sit otherwise altogether.
+/// Files saved with another way up give the same bones other axes, and a
+/// turn about one skeleton's axes twists the limbs of the other.
+fn rolled(source: &Skeleton, target: &Skeleton, from: &[Option<usize>]) -> Option<Quat> {
+    let places = places(&source.rest(), &target.rest(), from, target);
+    let there = |roll: Quat| {
+        let back = roll.inverse();
+        places.iter().filter(|(theirs, ours)| about((back * *theirs).distance(*ours), ours.length())).count()
+    };
+    let (roll, most) = square_turns().map(|roll| (roll, there(roll))).max_by_key(|(_, there)| *there)?;
+    // Two bones, as one alone may fall in place by chance. Many lie along the axis turned about, and sit there anyway.
+    (most as f32 >= places.len() as f32 * MOST && most >= there(Quat::IDENTITY) + 2).then_some(roll)
+}
+
+/// The 24 turns that put axes on axes.
+fn square_turns() -> impl Iterator<Item = Quat> {
+    let ways = [Vec3::X, Vec3::NEG_X, Vec3::Y, Vec3::NEG_Y, Vec3::Z, Vec3::NEG_Z];
+    ways.into_iter().flat_map(move |x| {
+        ways.into_iter()
+            .filter(move |y| x.dot(*y) == 0.0)
+            .map(move |y| Quat::from_mat3(&Mat3::from_cols(x, y, x.cross(y))).normalize())
+    })
+}
+
+/// A bone's pose under its parent with both bones' axes turned by `roll`, or
+/// its own alone where it hangs from none.
+fn with_axes(pose: &BonePose, roll: Quat, top: bool) -> BonePose {
+    let back = roll.inverse();
+    let sizes = Mat3::from_quat(back);
+    // A square turn only changes which axis each size is along.
+    let scale = Vec3::from(std::array::from_fn(|axis| sizes.row(axis).abs().dot(pose.scale)));
+    match top {
+        true => BonePose { translation: pose.translation, rotation: (pose.rotation * roll).normalize(), scale },
+        false => BonePose {
+            translation: back * pose.translation,
+            rotation: (back * pose.rotation * roll).normalize(),
+            scale,
+        },
+    }
 }
 
 /// A bone of the target played by one of the clip's, and the next bone
@@ -315,6 +430,83 @@ mod tests {
         assert!((pose[1].translation.y - 0.72).abs() < 1e-5, "hips scaled too: {}", pose[1].translation);
         assert_eq!(pose[2].rotation, Quat::from_rotation_x(0.5), "the thigh turns as the clip turns it");
         assert_eq!(pose[3].translation, Vec3::NEG_Y * 0.4, "the shin keeps the body's own length");
+    }
+
+    /// A body carried by a bone called neither root nor hips, its two legs
+    /// either side of it, each with a foot forward.
+    fn beast() -> Skeleton {
+        let at = |x: f32, y: f32, z: f32| BonePose { translation: Vec3::new(x, y, z), ..BonePose::default() };
+        let bone = |name: &str, parent, rest| Bone { name: name.into(), parent, rest };
+        Skeleton {
+            bones: vec![
+                bone("CG", None, at(0.0, 1.0, 0.0)),
+                bone("Pelvis", Some(0), at(0.0, 0.0, 0.0)),
+                bone("L Thigh", Some(1), at(0.2, 0.0, 0.0)),
+                bone("L Foot", Some(2), at(0.0, -0.8, 0.1)),
+                bone("R Thigh", Some(1), at(-0.2, 0.0, 0.0)),
+                bone("R Foot", Some(4), at(0.0, -0.8, 0.1)),
+            ],
+        }
+    }
+
+    #[test]
+    fn a_clip_whose_bones_have_other_axes_puts_every_limb_where_its_own_does() {
+        let target = beast();
+        let mut posed = target.rest();
+        posed[0].translation = Vec3::new(0.3, 0.4, 2.0);
+        posed[1].rotation = Quat::from_rotation_y(0.4);
+        posed[2].rotation = Quat::from_euler(voxear_core::math::EulerRot::XYZ, 0.7, 0.2, 0.1);
+        posed[4].scale = Vec3::new(1.0, 1.5, 1.0);
+        let wanted = target.model_matrices(&posed);
+        // The same clip from a file that rolls every bone a quarter turn, and stands lying down.
+        let roll = Quat::from_rotation_x(std::f32::consts::FRAC_PI_2);
+        let theirs = |poses: &[BonePose]| -> Vec<BonePose> {
+            poses.iter().enumerate().map(|(bone, pose)| with_axes(pose, roll, bone == 0)).collect()
+        };
+        let mut lying = target.rest();
+        lying[0].translation.y = 0.1;
+        let mut source = beast();
+        for (bone, rest) in source.bones.iter_mut().zip(theirs(&lying)) {
+            bone.rest = rest;
+        }
+        let poses = theirs(&posed);
+        assert!(!source.model_matrices(&poses)[3].abs_diff_eq(wanted[3], 0.1), "its bones' axes are others");
+        let clip = Clip { name: "Lie".into(), frames: 1, poses, glow: Vec::new(), shapes: Vec::new() };
+        let fitted = retarget(&source, &clip, &target);
+        for (bone, (fitted, wanted)) in target.model_matrices(fitted.frame(0)).iter().zip(&wanted).enumerate() {
+            assert!(fitted.abs_diff_eq(*wanted, 1e-4), "{}: {fitted} for {wanted}", target.bones[bone].name);
+        }
+    }
+
+    #[test]
+    fn a_clip_whose_file_lies_down_does_not_send_the_hips_into_the_air() {
+        let standing = |hips: f32| {
+            let mut body = beast();
+            body.bones[0].name = "root".into();
+            body.bones[0].rest.translation = Vec3::ZERO;
+            body.bones[1].rest.translation = Vec3::new(0.0, hips, 0.0);
+            body
+        };
+        let (mut source, mut target) = (standing(0.1), standing(1.0));
+        // A camera kept in the rig, which each file has where it looked from.
+        for (body, at) in [(&mut source, Vec3::new(4.0, 1.0, -3.0)), (&mut target, Vec3::new(0.0, 2.0, 5.0))] {
+            let rest = BonePose { translation: at, ..BonePose::default() };
+            body.bones.push(Bone { name: "Camera".into(), parent: Some(0), rest });
+        }
+        // Up from the ground.
+        let mut poses = source.rest();
+        poses.extend(target.rest());
+        let clip = Clip { name: "Get Up".into(), frames: 2, poses, glow: Vec::new(), shapes: Vec::new() };
+        let fitted = retarget(&source, &clip, &target);
+        let hips: Vec<f32> = (0..2).map(|frame| fitted.frame(frame)[1].translation.y).collect();
+        assert_eq!(hips, [0.1, 1.0]);
+
+        // On longer legs the hips go further.
+        let mut taller = standing(1.8);
+        for foot in [3, 5] {
+            taller.bones[foot].rest.translation.y = -1.6;
+        }
+        assert!(!same_lengths(&standing(0.9).rest(), &taller.rest(), &std::array::from_fn::<_, 6, _>(Some), &taller));
     }
 
     #[test]

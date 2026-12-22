@@ -21,7 +21,9 @@ Press **Apply** to keep them. They are kept in the model's `.meta` file.
 
 ## The same rig
 
-A clip plays on a character other than the one it was made with when the two share a rig: bones of the same names, standing the same way at rest. Bone by bone, by name, the clip turns each bone as it was made to, and the character keeps its own bone lengths. The hips go up and down as far as the character's legs are long. A bone the clip does not have stays at rest.
+A clip plays on a character other than the one it was made with when the two share a rig: bones of the same names, standing the same way at rest. Bone by bone, by name, the clip turns each bone as it was made to, and the character keeps its own bone lengths. The hips, and the bone at the top that carries them, travel as the clip has them, scaled to the character's height where its bones are of other lengths. A bone the clip does not have stays at rest.
+
+Packs often save their model with one way up and its clips with another, which gives the same bones axes turned a quarter round. The clips are turned to match, so nothing needs changing in either file.
 
 ## Humanoids named otherwise
 

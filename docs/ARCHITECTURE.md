@@ -3900,7 +3900,7 @@ their weight curves as a clip's `ShapeCurve`s. An Obj's `BlendShapes` component 
 its Model Renderer's saved data keeps those the Inspector or a script set, and an Animator sets those its clips key
 (a graph's blended as its poses are). A skinning job carries where its mesh's block is and where its weights start
 among the frame's, so a part wearing shapes is always skinned into posed vertices of its own and never shares
-another Obj's. A mesh whose every vertex is bound whole to one bone, as a box model's are, is not
+another Obj's. A mesh whose every vertex is bound whole to one bone, as most box models' are, is not
 skinned at all: its bones' matrices are all it needs, and each pass that draws it moves each vertex by its bone as it
 reads it (`instanceVertex` in `common.slang`), so it keeps no posed vertices and every Obj drawing the model shares
 one mesh. The frame's bone matrices grow to what it needs (`voxear_render::skinning`). Skinning is held to a budget:
@@ -3968,9 +3968,18 @@ poses, previews, reimports or cooks a model does a box model with no path of its
   rotation about its middle. A side of no pixels makes a flat two-sided sheet.
 - **The pixels** are kept in the file: a palette and a byte a pixel where the sheet has 256 colours or fewer, raw
   otherwise, lz4-compressed, as base64 (`Sheet::to_text`).
-- **What it is built as:** one skinned mesh, each box's corners bound whole to its bone's joint; the bones as the
+- **What it is built as:** one skinned mesh, each box's corners bound whole to its bone's joint, but for boxes whose
+  cubes stretch; the bones as the
   skeleton, at rest where their pivots put them; one skin of every bone; one RGBA8 texture, never compressed; one
   cut-out material. Face corners sit a sixty-fourth of a pixel inside their rectangles.
+- **Cubes that stretch** (`box_model/stretch.rs`): a sculpted box may keep up to four bones and their shares for each
+  cube that shows (`Voxels::bend`, `bends` in the file). All such boxes are laid on one grid and meshed as one skin,
+  whichever bones they hang from, so no face is made between two of them, and each corner is moved by the average of
+  the cubes that touch it: neighbours agree on every corner, so nothing opens as bones turn. Faces are merged only
+  where all their corners move alike, which leaves no seam between a large face and small ones that bend beside it.
+  Box models made from rigged models are made of them, in the pose the model's skins were bound in, so the renderer's
+  own skinning puts the cubes where it would put the model's skin. Their parts are skinned as a file's are, where
+  boxes bound whole to a bone are not.
 - **Sharp pixels** are a material flag, `MaterialDesc::pixels` (`MATERIAL_PIXELS`): the shaders read the base
   colour at the middle of the pixel a UV falls in, with the UV's own slopes picking the mip
   (`baseColorUv`, `sampleBaseColor` in `common.slang`), in the forward, depth and preview passes and for traced

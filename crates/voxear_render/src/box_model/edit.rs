@@ -144,6 +144,17 @@ impl BoxModel {
                 bone
             })
             .collect();
+        self.renumber_bends(|old| (!gone.contains(&old)).then(|| now(old)));
+    }
+
+    /// Has the cubes that stretch between bones follow them to where `now`
+    /// says each went, `None` for one that is gone.
+    pub(super) fn renumber_bends(&mut self, now: impl Fn(usize) -> Option<usize>) {
+        for cubes in self.bones.iter_mut().flat_map(|bone| &mut bone.boxes).filter_map(|b| b.voxels.as_mut()) {
+            let Some(bends) = cubes.bends() else { continue };
+            let moved = bends.iter().filter_map(|(&at, bend)| Some((at, bend.moved(&now)?))).collect();
+            cubes.set_bends(Some(moved));
+        }
     }
 
     /// Hangs a bone from another, or from the model itself, leaving it and
@@ -180,6 +191,7 @@ impl BoxModel {
                 bone
             })
             .collect();
+        self.renumber_bends(|old| Some(now(old)));
         Some(now(bone))
     }
 
@@ -254,8 +266,11 @@ impl BoxModel {
         for later in self.bones.iter_mut().skip(first) {
             later.parent = later.parent.map(|parent| if parent >= first { parent + copied.len() } else { parent });
         }
+        self.renumber_bends(|old| Some(if old >= first { old + copied.len() } else { old }));
         for (made, &old) in copied.iter().enumerate() {
             let mut copy = self.bones[old].clone();
+            // A copy moves whole with its own bones, not with those it was joined to.
+            copy.boxes.iter_mut().filter_map(|copy| copy.voxels.as_mut()).for_each(|cubes| cubes.set_bends(None));
             copy.name = name(self, &copy.name);
             // The first hangs where the bone copied does; the rest from their parents' copies.
             if made > 0 {

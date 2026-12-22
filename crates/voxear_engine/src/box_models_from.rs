@@ -7,7 +7,7 @@ use std::collections::HashMap;
 
 use anyhow::{Context, Result, bail};
 use voxear_assets::{Access, AssetKind, AssetReader};
-use voxear_render::{BoxModel, BoxModelFromModel, VoxelPicture, VoxelPrintPicture};
+use voxear_render::{BoxModel, BoxModelFromModel, BoxModelMade, VoxelPicture, VoxelPrintPicture};
 
 use crate::content::Content;
 
@@ -71,7 +71,7 @@ impl BoxModelJob {
 
     /// Reads the files and makes the box model: a second or more for a
     /// large model with many clips, so best on a thread of its own.
-    pub fn run(mut self) -> Result<BoxModel> {
+    pub fn run(mut self) -> Result<BoxModelMade> {
         let mut pictures = HashMap::new();
         for (part, path) in &self.pictures {
             let bytes = self.reader.read(path)?;
@@ -95,7 +95,7 @@ impl BoxModelJob {
 
     /// Runs it on a thread of its own: the box model, or why it could not
     /// be made, comes back through the receiver.
-    pub fn spawn(self) -> std::sync::mpsc::Receiver<Result<BoxModel>> {
+    pub fn spawn(self) -> std::sync::mpsc::Receiver<Result<BoxModelMade>> {
         let (send, receive) = std::sync::mpsc::channel();
         std::thread::Builder::new()
             .name("box model from a model".into())
@@ -108,7 +108,7 @@ impl BoxModelJob {
 }
 
 /// Makes the box model `source` says, read from `content`.
-pub fn make(content: &Content, source: &BoxModelSource) -> Result<BoxModel> {
+pub fn make(content: &Content, source: &BoxModelSource) -> Result<BoxModelMade> {
     BoxModelJob::new(content, source)?.run()
 }
 
@@ -133,6 +133,27 @@ pub fn write(content: &mut Content, path: &str, model: &BoxModel) -> Result<()> 
     }
     content.forget(path);
     Ok(())
+}
+
+/// Writes what was made from a model: itself to `path`, and each of its
+/// items beside it. Returns the items' paths.
+pub fn write_made(content: &mut Content, path: &str, made: &BoxModelMade) -> Result<Vec<String>> {
+    write(content, path, &made.model)?;
+    let mut items = Vec::new();
+    for (name, item) in &made.items {
+        let path = item_path(path, name);
+        write(content, &path, item)?;
+        items.push(path);
+    }
+    Ok(items)
+}
+
+/// An item's path beside the box model at `path`: `Horse Saddle.boxmodel`
+/// for the Saddle of `Horse.boxmodel`.
+pub fn item_path(path: &str, name: &str) -> String {
+    let stem = path.rsplit_once('.').map_or(path, |(stem, _)| stem);
+    let name: String = name.chars().map(|c| if r#"/\:*?"<>|"#.contains(c) { ' ' } else { c }).collect();
+    format!("{stem} {}.boxmodel", name.trim())
 }
 
 /// A box model's path for a model's: beside it, its name the model's.

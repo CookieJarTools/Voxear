@@ -139,11 +139,11 @@ fn a_new_box_model_is_made_shown_in_the_inspector_and_followed_as_its_file_chang
     assert_eq!((row(&shown, "Bones"), row(&shown, "Boxes")), ("1".to_string(), "1".to_string()));
     assert!(!shown.iter().any(|text| text == "Import Settings"), "a mesh file's settings do not apply: {shown:#?}");
 
-    // An Obj drawing it gets its one part, skinned, and its bone.
+    // An Obj drawing it gets its one part, with no skin, as one bone moves nothing apart.
     let guid = editor.game.content.db().guid_of(path).unwrap();
     let data = voxear_engine::scene_file::ModelData::of(path);
     let drawn = voxear_engine::prefab::model_renderer(&mut editor.game.content, &mut renderer, &data).unwrap();
-    assert_eq!((drawn.parts.len(), drawn.parts[0].skin), (1, Some(0)));
+    assert_eq!((drawn.parts.len(), drawn.parts[0].skin), (1, None));
     let mesh = drawn.parts[0].mesh;
     let source = voxear_engine::scene_file::ModelSource(data);
     let walker =
@@ -165,6 +165,7 @@ fn a_new_box_model_is_made_shown_in_the_inspector_and_followed_as_its_file_chang
     let (_, most) = renderer.mesh_bounds(mesh).unwrap();
     assert!((most.y - 1.5).abs() < 1e-4, "a head half a block high on the block: {most}");
     let drawn = editor.game.engine.world.get::<ModelRenderer>(walker).unwrap();
+    assert_eq!((drawn.parts.len(), drawn.parts[0].skin), (1, Some(0)), "skinned now a second bone can move");
     let bones: Vec<&str> =
         drawn.animation.as_ref().unwrap().skeleton.bones.iter().map(|bone| bone.name.as_str()).collect();
     assert_eq!(bones, ["Body", "Head"]);

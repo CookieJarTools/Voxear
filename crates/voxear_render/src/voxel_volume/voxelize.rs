@@ -545,21 +545,29 @@ pub(crate) fn prepare_for_voxels(
 /// with how much each moves it; a point no skin moves has none.
 pub(crate) type PointBones = [(u16, f32); 4];
 
+/// The part of a model a point is of, and the skin that moves it.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct PointFrom {
+    pub part: usize,
+    pub skin: Option<usize>,
+}
+
 /// A model's triangles, each part placed where the model puts it, and a
 /// paint for each of its materials, then one for parts with none; and for
-/// each point, the bones that move it and the skin they were bound by.
+/// each point, the bones that move it, and the part it is of and the skin
+/// they were bound by.
 pub(crate) fn surface_of(
     model: &crate::gltf_import::PreparedModel,
     mut pictures: HashMap<String, Picture>,
-) -> (Surface, Vec<Paint>, Vec<PointBones>, Vec<Option<usize>>) {
+) -> (Surface, Vec<Paint>, Vec<PointBones>, Vec<PointFrom>) {
     use crate::gltf_import::TextureFormat;
     let mut paints: Vec<Paint> = Vec::new();
     let mut paint_of: HashMap<Option<String>, u16> = HashMap::new();
     let mut surface = Surface::default();
     let mut bones: Vec<PointBones> = Vec::new();
-    let mut point_skins: Vec<Option<usize>> = Vec::new();
+    let mut point_from: Vec<PointFrom> = Vec::new();
     let skins = model.animation.as_ref().map_or(&[][..], |animation| &animation.skins[..]);
-    for node in &model.nodes {
+    for (part, node) in model.nodes.iter().enumerate() {
         let Some((mesh, _)) = model.meshes.get(node.mesh) else { continue };
         let paint = *paint_of.entry(node.material_part.clone()).or_insert_with(|| {
             let material = node.material.and_then(|i| model.materials.get(i));
@@ -592,10 +600,10 @@ pub(crate) fn surface_of(
                 }
             }
             bones.push(moved_by);
-            point_skins.push(node.skin.filter(|_| skin.is_some()));
+            point_from.push(PointFrom { part, skin: node.skin.filter(|_| skin.is_some()) });
         }
     }
-    (surface, paints, bones, point_skins)
+    (surface, paints, bones, point_from)
 }
 
 #[cfg(test)]

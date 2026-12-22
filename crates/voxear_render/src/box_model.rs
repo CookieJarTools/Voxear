@@ -71,18 +71,20 @@ mod paint;
 mod plant_cubes;
 mod plants;
 mod rig;
+mod stretch;
 mod voxels;
 
 pub use clips::{BoxClip, BoxKey, BoxTrack, Ease, GlowKey, KEY_STEP, LONGEST_CLIP, MOST_CLIP_GLOW, on_step};
 pub use edit::BoxHit;
 pub use from_model::{
-    CubeMeasure, FitClip, FromModel, MOST_CUBES, MOST_MADE_COLOURS, from_model as box_model_from_model,
+    CubeMeasure, FitClip, FromModel, MadeFromModel, WornItem, MOST_CUBES, MOST_MADE_COLOURS, from_model as box_model_from_model,
     from_model_file as box_model_from_model_file, role_of,
 };
 pub use glow::{BoxGlow, GlowLook, MOST_GLOW};
 
 pub use plant_cubes::PlantCubes;
 pub use plants::StarterPlant;
+pub use stretch::Bend;
 pub use voxels::{LARGEST_GRID, MOST_COLORS, Voxels};
 
 /// A box model's file extension.
@@ -581,6 +583,9 @@ struct FileBox {
     layer: Option<FileLayer>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     voxels: Option<String>,
+    /// What moves each cube, where they stretch between bones.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    bends: Option<String>,
 }
 
 /// A box's layer as the file has it: where its faces are, as a box's own
@@ -831,8 +836,12 @@ impl BoxModel {
         let mut data = MeshData::default();
         let mut far: Vec<u32> = Vec::new();
         let mut raised = false;
+        let rest = self.rest_matrices();
         for ((bone, joint), in_model) in self.bones.iter().zip(0u16..).zip(bones) {
             for model_box in &bone.boxes {
+                if stretch::stretches(&rest[usize::from(joint)], model_box) {
+                    continue;
+                }
                 let (place, reach) = self.box_place(in_model, model_box);
                 let before = data.indices.len();
                 // In a plant, a plain box is a part of its own for the wind, its foot its lowest corner.
@@ -902,6 +911,9 @@ impl BoxModel {
                 }
             }
         }
+        let before = data.indices.len();
+        stretch::build(&mut data, self, &rest, bones, [sheet.x, sheet.y]);
+        far.extend_from_slice(&data.indices[before..]);
         mesh_tools::calculate_tangents(&mut data);
         (data, raised.then_some(far))
     }
@@ -1190,7 +1202,8 @@ fn write_skin(skin: BoxSkin) -> (Option<[u32; 2]>, bool, Option<FileFaces>) {
 fn read_box(file: FileBox, colors: usize) -> Result<ModelBox> {
     let cubes = match &file.voxels {
         Some(text) => {
-            let cubes = Voxels::from_text(file.size, text)?;
+            let mut cubes = Voxels::from_text(file.size, text)?;
+            cubes.set_bends(file.bends.as_deref().map(stretch::from_text).transpose()?);
             ensure!(cubes.colors().all(|cell| usize::from(cell) <= colors), "a cube of a colour the palette has not");
             Some(cubes)
         }
@@ -1233,6 +1246,7 @@ fn write_box(model_box: &ModelBox) -> FileBox {
         faces: faces.filter(|_| model_box.voxels.is_none()),
         layer,
         voxels: model_box.voxels.as_ref().map(Voxels::to_text),
+        bends: model_box.voxels.as_ref().and_then(Voxels::bends).map(stretch::to_text),
     }
 }
 

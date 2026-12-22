@@ -13,7 +13,7 @@ use voxear_engine::{
     box_models_from::{self, BoxModelJob, BoxModelSource},
     local_link::ErrorKind,
 };
-use voxear_render::{BoxModel, CubeMeasure, Renderer, VoxelPrintPicture};
+use voxear_render::{BoxModel, BoxModelMade, CubeMeasure, Renderer, VoxelPrintPicture, WornItem};
 
 use super::{
     Editor,
@@ -29,7 +29,7 @@ use crate::{
 pub(super) struct MakingBoxModel {
     pub(super) path: String,
     started: std::time::Instant,
-    done: std::sync::mpsc::Receiver<anyhow::Result<BoxModel>>,
+    done: std::sync::mpsc::Receiver<anyhow::Result<BoxModelMade>>,
 }
 
 impl Editor {
@@ -80,12 +80,12 @@ impl Editor {
             }
         });
         for (path, started, made) in done {
-            let written = made.and_then(|model| {
-                box_models_from::write(&mut self.game.content, &path, &model)?;
-                Ok(model)
+            let written = made.and_then(|made| {
+                let items = box_models_from::write_made(&mut self.game.content, &path, &made)?;
+                Ok((made.model, items))
             });
-            let model = match written {
-                Ok(model) => model,
+            let (model, items) = match written {
+                Ok(written) => written,
                 Err(error) => {
                     self.notify(&format!("Could not make {path}: {error:#}"));
                     continue;
@@ -95,9 +95,11 @@ impl Editor {
             let (bones, clips) = (model.bones.len(), model.clips.len());
             self.notify(&format!("Made {path}: {bones} bones, {clips} clips in {took:.1} s"));
             self.files_seen();
-            let aside = self.play.edit_world();
-            if let Err(error) = self.game.reimport_model(renderer, &path, aside) {
-                tracing::warn!("could not draw {path} as made: {error:#}");
+            for path in std::iter::once(&path).chain(&items) {
+                let aside = self.play.edit_world();
+                if let Err(error) = self.game.reimport_model(renderer, path, aside) {
+                    tracing::warn!("could not draw {path} as made: {error:#}");
+                }
             }
             self.asset_previews.clear(renderer);
             self.project_event(ProjectEvent::Changed { select: Some(path.clone()), rename: false }, renderer);
@@ -138,6 +140,19 @@ impl Editor {
         if let Some(in_between) = opt_bool(args, "in_between") {
             settings.in_between = in_between;
         }
+        if let Some(stretch) = opt_bool(args, "stretch") {
+            settings.stretch = stretch;
+        }
+        if let Some(names) = args.get("leave_out").filter(|names| !names.is_null()) {
+            let names = names.as_array().map(|names| names.iter().map(|name| name.as_str().map(str::to_string)));
+            settings.leave_out = names
+                .and_then(|names| names.collect::<Option<_>>())
+                .ok_or_else(|| bad("`leave_out` is a list of meshes' names"))?;
+        }
+        if let Some(items) = args.get("items").filter(|items| !items.is_null()) {
+            let items = items.as_array().and_then(|items| items.iter().map(read_item).collect::<Option<_>>());
+            settings.items = items.ok_or_else(|| bad("`items` is [{ \"name\": …, \"meshes\": [<name>, …] }]"))?;
+        }
         source.clips = match args.get("clips").filter(|clips| !clips.is_null()) {
             Some(clips) => {
                 let clips = clips.as_array().ok_or_else(|| bad("`clips` is a list of models"))?;
@@ -176,22 +191,37 @@ impl Editor {
             return done(json!({ "making": { "path": path } }));
         }
         let started = std::time::Instant::now();
-        let made = box_models_from::make(&self.game.content, &source)
-            .and_then(|made| box_models_from::write(&mut self.game.content, &path, &made).map(|_| made))
+        let (made, items) = box_models_from::make(&self.game.content, &source)
+            .and_then(|made| {
+                let items = box_models_from::write_made(&mut self.game.content, &path, &made)?;
+                Ok((made.model, items))
+            })
             .map_err(|error| refuse(ErrorKind::WrongValue, format!("{error:#}")))?;
         tracing::info!("made the box model {path} in {:.1} s", started.elapsed().as_secs_f32());
         self.files_seen();
-        let aside = self.play.edit_world();
-        if let Err(error) = self.game.reimport_model(renderer, &path, aside) {
-            tracing::warn!("could not draw {path} as made: {error:#}");
+        for path in std::iter::once(&path).chain(&items) {
+            let aside = self.play.edit_world();
+            if let Err(error) = self.game.reimport_model(renderer, path, aside) {
+                tracing::warn!("could not draw {path} as made: {error:#}");
+            }
+            self.model_file_changed(path);
         }
-        self.model_file_changed(&path);
-        done(made_answer(&self.game, &path, &made))
+        done(made_answer(&self.game, &path, &made, &items))
     }
 }
 
+/// An item a call names: `{ "name", "meshes" }`, or a mesh's name alone.
+fn read_item(item: &Json) -> Option<WornItem> {
+    if let Some(name) = item.as_str() {
+        return Some(WornItem { name: name.to_string(), meshes: vec![name.to_string()] });
+    }
+    let meshes = item.get("meshes")?.as_array()?.iter().map(|mesh| mesh.as_str().map(str::to_string));
+    Some(WornItem { name: item.get("name")?.as_str()?.to_string(), meshes: meshes.collect::<Option<_>>()? })
+}
+
 /// What `box_model.make_from_model` answers with for a box model made.
-fn made_answer(game: &voxear_engine::Game, path: &str, made: &BoxModel) -> Json {
+fn made_answer(game: &voxear_engine::Game, path: &str, made: &BoxModel, items: &[String]) -> Json {
+    let items: Vec<Json> = items.iter().map(|path| link::asset_ref(game, path)).collect();
     let clips: Vec<Json> = made
         .clips
         .iter()
@@ -211,5 +241,6 @@ fn made_answer(game: &voxear_engine::Game, path: &str, made: &BoxModel) -> Json 
         "colours": made.palette.len(),
         "clips": clips,
         "roles": roles,
+        "items": items,
     })
 }

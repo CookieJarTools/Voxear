@@ -143,7 +143,7 @@ pub use box_model::{
 };
 pub use box_model::{
     BoneChange, PosedCubes, RigStroke, SourceBone, ShapeWorn, BoxModelSource, MadeFrom as BoxModelMadeFrom, MeshOnBone,
-    CubeMeasure, FitClip as BoxModelFitClip, FromModel as BoxModelFromModel, MadeFromModel as BoxModelMade, ModelContents, ModelMesh, ModelSkin, WornItem, WornOn, model_contents, MOST_WORN as MOST_BOX_MODEL_WORN, MOST_SKINS as MOST_BOX_MODEL_SKINS, MOST_CUBES as MOST_BOX_MODEL_CUBES,
+    CubeMeasure, FitClip as BoxModelFitClip, FromModel as BoxModelFromModel, MadeFromModel as BoxModelMade, GivenPictures as BoxModelPictures, ModelContents, ModelMesh, ModelSkin, WornItem, WornOn, model_contents, MOST_WORN as MOST_BOX_MODEL_WORN, MOST_SKINS as MOST_BOX_MODEL_SKINS, MOST_CUBES as MOST_BOX_MODEL_CUBES,
     MOST_MADE_COLOURS as MOST_BOX_MODEL_COLOURS, box_model_from_model, box_model_from_model_file,
     role_of as bone_role_of,
 };

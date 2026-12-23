@@ -214,6 +214,11 @@ pub struct WornItem {
     /// Pictures the parts of `file` are coloured from in place of their own.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub pictures: Vec<VoxelPrintPicture>,
+    /// Skins of its own, picked apart from the model's: horns in several
+    /// colours. One with none comes in the model's skins, where they change
+    /// its parts.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub skins: Vec<ModelSkin>,
 }
 
 /// Where on a model an item's origin goes: at a bone, whole with it, and
@@ -233,6 +238,23 @@ impl Default for WornOn {
     fn default() -> Self {
         Self { bone: String::new(), position: [0.0; 3], rotation: [0.0; 3], scale: 1.0 }
     }
+}
+
+/// The pictures a box model's parts are coloured from in place of their own,
+/// by part.
+pub type PartPictures = HashMap<String, VoxelPicture>;
+
+/// Every picture given for a box model made from a model's file.
+#[derive(Default)]
+pub struct GivenPictures {
+    /// The model's own.
+    pub model: PartPictures,
+    /// Those of each of its other skins.
+    pub skins: Vec<PartPictures>,
+    /// Those of items that come from files of their own, by the item.
+    pub items: HashMap<usize, PartPictures>,
+    /// Those of the skins of items that have their own, by the item.
+    pub item_skins: HashMap<usize, Vec<PartPictures>>,
 }
 
 /// An item's own model, read from its file, with its pictures by part.
@@ -404,40 +426,29 @@ pub fn from_model(
     fit: Option<FitClip>,
     settings: &FromModel,
 ) -> Result<MadeFromModel> {
-    from_parts(model, pictures, Vec::new(), more, fit, settings, Vec::new())
+    let given = GivenPictures { model: pictures, ..GivenPictures::default() };
+    from_parts(model, given, more, fit, settings, Vec::new())
 }
 
-/// [`from_model`], with the pictures of its other skins, each by part, and
+/// [`from_model`], with the pictures of its other skins and its items', and
 /// the models of items that come from files of their own.
 fn from_parts(
     model: &PreparedModel,
-    pictures: HashMap<String, VoxelPicture>,
-    skins_pictures: Vec<HashMap<String, VoxelPicture>>,
+    given: GivenPictures,
     more: &[(String, &ModelAnimation)],
     fit: Option<FitClip>,
     settings: &FromModel,
     others: Vec<ItemModel>,
 ) -> Result<MadeFromModel> {
-    let (mut surface, mut paints, mut point_bones, mut point_from) = voxelize::surface_of(model, pictures);
+    let (mut surface, mut paints, mut point_bones, mut point_from) = voxelize::surface_of(model, given.model);
     if surface.triangles.is_empty() {
         bail!("the model has no triangles");
     }
     // Its paints in each of its other skins: its own but for the parts a skin has pictures for.
     let paint_parts = voxelize::paint_parts(model);
-    let mut in_skins: Vec<Vec<voxelize::Paint>> = Vec::new();
-    for (skin, mut pictures) in settings.skins.iter().zip(skins_pictures) {
-        let mut theirs = paints.clone();
-        for (paint, part) in theirs.iter_mut().zip(&paint_parts) {
-            if let Some(picture) = part.as_ref().and_then(|part| pictures.remove(part)) {
-                paint.colour = [1.0; 4];
-                paint.picture = Some(std::sync::Arc::new(picture));
-            }
-        }
-        if let Some(part) = pictures.keys().min() {
-            bail!("the skin {} has a picture for {part}, which the model has not", skin.name);
-        }
-        in_skins.push(theirs);
-    }
+    let mut in_skins = in_each_skin(&paints, &paint_parts, 0, &settings.skins, given.skins)?;
+    // Where each item's paints start among all of them, and the parts they are.
+    let mut parts_of: HashMap<usize, (usize, Vec<Option<String>>)> = HashMap::new();
     let skeleton = match model.animation.as_ref().filter(|animation| !animation.skeleton.bones.is_empty()) {
         Some(animation) => animation.skeleton.clone(),
         None => Skeleton { bones: vec![Bone { name: "Root".into(), parent: None, rest: BonePose::default() }] },
@@ -534,6 +545,7 @@ fn from_parts(
     // Those of files of their own stand as the files have them, which is as the model was modelled.
     let first = model.nodes.len();
     for ItemModel { item, model: other, pictures } in others {
+        parts_of.insert(item, (paints.len(), voxelize::paint_parts(&other)));
         let (mut theirs, their_paints, mut bones, mut from) = standing(&other, pictures, &skeleton);
         if let Some(on) = &settings.items[item].on {
             let bone = skeleton.find(&on.bone).with_context(|| format!("the model has no bone called {}", on.bone))?;
@@ -584,20 +596,34 @@ fn from_parts(
     let names: Vec<String> = live.iter().map(|(name, _)| name.clone()).collect();
     let build =
         Build { skeleton: &skeleton, paints: &paints, in_skins: &in_skins, rest: &rest, per, settings, shapes: &names };
+    let mut item_skins = given.item_skins;
     let mut items = Vec::new();
     let mut skins = Vec::new();
-    let mut add_skins = |model: &BoxModel, item: Option<&String>, palettes: Vec<Vec<[u8; 4]>>| {
-        for (skin, palette) in settings.skins.iter().zip(palettes).filter(|(_, palette)| *palette != model.palette) {
+    let mut add_skins = |model: &BoxModel, item: Option<&WornItem>, palettes: Vec<Vec<[u8; 4]>>| {
+        let own = item.map(|item| &item.skins).filter(|own| !own.is_empty());
+        for (skin, palette) in
+            own.unwrap_or(&settings.skins).iter().zip(palettes).filter(|(_, palette)| *palette != model.palette)
+        {
             let sheet = BoxModel { sheet: model.sheet.clone(), palette, ..BoxModel::default() }.texture();
-            skins.push(MadeSkin { name: skin.name.clone(), item: item.cloned(), sheet });
+            skins.push(MadeSkin { name: skin.name.clone(), item: item.map(|item| item.name.clone()), sheet });
         }
     };
     for (index, item) in settings.items.iter().enumerate() {
         let skin = PartSkin::some_of(&surface, &point_bones, &live, |triangle| worn[triangle] == Some(index));
+        // One with skins of its own comes in those alone.
+        let own_skins = match item_skins.remove(&index).filter(|_| !item.skins.is_empty()) {
+            Some(pictures) => {
+                let (first, parts) = parts_of.get(&index).map_or((0, &paint_parts), |(first, parts)| (*first, parts));
+                let own = in_each_skin(&paints, parts, first, &item.skins, pictures);
+                Some(own.with_context(|| format!("making {}", item.name))?)
+            }
+            None => None,
+        };
+        let build = Build { in_skins: own_skins.as_deref().unwrap_or(&in_skins), ..build };
         let settled = build.cubes_of(skin, &[], false).with_context(|| format!("making {}", item.name))?;
         let mut made = settled.model;
         rig.apply(&mut made)?;
-        add_skins(&made, Some(&item.name), settled.palettes);
+        add_skins(&made, Some(item), settled.palettes);
         // A little out from the body's cubes, which it shares places with where it lies on them.
         made.bones.iter_mut().flat_map(|bone| &mut bone.boxes).for_each(|cubes| cubes.inflate = ITEM_STANDS_OUT);
         items.push((item.name.clone(), made));
@@ -639,12 +665,48 @@ fn from_parts(
     Ok(MadeFromModel { model: made, items, skins })
 }
 
+/// `paints` as they are in each of `skins`: the same but for those a skin has
+/// a picture for. `parts` are the parts of the paints from `first` on.
+fn in_each_skin(
+    paints: &[voxelize::Paint],
+    parts: &[Option<String>],
+    first: usize,
+    skins: &[ModelSkin],
+    pictures: Vec<PartPictures>,
+) -> Result<Vec<Vec<voxelize::Paint>>> {
+    let in_one = |(skin, mut pictures): (&ModelSkin, PartPictures)| {
+        let mut theirs = paints.to_vec();
+        for (paint, part) in theirs[first..].iter_mut().zip(parts) {
+            if let Some(picture) = part.as_ref().and_then(|part| pictures.remove(part)) {
+                paint.colour = [1.0; 4];
+                paint.picture = Some(std::sync::Arc::new(picture));
+            }
+        }
+        if let Some(part) = pictures.keys().min() {
+            bail!("the skin {} has a picture for {part}, which the model has not", skin.name);
+        }
+        Ok(theirs)
+    };
+    skins.iter().zip(pictures).map(in_one).collect()
+}
+
+/// Refuses skins with no name, or two of one name.
+fn skins_named(skins: &[ModelSkin]) -> Result<()> {
+    for (index, skin) in skins.iter().enumerate() {
+        ensure!(!skin.name.trim().is_empty(), "a skin with no name");
+        let twice = skins[..index].iter().any(|other| other.name == skin.name);
+        ensure!(!twice, "two skins are called {}", skin.name);
+    }
+    Ok(())
+}
+
 /// What a model or an item of it is made of cubes with: the skeleton both
 /// share, where it stands and how many cubes a metre.
+#[derive(Clone, Copy)]
 struct Build<'a> {
     skeleton: &'a Skeleton,
     paints: &'a [voxelize::Paint],
-    /// The same in each of the model's other skins.
+    /// The same in each of its other skins.
     in_skins: &'a [Vec<voxelize::Paint>],
     rest: &'a [Mat4],
     per: f32,
@@ -824,9 +886,7 @@ pub fn from_model_file(
     path: &str,
     read: &mut crate::gltf_import::ReadFile,
     clip_files: &[String],
-    pictures: HashMap<String, VoxelPicture>,
-    skins: Vec<HashMap<String, VoxelPicture>>,
-    mut item_pictures: HashMap<usize, HashMap<String, VoxelPicture>>,
+    mut given: GivenPictures,
     fit: Option<FitClip>,
     settings: &FromModel,
 ) -> Result<MadeFromModel> {
@@ -853,13 +913,9 @@ pub fn from_model_file(
             bail!("two items are called {}", item.name);
         }
     }
-    for (index, skin) in settings.skins.iter().enumerate() {
-        ensure!(!skin.name.trim().is_empty(), "a skin with no name");
-        ensure!(
-            settings.skins[..index].iter().all(|other| other.name != skin.name),
-            "two skins are called {}",
-            skin.name
-        );
+    skins_named(&settings.skins)?;
+    for item in &settings.items {
+        skins_named(&item.skins).with_context(|| format!("making {}", item.name))?;
     }
     let mut others = Vec::new();
     for (index, item) in settings.items.iter().enumerate() {
@@ -872,7 +928,7 @@ pub fn from_model_file(
             true => other.nodes.truncate(shown),
             false => other.nodes.retain(|node| item.meshes.contains(&node.name)),
         }
-        let pictures = item_pictures.remove(&index).unwrap_or_default();
+        let pictures = given.items.remove(&index).unwrap_or_default();
         others.push(ItemModel { item: index, model: other, pictures });
     }
     let mut more: Vec<(String, ModelAnimation)> = Vec::new();
@@ -885,7 +941,7 @@ pub fn from_model_file(
         }
     }
     let more: Vec<(String, &ModelAnimation)> = more.iter().map(|(name, animation)| (name.clone(), animation)).collect();
-    from_parts(&model, pictures, skins, &more, fit, settings, others)
+    from_parts(&model, given, &more, fit, settings, others)
 }
 
 /// The model of an item's own file as it stands there, in the pose its skins

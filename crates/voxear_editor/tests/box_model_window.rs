@@ -415,8 +415,31 @@ fn the_window_opens_from_a_models_menu_filled_in_and_makes_what_its_fields_say()
     scroll_to(&mut editor, &mut renderer, hat);
     choose(&mut editor, &mut renderer, hat, 1);
     frame(&mut editor, &mut renderer);
+    // A skin for the hat alone, which goes by the hat's new name after.
+    let add = find(&editor, "box-make-add-skin");
+    scroll_to(&mut editor, &mut renderer, add);
+    click(&mut editor.ui, add);
+    for _ in 0..2 {
+        frame(&mut editor, &mut renderer);
+    }
+    let whose = find(&editor, "box-make-skin-for-1");
+    scroll_to(&mut editor, &mut renderer, whose);
+    choose(&mut editor, &mut renderer, whose, 1);
+    let coat = voxear_editor::box_model_window::MakeField::SkinPicture(1, "material0".into());
+    editor.put_box_make(&coat, "Models/Blue Coat.png");
+    for _ in 0..2 {
+        frame(&mut editor, &mut renderer);
+    }
+    shot(&mut renderer, "make_box_model_item_skin.png");
     let name = find(&editor, "box-make-item-Hat");
+    scroll_to(&mut editor, &mut renderer, name);
     type_in(&mut editor, &mut renderer, name, "Top Hat");
+    let settings = editor.box_make().source().unwrap().settings;
+    let names = |skins: &[voxear_render::ModelSkin]| skins.iter().map(|skin| skin.name.clone()).collect::<Vec<_>>();
+    assert_eq!(
+        (names(&settings.skins), names(&settings.items[0].skins)),
+        (vec!["Blue".into()], vec!["Blue Coat".into()])
+    );
     shot(&mut renderer, "make_box_model_changed.png");
     let make = find(&editor, "box-make");
     scroll_to(&mut editor, &mut renderer, make);
@@ -429,6 +452,7 @@ fn the_window_opens_from_a_models_menu_filled_in_and_makes_what_its_fields_say()
     assert_eq!(made.pixels_per_block.round(), 14.0, "16 up its metre and an eighth, half Tall");
     assert_eq!(made.clips.iter().map(|clip| clip.name.as_str()).collect::<Vec<_>>(), ["Kick", "Bar_Again"]);
     assert!(read("Models/Bar Top Hat.boxmodel").clips.is_empty());
+    assert!(dir.join("Models/Bar Top Hat Blue Coat.png").exists() && !dir.join("Models/Bar Top Hat Blue.png").exists());
     let mut worn = made.clone();
     assert!(
         worn.wear(

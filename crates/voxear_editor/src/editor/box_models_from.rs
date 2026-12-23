@@ -328,10 +328,7 @@ impl Editor {
             settings.live_shapes = names_in(names).ok_or_else(|| bad("`live_shapes` is a list of shapes' names"))?;
         }
         if let Some(skins) = args.get("skins").filter(|skins| !skins.is_null()) {
-            let skins = skins.as_array().ok_or_else(|| bad("`skins` is a list of { name, pictures }"))?;
-            settings.skins = (skins.iter())
-                .map(|skin| Ok(ModelSkin { name: name_in(skin, "name")?, pictures: self.read_pictures(skin)? }))
-                .collect::<Result<_, LinkError>>()?;
+            settings.skins = self.read_skins(skins)?;
         }
         source.clips = match args.get("clips").filter(|clips| !clips.is_null()) {
             Some(clips) => {
@@ -422,7 +419,14 @@ impl Editor {
         )
     }
 
-    /// An item a call names: `{ "name", "meshes", "file", "pictures" }`, or
+    /// The skins a call names: `[{ "name", "pictures" }]`.
+    fn read_skins(&self, skins: &Json) -> Result<Vec<ModelSkin>, LinkError> {
+        let skins = skins.as_array().ok_or_else(|| bad("`skins` is a list of { name, pictures }"))?;
+        let read = |skin| Ok(ModelSkin { name: name_in(skin, "name")?, pictures: self.read_pictures(skin)? });
+        skins.iter().map(read).collect()
+    }
+
+    /// An item a call names: `{ "name", "meshes", "file", "pictures", "skins" }`, or
     /// a mesh's name alone.
     fn read_item(&self, item: &Json) -> Result<WornItem, LinkError> {
         if let Some(name) = item.as_str() {
@@ -445,7 +449,9 @@ impl Editor {
             None => vec![name.clone()],
         };
         let on = item.get("on").filter(|on| !on.is_null()).map(read_place).transpose()?;
-        Ok(WornItem { name, meshes, file, on, pictures: self.read_pictures(item)? })
+        let skins = item.get("skins").filter(|skins| !skins.is_null());
+        let skins = skins.map(|skins| self.read_skins(skins)).transpose()?.unwrap_or_default();
+        Ok(WornItem { name, meshes, file, on, pictures: self.read_pictures(item)?, skins })
     }
 
     /// The pictures a call gives for a model's parts.

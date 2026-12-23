@@ -83,8 +83,8 @@ pub use clips::{BoxClip, BoxKey, BoxTrack, Ease, GlowKey, KEY_STEP, LONGEST_CLIP
 pub use cube_bones::{PosedCubes, RigStroke};
 pub use edit::BoxHit;
 pub use from_model::{
-    BoxModelSource, CubeMeasure, FitClip, FromModel, MOST_CUBES, MOST_MADE_COLOURS, MOST_SKINS, MOST_WORN, MadeFrom,
-    MadeFromModel, ModelContents, ModelMesh, ModelSkin, ShapeWorn, SourceBone, WornItem, WornOn,
+    BoxModelSource, CubeMeasure, FitClip, FromModel, GivenPictures, MOST_CUBES, MOST_MADE_COLOURS, MOST_SKINS,
+    MOST_WORN, MadeFrom, MadeFromModel, ModelContents, ModelMesh, ModelSkin, ShapeWorn, SourceBone, WornItem, WornOn,
     from_model as box_model_from_model, from_model_file as box_model_from_model_file, model_contents, role_of,
 };
 pub use glow::{BoxGlow, GlowLook, MOST_GLOW};

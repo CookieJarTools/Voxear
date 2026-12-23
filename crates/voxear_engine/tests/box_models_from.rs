@@ -380,3 +380,73 @@ fn a_models_other_skins_are_pictures_that_colour_its_cubes_and_write_over_no_oth
     let import = voxear_assets::TextureImport::read(&dir.path().join("Models/Bar Blue.png"));
     assert!(!import.compress, "a build ships its pixels as they are");
 }
+
+#[test]
+fn an_item_comes_in_the_models_skins_or_in_its_own_alone() {
+    // The bar with a flat hat in the same paint, and the bar's file again as a sleeve.
+    let dir = project();
+    let (gltf, bin) = skinned_bar::bar();
+    let gltf = skinned_bar::painted(&gltf);
+    let hatted = gltf
+        .replace(
+            "{ \"name\": \"Leg\" }",
+            "{ \"name\": \"Leg\" }, { \"name\": \"Hat\", \"mesh\": 0, \"scale\": [1.5, 0.1, 1.5] }",
+        )
+        .replace("\"nodes\": [0, 1] }]", "\"nodes\": [0, 1, 3] }]");
+    std::fs::write(dir.path().join("Models/Bar.gltf"), hatted).unwrap();
+    std::fs::write(dir.path().join("Models/Sleeve.gltf"), gltf).unwrap();
+    std::fs::write(dir.path().join("Models/Bar.bin"), bin).unwrap();
+    for (file, color) in
+        [("Red.png", [200, 10, 10, 255]), ("Blue.png", [10, 10, 200, 255]), ("Gold.png", [200, 160, 10, 255])]
+    {
+        std::fs::write(dir.path().join(file), voxear_render::Sheet::filled(4, 4, color).to_png().unwrap()).unwrap();
+    }
+    let mut content = Content::open(dir.path()).unwrap();
+    let guid = |path: &str| content.db().guid_of(path).unwrap().to_string();
+    let part = box_models_from::contents_of(&content, "Models/Bar.gltf").unwrap().materials[0].0.clone();
+    let picture = |path: &str| vec![VoxelPrintPicture { part: part.clone(), picture: guid(path) }];
+    let skin = |name: &str, path: &str| ModelSkin { name: name.into(), pictures: picture(path) };
+    let hat = WornItem { name: "Hat".into(), meshes: vec!["Hat".into()], ..WornItem::default() };
+    let sleeve = WornItem {
+        name: "Sleeve".into(),
+        file: Some(guid("Models/Sleeve.gltf")),
+        pictures: picture("Red.png"),
+        skins: vec![skin("Gold", "Gold.png")],
+        ..WornItem::default()
+    };
+    let mut source =
+        BoxModelSource { model: guid("Models/Bar.gltf"), pictures: picture("Red.png"), ..BoxModelSource::default() };
+    source.settings.skins = vec![skin("Blue", "Blue.png")];
+    source.settings.items = vec![hat, sleeve];
+    let named = |made: &voxear_render::BoxModelMade| -> Vec<(Option<String>, String)> {
+        let mut named: Vec<_> = made.skins.iter().map(|skin| (skin.item.clone(), skin.name.clone())).collect();
+        named.sort();
+        named
+    };
+    let of = |item: Option<&str>, name: &str| (item.map(String::from), name.to_string());
+    let made = box_models_from::make(&content, &source).unwrap();
+    assert_eq!(named(&made), [of(None, "Blue"), of(Some("Hat"), "Blue"), of(Some("Sleeve"), "Gold")]);
+    let gold = made.skins.iter().find(|skin| skin.name == "Gold").unwrap();
+    let mut worn = made.items[1].1.clone();
+    assert!(worn.wear(gold.sheet.clone()));
+    assert!(worn.palette.iter().all(|[r, g, b, _]| *r > 190 && *g > 150 && *b < 20), "{:?}", worn.palette);
+
+    // A mesh of the model's too, and two skins of a name are refused by the item's.
+    source.settings.items[0].skins = vec![skin("Gold", "Gold.png")];
+    let made = box_models_from::make(&content, &source).unwrap();
+    assert_eq!(named(&made), [of(None, "Blue"), of(Some("Hat"), "Gold"), of(Some("Sleeve"), "Gold")]);
+    let mut twice = source.clone();
+    twice.settings.items[0].skins.push(skin("Gold", "Blue.png"));
+    let refused = format!("{:#}", box_models_from::make(&content, &twice).err().unwrap());
+    assert_eq!(refused, "making a box model of Models/Bar.gltf: making Hat: two skins are called Gold");
+
+    // Each is beside its item, written over when made again.
+    for _ in 0..2 {
+        box_models_from::write_made(&mut content, "Models/Bar.boxmodel", &made).unwrap();
+    }
+    for file in ["Bar Blue.png", "Bar Hat Gold.png", "Bar Sleeve Gold.png"] {
+        assert!(dir.path().join("Models").join(file).exists(), "{file}");
+    }
+    let kept = box_models_from::made_from(&content, "Models/Bar.boxmodel").unwrap();
+    assert_eq!(kept.source, source, "and it knows them");
+}

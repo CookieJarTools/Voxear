@@ -94,6 +94,9 @@ enum MeshUse {
 
 const USES: [(&str, MeshUse); 3] = [("Body", MeshUse::Body), ("Item", MeshUse::Item), ("Left Out", MeshUse::LeftOut)];
 
+/// What a skin's For says for the model itself.
+const FOR_THE_MODEL: &str = "The Model";
+
 /// A mesh of the model, what it is made as, and the item it is of.
 struct Mesh {
     name: String,
@@ -119,9 +122,13 @@ struct FileItem {
     pictures: BTreeMap<String, Picked>,
 }
 
-/// Another skin of the model: its name, and the pictures it has otherwise.
+/// Another skin of the model or of an item: its name, and the pictures it
+/// has otherwise.
+#[derive(Default)]
 struct Skin {
     name: String,
+    /// The item it is for, by name, or none for the model.
+    item: Option<String>,
     pictures: BTreeMap<String, Picked>,
 }
 
@@ -158,6 +165,8 @@ enum Control {
     ShapeLive(String),
     AllLive,
     SkinName(usize),
+    /// What a skin is for: the model or one of these items.
+    SkinFor(usize, Vec<String>),
 }
 
 /// A field naming an asset, as it is shown.
@@ -322,6 +331,16 @@ impl BoxModelWindow {
                 pictures: pictures(&item.pictures),
             })
         };
+        let skins_of = |item: Option<&String>, skins: &[ModelSkin]| -> Vec<Skin> {
+            let shown = |skin: &ModelSkin| Skin {
+                name: skin.name.clone(),
+                item: item.cloned(),
+                pictures: pictures(&skin.pictures),
+            };
+            skins.iter().map(shown).collect()
+        };
+        let mut skins = skins_of(None, &source.settings.skins);
+        skins.extend(source.settings.items.iter().flat_map(|item| skins_of(Some(&item.name), &item.skins)));
         let left = Left {
             path,
             // What its meshes are made as is read from these once they are known.
@@ -330,9 +349,7 @@ impl BoxModelWindow {
             items: source.settings.items.iter().filter_map(from_file).collect(),
             clips: source.clips.iter().filter_map(|clip| find(clip)).collect(),
             pictures: pictures(&source.pictures),
-            skins: (source.settings.skins.iter())
-                .map(|skin| Skin { name: skin.name.clone(), pictures: pictures(&skin.pictures) })
-                .collect(),
+            skins,
         };
         self.take_up(model, left);
     }
@@ -476,9 +493,13 @@ impl BoxModelWindow {
         settings.leave_out = named(MeshUse::LeftOut, false);
         settings.bring_in = named(MeshUse::Body, true);
         settings.items = Vec::new();
-        settings.skins = (self.skins.iter())
-            .map(|skin| ModelSkin { name: skin.name.trim().to_string(), pictures: pictures_of(&skin.pictures) })
-            .collect();
+        let skins_of = |item: Option<&str>| -> Vec<ModelSkin> {
+            let theirs = self.skins.iter().filter(|skin| skin.item.as_deref().map(str::trim) == item);
+            let named =
+                |skin: &Skin| ModelSkin { name: skin.name.trim().to_string(), pictures: pictures_of(&skin.pictures) };
+            theirs.map(named).collect()
+        };
+        settings.skins = skins_of(None);
         // Whole cubes take no shape once made.
         if !settings.stretch {
             settings.live_shapes.clear();
@@ -509,7 +530,11 @@ impl BoxModelWindow {
                 scale: item.scale,
             }),
             pictures: pictures_of(&item.pictures),
+            skins: Vec::new(),
         }));
+        for item in &mut settings.items {
+            item.skins = skins_of(Some(&item.name));
+        }
         Some(BoxModelSource {
             model: model.reference.clone(),
             clips: self.clips.iter().map(|clip| clip.reference.clone()).collect(),
@@ -533,8 +558,22 @@ impl BoxModelWindow {
         if (0..self.skins.len()).any(|at| named(at).is_empty()) {
             return Some("A skin has no name".into());
         }
-        if let Some(at) = (0..self.skins.len()).find(|&at| (0..at).any(|other| named(other) == named(at))) {
+        let same = |at: usize, other: usize| named(other) == named(at) && self.skins[other].item == self.skins[at].item;
+        if let Some(at) = (0..self.skins.len()).find(|&at| (0..at).any(|other| same(at, other))) {
             return Some(format!("Two skins are called {}", named(at)));
+        }
+        let items = self.item_names();
+        for skin in &self.skins {
+            let of = |item: &Option<String>| self.skins.iter().filter(|skin| skin.item == *item).count();
+            match &skin.item {
+                Some(item) if !items.contains(item) => {
+                    return Some(format!("{} is for {item}, which is not an item", skin.name));
+                }
+                item if of(item) > MOST_BOX_MODEL_SKINS => {
+                    return Some(format!("{MOST_BOX_MODEL_SKINS} skins at most each"));
+                }
+                _ => {}
+            }
         }
         if !self.meshes.iter().any(|mesh| mesh.made == MeshUse::Body) {
             return Some("No mesh is Body".into());
@@ -606,6 +645,46 @@ impl BoxModelWindow {
         has.map(|has| has.bones.clone()).unwrap_or_default()
     }
 
+    /// The names of its items: its meshes made one, then those of files.
+    fn item_names(&self) -> Vec<String> {
+        let meshes = self.meshes.iter().filter(|mesh| mesh.made == MeshUse::Item).map(|mesh| &mesh.item);
+        let mut names: Vec<String> = Vec::new();
+        for name in meshes.chain(self.items.iter().map(|item| &item.name)) {
+            if !names.contains(name) {
+                names.push(name.clone());
+            }
+        }
+        names
+    }
+
+    /// Has the skins of an item called `was` follow it to its new name.
+    fn renamed_item(&mut self, ui: &mut Ui, was: &str, name: &str) {
+        // Another mesh may still be of the item it was.
+        if self.item_names().iter().any(|item| item == was) {
+            return;
+        }
+        for skin in self.skins.iter_mut().filter(|skin| skin.item.as_deref() == Some(was)) {
+            skin.item = Some(name.to_string());
+        }
+        for (node, control) in &mut self.controls {
+            let Control::SkinFor(_, items) = control else { continue };
+            if let Some(at) = items.iter().position(|item| item == was) {
+                items[at] = name.to_string();
+                let options: Vec<&str> =
+                    std::iter::once(FOR_THE_MODEL).chain(items.iter().map(String::as_str)).collect();
+                ui.set_options(*node, &options);
+            }
+        }
+    }
+
+    /// The materials a skin has pictures for: the model's, or those of the
+    /// file its item comes from.
+    fn materials_of(&self, item: Option<&String>) -> Vec<(String, String)> {
+        let from = item.and_then(|item| self.items.iter().find(|file| file.name == *item)).map(|item| &item.file);
+        let has = from.or(self.model.as_ref()).and_then(|file| self.contents.get(&file.path)?.as_ref().ok());
+        has.map(|has| has.materials.clone()).unwrap_or_default()
+    }
+
     /// The fields and buttons pressed this frame.
     fn pressed(&mut self, ui: &mut Ui) -> Option<MakeEvent> {
         let mut emptied = None;
@@ -624,7 +703,7 @@ impl BoxModelWindow {
             }
         }
         if self.adds.iter().any(|(button, which)| *which == MakeField::Skin(None) && ui.clicked(*button)) {
-            self.skins.push(Skin { name: String::new(), pictures: BTreeMap::new() });
+            self.skins.push(Skin::default());
             self.stale = true;
             return None;
         }
@@ -711,8 +790,23 @@ impl BoxModelWindow {
                     self.meshes[at].made = USES[ui.selected_option(node).min(USES.len() - 1)].1;
                     self.stale = true;
                 }
-                Control::MeshItem(at) if ui.changed(node) => self.meshes[at].item = ui.text(node).to_string(),
-                Control::ItemName(at) if ui.changed(node) => self.items[at].name = ui.text(node).to_string(),
+                Control::MeshItem(at) if ui.changed(node) => {
+                    let was = std::mem::replace(&mut self.meshes[at].item, ui.text(node).to_string());
+                    self.renamed_item(ui, &was, &ui.text(node).to_string());
+                }
+                Control::ItemName(at) if ui.changed(node) => {
+                    let was = std::mem::replace(&mut self.items[at].name, ui.text(node).to_string());
+                    self.renamed_item(ui, &was, &ui.text(node).to_string());
+                }
+                Control::SkinFor(at, items) if ui.changed(node) => {
+                    let item = ui.selected_option(node).checked_sub(1).and_then(|item| items.get(item).cloned());
+                    if self.skins[at].item != item {
+                        self.skins[at].item = item;
+                        // Another file's parts are its own.
+                        self.skins[at].pictures.clear();
+                        self.stale = true;
+                    }
+                }
                 Control::SkinName(at) if ui.changed(node) => self.skins[at].name = ui.text(node).to_string(),
                 Control::ItemMesh(at) if ui.changed(node) => {
                     let meshes = mesh_names(&self.contents, &self.items[at].file.path);
@@ -1144,14 +1238,13 @@ impl BoxModelWindow {
     }
 
     fn show_skins(&mut self, ui: &mut Ui, rows: NodeId) {
-        let materials = self.model.as_ref().and_then(|model| self.contents.get(&model.path)?.as_ref().ok());
-        let materials = materials.map(|has| has.materials.clone()).unwrap_or_default();
+        let items = self.item_names();
         let list = collection::collection(ui, rows, self.skins.len(), true, Some("Add a Skin"));
         ui.set_reorderable(list.items, false);
         ui.set_text(list.empty, "Only the one");
         if let Some(add) = list.add {
             ui.set_name(add, "box-make-add-skin");
-            ui.set_enabled(add, !materials.is_empty() && self.skins.len() < MOST_BOX_MODEL_SKINS);
+            ui.set_enabled(add, !self.materials_of(None).is_empty() || !items.is_empty());
             ui.set_tooltip(add, "Another set of pictures, for an Obj to wear as its Model Renderer's Sheet", None);
             self.adds.push((add, MakeField::Skin(None)));
         }
@@ -1164,7 +1257,20 @@ impl BoxModelWindow {
             ui.set_name(name, &format!("box-make-skin-{at}"));
             ui.set_tooltip(row, "Saved beside the model, as Horse Black.png beside Horse.boxmodel", None);
             self.controls.push((name, Control::SkinName(at)));
-            for (part, name) in &materials {
+            if !items.is_empty() || skin.item.is_some() {
+                let row = prop(ui, shown.body, "For");
+                let mut items = items.clone();
+                items.extend(skin.item.clone().filter(|item| !items.contains(item)));
+                let options: Vec<&str> =
+                    std::iter::once(FOR_THE_MODEL).chain(items.iter().map(String::as_str)).collect();
+                let picked = skin.item.as_ref().and_then(|item| items.iter().position(|name| name == item));
+                let choice = ui.dropdown(row, &options, picked.map_or(0, |at| at + 1));
+                ui.add_class(choice, "value-choice");
+                ui.set_name(choice, &format!("box-make-skin-for-{at}"));
+                ui.set_tooltip(row, "An item with skins of its own comes in those alone, not the model's", None);
+                self.controls.push((choice, Control::SkinFor(at, items)));
+            }
+            for (part, name) in &self.materials_of(skin.item.as_ref()) {
                 let which = MakeField::SkinPicture(at, part.clone());
                 let field = picture_field(ui, shown.body, part, name, which, skin.pictures.get(part));
                 if field.path.is_none() {

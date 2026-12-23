@@ -597,6 +597,8 @@ public sealed class Coat : Behaviour
 
 `Texture.None` puts the model's own colours back. Every skin draws the same cubes, so ten horses in ten coats share one model. An item whose parts change too, such as a mane, gets a picture of its own: `Horse Mane Black.png`.
 
+An item can have skins of its own instead, picked apart from the model's, as horns in several colours. Set the skin's **For** to the item. It then comes in those skins alone: `Dragon Horns Gold.png` beside `Dragon Horns.boxmodel`.
+
 The cubes' colours are shared between the skins, so a model in several keeps more detail with more **Colours**: 96 or 128 for four realistic coats. A picture belongs to the box model it was made with. Make the model again and its pictures are made again with it.
 
 ### Cubes that keep their shape
@@ -619,7 +621,7 @@ vox editor call box_model.make_from_model '{ "model": "Animals/Wolf.glb", "cubes
 | --- | --- |
 | `cubes` | How many cubes: across the model's longest side, or in a metre with `"measure": "per_metre"`. 32 unless given, at most 512 |
 | `colours` | The most colours its cubes are in, up to 128. 32 unless given |
-| `items` | Meshes made box models of their own to be worn: `["Saddle", { "name": "Reins", "meshes": ["Reins", "Reins Head"] }]`. One from another file has `file`, and `on` with a `bone`, `position`, `rotation` and `scale` where its bones are not the model's. `pictures` gives an item its own. None unless given |
+| `items` | Meshes made box models of their own to be worn: `["Saddle", { "name": "Reins", "meshes": ["Reins", "Reins Head"] }]`. One from another file has `file`, and `on` with a `bone`, `position`, `rotation` and `scale` where its bones are not the model's. `pictures` gives an item its own, and `skins`, listed as below, skins of its own in place of the model's. None unless given |
 | `bring_in` | The names of hidden meshes to make part of the body. None unless given |
 | `leave_out` | The names of the model's meshes to make it without: `["Saddle", "Armour"]`. None unless given |
 | `stretch` | Whether cubes stretch between the bones that move them. True unless given |

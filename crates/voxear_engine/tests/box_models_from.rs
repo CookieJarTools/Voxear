@@ -200,6 +200,38 @@ fn an_item_from_another_file_goes_on_the_bones_of_its_names_or_on_one_bone() {
 }
 
 #[test]
+fn an_item_bound_apart_from_its_skeleton_goes_on_the_models_bones() {
+    // The bar's own file again, its mesh bound half a metre along Z of its bones, under a bone that moves none of it.
+    let dir = project();
+    let (gltf, mut bin) = skinned_bar::bar();
+    let mut move_z = |at: usize, by: f32| {
+        let z = f32::from_le_bytes(bin[at..at + 4].try_into().unwrap()) + by;
+        bin[at..at + 4].copy_from_slice(&z.to_le_bytes());
+    };
+    (0..12).for_each(|point| move_z(point * 12 + 8, 0.5));
+    (0..2).for_each(|bind| move_z(376 + bind * 64 + 56, -0.5));
+    let apart = gltf
+        .replace("Bar.bin", "Sleeve.bin")
+        .replace("{ \"name\": \"Leg\" }", "{ \"name\": \"Leg\" },\n    { \"name\": \"Top\", \"children\": [1] }")
+        .replace("\"nodes\": [0, 1]", "\"nodes\": [0, 3]")
+        .replace("\"node\": 2, \"path\": \"rotation\"", "\"node\": 3, \"path\": \"rotation\"");
+    std::fs::write(dir.path().join("Models/Sleeve.gltf"), apart).unwrap();
+    std::fs::write(dir.path().join("Models/Sleeve.bin"), bin).unwrap();
+    let content = Content::open(dir.path()).unwrap();
+    let guid = |path: &str| content.db().guid_of(path).unwrap().to_string();
+    let mut source = BoxModelSource { model: guid("Models/Bar.gltf"), ..BoxModelSource::default() };
+    source.settings.items =
+        vec![WornItem { name: "Sleeve".into(), file: Some(guid("Models/Sleeve.gltf")), ..WornItem::default() }];
+    let made = box_models_from::make(&content, &source).unwrap();
+    let middle = |model: &BoxModel| {
+        let mesh = model.mesh_posed(&model.rest_matrices());
+        mesh.vertices.iter().map(|vertex| Vec3::from(vertex.position)).sum::<Vec3>() / mesh.vertices.len() as f32
+    };
+    let (bar, sleeve) = (middle(&made.model), middle(&made.items[0].1));
+    assert!(bar.abs_diff_eq(sleeve, 0.02), "the sleeve at {sleeve}, the bar at {bar}");
+}
+
+#[test]
 fn cubes_that_stretch_keep_the_weights_of_the_skin_and_come_back_from_the_file() {
     let dir = project();
     let mut content = Content::open(dir.path()).unwrap();

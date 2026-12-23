@@ -33,7 +33,7 @@
 //! Clips kept in other files of the same skeleton, as packs keep a run and
 //! an idle each in their own, are brought too, matched by bone name.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
@@ -544,9 +544,10 @@ fn from_parts(
     let mut worn: Vec<Option<usize>> = (0..surface.triangles.len()).map(in_item).collect();
     // Those of files of their own stand as the files have them, which is as the model was modelled.
     let first = model.nodes.len();
+    let on = StandsOn { skeleton: &skeleton, places: &rest, moving: bones_moving(&point_bones) };
     for ItemModel { item, model: other, pictures } in others {
         parts_of.insert(item, (paints.len(), voxelize::paint_parts(&other)));
-        let (mut theirs, their_paints, mut bones, mut from) = standing(&other, pictures, &skeleton);
+        let (mut theirs, their_paints, mut bones, mut from) = standing(&other, pictures, &on);
         if let Some(on) = &settings.items[item].on {
             let bone = skeleton.find(&on.bone).with_context(|| format!("the model has no bone called {}", on.bone))?;
             let [x, y, z] = on.rotation.map(f32::to_radians);
@@ -944,13 +945,28 @@ pub fn from_model_file(
     from_parts(&model, given, &more, fit, settings, others)
 }
 
+/// The model an item from a file of its own goes on: its bones, where each
+/// stands as it is made, and those that move some of it.
+struct StandsOn<'a> {
+    skeleton: &'a Skeleton,
+    places: &'a [Mat4],
+    moving: BTreeSet<usize>,
+}
+
+/// The bones that move any of the points `bones` are of.
+fn bones_moving(bones: &[PointBones]) -> BTreeSet<usize> {
+    bones.iter().flatten().filter(|(_, weight)| *weight > 0.0).map(|(bone, _)| usize::from(*bone)).collect()
+}
+
 /// The model of an item's own file as it stands there, in the pose its skins
-/// were bound in, its points given to the bones of `skeleton` of the names of
-/// its own, or of the nearest above that `skeleton` has.
+/// were bound in, its points given to the bones of the model of the names of
+/// its own, or of the nearest above that the model has. The first bone that
+/// moves some of both puts it on the model, as a mesh may be bound somewhere
+/// apart from its skeleton.
 fn standing(
     model: &PreparedModel,
     pictures: HashMap<String, VoxelPicture>,
-    skeleton: &Skeleton,
+    on: &StandsOn,
 ) -> (voxelize::Surface, Vec<voxelize::Paint>, Vec<PointBones>, Vec<PointFrom>) {
     let (mut surface, paints, mut bones, mut from) = voxelize::surface_of(model, pictures);
     let Some(animation) = &model.animation else {
@@ -962,10 +978,16 @@ fn standing(
     let bound = own.model_matrices(&bound_pose(&animation.skins, own));
     let skins = PointSkins { bones: &bones, from: &from };
     surface.points = posed(&surface.points, &skins, &animation.skins, own, (&bound, &rest));
+    let theirs = |bone: usize| on.skeleton.find(&own.bones.get(bone)?.name).filter(|bone| on.moving.contains(bone));
+    let shared = bones_moving(&bones).into_iter().find_map(|bone| Some((bone, theirs(bone)?)));
+    if let Some((bone, theirs)) = shared {
+        let by = (on.places[theirs].w_axis - bound[bone].w_axis).truncate();
+        surface.points.iter_mut().for_each(|point| *point += by);
+    }
     let now: Vec<Option<usize>> = (0..own.bones.len())
         .map(|bone| {
             std::iter::successors(Some(bone), |&at| own.bones[at].parent)
-                .find_map(|at| skeleton.find(&own.bones[at].name))
+                .find_map(|at| on.skeleton.find(&own.bones[at].name))
         })
         .collect();
     for (bones, from) in bones.iter_mut().zip(&mut from) {

@@ -7347,6 +7347,8 @@ fn strikes_out_of_view(collision: voxear_render::ParticleCollision) -> Option<Ve
         collision,
         bounce: 0.1,
         hit_events: true,
+        // Out of view, where a stream would sleep.
+        off_screen: voxear_render::OffScreen::Keep,
         ..sparks()
     };
     for x in [-10.0, 10.0, 20.0, 30.0] {

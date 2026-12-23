@@ -2637,7 +2637,10 @@ The sea, lakes, rivers and lava, built in. Manual: `manual/Water`.
     96 cubes across, a winged dragon (103 bones, 21 clip files and four other models beside it) at 64 and 256, a wyvern
     whose arms are its wings (105 bones, 131 clip files in a shared folder) at 256 and 512, and a horse (136 clips), a
     moose, a bear whose eyes are bound a hundred times over and a sword fighter whose file carries slash effects at 128,
-    a second to six each: both walk as their sources do, and 64 and up keep a slim animal's legs and face. Tests: a bent
+    a second to six each: both walk as their sources do, and 64 and up keep a slim animal's legs and face. Since
+    (2026-12-23): an FBX's collision meshes (`UCX_` and the like) and lower-detail copies (`_LOD1` and up beside a
+    `_LOD0`) start left out, an item bound apart from its skeleton goes where the model's bones are, and a model is made
+    in up to 255 colours, 128 before. Tests: a bent
     bar with no open edge and no side inside it, bends kept in the file and following their bones as bones are moved, a
     mesh left out, made an item and hung from the skin nearest it, arms that are wings, bones between two, the bone
     split, the membrane going with the fingers that fold it, the parent
@@ -2651,7 +2654,9 @@ The sea, lakes, rivers and lava, built in. Manual: `manual/Water`.
     wears them as blend shapes from its Model Renderer or `SetBlendShape`, the cubes stretching to them. Up to 7 other
     **Skins** are saved as pictures beside the box model and worn as its Model Renderer's `Sheet`, changed as the game
     plays, all on one set of cubes. `box_model.make_from_model` takes `shapes`, `live_shapes` and `skins`. Blend shapes
-    also work now on models posed by their bones where they are drawn. Tests: a shape made in the cubes and one kept
+    also work now on models posed by their bones where they are drawn. A skin can be **For** one item in place of the
+    model, so horns, manes and armour change colour apart from the body. Resetting shapes no longer stops the GPU:
+    bones' matrices go to three buffers in turn, as a frame reads the last frame's too. Tests: a shape made in the cubes and one kept
     live, skins that write over no other picture, a shape worn with no room for posed vertices. Manual: Box Models,
     Blend Shapes. Not done: clips that move shapes come across without them; items take none of the model's shapes.
 

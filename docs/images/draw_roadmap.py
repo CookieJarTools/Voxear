@@ -24,7 +24,7 @@ MILESTONES = [
     ("M6", "Animation", "GPU skinning, motion matching, IK, state machines, blend shapes, GPU crowds", "done"),
     ("", "Gameplay kits", "Guns with procedural recoil, heat and cold, controllers, destruction with pooled debris", "now"),
     ("M7", "Materials and particles", "Custom shaders, VoxShade, GPU particles, six-way lit flipbooks, distortion", "done"),
-    ("M8", "Terrain", "Heightmaps, digging, block worlds, biomes, caves, dungeons, maps, texture packs", "now"),
+    ("M8", "Terrain", "Heightmaps, digging, block worlds, biomes, caves, dungeons, maps, texture packs", "done"),
     ("", "World building", "Ground fits, roads, kits, painted land, areas, routes, worlds of any size", "done"),
     ("", "Far view", "Far lights, haze to the horizon, merged far meshes, baked far shading", "done"),
     ("M9", "Navigation, cameras, Timeline", "Ways over blocks and meshes, agents, crowds, obstacles, camera rigs, Timeline", "now"),

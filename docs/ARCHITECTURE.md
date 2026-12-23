@@ -5335,6 +5335,26 @@ faces are made with such blocks hiding what is behind them (`blocks::ring_faces`
 crown there is its outside alone: so far off a leaf picture's clear parts are under a pixel, and the faces within
 were never seen but were drawn, about 1.5 ms of the depth pass over a wood. Blocks whose faces join keep theirs.
 
+**Cubes lit once a pixel.** A GPU shades in squares of two by two pixels, so faces a few pixels wide, lit as they are
+drawn, light most of their pixels more than once. A world of cubes is lit in one go instead. Its depth pass
+(`blockFaceVertex`, `blockFaceFragment`) writes the depth and, in the "block faces" image, two words a pixel: the
+quad it shows, and its world with the top 22 bits of its depth. All it asks of a face is whether it is there at that
+pixel (`blockThere`: the rings' fade, a cut-out picture, a sheet, small cubes' outline). Two passes over the whole
+picture then read that image (`shaders/blocks_once.slang`): **Block surfaces** writes each pixel's normal and roughness
+for the passes that read them, and **Opaque (block faces)** lights it. `onceFace` makes from the quad's words the
+`VertexOut` the rasteriser would have given there, from where the pixel's ray meets the face, and `depthSurface` and
+`shadeSurface` take it from there, so a look is written once for both ways. A pixel whose depth is no longer the
+face's is left alone: something drawn since is in front of it.
+
+- **Neighbouring pixels** may show other faces, so nothing there may take `ddx` or `ddy` of a face's values: how a
+  place and a sheet's picture change across the screen is worked out from the face (`onceDx`, `onceUvDx`).
+- **Two programs** for each pass: one for faces at rest, swayed ones and sheets among them, which is nearly all, and
+  `blocks_once_moving.slang` for the parts that move or hang and worlds drawn turned. More of them cost more, as a
+  pixel a program passes over still takes its turn.
+- **Lit as they are drawn, as before:** smooth worlds, a view through a Portal, the wireframe view, and a worn shader
+  pack with surface programs or that reads surface ids. `ViewOptions::block_faces_once` off draws every world so, to
+  compare; a test in `tests/blocks.rs` does.
+
 **Dungeons.** A structure with a `[dungeon]` section (`voxear_terrain::blocks::dungeon`) is planned once for each
 site and kept, by a key of its settings, the generator, the world's corner and lowest block and the site
 (`plan::cached_layout`, a cell per key so threads asking at once plan it once); every chunk column it reaches then

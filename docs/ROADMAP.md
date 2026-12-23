@@ -3286,7 +3286,7 @@ plain C# in a package (see Packages). They build on input and physics (M4) and, 
   any of its material's own properties for itself, a per-object property override, and a picker for a
   `ShaderGlobal` field in the Inspector; global values in UI, look and particle shaders.
 
-## M8 — Terrain (in progress)
+## M8 — Terrain ✅ (done)
 
 Heightmap terrain first, then digging, generation, block worlds and smooth voxels: each its own
 component, sharing generation, surfaces and plants where they fit. Gameplay data (heights, voxels, collision, saves)
@@ -3911,8 +3911,8 @@ is worked out on the CPU, the same on every machine; drawing, culling and erosio
     each slice as the sun sees it, all four tested at once against a box holding them; off-screen plants that
     cast no shadow are left out on the CPU; glass is sorted alone; tints, streaming, grown plants and the far
     chunks are worked out again only when something changed. In GrownPlants on High: block shadows 3.9 → 3.3 ms
-    on the GPU, scene extraction 8.3 → 1.2 ms and block picking 2.6 → 1.1 ms of CPU a frame. Not yet 144 fps:
-    the GPU frame is about 10.5 ms at 1080p, most of it block shadows and the far rings' triangles. Measured again
+    on the GPU, scene extraction 8.3 → 1.2 ms and block picking 2.6 → 1.1 ms of CPU a frame. Then not yet 144
+    fps: the GPU frame was about 10.5 ms at 1080p, most of it block shadows and the far rings' triangles. Measured again
     over GrownPlants' endless world of blocks at 1080p, the least of 600 frames, from a camera of its own 130 m up
     at (300, -100), turned 200 degrees and 10 down, over trees, a hill and the rings to the horizon (the level's own
     player stands with its head in the ground there, so its view is a wall, and every frame of it is cheap): 15.2 ms
@@ -3924,11 +3924,13 @@ is worked out on the CPU, the same on every machine; drawing, culling and erosio
     and 18.3 → 17.5. The faces between leaf blocks were most of the depth pass, and most of them in the far rings,
     where a leaf picture's clear parts are under a pixel: there a crown is now meshed as its outside alone, its light
     still through it. Depth first 4.7 → 3.2 ms on High and 5.9 → 4.3 on Ultra, the frame 14.4-14.9 → 12.2-13.1 and
-    17.2-18.2 → 14.9-15.0, the picture the same close up. Still short of 144 fps (6.9 ms): what is left is the lit
-    pass's per-pixel cost (lighting past 160 m 2.7 ms on Ultra, the sun's soft shadow 1.9) and the depth pass's
-    remaining triangles. Crowns solid near too gained 0.2-0.7 ms more but would show sky through a near crown's gaps,
-    so it is not done; a leaf's light through it read in one tap and contact shadows left out gained nothing
-    measurable, the clouds' shadow left out 0.2 ms.
+    17.2-18.2 → 14.9-15.0, the picture the same close up. Crowns solid near too gained 0.2-0.7 ms
+    more but would show sky through a near crown's gaps, so it is not done. Last, each pixel is lit once: small faces
+    lit as they are drawn light most of their pixels more than once, so the depth pass now writes only which face
+    each pixel shows, and one pass over the picture lights them, the picture the same close up. That reaches 144 fps
+    on High: the frame 12.0-12.3 → 6.6-6.8 ms (its median 7.1; blocks lit 6.3-6.6 → 2.9, depth first 3.2 → 1.6), on
+    Ultra 14.8-14.9 → 7.4 and on Low 8.8 → 5.0. Tests: walls of small cubes and slabs, swaying trees of cubes, sheets
+    and vines, a falling tree and blocks of parts lit both ways, the pictures compared.
   - ~~**Biome tints:**~~ done: a block's new **Tint** (None, Grass, Grass Top, Foliage) has its colour take the
     biome it stands in, from each biome's new grass and foliage tints, fading from one biome's to the next: the
     generator's biomes on a lattice every 4 blocks, each point averaged with those 3 each way round it

@@ -5276,6 +5276,15 @@ DockSpace .resizable-columns > .split-divider:active > .split-handle {
     grid-template-columns: minmax(0px, 1fr);
 }
 
+/* A bone's or an item's own rows, inside its list. */
+.box-make .collection-body .prop {
+    grid-template-columns: 68px minmax(0px, 1fr);
+}
+
+.box-make .collection-body .prop.box-make-vector {
+    grid-template-columns: minmax(0px, 1fr);
+}
+
 .box-make .prop-value > .box-make-use {
     width: 92px;
     flex-shrink: 0;

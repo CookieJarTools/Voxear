@@ -864,7 +864,7 @@ impl BoxModelWindow {
             self.controls.push((bone, Control::ItemBone(at)));
             if item.bone.is_some() {
                 let vector = |ui: &mut Ui, label: &str, value: [f32; 3]| {
-                    let (_, fields) = vector_row(ui, body, label);
+                    let (_, fields) = vector_below(ui, body, label);
                     fields.iter().zip(value).for_each(|(field, value)| ui.set_text(*field, &number(value)));
                     fields
                 };
@@ -935,7 +935,7 @@ impl BoxModelWindow {
             ui.add_class(role, "value-choice");
             ui.set_tooltip(row, "The part of the body it moves, for walking without clips", None);
             self.controls.push((role, Control::BoneRole(at)));
-            let (_, moved) = vector_row(ui, body, "Pivot Moved");
+            let (_, moved) = vector_below(ui, body, "Pivot Moved");
             moved.iter().zip(change.moved).for_each(|(field, value)| ui.set_text(*field, &number(value)));
             if let Some(row) = ui.parent(moved[0]) {
                 ui.set_tooltip(row, "How far the point it turns about is moved, in metres", None);
@@ -1102,6 +1102,14 @@ fn read_vector(ui: &Ui, fields: [NodeId; 3], value: &mut [f32; 3]) {
             *value = typed;
         }
     }
+}
+
+/// A row of three numbers under its label, as beside it a narrow dock has
+/// no room for them.
+fn vector_below(ui: &mut Ui, rows: NodeId, label: &str) -> (NodeId, [NodeId; 3]) {
+    let (row, fields) = vector_row(ui, rows, label);
+    ui.add_class(row, "box-make-vector");
+    (row, fields)
 }
 
 fn toggle(ui: &mut Ui, rows: NodeId, label: &str, on: bool) -> NodeId {

@@ -17,7 +17,7 @@
 //! first to as many triangles would have, so the GPU picks it at the same
 //! distance it would pick a made LOD of that size.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use voxear_assets::ModelImport;
 use voxear_core::math::{Mat3, Mat4, Vec3};
@@ -72,6 +72,26 @@ pub(crate) fn fold(model: &mut PreparedModel, settings: &ModelImport) {
         model.nodes.remove(part);
     }
     drop_unused_meshes(model);
+}
+
+/// Moves collision meshes, and the later LODs of a mesh whose first is there
+/// too, from the first `shown` parts to just after them, so one that makes
+/// something of a model can still pick them by name. Gives how many of the
+/// parts are left before them.
+pub(crate) fn spares_after(model: &mut PreparedModel, shown: usize) -> usize {
+    let firsts: HashSet<String> = model.nodes[..shown]
+        .iter()
+        .filter_map(|node| lod_of(&node.name))
+        .filter(|&(_, level)| level == 0)
+        .map(|(base, _)| base.to_string())
+        .collect();
+    let is_spare = |node: &PreparedNode| {
+        let is_later = lod_of(&node.name).is_some_and(|(base, level)| level > 0 && firsts.contains(base));
+        is_later || is_collision(&node.name)
+    };
+    // A stable sort, so each keeps its place among its kind.
+    model.nodes[..shown].sort_by_key(is_spare);
+    model.nodes[..shown].partition_point(|node| !is_spare(node))
 }
 
 /// Each later LOD's piece that goes with the first's piece `first`: the one
@@ -193,6 +213,21 @@ mod tests {
             source: None,
             plant_cubes: None,
         }
+    }
+
+    #[test]
+    fn collision_meshes_and_later_lods_go_after_the_parts_that_show() {
+        let mut model = rock_and_crate();
+        model.nodes.swap(0, 4);
+        // The first of its LODs is not there, so it is all there is of the tree.
+        model.nodes.push(part("Tree_LOD1", 3, Vec3::ZERO));
+        model.nodes.push(part("Hidden Hat", 3, Vec3::ZERO));
+        assert_eq!(spares_after(&mut model, 6), 3);
+        let names: Vec<&str> = model.nodes.iter().map(|node| node.name.as_str()).collect();
+        assert_eq!(
+            names,
+            ["Crate", "Rock_LOD0", "Tree_LOD1", "UCX_Crate_LOD0_01", "Rock_LOD1", "Rock_lod2", "Hidden Hat"]
+        );
     }
 
     #[test]

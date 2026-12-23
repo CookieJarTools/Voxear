@@ -589,7 +589,8 @@ pub fn print_model(
 
 /// The model at `path` read as its import settings say, with its materials
 /// and without LODs, as it is made into voxels. With `hidden`, the parts its
-/// file hides come after those it shows, whose number comes with it.
+/// file hides, its collision meshes and its lower-detail copies come after
+/// those it shows, whose number comes with it.
 pub(crate) fn prepare_for_voxels(
     path: &str,
     read: &mut crate::gltf_import::ReadFile,
@@ -600,7 +601,10 @@ pub(crate) fn prepare_for_voxels(
     let import =
         voxear_assets::ModelImport { lods: false, own_lods: false, materials: true, ..import.unwrap_or_default() };
     if hidden && crate::fbx_import::is_fbx(path) {
-        return crate::fbx_import::prepare_parts(path, read, &import, true).with_context(|| format!("reading {path}"));
+        let (mut model, shown) =
+            crate::fbx_import::prepare_parts(path, read, &import, true).with_context(|| format!("reading {path}"))?;
+        let shown = crate::model_lods::spares_after(&mut model, shown);
+        return Ok((model, shown));
     }
     let model = crate::gltf_import::prepare_with(path, read, &import)?;
     let shown = model.nodes.len();

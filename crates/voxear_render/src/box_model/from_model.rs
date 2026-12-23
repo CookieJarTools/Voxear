@@ -249,7 +249,8 @@ pub struct ModelMesh {
     /// The materials its faces use, as pictures are given for them.
     pub materials: Vec<String>,
     pub triangles: usize,
-    /// Whether the file hides it.
+    /// Whether the file hides it, or it is a collision mesh or a
+    /// lower-detail copy: made into nothing unless asked for.
     pub hidden: bool,
 }
 

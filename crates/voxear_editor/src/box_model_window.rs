@@ -889,7 +889,7 @@ impl BoxModelWindow {
         for (at, mesh) in self.meshes.iter().enumerate() {
             let row = prop(ui, rows, &mesh.name);
             ui.set_class(row, "box-make-hidden", mesh.hidden);
-            let hidden = if mesh.hidden { "Hidden in the file, " } else { "" };
+            let hidden = if mesh.hidden { "Not drawn on the model, " } else { "" };
             ui.set_tooltip(row, &format!("{}: {hidden}{} triangles", mesh.name, mesh.triangles), None);
             let holder = ui.panel(row, Style::row());
             ui.add_class(holder, "prop-value");

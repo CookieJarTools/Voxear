@@ -542,7 +542,9 @@ When a whole mesh follows the wrong bone, as antlers that stay behind when the h
 
 A model's file often holds what it wears as meshes of their own: a horse with its saddle and reins, a moose with its antlers. The window's **Meshes** section lists them all. Set one to **Item** and it becomes a box model of its own, on the same skeleton and in cubes of the same size, for a game to put on and take off. Two meshes given the same item name make one item. A saddle and reins set to **Item** on `Horse.fbx` give `Horse.boxmodel` with a bare back, and `Horse Saddle.boxmodel` and `Horse Reins.boxmodel` beside it. **Left Out** makes the box model without the mesh.
 
-Packs often hide spare parts in an FBX file: armour, a second mane, other antlers. They are not drawn on the model, but the window lists them as hidden, and they start as **Left Out**. Set one to **Item** or **Body** to use it. Some hidden meshes are coarse copies of the ones that show, for drawing far away, and are best left out.
+Packs often hide spare parts in an FBX file: armour, a second mane, other antlers. They are not drawn on the model, but the window lists them as hidden, and they start as **Left Out**. Set one to **Item** or **Body** to use it.
+
+Two other kinds of mesh start as **Left Out**, as they would cover the model in extra cubes: collision meshes, whose names start with `UCX_`, `UBX_`, `USP_` or `UCP_`, and lower-detail copies, named `_LOD1` and on beside a `_LOD0`.
 
 A part kept in a file of its own goes under **Items from Other Files**. If its bones have the names of the model's, it follows them. If not, pick the bone it goes on under **On** and set its position, rotation and scale from that bone.
 

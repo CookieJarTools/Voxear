@@ -270,7 +270,10 @@ impl BoxModel {
         for (made, &old) in copied.iter().enumerate() {
             let mut copy = self.bones[old].clone();
             // A copy moves whole with its own bones, not with those it was joined to.
-            copy.boxes.iter_mut().filter_map(|copy| copy.voxels.as_mut()).for_each(|cubes| cubes.set_bends(None));
+            copy.boxes.iter_mut().filter_map(|copy| copy.voxels.as_mut()).for_each(|cubes| {
+                cubes.set_bends(None);
+                cubes.set_moves(None);
+            });
             copy.name = name(self, &copy.name);
             // The first hangs where the bone copied does; the rest from their parents' copies.
             if made > 0 {

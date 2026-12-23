@@ -137,7 +137,8 @@ public readonly struct ModelRenderer : IEquatable<ModelRenderer>, IObjComponent
 	/// <summary>
 	/// For a box model, the picture it draws its pixels from in place of the sheet inside its file: a picture of the
 	/// same size and layout, as a face or a pattern painted on the model's own sheet and saved as a picture. Its
-	/// cubes keep their palette's colours, and each colour of the picture takes the tint the model gives that colour.
+	/// cubes keep their palette's colours, and each colour of the picture takes the tint the model gives that colour. A
+	/// skin saved beside a model made from an animated one, as Horse Black.png, colours its cubes too.
 	/// <see cref="Texture.None"/> draws the model's own sheet.
 	/// </summary>
 	public Texture Sheet

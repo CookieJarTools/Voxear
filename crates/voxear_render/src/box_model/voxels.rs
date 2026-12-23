@@ -29,6 +29,7 @@ use voxear_core::math::{Mat4, Vec3};
 
 use super::{
     BoxHit, BoxModel, BoxSkin, Face, ModelBox, Sheet,
+    shapes::Moves,
     stretch::{Bend, Bends},
     turned,
 };
@@ -59,6 +60,8 @@ pub struct Voxels {
     /// What moves each cube, where they stretch between bones (see
     /// `stretch`).
     bends: Option<Arc<Bends>>,
+    /// How the model's shapes move each cube (see `shapes`).
+    moves: Option<Arc<Moves>>,
 }
 
 /// How many cubes a chunk has along each side, and in all.
@@ -85,7 +88,7 @@ impl Voxels {
     /// Every cube of a box of `size` there, in one colour.
     pub fn filled(size: [u32; 3], color: u8) -> Self {
         let full = (color != 0).then(|| Arc::new([color; CHUNK_CELLS]));
-        let mut voxels = Self { size, chunks: vec![full; count(chunks_of(size))], bends: None };
+        let mut voxels = Self { size, chunks: vec![full; count(chunks_of(size))], bends: None, moves: None };
         // Chunks over the box's far sides hold no cubes past them.
         if color != 0 && size.iter().any(|side| side % CHUNK != 0) {
             voxels.clear_outside();
@@ -127,6 +130,14 @@ impl Voxels {
 
     pub(super) fn set_bends(&mut self, bends: Option<Bends>) {
         self.bends = bends.map(Arc::new);
+    }
+
+    pub(super) fn moves(&self) -> Option<&Moves> {
+        self.moves.as_deref()
+    }
+
+    pub(super) fn set_moves(&mut self, moves: Option<Moves>) {
+        self.moves = moves.map(Arc::new);
     }
 
     /// The bones that move a cube, where it has any but its box's.
@@ -287,16 +298,15 @@ impl Voxels {
         self.each(|cell, color| {
             made.set(to, std::array::from_fn(|axis| cell[axis] as i32 + shift[axis]), color);
         });
-        let moved = self.bends().map(|bends| {
-            let moved = bends.iter().filter_map(|(&at, &bend)| {
-                let cell = [at % size[0], at / size[0] % size[1], at / (size[0] * size[1])];
-                let now: [i32; 3] = std::array::from_fn(|axis| cell[axis] as i32 + shift[axis]);
-                let within = (0..3).all(|axis| (0..to[axis] as i32).contains(&now[axis]));
-                within.then(|| (cell_index(to, now.map(|at| at as u32)) as u32, bend))
-            });
-            moved.collect()
-        });
-        made.set_bends(moved);
+        let now = |at: u32| {
+            let cell = [at % size[0], at / size[0] % size[1], at / (size[0] * size[1])];
+            let now: [i32; 3] = std::array::from_fn(|axis| cell[axis] as i32 + shift[axis]);
+            let within = (0..3).all(|axis| (0..to[axis] as i32).contains(&now[axis]));
+            within.then(|| cell_index(to, now.map(|at| at as u32)) as u32)
+        };
+        let moved = |bends: &Bends| bends.iter().filter_map(|(&at, &bend)| Some((now(at)?, bend))).collect();
+        made.set_bends(self.bends().map(moved));
+        made.set_moves(self.moves().map(|moves| moves.placed(now)));
         made
     }
 
@@ -428,6 +438,29 @@ impl BoxModel {
             texture.set(x, y, *color);
         }
         texture
+    }
+
+    /// Draws it in `picture`: one of the sheet's size in place of the sheet,
+    /// or one of the whole [`texture`](Self::texture)'s, which has a colour
+    /// for each of the palette's too, as another skin of a made model is.
+    /// False for one of any other size.
+    pub fn wear(&mut self, mut picture: Sheet) -> bool {
+        let own = [self.sheet.width, self.sheet.height];
+        if [picture.width, picture.height] == own {
+            self.sheet = picture;
+            return true;
+        }
+        if self.palette.is_empty() || [picture.width, picture.height] != [own[0], self.texture_height()] {
+            return false;
+        }
+        for at in 0..self.palette.len() {
+            let [x, y] = self.palette_pixel(at as u8 + 1);
+            self.palette[at] = picture.get(x, y);
+        }
+        picture.height = own[1];
+        picture.rgba.truncate((own[0] * own[1] * 4) as usize);
+        self.sheet = picture;
+        true
     }
 
     fn palette_rows(&self) -> u32 {
@@ -684,7 +717,7 @@ pub(super) fn build(data: &mut MeshData, model: &BoxModel, model_box: &ModelBox,
 }
 
 /// A cube's place in a list of a box's cubes run along X, then Y, then Z.
-fn cell_index(size: [u32; 3], [x, y, z]: [u32; 3]) -> usize {
+pub(super) fn cell_index(size: [u32; 3], [x, y, z]: [u32; 3]) -> usize {
     x as usize + size[0] as usize * (y as usize + size[1] as usize * z as usize)
 }
 

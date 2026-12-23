@@ -10,6 +10,7 @@
 //! the faces of those not in the skin, and all the box it leaves is inside.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use anyhow::{Context, Result, bail};
 use voxear_core::math::{Mat4, Vec2, Vec3};
@@ -68,9 +69,10 @@ impl Picture {
 
 /// What colours a part of a surface: a colour, linear, and the picture it
 /// multiplies, with the alpha under which a pixel is a hole.
+#[derive(Clone)]
 pub struct Paint {
     pub colour: [f32; 4],
-    pub picture: Option<Picture>,
+    pub picture: Option<Arc<Picture>>,
     pub cutoff: Option<f32>,
 }
 
@@ -109,6 +111,24 @@ type Skin = HashMap<u32, [f32; 4]>;
 
 /// Makes `surface`, coloured with `paints`, into a print as `settings` say.
 pub fn voxelize(surface: &Surface, paints: &[Paint], settings: &VoxelPrintSettings) -> Result<VoxelPrint> {
+    voxelize_in(surface, paints, &[], settings).map(|(print, _)| print)
+}
+
+/// The most sets of paints besides its own a surface is made in at once.
+pub(crate) const MOST_OTHERS: usize = 7;
+
+/// [`voxelize`] with other sets of paints for the same surface, as the coats
+/// one animal comes in: each comes back as a palette in place of the print's
+/// own, its colours chosen so the same voxels stand for every set.
+pub(crate) fn voxelize_in(
+    surface: &Surface,
+    paints: &[Paint],
+    others: &[Vec<Paint>],
+    settings: &VoxelPrintSettings,
+) -> Result<(VoxelPrint, Vec<Vec<[u8; 4]>>)> {
+    if others.len() > MOST_OTHERS {
+        bail!("{} other sets of pictures: at most {MOST_OTHERS}", others.len());
+    }
     let per = settings.voxels_per_metre.clamp(1, super::MOST_VOXELS_A_METRE) as f32;
     let scale = if settings.scale > 0.0 { settings.scale } else { 1.0 };
     if surface.triangles.is_empty() {
@@ -144,12 +164,21 @@ pub fn voxelize(surface: &Surface, paints: &[Paint], settings: &VoxelPrintSettin
     // 0 outside, 1 skin, 2 inside; then each voxel's colour, as a place among the skin's.
     let mut kind = vec![2u8; cells];
     let mut colour_of = vec![u32::MAX; cells];
-    let mut colours: Vec<[f32; 3]> = Vec::with_capacity(skin.len());
+    let average = |sum: &[f32; 4]| [sum[0], sum[1], sum[2]].map(|part| encode(part / sum[3]));
+    let mut srgb: Vec<[u8; 3]> = Vec::with_capacity(skin.len());
     for (&cell, sum) in &skin {
         kind[cell as usize] = 1;
-        colour_of[cell as usize] = colours.len() as u32;
-        colours.push([sum[0] / sum[3], sum[1] / sum[3], sum[2] / sum[3]]);
+        colour_of[cell as usize] = srgb.len() as u32;
+        srgb.push(average(sum));
     }
+    // What each voxel of the skin is in the other paints; its own colour where they leave a hole.
+    let in_others: Vec<Vec<[u8; 3]>> = others
+        .iter()
+        .map(|paints| {
+            let other = skin_of(surface, &points, paints, size);
+            skin.iter().map(|(cell, sum)| average(other.get(cell).unwrap_or(sum))).collect()
+        })
+        .collect();
     outside(&mut kind, size);
     match settings.fill {
         VoxelPrintFill::Solid => {}
@@ -158,22 +187,47 @@ pub fn voxelize(surface: &Surface, paints: &[Paint], settings: &VoxelPrintSettin
     }
     colour_inside(&kind, &mut colour_of, size);
     // The colours, each as many times as voxels have it, made the nearest of a few.
-    let mut counts: HashMap<[u8; 3], u32> = HashMap::new();
-    let srgb: Vec<[u8; 3]> = colours.iter().map(|c| c.map(encode)).collect();
-    for (cell, &k) in kind.iter().enumerate() {
-        if k != 0 {
-            *counts.entry(srgb[colour_of[cell] as usize]).or_default() += 1;
+    let mut times = vec![0u32; srgb.len()];
+    kind.iter().zip(&colour_of).filter(|(k, _)| **k != 0).for_each(|(_, &colour)| times[colour as usize] += 1);
+    let most = settings.colours.clamp(1, MOST_COLOURS) as usize;
+    let (places, palettes) = match in_others.is_empty() {
+        true => few_colours(&srgb, &times, most),
+        false => {
+            // A voxel's colour in every set, one after another, split and averaged as one.
+            let all: Vec<[u8; 3 * (MOST_OTHERS + 1)]> = (0..srgb.len())
+                .map(|at| {
+                    let sets = std::iter::once(&srgb).chain(&in_others);
+                    let mut colour = [0; 3 * (MOST_OTHERS + 1)];
+                    colour.chunks_exact_mut(3).zip(sets).for_each(|(part, set)| part.copy_from_slice(&set[at]));
+                    colour
+                })
+                .collect();
+            few_colours(&all, &times, most)
         }
-    }
-    let palette = quantize(&counts, settings.colours.clamp(1, MOST_COLOURS) as usize);
-    let nearest: HashMap<[u8; 3], u8> = counts.keys().map(|&c| (c, nearest_of(&palette, c))).collect();
-    let palette: Vec<[u8; 4]> = palette.iter().map(|c| [c[0], c[1], c[2], 255]).collect();
+    };
+    let mut palettes = palettes.into_iter().take(others.len() + 1);
+    let palette = palettes.next().unwrap_or_default();
     let origin = -least;
     let print = VoxelPrint::from_voxels(size, per as u32, origin, palette, settings.clone(), |c| {
         let cell = (c[0] + size[0] * (c[1] + size[1] * c[2])) as usize;
-        if kind[cell] == 0 { 0 } else { nearest[&srgb[colour_of[cell] as usize]] + 1 }
+        if kind[cell] == 0 { 0 } else { places[colour_of[cell] as usize] + 1 }
     });
-    Ok(print)
+    Ok((print, palettes.collect()))
+}
+
+/// `colours`, each there `times`, made the nearest of at most `most`: each
+/// one's place among those, and their palettes, one for every three parts a
+/// colour has.
+fn few_colours<const N: usize>(colours: &[[u8; N]], times: &[u32], most: usize) -> (Vec<u8>, Vec<Vec<[u8; 4]>>) {
+    let mut counts: HashMap<[u8; N], u32> = HashMap::new();
+    for (colour, times) in colours.iter().zip(times).filter(|(_, times)| **times > 0) {
+        *counts.entry(*colour).or_default() += times;
+    }
+    let palette = quantize(&counts, most);
+    let nearest: HashMap<[u8; N], u8> = counts.keys().map(|&c| (c, nearest_of(&palette, c))).collect();
+    let places = colours.iter().map(|colour| nearest.get(colour).copied().unwrap_or(0)).collect();
+    let set = |at: usize| palette.iter().map(|c| [c[at * 3], c[at * 3 + 1], c[at * 3 + 2], 255]).collect();
+    (places, (0..N / 3).map(set).collect())
 }
 
 /// The voxels every triangle passes through, in voxels from the box's
@@ -427,26 +481,31 @@ fn colour_inside(kind: &[u8], colour_of: &mut [u32], size: [u32; 3]) {
 }
 
 /// How far apart two colours look, as sRGB: green counts most, then blue.
-fn distance(a: [u8; 3], b: [u8; 3]) -> u32 {
-    let d = |i: usize| (i32::from(a[i]) - i32::from(b[i])).pow(2) as u32;
-    2 * d(0) + 4 * d(1) + 3 * d(2)
+/// Of colours in several sets of paints, how far apart all of them do.
+fn distance<const N: usize>(a: &[u8; N], b: &[u8; N]) -> u32 {
+    let mut sum = 0;
+    for (a, b) in a.chunks_exact(3).zip(b.chunks_exact(3)) {
+        let d = |i: usize| (i32::from(a[i]) - i32::from(b[i])).pow(2) as u32;
+        sum += 2 * d(0) + 4 * d(1) + 3 * d(2);
+    }
+    sum
 }
 
-fn nearest_of(palette: &[[u8; 3]], colour: [u8; 3]) -> u8 {
-    palette.iter().enumerate().min_by_key(|(_, p)| distance(**p, colour)).map_or(0, |(i, _)| i as u8)
+fn nearest_of<const N: usize>(palette: &[[u8; N]], colour: [u8; N]) -> u8 {
+    palette.iter().enumerate().min_by_key(|(_, p)| distance(p, &colour)).map_or(0, |(i, _)| i as u8)
 }
 
 /// At most `most` colours standing for `counts`: the colours split again
 /// and again across their widest spread, the box with the most voxels
 /// first, each its voxels' average; then each moved to the average of the
 /// colours nearest it a few times.
-pub(crate) fn quantize(counts: &HashMap<[u8; 3], u32>, most: usize) -> Vec<[u8; 3]> {
-    let mut all: Vec<([u8; 3], u32)> = counts.iter().map(|(&c, &n)| (c, n)).collect();
+pub(crate) fn quantize<const N: usize>(counts: &HashMap<[u8; N], u32>, most: usize) -> Vec<[u8; N]> {
+    let mut all: Vec<([u8; N], u32)> = counts.iter().map(|(&c, &n)| (c, n)).collect();
     all.sort_unstable();
     if all.len() <= most {
         return all.into_iter().map(|(c, _)| c).collect();
     }
-    let mut boxes: Vec<Vec<([u8; 3], u32)>> = vec![all];
+    let mut boxes: Vec<Vec<([u8; N], u32)>> = vec![all];
     while boxes.len() < most {
         // The box with the most voxels that can still be split.
         let Some(at) = (0..boxes.len())
@@ -460,7 +519,7 @@ pub(crate) fn quantize(counts: &HashMap<[u8; 3], u32>, most: usize) -> Vec<[u8; 
             let (lo, hi) = split.iter().fold((255u8, 0u8), |(lo, hi), (c, _)| (lo.min(c[axis]), hi.max(c[axis])));
             hi - lo
         };
-        let axis = (0..3).max_by_key(|&a| spread(a)).unwrap_or(0);
+        let axis = (0..N).max_by_key(|&a| spread(a)).unwrap_or(0);
         split.sort_unstable_by_key(|(c, _)| c[axis]);
         let total: u64 = split.iter().map(|(_, n)| u64::from(*n)).sum();
         let mut seen = 0u64;
@@ -476,19 +535,19 @@ pub(crate) fn quantize(counts: &HashMap<[u8; 3], u32>, most: usize) -> Vec<[u8; 
         boxes.push(split);
         boxes.push(rest);
     }
-    let average = |colours: &[([u8; 3], u32)]| {
-        let mut sum = [0u64; 3];
+    let average = |colours: &[([u8; N], u32)]| {
+        let mut sum = [0u64; N];
         let mut n = 0u64;
         for (c, count) in colours {
-            (0..3).for_each(|i| sum[i] += u64::from(c[i]) * u64::from(*count));
+            (0..N).for_each(|i| sum[i] += u64::from(c[i]) * u64::from(*count));
             n += u64::from(*count);
         }
         sum.map(|s| (s / n.max(1)) as u8)
     };
-    let mut palette: Vec<[u8; 3]> = boxes.iter().map(|b| average(b)).collect();
-    let colours: Vec<([u8; 3], u32)> = boxes.into_iter().flatten().collect();
+    let mut palette: Vec<[u8; N]> = boxes.iter().map(|b| average(b)).collect();
+    let colours: Vec<([u8; N], u32)> = boxes.into_iter().flatten().collect();
     for _ in 0..4 {
-        let mut groups: Vec<Vec<([u8; 3], u32)>> = vec![Vec::new(); palette.len()];
+        let mut groups: Vec<Vec<([u8; N], u32)>> = vec![Vec::new(); palette.len()];
         for &(c, n) in &colours {
             groups[usize::from(nearest_of(&palette, c))].push((c, n));
         }
@@ -581,10 +640,15 @@ pub(crate) fn surface_of(
             let own = material.and_then(|m| m.base_color).and_then(|i| model.textures.get(i));
             let own =
                 own.filter(|t| t.format == TextureFormat::Rgba8).map(|t| Picture::new(t.width, t.height, &t.mips[0]));
-            let picture = node.material_part.as_ref().and_then(|part| pictures.remove(part)).or(own);
+            // A picture given for a part shows as it is: a file made with none often has the part black or grey.
+            let given = node.material_part.as_ref().and_then(|part| pictures.remove(part));
+            let colour = match given {
+                Some(_) => [1.0; 4],
+                None => material.map_or([0.8, 0.8, 0.8, 1.0], |m| m.desc.base_color),
+            };
             paints.push(Paint {
-                colour: material.map_or([0.8, 0.8, 0.8, 1.0], |m| m.desc.base_color),
-                picture,
+                colour,
+                picture: given.or(own).map(Arc::new),
                 cutoff: material.and_then(|m| m.desc.alpha_cutoff),
             });
             (paints.len() - 1) as u16
@@ -612,6 +676,46 @@ pub(crate) fn surface_of(
         }
     }
     (surface, paints, bones, point_from)
+}
+
+/// The material part each of [`surface_of`]'s paints is of.
+pub(crate) fn paint_parts(model: &crate::gltf_import::PreparedModel) -> Vec<Option<String>> {
+    let mut parts: Vec<Option<String>> = Vec::new();
+    for node in model.nodes.iter().filter(|node| model.meshes.get(node.mesh).is_some()) {
+        if !parts.contains(&node.material_part) {
+            parts.push(node.material_part.clone());
+        }
+    }
+    parts
+}
+
+/// The other shapes of a model's meshes, by their names, each with how far
+/// it moves every point of [`surface_of`]'s surface at full weight.
+pub(crate) fn shapes_of(model: &crate::gltf_import::PreparedModel) -> Vec<(String, Vec<Vec3>)> {
+    let mut shapes: Vec<(String, Vec<Vec3>)> = Vec::new();
+    let mut first = 0;
+    let skins = model.animation.as_ref().map_or(&[][..], |animation| &animation.skins[..]);
+    for node in &model.nodes {
+        let Some((mesh, _)) = model.meshes.get(node.mesh) else { continue };
+        let place = match node.skin {
+            Some(skin) if skins.get(skin).is_none_or(|skin| skin.place.is_none()) => Mat4::IDENTITY,
+            _ => Mat4::from_scale_rotation_translation(node.scale, node.rotation, node.position),
+        };
+        for shape in &mesh.shapes {
+            let at = shapes.iter().position(|(name, _)| *name == shape.name).unwrap_or_else(|| {
+                shapes.push((shape.name.clone(), Vec::new()));
+                shapes.len() - 1
+            });
+            let moves = &mut shapes[at].1;
+            moves.resize(first + mesh.vertices.len(), Vec3::ZERO);
+            for (moved, by) in moves[first..].iter_mut().zip(&shape.positions) {
+                *moved = place.transform_vector3(Vec3::from(*by));
+            }
+        }
+        first += mesh.vertices.len();
+    }
+    shapes.iter_mut().for_each(|(_, moves)| moves.resize(first, Vec3::ZERO));
+    shapes
 }
 
 #[cfg(test)]
@@ -646,7 +750,7 @@ mod tests {
     fn two_colours() -> Paint {
         // A picture two pixels tall: red over blue.
         let rgba = [200, 30, 30, 255, 30, 30, 200, 255];
-        Paint { colour: [1.0; 4], picture: Some(Picture::new(1, 2, &rgba)), cutoff: None }
+        Paint { colour: [1.0; 4], picture: Some(Arc::new(Picture::new(1, 2, &rgba))), cutoff: None }
     }
 
     #[test]
@@ -708,7 +812,7 @@ mod tests {
     #[test]
     fn a_holes_pixels_leave_no_voxels_and_a_model_too_large_says_so() {
         let mut paint = Paint::default();
-        paint.picture = Some(Picture::new(1, 1, &[255, 255, 255, 0]));
+        paint.picture = Some(Arc::new(Picture::new(1, 1, &[255, 255, 255, 0])));
         paint.cutoff = Some(0.5);
         let surface = closed_box(Vec3::ZERO, Vec3::splat(0.5));
         assert!(voxelize(&surface, &[paint], &VoxelPrintSettings::default()).is_err());
@@ -728,5 +832,28 @@ mod tests {
         assert_eq!(palette.len(), 6);
         // Both runs are kept: some colours blue and some not.
         assert!(palette.iter().any(|c| c[2] > 150) && palette.iter().any(|c| c[2] < 80), "{palette:?}");
+    }
+
+    #[test]
+    fn a_surface_in_two_sets_of_paints_has_one_set_of_voxels_and_two_palettes() {
+        // Its picture is half one colour and half another; the other paints have them the other way about in new ones.
+        let surface = closed_box(Vec3::splat(0.5), Vec3::splat(0.5));
+        let other = Paint {
+            picture: Some(Arc::new(Picture::new(1, 2, &[10, 200, 10, 255, 240, 240, 20, 255]))),
+            ..two_colours()
+        };
+        let settings = VoxelPrintSettings { voxels_per_metre: 8, colours: 2, ..VoxelPrintSettings::default() };
+        let alone = voxelize(&surface, &[two_colours()], &settings).unwrap();
+        let (print, palettes) = voxelize_in(&surface, &[two_colours()], &[vec![other]], &settings).unwrap();
+        assert_eq!((print.solid, print.palette.len(), palettes.len()), (alone.solid, 2, 1));
+        let sorted = |palette: &[[u8; 4]]| {
+            let mut palette = palette.to_vec();
+            palette.sort_unstable();
+            palette
+        };
+        assert_eq!(sorted(&print.palette), sorted(&alone.palette), "its own colours as without the others");
+        for (made, want) in sorted(&palettes[0]).iter().zip([[10, 200, 10, 255], [240, 240, 20, 255]]) {
+            assert!(made.iter().zip(want).all(|(made, want)| made.abs_diff(want) <= 6), "{made:?} for {want:?}");
+        }
     }
 }

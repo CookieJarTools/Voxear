@@ -333,7 +333,8 @@ struct Instance
     // skinMatrices this frame and in skinMatricesBefore last frame, each plus one, 0 for none; where its mesh's
     // skin starts in skins; and its flags: INSTANCE_BONES_WEIGHED where its vertices are weighed between up to four
     // bones rather than each bound whole to one, as a box model's are; INSTANCE_BONES_BAKED where its matrices this
-    // frame are in bakedMatrices (src/baked_clips.rs), INSTANCE_BONES_BAKED_BEFORE where last frame's were.
+    // frame are in bakedMatrices (src/baked_clips.rs), INSTANCE_BONES_BAKED_BEFORE where last frame's were;
+    // INSTANCE_BONES_SHAPED where it wears blend shapes (wearShapes), INSTANCE_BONES_SHAPED_BEFORE where it did then.
     uint bones;
     uint bonesBefore;
     uint skin;
@@ -2933,6 +2934,9 @@ uint particleMotionTile(Frame* frame, int2 pixel)
 static const uint INSTANCE_BONES_WEIGHED = 1;
 static const uint INSTANCE_BONES_BAKED = 2;
 static const uint INSTANCE_BONES_BAKED_BEFORE = 4;
+// One that wears blend shapes as it is posed, and one that did last frame.
+static const uint INSTANCE_BONES_SHAPED = 8;
+static const uint INSTANCE_BONES_SHAPED_BEFORE = 16;
 
 struct Push
 {
@@ -3473,6 +3477,25 @@ float3x4 instanceBoneMatrix(Instance instance, float4* rows, uint first, uint in
     return rowsMatrix(rows, bone);
 }
 
+// Moves vertex `index` of an instance posed by its bones as the blend shapes it wears move it, before its bones do.
+// How much it wears of each is just before its bones' matrices, which start at `first`: the last matrix's room there
+// says where its mesh's block of moves starts (src/blend_shapes.rs), and those before it hold sixteen weights each,
+// the first shape's nearest.
+void wearShapes(float4* rows, uint first, uint index, inout float3 position, inout float3 normal)
+{
+    float4 head = rows[(first - 1) * 4];
+    uint block = uint(head.x) * 4096 + uint(head.y);
+    uint* words = buffers()->shapes;
+    uint end = block + words[block + index + 1];
+    for (uint at = block + words[block + index]; at < end; at += 8)
+    {
+        uint shape = words[at];
+        float weight = rows[(first - 2 - shape / 16) * 4 + (shape / 4) % 4][shape % 4];
+        position += weight * asfloat(uint3(words[at + 1], words[at + 2], words[at + 3]));
+        normal += weight * asfloat(uint3(words[at + 4], words[at + 5], words[at + 6]));
+    }
+}
+
 // Vertex `index` of an instance's mesh as it is drawn this frame: its posed copy when skinned (skinning.slang),
 // moved by its bones when posed where it is drawn, and its mesh's own otherwise.
 Vertex instanceVertex(Instance instance, Mesh mesh, uint index)
@@ -3487,6 +3510,12 @@ Vertex instanceVertex(Instance instance, Mesh mesh, uint index)
         float hidden;
         bool baked = (instance.bonesFlags & INSTANCE_BONES_BAKED) != 0;
         float4* rows = baked ? buffers()->bakedMatrices : buffers()->skinMatrices;
+        if ((instance.bonesFlags & INSTANCE_BONES_SHAPED) != 0)
+        {
+            float3 own = v.normal;
+            wearShapes(rows, instance.bones - 1, index, v.position, v.normal);
+            v.normal = normalizeOr(v.normal, own);
+        }
         float3x4 moved = instanceBoneMatrix(instance, rows, instance.bones - 1, index, hidden);
         float3x3 turn = float3x3(moved[0].xyz, moved[1].xyz, moved[2].xyz);
         v.position = mul(moved, float4(v.position, 1.0));
@@ -3514,6 +3543,11 @@ float3 instancePositionBefore(Instance instance, Mesh mesh, uint index, float3 n
     float hidden;
     bool baked = (instance.bonesFlags & INSTANCE_BONES_BAKED_BEFORE) != 0;
     float4* rows = baked ? buffers()->bakedMatrices : buffers()->skinMatricesBefore;
+    if ((instance.bonesFlags & INSTANCE_BONES_SHAPED_BEFORE) != 0)
+    {
+        float3 normal = 0.0;
+        wearShapes(rows, instance.bonesBefore - 1, index, rest, normal);
+    }
     float3x4 moved = instanceBoneMatrix(instance, rows, instance.bonesBefore - 1, index, hidden);
     return mul(moved, float4(rest, 1.0));
 }

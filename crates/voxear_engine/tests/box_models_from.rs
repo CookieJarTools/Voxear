@@ -7,7 +7,9 @@ use voxear_engine::{
     Content, Engine, Levels,
     box_models_from::{self, BoxModelSource},
 };
-use voxear_render::{BoneChange, BoneRole, BoxModel, MeshOnBone, Pose, WornItem, WornOn};
+use voxear_render::{
+    BoneChange, BoneRole, BoxModel, MeshOnBone, ModelSkin, Pose, ShapeWorn, VoxelPrintPicture, WornItem, WornOn,
+};
 use voxear_scene::Name;
 
 #[path = "support/skinned_bar.rs"]
@@ -279,4 +281,102 @@ fn bones_are_merged_renamed_and_moved_the_clips_moving_the_skin_as_before_and_th
     let whole = box_models_from::make(&content, &source).unwrap().model;
     let (low, high) = ends(&whole);
     assert!((high.y - low.y - 1.0).abs() < 0.05, "standing straight through its kick: {low} {high}");
+}
+
+#[test]
+fn a_models_shapes_are_made_in_its_cubes_or_kept_for_an_obj_to_wear() {
+    // The bar with two shapes of its top ring: Tall, a quarter of a metre up, and Fat, a fifth of one out to a side.
+    let dir = project();
+    let (shaped, bin) = skinned_bar::shaped_bar();
+    std::fs::write(dir.path().join("Models/Bar.gltf"), shaped).unwrap();
+    std::fs::write(dir.path().join("Models/Bar.bin"), bin).unwrap();
+    let mut content = Content::open(dir.path()).unwrap();
+    assert_eq!(box_models_from::contents_of(&content, "Models/Bar.gltf").unwrap().shapes, ["Tall", "Fat"]);
+    let guid = content.db().guid_of("Models/Bar.gltf").unwrap();
+    let mut source = BoxModelSource { model: guid.to_string(), ..BoxModelSource::default() };
+    source.settings.measure = voxear_render::CubeMeasure::PerMetre;
+    let top = |model: &BoxModel| {
+        model.mesh().vertices.iter().map(|vertex| vertex.position[1]).fold(f32::NEG_INFINITY, f32::max)
+    };
+    let plain = box_models_from::make(&content, &source).unwrap().model;
+    assert!(plain.shapes.is_empty() && plain.mesh().shapes.is_empty(), "none unless asked for");
+
+    // Made in Tall, its cubes stand as high as the skin does then.
+    source.settings.shapes = vec![ShapeWorn { name: "Tall".into(), weight: 1.0 }];
+    let tall = box_models_from::make(&content, &source).unwrap().model;
+    assert!((top(&tall) - top(&plain) - 0.25).abs() < 0.04, "{} from {}", top(&tall), top(&plain));
+
+    // Kept live, the cubes at the top move by all of it, those half way up by none, and those between by some; a glTF's
+    // X comes in the other way about.
+    source.settings.shapes.clear();
+    source.settings.live_shapes = vec!["Tall".into(), "Fat".into()];
+    let live = box_models_from::make(&content, &source).unwrap().model;
+    assert_eq!(live.shapes, ["Tall", "Fat"]);
+    let mesh = live.mesh();
+    for (vertex, [tall, fat]) in
+        mesh.vertices.iter().zip(mesh.shapes[0].positions.iter().zip(&mesh.shapes[1].positions).map(|(a, b)| [a, b]))
+    {
+        let up = ((vertex.position[1] - 0.5) * 2.0).clamp(0.0, 1.0);
+        assert!((tall[1] - 0.25 * up).abs() < 0.03, "at {:?}: {tall:?}", vertex.position);
+        assert!((fat[0] + 0.2 * up).abs() < 0.03 && fat[1].abs() < 1e-3, "at {:?}: {fat:?}", vertex.position);
+    }
+    box_models_from::write(&mut content, "Models/Bar.boxmodel", &live).unwrap();
+    let text = std::fs::read_to_string(dir.path().join("Models/Bar.boxmodel")).unwrap();
+    assert_eq!(BoxModel::parse(&text).unwrap(), live);
+
+    let refused = |source: &BoxModelSource| format!("{:#}", box_models_from::make(&content, source).err().unwrap());
+    source.settings.stretch = false;
+    assert!(refused(&source).contains("only cubes that stretch"), "{}", refused(&source));
+    source.settings.live_shapes = vec!["Thin".into()];
+    assert!(refused(&source).ends_with("no shape called Thin: its shapes are Tall, Fat"), "{}", refused(&source));
+}
+
+#[test]
+fn a_models_other_skins_are_pictures_that_colour_its_cubes_and_write_over_no_other() {
+    let dir = project();
+    let (gltf, bin) = skinned_bar::bar();
+    std::fs::write(dir.path().join("Models/Bar.gltf"), skinned_bar::painted(&gltf)).unwrap();
+    std::fs::write(dir.path().join("Models/Bar.bin"), bin).unwrap();
+    let paint = |file: &str, color: [u8; 4]| {
+        std::fs::write(dir.path().join(file), voxear_render::Sheet::filled(4, 4, color).to_png().unwrap()).unwrap();
+    };
+    paint("Red.png", [200, 10, 10, 255]);
+    paint("Blue.png", [10, 10, 200, 255]);
+    let mut content = Content::open(dir.path()).unwrap();
+    let guid = |content: &Content, path: &str| content.db().guid_of(path).unwrap().to_string();
+    let part = box_models_from::contents_of(&content, "Models/Bar.gltf").unwrap().materials[0].0.clone();
+    let picture = |path: &str| vec![VoxelPrintPicture { part: part.clone(), picture: guid(&content, path) }];
+    let mut source = BoxModelSource {
+        model: guid(&content, "Models/Bar.gltf"),
+        pictures: picture("Red.png"),
+        ..BoxModelSource::default()
+    };
+    let plain = box_models_from::make(&content, &source).unwrap();
+    source.settings.skins = vec![ModelSkin { name: "Blue".into(), pictures: picture("Blue.png") }];
+    let made = box_models_from::make(&content, &source).unwrap();
+    assert_eq!(
+        (&made.model.palette, &made.model.bones),
+        (&plain.model.palette, &plain.model.bones),
+        "itself as before"
+    );
+    let [skin] = &made.skins[..] else { panic!("{} skins", made.skins.len()) };
+    let mut worn = made.model.clone();
+    assert!(worn.wear(skin.sheet.clone()));
+    let near = |[r, g, b, _]: [u8; 4], to: [u8; 3]| [r, g, b].iter().zip(to).all(|(a, b)| a.abs_diff(b) < 4);
+    assert!(made.model.palette.iter().all(|color| near(*color, [200, 10, 10])), "{:?}", made.model.palette);
+    assert!(worn.palette.iter().all(|color| near(*color, [10, 10, 200])), "{:?}", worn.palette);
+
+    // A picture of that name that is not its own is left, and nothing is written; its own is written again.
+    paint("Models/Bar Blue.png", [1, 2, 3, 255]);
+    let refused = box_models_from::write_made(&mut content, "Models/Bar.boxmodel", &made).err().unwrap();
+    assert!(format!("{refused:#}").contains("Bar Blue.png is there already"), "{refused:#}");
+    assert!(!dir.path().join("Models/Bar.boxmodel").exists());
+    std::fs::remove_file(dir.path().join("Models/Bar Blue.png")).unwrap();
+    for _ in 0..2 {
+        box_models_from::write_made(&mut content, "Models/Bar.boxmodel", &made).unwrap();
+    }
+    let kept = std::fs::read(dir.path().join("Models/Bar Blue.png")).unwrap();
+    assert_eq!(voxear_render::Sheet::from_picture(&kept).unwrap(), skin.sheet);
+    let import = voxear_assets::TextureImport::read(&dir.path().join("Models/Bar Blue.png"));
+    assert!(!import.compress, "a build ships its pixels as they are");
 }

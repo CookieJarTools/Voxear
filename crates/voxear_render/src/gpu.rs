@@ -1490,8 +1490,9 @@ pub struct GpuBuffers {
     /// This frame's print ghosts, and their faces (see `print_ghost`).
     pub print_ghosts: u64,
     pub ghost_faces: u64,
-    /// Every mesh's blend shapes, a block of words each, and the weights
-    /// this frame's skinning jobs wear (see `blend_shapes` and `skinning`).
+    /// Every mesh's blend shapes, a block of words each, for skinning jobs
+    /// and what is posed where it is drawn, and the weights this frame's
+    /// jobs wear (see `blend_shapes` and `skinning`).
     pub shapes: u64,
     pub shape_weights: u64,
     /// This frame's Distortions in the world (see `distortion`).

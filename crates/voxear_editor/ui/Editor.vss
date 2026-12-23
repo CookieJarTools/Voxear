@@ -5290,6 +5290,21 @@ DockSpace .resizable-columns > .split-divider:active > .split-handle {
     flex-shrink: 0;
 }
 
+/* A shape's slider and number, and whether it stays a slider once made: under them where the dock is narrow. */
+.box-make-shape {
+    flex-wrap: wrap;
+    row-gap: 2px;
+}
+
+.box-make-shape > .attr-slider {
+    flex-basis: 24px;
+}
+
+.box-make-live {
+    width: 58px;
+    flex-shrink: 0;
+}
+
 /* A mesh the model's file hides. */
 .box-make-hidden > .prop-label {
     font-style: italic;

@@ -10,6 +10,8 @@ Blend shapes come in with the model. In glTF they are a mesh's morph targets, na
 
 Blend shapes move skinned meshes: a mesh bound to the model's bones, as a character's is. A mesh with shapes and no bones comes in with its shapes, but nothing moves it by them. A part wearing a shape is always skinned into posed vertices of its own, so wear shapes on the characters that need them: one wearing none costs what it did before.
 
+A box model of cubes made from such a model can keep its shapes too: see [[Box Models#Longer horns, fatter bellies and blinks]].
+
 ## Setting them
 
 Select the Obj: its **Model Renderer** lists each of its model's blend shapes by name, with its weight. The weights you set there are kept in the scene.

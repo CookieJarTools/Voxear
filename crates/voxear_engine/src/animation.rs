@@ -184,7 +184,8 @@ pub fn animate(world: &mut World, delta: f32) {
             && state.settling.is_none()
             && state.playing.as_deref() == Some(animator.clip.as_str())
             && !held.contains(&entity)
-            && world.get::<voxear_render::HiddenBones>(entity).is_none();
+            && world.get::<voxear_render::HiddenBones>(entity).is_none()
+            && !wears_shapes(world, entity, clip.as_deref());
         if let (true, Some(clip)) = (baked, clip.as_ref()) {
             state.time += delta * animator.speed;
             set_clip_glow(world, entity, clip.glow_at(state.time, true));
@@ -325,6 +326,14 @@ fn set_clip_glow(world: &mut World, entity: Entity, glow: Option<f32>) {
     {
         drawn.clip_glow = glow;
     }
+}
+
+/// Whether an Obj wears blend shapes of its own, past those `clip` keys, so
+/// it is posed: a clip played on the GPU draws none.
+fn wears_shapes(world: &World, entity: Entity, clip: Option<&Clip>) -> bool {
+    let Some(worn) = world.get::<voxear_render::BlendShapes>(entity) else { return false };
+    let keyed = |name: &str| clip.is_some_and(|clip| clip.shapes.iter().any(|shape| shape.name == name));
+    worn.weights.iter().any(|(name, weight)| *weight != 0.0 && !keyed(name))
 }
 
 /// Has an Obj wear the blend shapes its clips key now, at the weights they
@@ -659,6 +668,15 @@ clip = "Walk"
         assert!(Arc::ptr_eq(&posed, &world.get::<Pose>(far).unwrap().bones), "and is not posed");
         assert!(world.get::<voxear_render::PlayedClip>(held).is_none(), "one held is posed");
         assert!(world.get::<voxear_render::PlayedClip>(near).is_none(), "and one near");
+        // Given a fat belly it is posed, which its clip on the GPU would not show.
+        let mut fat = voxear_render::BlendShapes::default();
+        fat.set("Belly Fat", 1.0);
+        world.insert(far, fat);
+        animate(&mut world, 1.0 / 60.0);
+        assert!(world.get::<voxear_render::PlayedClip>(far).is_none(), "wearing a shape, posed");
+        world.remove::<voxear_render::BlendShapes>(far);
+        animate(&mut world, 1.0 / 60.0);
+        assert!(world.get::<voxear_render::PlayedClip>(far).is_some(), "and without one, on the GPU again");
         world.get_mut::<Transform>(far).unwrap().position = Vec3::new(1.0, 0.0, 0.0);
         crate::crowds::update(&mut world);
         animate(&mut world, 1.0 / 60.0);

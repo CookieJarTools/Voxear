@@ -318,8 +318,8 @@ fn the_window_opens_from_a_models_menu_filled_in_and_makes_what_its_fields_say()
     let project = hello_copy();
     let dir = project.path().to_path_buf();
     // A bar with a hat, a mesh of its own, and beside it a file of another clip.
-    let (gltf, bin) = skinned_bar::bar();
-    let hatted = gltf
+    let (gltf, bin) = skinned_bar::shaped_bar();
+    let hatted = skinned_bar::painted(&gltf)
         .replace(
             "{ \"name\": \"Leg\" }",
             "{ \"name\": \"Leg\" }, { \"name\": \"Hat\", \"mesh\": 0, \"scale\": [1.5, 0.1, 1.5] }",
@@ -327,6 +327,8 @@ fn the_window_opens_from_a_models_menu_filled_in_and_makes_what_its_fields_say()
         .replace("\"nodes\": [0, 1] }]", "\"nodes\": [0, 1, 3] }]");
     let stepped = gltf.replace("\"output\": 3 }", "\"output\": 3, \"interpolation\": \"STEP\" }");
     std::fs::write(dir.join("Models/Bar.gltf"), hatted).unwrap();
+    let blue = voxear_render::Sheet::filled(2, 2, [10, 10, 200, 255]);
+    std::fs::write(dir.join("Models/Blue Coat.png"), blue.to_png().unwrap()).unwrap();
     std::fs::write(dir.join("Models/Bar_Again.gltf"), stepped).unwrap();
     std::fs::write(dir.join("Models/Bar.bin"), bin).unwrap();
     let mut editor =
@@ -355,15 +357,60 @@ fn the_window_opens_from_a_models_menu_filled_in_and_makes_what_its_fields_say()
     assert_eq!(editor.ui.text(find(&editor, "box-make")), "Make");
     shot(&mut renderer, "make_box_model.png");
 
+    // Made part Tall and kept Fat for its Obj to wear, then every shape kept.
+    let tall = find(&editor, "box-make-weight-Tall");
+    scroll_to(&mut editor, &mut renderer, tall);
+    type_in(&mut editor, &mut renderer, tall, "0.5");
+    frame(&mut editor, &mut renderer);
+    let live = find(&editor, "box-make-live-Fat");
+    scroll_to(&mut editor, &mut renderer, live);
+    click(&mut editor.ui, live);
+    for _ in 0..2 {
+        frame(&mut editor, &mut renderer);
+    }
+    let settings = editor.box_make().source().unwrap().settings;
+    assert_eq!(settings.shapes, [voxear_render::ShapeWorn { name: "Tall".into(), weight: 0.5 }]);
+    assert_eq!(settings.live_shapes, ["Fat"]);
+    shot(&mut renderer, "make_box_model_shapes.png");
+    let all = find(&editor, "box-make-all-live");
+    scroll_to(&mut editor, &mut renderer, all);
+    click(&mut editor.ui, all);
+    for _ in 0..2 {
+        frame(&mut editor, &mut renderer);
+    }
+    assert_eq!(editor.box_make().source().unwrap().settings.live_shapes, ["Tall", "Fat"]);
+
+    // Another skin says what it wants, and is a picture beside the model once made.
+    let add = find(&editor, "box-make-add-skin");
+    scroll_to(&mut editor, &mut renderer, add);
+    click(&mut editor.ui, add);
+    for _ in 0..2 {
+        frame(&mut editor, &mut renderer);
+    }
+    assert_eq!(editor.ui.text(find(&editor, "box-make-status")), "A skin has no name");
+    let coat = voxear_editor::box_model_window::MakeField::SkinPicture(0, "material0".into());
+    editor.put_box_make(&coat, "Models/Blue Coat.png");
+    for _ in 0..2 {
+        frame(&mut editor, &mut renderer);
+    }
+    assert_eq!(editor.box_make().source().unwrap().settings.skins[0].name, "Blue Coat", "called as its picture is");
+    let name = find(&editor, "box-make-skin-0");
+    scroll_to(&mut editor, &mut renderer, name);
+    type_in(&mut editor, &mut renderer, name, "Blue");
+    shot(&mut renderer, "make_box_model_skins.png");
+
     // Coarser, its cubes whole on their bones, and its hat an item by a name of its own.
     let cubes = find(&editor, "box-make-cubes");
+    scroll_to(&mut editor, &mut renderer, cubes);
     type_in(&mut editor, &mut renderer, cubes, "16");
     let stretch = find(&editor, "box-make-stretch");
+    scroll_to(&mut editor, &mut renderer, stretch);
     click(&mut editor.ui, stretch);
     for _ in 0..2 {
         frame(&mut editor, &mut renderer);
     }
     assert!(editor.ui.find(editor.ui.root(), "box-make-overlap").is_some(), "what cubes that do not stretch have");
+    assert!(editor.box_make().source().unwrap().settings.live_shapes.is_empty(), "whole cubes take no shapes later");
     let hat = find(&editor, "box-make-mesh-Hat");
     scroll_to(&mut editor, &mut renderer, hat);
     choose(&mut editor, &mut renderer, hat, 1);
@@ -379,9 +426,16 @@ fn the_window_opens_from_a_models_menu_filled_in_and_makes_what_its_fields_say()
     wait(&mut editor, &mut renderer, |editor| !editor.is_making_box_models());
     let read = |file: &str| read(&dir, file);
     let made = read("Models/Bar.boxmodel");
-    assert_eq!(made.pixels_per_block.round(), 16.0);
+    assert_eq!(made.pixels_per_block.round(), 14.0, "16 up its metre and an eighth, half Tall");
     assert_eq!(made.clips.iter().map(|clip| clip.name.as_str()).collect::<Vec<_>>(), ["Kick", "Bar_Again"]);
     assert!(read("Models/Bar Top Hat.boxmodel").clips.is_empty());
+    let mut worn = made.clone();
+    assert!(
+        worn.wear(
+            voxear_render::Sheet::from_picture(&std::fs::read(dir.join("Models/Bar Blue.png")).unwrap()).unwrap()
+        )
+    );
+    assert!(worn.palette.iter().all(|[red, _, blue, _]| *red < 20 && *blue > 190), "{:?}", worn.palette);
     frame(&mut editor, &mut renderer);
     assert_eq!(editor.ui.text(find(&editor, "box-make")), "Make Again");
 

@@ -140,7 +140,7 @@ pub(super) fn bends_of<F: Fn([i32; 3]) -> bool>(
     skin: &Skinned,
     passes: &Passes,
     origin: Vec3,
-) -> HashMap<u32, Bend> {
+) -> (HashMap<u32, Bend>, HashMap<u32, u32>) {
     let joined = Joined::of(skin, origin);
     let skins = skins_of(grid, &joined, passes);
     // Inwards from the skin, each cube with the cube of the skin it was reached from.
@@ -191,14 +191,17 @@ pub(super) fn bends_of<F: Fn([i32; 3]) -> bool>(
         *sides.entry(cell).or_default() |= 1 << side;
         *sides.entry(grid.index(beside(grid.cell(cell), SIDES[side]))).or_default() |= 1 << (side - 1);
     }
+    let mut sources = HashMap::new();
     let bends = from.into_iter().filter_map(|(cell, source)| {
         let apart = sides.get(&cell).copied().unwrap_or(0);
         if apart == 0 && grid.beside(grid.cell(cell)).count() == 6 {
             return None;
         }
+        sources.insert(cell, source);
         Some((cell, Bend { apart, ..Bend::new(&skins[&source].shares)? }))
     });
-    bends.collect()
+    let bends = bends.collect();
+    (bends, sources)
 }
 
 /// Of the sides between cubes that only touch, those that run in from the
@@ -269,7 +272,7 @@ mod tests {
         let within = move |cell: [i32; 3]| (0..3).all(|axis| (0..size[axis] as i32).contains(&cell[axis]));
         let grid = Grid { size, solid: within };
         let skin = Skinned { points, triangles, bones };
-        bends_of(&grid, &skin, &passes_of(&grid, &skin, Vec3::ZERO), Vec3::ZERO)
+        bends_of(&grid, &skin, &passes_of(&grid, &skin, Vec3::ZERO), Vec3::ZERO).0
     }
 
     #[test]

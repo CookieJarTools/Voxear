@@ -15,8 +15,8 @@ use voxear_engine::{
     local_link::{ErrorKind, LinkError},
 };
 use voxear_render::{
-    BoneChange, BoneRole, BoxModel, BoxModelMade, CubeMeasure, MeshOnBone, ModelContents, Renderer, VoxelPrintPicture,
-    WornItem, WornOn,
+    BoneChange, BoneRole, BoxModel, BoxModelMade, CubeMeasure, MeshOnBone, ModelContents, ModelSkin, Renderer,
+    ShapeWorn, VoxelPrintPicture, WornItem, WornOn,
 };
 
 use super::{
@@ -165,7 +165,7 @@ impl Editor {
 
     /// Puts the asset at `path` in a field of the Box Maker window,
     /// where it is of the kind the field takes.
-    fn put_box_make(&mut self, field: &MakeField, path: &str) {
+    pub fn put_box_make(&mut self, field: &MakeField, path: &str) {
         let wanted = if field.takes_picture() { AssetKind::Texture } else { AssetKind::Model };
         let Some(picked) = self.picked(path) else { return };
         let db = self.game.content.db();
@@ -320,6 +320,19 @@ impl Editor {
                 .map(|on| Ok(MeshOnBone { mesh: name_in(on, "mesh")?, bone: name_in(on, "bone")? }))
                 .collect::<Result<_, LinkError>>()?;
         }
+        if let Some(shapes) = args.get("shapes").filter(|shapes| !shapes.is_null()) {
+            let shapes = shapes.as_array().ok_or_else(|| bad("`shapes` is a list of { name, weight }"))?;
+            settings.shapes = shapes.iter().map(read_shape).collect::<Result<_, _>>()?;
+        }
+        if let Some(names) = args.get("live_shapes").filter(|names| !names.is_null()) {
+            settings.live_shapes = names_in(names).ok_or_else(|| bad("`live_shapes` is a list of shapes' names"))?;
+        }
+        if let Some(skins) = args.get("skins").filter(|skins| !skins.is_null()) {
+            let skins = skins.as_array().ok_or_else(|| bad("`skins` is a list of { name, pictures }"))?;
+            settings.skins = (skins.iter())
+                .map(|skin| Ok(ModelSkin { name: name_in(skin, "name")?, pictures: self.read_pictures(skin)? }))
+                .collect::<Result<_, LinkError>>()?;
+        }
         source.clips = match args.get("clips").filter(|clips| !clips.is_null()) {
             Some(clips) => {
                 let clips = clips.as_array().ok_or_else(|| bad("`clips` is a list of models"))?;
@@ -404,7 +417,9 @@ impl Editor {
                 json!({ "name": bone.name, "parent": parent, "role": bone.role.label() })
             })
             .collect();
-        done(json!({ "meshes": meshes, "materials": materials, "bones": bones, "clips": has.clips }))
+        done(
+            json!({ "meshes": meshes, "materials": materials, "bones": bones, "shapes": has.shapes, "clips": has.clips }),
+        )
     }
 
     /// An item a call names: `{ "name", "meshes", "file", "pictures" }`, or
@@ -458,6 +473,17 @@ fn read_place(on: &Json) -> Result<WornOn, LinkError> {
         rotation: opt_vector(on, "rotation")?.unwrap_or_default(),
         scale: on.get("scale").and_then(Json::as_f64).map_or(1.0, |scale| scale as f32),
     })
+}
+
+/// A shape a call has a model made in: `{ "name", "weight" }`, or its name
+/// alone for all of it.
+fn read_shape(shape: &Json) -> Result<ShapeWorn, LinkError> {
+    if let Some(name) = shape.as_str() {
+        return Ok(ShapeWorn { name: name.to_string(), weight: 1.0 });
+    }
+    let weight = shape.get("weight").map_or(Some(1.0), Json::as_f64);
+    let weight = weight.ok_or_else(|| bad("a shape's `weight` is a number"))? as f32;
+    Ok(ShapeWorn { name: name_in(shape, "name")?, weight })
 }
 
 /// A bone made otherwise, as a call says: `{ "bone", "into", "name",

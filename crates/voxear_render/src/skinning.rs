@@ -136,6 +136,10 @@ pub(crate) struct ByBones {
     pub weighted: bool,
     pub baked: bool,
     pub before_baked: bool,
+    /// Whether it wears blend shapes, and did last frame: their weights are
+    /// just before its matrices (see `Skinning::wear_by_bones`).
+    pub shaped: bool,
+    pub before_shaped: bool,
 }
 
 impl Posed {
@@ -150,7 +154,9 @@ impl Posed {
                 instance.skin = bones.skin;
                 instance.bones_flags = u32::from(bones.weighted)
                     | u32::from(bones.baked) << 1
-                    | u32::from(bones.before_baked) << 2;
+                    | u32::from(bones.before_baked) << 2
+                    | u32::from(bones.shaped) << 3
+                    | u32::from(bones.before_shaped) << 4;
             }
             None => (instance.posed, instance.posed_before) = (self.now + 1, self.before + 1),
         }
@@ -342,6 +348,20 @@ pub(crate) struct Skinning {
 /// posed alike share it.
 type Shared = (MeshHandle, usize, u32);
 
+/// The rows of matrices' room that hold the weights of shapes whose block
+/// starts at `block`, as common.slang's `wearShapes` reads them back from
+/// where the bones' matrices after them start.
+fn shape_rows(block: u32, weights: &[f32]) -> Vec<[f32; 4]> {
+    let sixteens = weights.len().div_ceil(16);
+    let mut rows = vec![[0.0; 4]; (sixteens + 1) * 4];
+    for (shape, &weight) in weights.iter().enumerate() {
+        rows[(sixteens - 1 - shape / 16) * 4 + (shape / 4) % 4][shape % 4] = weight;
+    }
+    // Where the block starts, in two parts, each a whole number a float holds exactly.
+    rows[sixteens * 4] = [(block / 4096) as f32, (block % 4096) as f32, 0.0, 0.0];
+    rows
+}
+
 impl Skinning {
     /// Works out this frame's skinning: each posed part's bones' matrices,
     /// written for frame slot `slot`, and a skinned part's posed vertices'
@@ -412,8 +432,16 @@ impl Skinning {
                         Some(swing) => swing.reach(&mesh, part.transform),
                         None => (baked.reach + mesh.centre.length() + FLESH - mesh.radius).max(0.0),
                     };
-                    let by_bones =
-                        ByBones { matrices, before, skin: mesh.skin, weighted: !mesh.rigid, baked: true, before_baked };
+                    let by_bones = ByBones {
+                        matrices,
+                        before,
+                        skin: mesh.skin,
+                        weighted: !mesh.rigid,
+                        baked: true,
+                        before_baked,
+                        shaped: false,
+                        before_shaped: was.is_some_and(|b| b.shaped),
+                    };
                     posed.insert(owner, Posed { now: 0, before: 0, reach, by_bones: Some(by_bones) });
                     counts.baked += 1;
                 }
@@ -454,6 +482,8 @@ impl Skinning {
                     continue;
                 }
                 // Each joint's matrix: where its bone is now, from where it was when the mesh was bound to it.
+                let start = rows.len();
+                let shaped = self.wear_by_bones(assets, part.mesh, worn, &mut rows);
                 let matrices = (rows.len() / 4) as u32;
                 let mut far = 0.0f32;
                 let mut swing = skin.place.map(|_| Swing::default());
@@ -489,7 +519,16 @@ impl Skinning {
                 let by_bones = |weighted: bool| {
                     let was = last.get(&owner).and_then(|posed| posed.by_bones).filter(|_| was_last);
                     let (before, before_baked) = (was.map(|bones| bones.matrices), was.is_some_and(|b| b.baked));
-                    let by_bones = ByBones { matrices, before, skin: mesh.skin, weighted, baked: false, before_baked };
+                    let by_bones = ByBones {
+                        matrices,
+                        before,
+                        skin: mesh.skin,
+                        weighted,
+                        baked: false,
+                        before_baked,
+                        shaped,
+                        before_shaped: was.is_some_and(|b| b.shaped),
+                    };
                     Posed { now: 0, before: 0, reach, by_bones: Some(by_bones) }
                 };
                 let chosen = if mesh.rigid {
@@ -514,7 +553,7 @@ impl Skinning {
                                 self.jobs.push(Job { source, skin, matrices, output, count, first_group, shapes, weights });
                                 counts.skinned += 1;
                             } else {
-                                rows.truncate(matrices as usize * 4);
+                                rows.truncate(start);
                                 counts.unseen += 1;
                             }
                             Posed { now, before, reach, by_bones: None }
@@ -580,6 +619,26 @@ impl Skinning {
         let at = self.weights.len() as u32;
         self.weights.extend(weights);
         (block + 1, at)
+    }
+
+    /// The weights a part wears its blend shapes at, put in `rows` just
+    /// before its bones' matrices, for one posed by them where it is drawn:
+    /// room of a matrix for every sixteen, the first shape's nearest, then
+    /// one that says where its shapes' block starts. False for a part that
+    /// wears none, which adds nothing.
+    fn wear_by_bones(
+        &self,
+        assets: &Assets,
+        mesh: MeshHandle,
+        worn: Option<&crate::BlendShapes>,
+        rows: &mut Vec<[f32; 4]>,
+    ) -> bool {
+        let (Some(worn), Some((block, names))) = (worn, assets.shapes_of(mesh)) else { return false };
+        if names.iter().all(|name| worn.weight(name) == 0.0) {
+            return false;
+        }
+        rows.extend(shape_rows(block, &names.iter().map(|name| worn.weight(name)).collect::<Vec<_>>()));
+        true
     }
 
     /// A skinned part's runs of posed vertices this frame: where it is
@@ -768,5 +827,18 @@ mod tests {
         let off = BonesOff { off: vec![false, true, false, false] };
         assert_eq!(off.reach(&skeleton), vec![None, Some(1), Some(1), None], "drawn in to the head");
         assert!(BonesOff::default().reach(&skeleton).iter().all(Option::is_none));
+    }
+
+    #[test]
+    fn shapes_weights_are_found_back_from_where_the_bones_matrices_start() {
+        let weights: Vec<f32> = (0..29).map(|shape| shape as f32 / 28.0).collect();
+        let rows = shape_rows(4096 * 700 + 33, &weights);
+        assert_eq!(rows.len(), 12, "two matrices' room of weights and one for the block");
+        // As common.slang's wearShapes reads them, `first` the matrix after them.
+        let first = rows.len() / 4;
+        for (shape, weight) in weights.iter().enumerate() {
+            assert_eq!(rows[(first - 2 - shape / 16) * 4 + (shape / 4) % 4][shape % 4], *weight, "shape {shape}");
+        }
+        assert_eq!(rows[(first - 1) * 4][..2], [700.0, 33.0]);
     }
 }

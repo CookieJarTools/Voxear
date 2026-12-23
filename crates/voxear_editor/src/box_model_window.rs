@@ -8,8 +8,10 @@
 //! changed: how fine and how many colours; what each mesh is, part of the
 //! body, an item to wear or left out, those the file hides among them; items
 //! that come from other files, as horns, and the bone they go on; the bones
-//! made otherwise, merged, hung elsewhere, renamed or moved; the clips;
-//! and a picture for each material whose file names none.
+//! made otherwise, merged, hung elsewhere, renamed or moved; the model's
+//! other shapes, each made in or kept live for an Obj to wear; the clips;
+//! a picture for each material whose file names none; and the other skins
+//! the model comes in, each with pictures of its own.
 //!
 //! A box model keeps what it was made from, so the window opens on one again
 //! as it was made, whenever that was.
@@ -22,8 +24,9 @@ use std::collections::{BTreeMap, HashMap};
 
 use voxear_engine::box_models_from::{BoxModelSource, path_for};
 use voxear_render::{
-    BoneChange, BoneRole, BoxModelFromModel, CubeMeasure, MOST_BOX_MODEL_COLOURS, MOST_BOX_MODEL_CUBES, MeshOnBone,
-    ModelContents, SourceBone, VoxelPrintPicture, WornItem, WornOn,
+    BoneChange, BoneRole, BoxModelFromModel, CubeMeasure, MOST_BOX_MODEL_COLOURS, MOST_BOX_MODEL_CUBES,
+    MOST_BOX_MODEL_SKINS, MeshOnBone, ModelContents, ModelSkin, ShapeWorn, SourceBone, VoxelPrintPicture, WornItem,
+    WornOn,
 };
 use voxear_ui::{DragSource, NodeId, Style, Ui};
 
@@ -46,12 +49,16 @@ pub enum MakeField {
     ItemFile(Option<usize>),
     /// The picture of a material of an item's file.
     ItemPicture(usize, String),
+    /// Another skin of the model, or `None` for one to add.
+    Skin(Option<usize>),
+    /// The picture of a material in a skin.
+    SkinPicture(usize, String),
 }
 
 impl MakeField {
     /// Whether it takes a picture, rather than a model.
     pub fn takes_picture(&self) -> bool {
-        matches!(self, Self::Picture(_) | Self::ItemPicture(..))
+        matches!(self, Self::Picture(_) | Self::ItemPicture(..) | Self::SkinPicture(..))
     }
 }
 
@@ -73,6 +80,9 @@ pub struct Picked {
     pub reference: String,
     pub path: String,
 }
+
+/// The most of a shape a model is made in, either way.
+const MOST_WORN: f32 = voxear_render::MOST_BOX_MODEL_WORN;
 
 /// What a mesh of the model is made as.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -109,6 +119,12 @@ struct FileItem {
     pictures: BTreeMap<String, Picked>,
 }
 
+/// Another skin of the model: its name, and the pictures it has otherwise.
+struct Skin {
+    name: String,
+    pictures: BTreeMap<String, Picked>,
+}
+
 /// What a control in the window changes.
 #[derive(Clone)]
 enum Control {
@@ -136,6 +152,12 @@ enum Control {
     BoneUnder(usize),
     BoneRole(usize),
     BoneMoved(usize, [NodeId; 3]),
+    /// A shape's slider and its number.
+    Shape(String, NodeId),
+    /// Whether a shape stays live, or all of them.
+    ShapeLive(String),
+    AllLive,
+    SkinName(usize),
 }
 
 /// A field naming an asset, as it is shown.
@@ -154,8 +176,10 @@ struct Sections {
     meshes: NodeId,
     items: NodeId,
     bones: NodeId,
+    shapes: NodeId,
     clips: NodeId,
     pictures: NodeId,
+    skins: NodeId,
 }
 
 pub struct BoxModelWindow {
@@ -169,6 +193,7 @@ pub struct BoxModelWindow {
     items: Vec<FileItem>,
     clips: Vec<Picked>,
     pictures: BTreeMap<String, Picked>,
+    skins: Vec<Skin>,
     /// What each model named in the window has, or why it could not be read.
     contents: HashMap<String, Result<ModelContents, String>>,
     controls: Vec<(NodeId, Control)>,
@@ -199,6 +224,7 @@ struct Left {
     items: Vec<FileItem>,
     clips: Vec<Picked>,
     pictures: BTreeMap<String, Picked>,
+    skins: Vec<Skin>,
 }
 
 impl BoxModelWindow {
@@ -210,8 +236,10 @@ impl BoxModelWindow {
             meshes: rows(ui, "Meshes", "layers"),
             items: rows(ui, "Items from Other Files", "folder"),
             bones: rows(ui, "Bones", "branch"),
+            shapes: rows(ui, "Shapes", "settings"),
             clips: rows(ui, "Clips", "play"),
             pictures: rows(ui, "Pictures", "texture"),
+            skins: rows(ui, "Skins", "material"),
         };
         let make = ui.button(root, "Make");
         ui.add_class(make, "add-component");
@@ -230,6 +258,7 @@ impl BoxModelWindow {
             items: Vec::new(),
             clips: Vec::new(),
             pictures: BTreeMap::new(),
+            skins: Vec::new(),
             contents: HashMap::new(),
             controls: Vec::new(),
             fields: Vec::new(),
@@ -262,6 +291,7 @@ impl BoxModelWindow {
             items: Vec::new(),
             clips: beside,
             pictures: BTreeMap::new(),
+            skins: Vec::new(),
         });
         self.take_up(model, left);
     }
@@ -300,6 +330,9 @@ impl BoxModelWindow {
             items: source.settings.items.iter().filter_map(from_file).collect(),
             clips: source.clips.iter().filter_map(|clip| find(clip)).collect(),
             pictures: pictures(&source.pictures),
+            skins: (source.settings.skins.iter())
+                .map(|skin| Skin { name: skin.name.clone(), pictures: pictures(&skin.pictures) })
+                .collect(),
         };
         self.take_up(model, left);
     }
@@ -315,6 +348,7 @@ impl BoxModelWindow {
                 items: std::mem::take(&mut self.items),
                 clips: std::mem::take(&mut self.clips),
                 pictures: std::mem::take(&mut self.pictures),
+                skins: std::mem::take(&mut self.skins),
             };
             self.left.insert(old.reference, left);
         }
@@ -328,6 +362,7 @@ impl BoxModelWindow {
         self.items = left.items;
         self.clips = left.clips;
         self.pictures = left.pictures;
+        self.skins = left.skins;
         // Read again: its file may have changed since.
         self.contents.remove(&model.path);
         self.model = Some(model);
@@ -413,6 +448,18 @@ impl BoxModelWindow {
                     set_picture(&mut item.pictures, part, picked);
                 }
             }
+            (MakeField::Skin(Some(at)), None) if *at < self.skins.len() => {
+                self.skins.remove(*at);
+            }
+            (MakeField::SkinPicture(at, part), picked) => {
+                if let Some(skin) = self.skins.get_mut(*at) {
+                    // One with no name takes its picture's, as Horse Black.png calls it Horse Black.
+                    if let (true, Some(picked)) = (skin.name.is_empty(), &picked) {
+                        skin.name = file_name(&picked.path).to_string();
+                    }
+                    set_picture(&mut skin.pictures, part, picked);
+                }
+            }
             _ => {}
         }
         self.stale = true;
@@ -429,6 +476,13 @@ impl BoxModelWindow {
         settings.leave_out = named(MeshUse::LeftOut, false);
         settings.bring_in = named(MeshUse::Body, true);
         settings.items = Vec::new();
+        settings.skins = (self.skins.iter())
+            .map(|skin| ModelSkin { name: skin.name.trim().to_string(), pictures: pictures_of(&skin.pictures) })
+            .collect();
+        // Whole cubes take no shape once made.
+        if !settings.stretch {
+            settings.live_shapes.clear();
+        }
         let on_bones = self.meshes.iter().filter(|mesh| mesh.made != MeshUse::LeftOut);
         settings.on_bones =
             on_bones.filter_map(|mesh| Some(MeshOnBone { mesh: mesh.name.clone(), bone: mesh.on.clone()? })).collect();
@@ -474,6 +528,13 @@ impl BoxModelWindow {
         }
         if !voxear_render::is_box_model(&self.path) {
             return Some("Saved To ends .boxmodel".into());
+        }
+        let named = |at: usize| self.skins[at].name.trim();
+        if (0..self.skins.len()).any(|at| named(at).is_empty()) {
+            return Some("A skin has no name".into());
+        }
+        if let Some(at) = (0..self.skins.len()).find(|&at| (0..at).any(|other| named(other) == named(at))) {
+            return Some(format!("Two skins are called {}", named(at)));
         }
         if !self.meshes.iter().any(|mesh| mesh.made == MeshUse::Body) {
             return Some("No mesh is Body".into());
@@ -562,6 +623,11 @@ impl BoxModelWindow {
                 return Some(MakeEvent::Ping(path));
             }
         }
+        if self.adds.iter().any(|(button, which)| *which == MakeField::Skin(None) && ui.clicked(*button)) {
+            self.skins.push(Skin { name: String::new(), pictures: BTreeMap::new() });
+            self.stale = true;
+            return None;
+        }
         for (button, which) in &self.adds {
             if let Some(source) = ui.dropped_onto(*button) {
                 return Some(MakeEvent::Drop(which.clone(), source));
@@ -610,7 +676,7 @@ impl BoxModelWindow {
     /// Takes what was typed, ticked and chosen this frame.
     fn follow_controls(&mut self, ui: &mut Ui) {
         let controls = self.controls.clone();
-        let bones = self.bones();
+        let (bones, shapes) = (self.bones(), self.shapes());
         for (node, control) in controls {
             let settings = &mut self.settings;
             let typed = changed_number(ui, node);
@@ -647,6 +713,7 @@ impl BoxModelWindow {
                 }
                 Control::MeshItem(at) if ui.changed(node) => self.meshes[at].item = ui.text(node).to_string(),
                 Control::ItemName(at) if ui.changed(node) => self.items[at].name = ui.text(node).to_string(),
+                Control::SkinName(at) if ui.changed(node) => self.skins[at].name = ui.text(node).to_string(),
                 Control::ItemMesh(at) if ui.changed(node) => {
                     let meshes = mesh_names(&self.contents, &self.items[at].file.path);
                     self.items[at].mesh = ui.selected_option(node).checked_sub(1).and_then(|m| meshes.get(m).cloned());
@@ -688,6 +755,31 @@ impl BoxModelWindow {
                     settings.bones[at].role = picked.and_then(|at| BoneRole::ALL.get(at).copied());
                 }
                 Control::BoneMoved(at, fields) => read_vector(ui, fields, &mut settings.bones[at].moved),
+                Control::Shape(name, field) => {
+                    let slid = ui.changed(node).then(|| (ui.slider_value(node) * 100.0).round() / 100.0);
+                    let Some(weight) = slid.or(changed_number(ui, field)) else { continue };
+                    let weight = weight.clamp(-MOST_WORN, MOST_WORN);
+                    if slid.is_some() {
+                        ui.set_text(field, &number(weight));
+                    } else {
+                        ui.set_slider_value(node, weight);
+                    }
+                    settings.shapes.retain(|shape| shape.name != name);
+                    if weight != 0.0 {
+                        settings.shapes.push(ShapeWorn { name, weight });
+                    }
+                }
+                Control::ShapeLive(name) if ui.changed(node) => {
+                    settings.live_shapes.retain(|live| *live != name);
+                    if ui.is_checked(node) {
+                        settings.live_shapes.push(name);
+                    }
+                    self.stale = true;
+                }
+                Control::AllLive if ui.changed(node) => {
+                    settings.live_shapes = if ui.is_checked(node) { shapes.clone() } else { Vec::new() };
+                    self.stale = true;
+                }
                 Control::ItemPosition(at, fields) => read_vector(ui, fields, &mut self.items[at].position),
                 Control::ItemRotation(at, fields) => read_vector(ui, fields, &mut self.items[at].rotation),
                 Control::ItemScale(at) => {
@@ -709,8 +801,8 @@ impl BoxModelWindow {
         self.removes.clear();
         self.remove_bones.clear();
         self.remove_on.clear();
-        let Sections { model, cubes, meshes, items, bones, clips, pictures } = self.sections;
-        for rows in [model, cubes, meshes, items, bones, clips, pictures] {
+        let Sections { model, cubes, meshes, items, bones, shapes, clips, pictures, skins } = self.sections;
+        for rows in [model, cubes, meshes, items, bones, shapes, clips, pictures, skins] {
             for child in ui.children(rows) {
                 ui.remove(child);
             }
@@ -720,8 +812,10 @@ impl BoxModelWindow {
         self.show_meshes(ui, meshes);
         self.show_items(ui, items);
         self.show_bones(ui, bones);
+        self.show_shapes(ui, shapes);
         self.show_clips(ui, clips);
         self.show_pictures(ui, pictures);
+        self.show_skins(ui, skins);
     }
 
     fn show_model(&mut self, ui: &mut Ui, rows: NodeId) {
@@ -884,6 +978,50 @@ impl BoxModelWindow {
         }
     }
 
+    fn show_shapes(&mut self, ui: &mut Ui, rows: NodeId) {
+        let shapes = self.shapes();
+        if shapes.is_empty() {
+            return text(ui, rows, "In the Model", "None");
+        }
+        let settings = self.settings.clone();
+        if settings.stretch {
+            let all = toggle(ui, rows, "All Live", shapes.iter().all(|name| settings.live_shapes.contains(name)));
+            ui.set_name(all, "box-make-all-live");
+            tip(ui, all, "Every shape stays a slider on the Obj's Model Renderer. Each makes the file larger");
+            self.controls.push((all, Control::AllLive));
+        }
+        for name in shapes {
+            let worn = settings.shapes.iter().find(|shape| shape.name == name).map_or(0.0, |shape| shape.weight);
+            let row = prop(ui, rows, &name);
+            let holder = ui.panel(row, Style::row());
+            ui.add_class(holder, "attr-range");
+            ui.add_class(holder, "box-make-shape");
+            let slider = ui.slider(holder, 0.0, 1.0, worn);
+            ui.add_class(slider, "attr-slider");
+            ui.set_name(slider, &format!("box-make-shape-{name}"));
+            let field = ui.text_field(holder, &number(worn));
+            for class in ["value-input", "number-input", "attr-range-input"] {
+                ui.add_class(field, class);
+            }
+            ui.set_name(field, &format!("box-make-weight-{name}"));
+            ui.set_tooltip(slider, "How much of the shape its cubes are made in", None);
+            if settings.stretch {
+                let live = ui.toggle(holder, "Live", settings.live_shapes.contains(&name));
+                ui.add_class(live, "box-make-live");
+                ui.set_name(live, &format!("box-make-live-{name}"));
+                ui.set_tooltip(live, "Stays a slider on the Obj's Model Renderer, the cubes stretching to it", None);
+                self.controls.push((live, Control::ShapeLive(name.clone())));
+            }
+            self.controls.push((slider, Control::Shape(name, field)));
+        }
+    }
+
+    /// The model's other shapes, by name.
+    fn shapes(&self) -> Vec<String> {
+        let has = self.model.as_ref().and_then(|model| self.contents.get(&model.path)?.as_ref().ok());
+        has.map(|has| has.shapes.clone()).unwrap_or_default()
+    }
+
     fn show_bones(&mut self, ui: &mut Ui, rows: NodeId) {
         let bones = self.bones();
         text(ui, rows, "In the Model", &bones.len().to_string());
@@ -1002,6 +1140,38 @@ impl BoxModelWindow {
         }
         if materials.is_empty() {
             text(ui, rows, "Materials", "None");
+        }
+    }
+
+    fn show_skins(&mut self, ui: &mut Ui, rows: NodeId) {
+        let materials = self.model.as_ref().and_then(|model| self.contents.get(&model.path)?.as_ref().ok());
+        let materials = materials.map(|has| has.materials.clone()).unwrap_or_default();
+        let list = collection::collection(ui, rows, self.skins.len(), true, Some("Add a Skin"));
+        ui.set_reorderable(list.items, false);
+        ui.set_text(list.empty, "Only the one");
+        if let Some(add) = list.add {
+            ui.set_name(add, "box-make-add-skin");
+            ui.set_enabled(add, !materials.is_empty() && self.skins.len() < MOST_BOX_MODEL_SKINS);
+            ui.set_tooltip(add, "Another set of pictures, for an Obj to wear as its Model Renderer's Sheet", None);
+            self.adds.push((add, MakeField::Skin(None)));
+        }
+        for (at, skin) in self.skins.iter().enumerate() {
+            let shown = collection::fixed_item(ui, list.items, at);
+            self.removes.extend(shown.remove.map(|button| (button, MakeField::Skin(Some(at)))));
+            let row = prop(ui, shown.body, "Name");
+            let name = ui.text_field(row, &skin.name);
+            ui.add_class(name, "value-input");
+            ui.set_name(name, &format!("box-make-skin-{at}"));
+            ui.set_tooltip(row, "Saved beside the model, as Horse Black.png beside Horse.boxmodel", None);
+            self.controls.push((name, Control::SkinName(at)));
+            for (part, name) in &materials {
+                let which = MakeField::SkinPicture(at, part.clone());
+                let field = picture_field(ui, shown.body, part, name, which, skin.pictures.get(part));
+                if field.path.is_none() {
+                    ui.set_text(field.slot.label, "As the Model");
+                }
+                self.fields.push(field);
+            }
         }
     }
 }

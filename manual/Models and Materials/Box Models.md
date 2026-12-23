@@ -513,8 +513,10 @@ What you get:
 | Meshes | What becomes of each mesh of the model: **Body**, **Item** or **Left Out** |
 | Items from Other Files | Models of their own to make into items, and the bone each goes on |
 | Bones | Bones to merge, hang elsewhere, rename or move, and meshes that follow the wrong one |
+| Shapes | How much of each of the model's other shapes it is made in, and which stay live |
 | Clips | The files whose clips come too |
 | Pictures | A picture for each part, for a pack that keeps them beside the model |
+| Skins | Other sets of pictures, for an Obj to change into |
 
 Once the box model is made, the button reads **Make Again**. Change a setting and press it to make the box model anew over the last one. A box model keeps what it was made from, so you can come back to it another day: right-click it in the Project panel and choose **Make Again…**, or press **Make Again…** in the Model window's Rig bar.
 
@@ -560,6 +562,41 @@ public sealed class Tack : Behaviour
 
 To swap one saddle for another, set the model its Model Renderer draws, as in [[Tints and Parts#A character made of parts]].
 
+### Longer horns, fatter bellies and blinks
+
+Many models come with other shapes they can take: longer horns, spikes down the back, a fat belly, a blink. The window lists them under **Shapes**, each with a slider and a **Live** box.
+
+- **The slider** makes the box model in that shape. The cubes are filled in after the skin has moved, so they stay square and even. Use it to make several animals from one file, each saved under a name of its own.
+- **Live** keeps the shape for later. The Obj that draws the box model then has a slider for it in its **Model Renderer**, and scripts and clips set it as any [[Blend Shapes|blend shape]]. The cubes stretch to it, so a shape that grows far, such as long horns from short ones, shows long cubes. **All Live** keeps every shape.
+
+```csharp
+Obj.Model.SetBlendShape("Horns Long", 0.5f);
+```
+
+A live shape makes the file larger, and each Obj wearing one costs more to draw than one wearing none, so keep the ones the game changes. Live shapes need **Stretch** on.
+
+### Other skins
+
+A pack often has several sets of pictures for one animal: a black horse, a brown one, a green dragon. Under **Skins**, press **Add a Skin**, name it, and give the parts that change their pictures. One you leave empty stays as the model has it.
+
+Each skin is saved beside the box model as a small picture, `Horse Black.png` beside `Horse.boxmodel`. To change an Obj into it, pick that picture as its Model Renderer's **Sheet**, or set it from a script while the game runs:
+
+```csharp
+public sealed class Coat : Behaviour
+{
+	public Texture[] Coats;
+
+	public void Wear(int coat)
+	{
+		Obj.Model.Sheet = Coats[coat];
+	}
+}
+```
+
+`Texture.None` puts the model's own colours back. Every skin draws the same cubes, so ten horses in ten coats share one model. An item whose parts change too, such as a mane, gets a picture of its own: `Horse Mane Black.png`.
+
+The cubes' colours are shared between the skins, so a model in several keeps more detail with more **Colours**: 96 or 128 for four realistic coats. A picture belongs to the box model it was made with. Make the model again and its pictures are made again with it.
+
 ### Cubes that keep their shape
 
 Turn **Stretch** off for cubes that never change shape, each going whole with one bone. Joints then show gaps where they bend far, which **Overlap** and **In-Between Bones** make smaller.
@@ -587,12 +624,15 @@ vox editor call box_model.make_from_model '{ "model": "Animals/Wolf.glb", "cubes
 | `overlap` | Without `stretch`, how many cubes each bone takes in of the bones it joins, so joints show smaller gaps. 1 unless given, 0 for none |
 | `in_between` | Without `stretch`, whether skin two bones share goes to bones of its own part of the way between them. True unless given |
 | `roles` | Whether bones take roles from their names. True unless given |
+| `shapes` | The model's other shapes it is made in, and how much of each: `[{ "name": "Belly Fat", "weight": 0.5 }]`. None unless given |
+| `live_shapes` | The names of the shapes that stay sliders on the Obj drawing it: `["Blink", "Horns Long"]`. None unless given. Needs `stretch` |
 | `bones` | Bones to change: `[{ "bone": "Arm Twist", "into": "Arm" }, { "bone": "Bip01 Tail", "name": "Tail", "under": "Hips", "role": "Tail", "moved": [0, 0.1, 0] }]` |
 | `on_bones` | Meshes that go whole with one bone: `[{ "mesh": "Antlers", "bone": "Head" }]` |
 | `again` | True to start from how the box model was made, so you give only what should be different |
 | `replace` | True to replace a box model you have changed by hand. Without it that is refused |
 | `clips` | Model files whose clips come too. Left out, the files beside the model as above; `[]` for none |
 | `pictures` | A picture for each part in place of its own: `[{ "part": "material0", "picture": <asset> }]` |
+| `skins` | Other skins, up to 7: `[{ "name": "Black", "pictures": [{ "part": "material0", "picture": <asset> }] }]`. None unless given |
 | `path` | Where it is kept, beside the model unless given |
 | `background` | True to make it on a thread of its own, as the Project panel does |
 
@@ -618,6 +658,7 @@ To make one that things stand on and walk through, add a **Collider** with **Sha
 - On the timeline: zooming in on a long clip, copying keys, and moving several keys at once.
 - Rings that move or size a bone. Position and Scale are typed in the Inspector.
 - A cut-out face casts the shadow of the whole face, holes included.
-- A model's blend shapes, such as a face's, are not brought across to a box model made from it.
+- A clip that moves a model's blend shapes, as a talking one does, comes across to a box model without them. Set live shapes from a script.
+- An item takes none of the model's shapes, so a saddle does not widen with a fat belly.
 - A take that a pack's own settings cut into several clips, as a run, a jump and a turn in one take, comes across as one clip.
 - Stretched cubes keep their colour and grid but not their shape: at a joint bent far they lean and squash.

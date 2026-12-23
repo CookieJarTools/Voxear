@@ -80,3 +80,37 @@ pub fn bar() -> (String, Vec<u8>) {
     );
     (gltf, bytes)
 }
+
+/// [`bar`] with two other shapes, which move its top ring: Tall, a quarter
+/// of a metre up, and Fat, a fifth of one along X.
+#[allow(dead_code)]
+pub fn shaped_bar() -> (String, Vec<u8>) {
+    let (gltf, mut bin) = bar();
+    let shapes_at = bin.len();
+    for by in [[0.0f32, 0.25, 0.0], [0.2, 0.0, 0.0]] {
+        for point in 0..12 {
+            let by = if point >= 8 { by } else { [0.0; 3] };
+            by.iter().for_each(|value| bin.extend(value.to_le_bytes()));
+        }
+    }
+    let view = |at: usize| format!("{{ \"buffer\": 0, \"byteOffset\": {at}, \"byteLength\": 144 }}");
+    let accessor = |view: usize, max: &str| {
+        format!("{{ \"bufferView\": {view}, \"componentType\": 5126, \"count\": 12, \"type\": \"VEC3\", \"min\": [0, 0, 0], \"max\": {max} }}")
+    };
+    let views = format!("\"byteLength\": 120 }},\n{},\n{}", view(shapes_at), view(shapes_at + 144));
+    let accessors =
+        format!("\"count\": 60, \"type\": \"SCALAR\" }},\n{},\n{}", accessor(7, "[0, 0.25, 0]"), accessor(8, "[0.2, 0, 0]"));
+    let gltf = gltf
+        .replace(&format!("\"byteLength\": {shapes_at}"), &format!("\"byteLength\": {}", bin.len()))
+        .replace("\"byteLength\": 120 }", &views)
+        .replace("\"count\": 60, \"type\": \"SCALAR\" }", &accessors)
+        .replace("\"indices\": 6 }] }]", "\"indices\": 6, \"targets\": [{ \"POSITION\": 7 }, { \"POSITION\": 8 }] }], \"extras\": { \"targetNames\": [\"Tall\", \"Fat\"] } }]");
+    (gltf, bin)
+}
+
+/// `gltf`, the bar, with a material on its mesh, black as a file's is when its picture was left out of it.
+#[allow(dead_code)]
+pub fn painted(gltf: &str) -> String {
+    gltf.replace("\"indices\": 6", "\"indices\": 6, \"material\": 0")
+        .replace("\"meshes\": [", "\"materials\": [{ \"name\": \"Coat\", \"pbrMetallicRoughness\": { \"baseColorFactor\": [0, 0, 0, 1] } }],\n  \"meshes\": [")
+}

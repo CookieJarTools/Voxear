@@ -15,8 +15,13 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use anyhow::{Context, Result, ensure};
 use voxear_core::math::{Mat4, Vec3};
 
-use super::{BoxModel, Face, ModelBox, Voxels};
+use super::{
+    BoxModel, Face, ModelBox, Voxels,
+    shapes::{self, MoveLists, ShapeMove},
+    voxels::cell_index,
+};
 use crate::{
+    BlendShape,
     mesh::{MeshData, NO_WIND_MASKS, Vertex},
     skeleton::SkinVertex,
 };
@@ -122,23 +127,25 @@ pub(super) fn beside(cell: [i32; 3], by: [i32; 3]) -> [i32; 3] {
 }
 
 /// A model's stretching boxes on one grid.
-struct Whole {
+struct Whole<'a> {
     /// Where the grid's least corner is in the model's space, in pixels.
     origin: Vec3,
     cubes: Voxels,
     /// What moves each cube that has a side showing.
     bends: HashMap<[i32; 3], Bend>,
+    /// How the model's shapes move those they do.
+    moves: HashMap<[i32; 3], &'a [(u32, ShapeMove)]>,
     /// The corners cubes that only touch meet at.
     parted: HashSet<[i32; 3]>,
     /// How far its corners stand out, in pixels, as its boxes are inflated.
     out: f32,
 }
 
-impl Whole {
-    fn of(model: &BoxModel, rest: &[Mat4]) -> Option<Self> {
+impl<'a> Whole<'a> {
+    fn of(model: &'a BoxModel, rest: &[Mat4]) -> Option<Self> {
         let corner =
             |bone: usize, model_box: &ModelBox| rest[bone].w_axis.truncate() * model.pixels_per_block + model_box.from;
-        let boxes: Vec<(usize, &ModelBox)> = (0..model.bones.len())
+        let boxes: Vec<(usize, &'a ModelBox)> = (0..model.bones.len())
             .flat_map(|bone| model.bones[bone].boxes.iter().map(move |model_box| (bone, model_box)))
             .filter(|(bone, model_box)| stretches(&rest[*bone], model_box))
             .collect();
@@ -158,7 +165,7 @@ impl Whole {
         }
         let size: [u32; 3] = std::array::from_fn(|axis| (high[axis] - low[axis]) as u32);
         let mut cubes = Voxels::filled(size, 0);
-        let each = |with: &mut dyn FnMut([i32; 3], usize, &Voxels, [u32; 3], u8)| {
+        let each = |with: &mut dyn FnMut([i32; 3], usize, &'a Voxels, [u32; 3], u8)| {
             for (place, &(bone, model_box)) in places.iter().zip(&boxes) {
                 let Some(own) = &model_box.voxels else { continue };
                 own.each(|cell, color| {
@@ -168,12 +175,16 @@ impl Whole {
             }
         };
         each(&mut |at, _, _, _, color| cubes.set(size, at, color));
-        let mut bends = HashMap::new();
+        let (mut bends, mut moves) = (HashMap::new(), HashMap::new());
         each(&mut |at, bone, own, cell, _| {
             let bend = own.bend(cell).filter(|bend| bend.shares().all(|(bone, _)| bone < rest.len()));
             let parts = bend.is_some_and(|bend| bend.apart != 0);
             if parts || SIDES.iter().any(|&by| cubes.get(size, beside(at, by)) == 0) {
                 bends.insert(at, bend.unwrap_or(Bend::whole(bone)));
+                let moved = own.moves().map_or(&[][..], |moves| moves.of(cell_index(own.size(), cell) as u32));
+                if !moved.is_empty() {
+                    moves.insert(at, moved);
+                }
             }
         });
         let mut parted = HashSet::new();
@@ -181,7 +192,7 @@ impl Whole {
             parted.extend((0..8).map(|round| std::array::from_fn(|axis| at[axis] + (round >> axis & 1))));
         }
         let origin = from + Vec3::from(low.map(|at| at as f32));
-        Some(Self { origin, cubes, bends, parted, out: first.inflate })
+        Some(Self { origin, cubes, bends, moves, parted, out: first.inflate })
     }
 
     /// Whether the side of the cube at `cell` that is `side` of [`SIDES`]
@@ -252,7 +263,16 @@ impl Whole {
         }
         let joints = std::array::from_fn(|slot| shares[slot].0 as u16);
         let skin = SkinVertex::new(joints, std::array::from_fn(|slot| shares[slot].1));
-        Corner { skin, out: if self.out == 0.0 { [0; 3] } else { out } }
+        Corner { skin, moves: 0, out: if self.out == 0.0 { [0; 3] } else { out } }
+    }
+
+    /// How the shapes move the corner at `at`: as those of the cubes `of`
+    /// round it that show are moved on average.
+    fn moves(&self, at: [i32; 3], of: u8) -> Vec<ShapeMove> {
+        let cells = (0..8).filter(|round| of >> round & 1 != 0);
+        let cells = cells.map(|round| -> [i32; 3] { std::array::from_fn(|axis| at[axis] - (round >> axis & 1)) });
+        let cells: Vec<[i32; 3]> = cells.filter(|cell| self.bends.contains_key(cell)).collect();
+        shapes::middle(cells.iter().filter_map(|cell| self.moves.get(cell)).copied().flatten(), cells.len())
     }
 }
 
@@ -260,6 +280,8 @@ impl Whole {
 #[derive(Clone, Copy, PartialEq)]
 struct Corner {
     skin: SkinVertex,
+    /// How the shapes move it, by the place of its [`MoveLists`].
+    moves: u32,
     out: [i32; 3],
 }
 
@@ -286,6 +308,7 @@ pub(super) fn build(data: &mut MeshData, model: &BoxModel, rest: &[Mat4], bones:
     let still = moves.iter().all(|moves| moves.abs_diff_eq(Mat4::IDENTITY, 1e-5));
     let size = whole.cubes.size();
     let mut known: HashMap<([i32; 3], u8), Corner> = HashMap::new();
+    let (start, mut lists, mut moved_by) = (data.vertices.len(), MoveLists::new(), Vec::new());
     for face in Face::ALL {
         let normal = face.normal();
         let (across, down) = face.across_and_down();
@@ -307,7 +330,10 @@ pub(super) fn build(data: &mut MeshData, model: &BoxModel, rest: &[Mat4], bones:
                     let corners = corners.map(|corner| {
                         let corner = (middle + corner * 0.5).round().as_ivec3().to_array();
                         let of = whole.round(corner, *cell);
-                        *known.entry((corner, of)).or_insert_with(|| whole.corner(corner, of))
+                        *known.entry((corner, of)).or_insert_with(|| {
+                            let moves = if whole.moves.is_empty() { Vec::new() } else { whole.moves(corner, of) };
+                            Corner { moves: lists.place_of(moves), ..whole.corner(corner, of) }
+                        })
                     });
                     Side { color: whole.cubes.get(size, *cell), corners }
                 })
@@ -335,7 +361,7 @@ pub(super) fn build(data: &mut MeshData, model: &BoxModel, rest: &[Mat4], bones:
                 let [x, y] = model.palette_pixel(side.color);
                 let uv = [(x as f32 + 0.5) / sheet[0], (y as f32 + 0.5) / sheet[1]];
                 let first = data.vertices.len() as u32;
-                for (corner, Corner { skin, out }) in corners.iter().zip(side.corners) {
+                for (corner, Corner { skin, moves: by, out }) in corners.iter().zip(side.corners) {
                     let at = (whole.origin + middle + *corner * half + Vec3::from(out.map(|by| by as f32)) * whole.out)
                         * model.pixel_size();
                     let (position, normal) = if still { (at, normal) } else { moved(at, normal, skin, &moves) };
@@ -347,11 +373,30 @@ pub(super) fn build(data: &mut MeshData, model: &BoxModel, rest: &[Mat4], bones:
                         ..Vertex::default()
                     });
                     data.skin.push(skin);
+                    moved_by.push(by);
                 }
                 data.indices.extend([first, first + 1, first + 2, first, first + 2, first + 3]);
             }
         }
     }
+    // Shapes are worn where the model stands at rest, and its bones take them from there.
+    if !still || model.shapes.is_empty() {
+        return;
+    }
+    let count = data.vertices.len();
+    let mut worn: Vec<BlendShape> = model
+        .shapes
+        .iter()
+        .map(|name| BlendShape { name: name.clone(), positions: vec![[0.0; 3]; count], normals: Vec::new() })
+        .collect();
+    for (vertex, by) in moved_by.into_iter().enumerate() {
+        for moved in lists.get(by) {
+            if let Some(shape) = worn.get_mut(usize::from(moved.shape)) {
+                shape.positions[start + vertex] = (moved.pixels() * model.pixel_size()).into();
+            }
+        }
+    }
+    data.shapes = worn;
 }
 
 /// A point and the way it faces where its bones take them.

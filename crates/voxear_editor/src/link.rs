@@ -2239,10 +2239,10 @@ pub const CALLS: &[CallInfo] = &[
     },
     CallInfo {
         name: "box_model.model_contents",
-        about: "Lists the meshes of a rigged model (.gltf, .glb or .fbx), those its file hides too, as packs hide armour and spare antlers, with its materials, bones and how many clips it has: what box_model.make_from_model can make items of, leave out or bring in.",
+        about: "Lists the meshes of a rigged model (.gltf, .glb or .fbx), those its file hides too, as packs hide armour and spare antlers, with its materials, bones, the names of its other shapes and how many clips it has: what box_model.make_from_model can make items of, leave out, bring in or shape it by.",
         args: &[arg("model", ArgKind::Asset, "The model.")],
         changes: false,
-        returns: "{ meshes: [{ name, materials: [<part>], triangles, hidden }], materials: [{ part, name }], bones: [{ name, parent, role }], clips }",
+        returns: "{ meshes: [{ name, materials: [<part>], triangles, hidden }], materials: [{ part, name }], bones: [{ name, parent, role }], shapes: [<name>], clips }",
     },
     CallInfo {
         name: "box_model.make_from_model",
@@ -2262,6 +2262,9 @@ pub const CALLS: &[CallInfo] = &[
             maybe("bring_in", ArgKind::Value, "The names of meshes the model's file hides that it is made with, as another mane in place of one left out: [<name>, …]."),
             maybe("bones", ArgKind::Value, "Bones made otherwise than the model's, its clips moving the cubes all the same: [{ \"bone\": <name>, … }]. `into` merges it into another, as a twist bone into its arm; or `under` hangs it from another, `name` renames it, `role` (None, Body, Head, Leg, Arm, Tail, Wing) says what it moves, and `moved` moves the point it turns about, [x, y, z] in metres."),
             maybe("on_bones", ArgKind::Value, "Meshes that go whole with one bone, whatever the file says moves them: [{ \"mesh\": <name>, \"bone\": <name> }]."),
+            maybe("shapes", ArgKind::Value, "The model's other shapes it is made in, as longer horns or a fat belly, its cubes placed as they move the skin: [{ \"name\": <name>, \"weight\": 0 to 1 }, …], as `box_model.model_contents` lists them."),
+            maybe("live_shapes", ArgKind::Value, "The names of the model's shapes it can still take once made: [<name>, …]. An Obj drawing it wears them by weights as any blend shapes, its cubes stretching to them. Each makes the file larger. Only for cubes that stretch."),
+            maybe("skins", ArgKind::Value, "Other skins the model comes in, up to 7: [{ \"name\": \"Black\", \"pictures\": [{ \"part\": <part>, \"picture\": <asset> }, …] }, …]. The cubes' colours are chosen to stand for all of them, and each is saved beside the box model as a picture, Horse Black.png, for an Obj's Model Renderer to take as its `sheet`."),
             maybe("again", ArgKind::Toggle, "True to start from how the box model at `path` was made, so only what is given here is other."),
             maybe("replace", ArgKind::Toggle, "True to make it again though it, or an item of it, was changed by hand since: refused unless given."),
             maybe("clips", ArgKind::Value, "Model files whose clips it plays too: [<asset>, …]. Left out, those beside the model of its name; [] for none."),

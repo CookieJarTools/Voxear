@@ -142,8 +142,8 @@ pub use box_model::{
     ModelBox, Sheet, StarterPlant, Voxels, is_box_model, on_step,
 };
 pub use box_model::{
-    BoneChange, PosedCubes, RigStroke, SourceBone, BoxModelSource, MadeFrom as BoxModelMadeFrom, MeshOnBone,
-    CubeMeasure, FitClip as BoxModelFitClip, FromModel as BoxModelFromModel, MadeFromModel as BoxModelMade, ModelContents, ModelMesh, WornItem, WornOn, model_contents, MOST_CUBES as MOST_BOX_MODEL_CUBES,
+    BoneChange, PosedCubes, RigStroke, SourceBone, ShapeWorn, BoxModelSource, MadeFrom as BoxModelMadeFrom, MeshOnBone,
+    CubeMeasure, FitClip as BoxModelFitClip, FromModel as BoxModelFromModel, MadeFromModel as BoxModelMade, ModelContents, ModelMesh, ModelSkin, WornItem, WornOn, model_contents, MOST_WORN as MOST_BOX_MODEL_WORN, MOST_SKINS as MOST_BOX_MODEL_SKINS, MOST_CUBES as MOST_BOX_MODEL_CUBES,
     MOST_MADE_COLOURS as MOST_BOX_MODEL_COLOURS, box_model_from_model, box_model_from_model_file,
     role_of as bone_role_of,
 };
@@ -5627,7 +5627,7 @@ impl View {
                 print_ghosts: buffers.ghosts.as_ref().map_or(0, |ghosts| ghosts.address),
                 ghost_faces: buffers.ghosts.as_ref().map_or(0, |ghosts| ghosts.address + print_ghost::FACES_OFFSET),
                 // Only skinning reads them.
-                shapes: 0,
+                shapes: assets.shapes.address,
                 shape_weights: 0,
                 plant_voxels: assets.plant_voxels.address(),
                 plant_voxel_list: buffers.plant_voxel_list.address,

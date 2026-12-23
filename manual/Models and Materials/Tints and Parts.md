@@ -115,6 +115,8 @@ head.Model.Sheet = Faces[chosen];
 
 The picture is as many pixels each way as the model's sheet, or the Console says so and the Obj keeps the sheet it had. The model's cubes keep their palette's colours, and each colour of the picture takes the tint the model gives that colour, so a freckled face takes the skin tint as a plain one does. `Texture.None` puts the model's own sheet back.
 
+A box model made from an animated model can come with other skins, which colour its cubes too. They are pictures picked the same way: see [[Box Models#Other skins]].
+
 Any model's parts can be drawn with other materials, as the Inspector does for one part (see [[Models#Putting a model in a level]]):
 
 ```csharp

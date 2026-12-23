@@ -2759,7 +2759,9 @@ impl Content {
     /// A box model's material drawn with another picture for its sheet,
     /// made on first use: the picture is the size of the model's sheet and
     /// laid out as it is, its colours take the tints the model gives them,
-    /// and the model's cubes keep their palette.
+    /// and the model's cubes keep their palette. One with the palette's
+    /// colours under the sheet, as another skin of a model made from an
+    /// animated one, colours the cubes too.
     pub fn box_sheet(
         &mut self,
         renderer: &mut Renderer,
@@ -2782,13 +2784,13 @@ impl Content {
         let mut boxes = voxear_render::BoxModel::parse(&text).with_context(|| format!("reading {path}"))?;
         let (sheet, named) = self.sheet_picture(picture)?;
         let [width, height] = [boxes.sheet.width, boxes.sheet.height];
+        let theirs = [sheet.width, sheet.height];
         ensure!(
-            [sheet.width, sheet.height] == [width, height],
+            boxes.wear(sheet),
             "{named} is {} × {} pixels, but {path}'s sheet is {width} × {height}",
-            sheet.width,
-            sheet.height
+            theirs[0],
+            theirs[1]
         );
-        boxes.sheet = sheet;
         let materials = renderer.upload_look(&boxes.look(&path))?;
         let material = *materials.first().with_context(|| format!("{path} has no material"))?;
         self.box_sheets.insert((model, picture), material);

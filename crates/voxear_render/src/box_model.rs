@@ -64,8 +64,8 @@ const PLANT_LOD_PROGRESS: f32 = 0.15;
 
 mod apart;
 mod bone_changes;
-mod cube_bones;
 mod clips;
+mod cube_bones;
 mod edit;
 mod from_model;
 mod glow;
@@ -74,21 +74,24 @@ mod paint;
 mod plant_cubes;
 mod plants;
 mod rig;
+mod shapes;
 mod stretch;
 mod voxels;
 
-pub use clips::{BoxClip, BoxKey, BoxTrack, Ease, GlowKey, KEY_STEP, LONGEST_CLIP, MOST_CLIP_GLOW, on_step};
-pub use edit::BoxHit;
 pub use bone_changes::{BoneChange, MeshOnBone};
+pub use clips::{BoxClip, BoxKey, BoxTrack, Ease, GlowKey, KEY_STEP, LONGEST_CLIP, MOST_CLIP_GLOW, on_step};
 pub use cube_bones::{PosedCubes, RigStroke};
+pub use edit::BoxHit;
 pub use from_model::{
-    BoxModelSource, CubeMeasure, FitClip, FromModel, MadeFrom, MadeFromModel, ModelContents, ModelMesh, SourceBone, WornItem, WornOn, MOST_CUBES, MOST_MADE_COLOURS, from_model as box_model_from_model, model_contents,
-    from_model_file as box_model_from_model_file, role_of,
+    BoxModelSource, CubeMeasure, FitClip, FromModel, MOST_CUBES, MOST_MADE_COLOURS, MOST_SKINS, MOST_WORN, MadeFrom,
+    MadeFromModel, ModelContents, ModelMesh, ModelSkin, ShapeWorn, SourceBone, WornItem, WornOn,
+    from_model as box_model_from_model, from_model_file as box_model_from_model_file, model_contents, role_of,
 };
 pub use glow::{BoxGlow, GlowLook, MOST_GLOW};
 
 pub use plant_cubes::PlantCubes;
 pub use plants::StarterPlant;
+use shapes::MOST_SHAPES;
 pub use stretch::Bend;
 pub use voxels::{LARGEST_GRID, MOST_COLORS, Voxels};
 
@@ -475,6 +478,9 @@ pub struct BoxModel {
     /// The colours of its pixels and cubes that glow, by their red, green
     /// and blue, and how (see `glow`).
     pub glows: BTreeMap<[u8; 3], BoxGlow>,
+    /// The names of the other shapes its stretching cubes can take, worn by
+    /// an Obj as blend shapes are (see `shapes`).
+    pub shapes: Vec<String>,
     /// What it was made from, where it was made from an animated model.
     pub made_from: Option<Box<MadeFrom>>,
 }
@@ -490,6 +496,7 @@ impl Default for BoxModel {
             wind_bend: 0.0,
             tints: BTreeMap::new(),
             glows: BTreeMap::new(),
+            shapes: Vec::new(),
             made_from: None,
         }
     }
@@ -514,6 +521,8 @@ struct FileModel {
     tints: BTreeMap<String, FileTint>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     glow: BTreeMap<String, glow::FileGlow>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    shapes: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     bones: Vec<FileBone>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -596,6 +605,9 @@ struct FileBox {
     /// What moves each cube, where they stretch between bones.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     bends: Option<String>,
+    /// How the model's shapes move each cube.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    moves: Option<String>,
 }
 
 /// A box's layer as the file has it: where its faces are, as a box's own
@@ -661,8 +673,13 @@ impl BoxModel {
             true => Sheet::filled(width, height, [255; 4]),
             false => Sheet::from_text(width, height, &file.pixels)?,
         };
-        ensure!(file.palette.len() <= MOST_COLORS, "a palette of {} colours, more than {MOST_COLORS}", file.palette.len());
+        ensure!(
+            file.palette.len() <= MOST_COLORS,
+            "a palette of {} colours, more than {MOST_COLORS}",
+            file.palette.len()
+        );
         let palette = file.palette.iter().map(|color| voxels::text_color(color)).collect::<Result<Vec<_>>>()?;
+        ensure!(file.shapes.len() <= MOST_SHAPES, "{} shapes, more than {MOST_SHAPES}", file.shapes.len());
         let mut bones: Vec<BoxBone> = Vec::with_capacity(file.bones.len());
         for bone in file.bones {
             ensure!(!bone.name.is_empty(), "a bone with no name");
@@ -676,7 +693,8 @@ impl BoxModel {
                 ),
                 None => None,
             };
-            let boxes = bone.boxes.into_iter().map(|read| read_box(read, palette.len())).collect::<Result<_>>();
+            let boxes = bone.boxes.into_iter();
+            let boxes = boxes.map(|read| read_box(read, palette.len(), file.shapes.len())).collect::<Result<_>>();
             bones.push(BoxBone {
                 parent,
                 role: bone.role,
@@ -697,8 +715,18 @@ impl BoxModel {
             }
         }
         let clips = Vec::new();
-        let mut model =
-            Self { pixels_per_block: file.pixels_per_block, sheet, bones, clips, palette, wind_bend, tints, glows, made_from: file.made_from };
+        let mut model = Self {
+            pixels_per_block: file.pixels_per_block,
+            sheet,
+            bones,
+            clips,
+            palette,
+            wind_bend,
+            tints,
+            glows,
+            shapes: file.shapes,
+            made_from: file.made_from,
+        };
         model.clips = clips::read(file.clips, &model).context("reading its clips")?;
         Ok(model)
     }
@@ -717,6 +745,7 @@ impl BoxModel {
                 .map(|(&[r, g, b], &tint)| (voxels::color_text([r, g, b, 255]), FileTint::of(tint)))
                 .collect(),
             glow: glow::write(&self.glows),
+            shapes: self.shapes.clone(),
             bones: self
                 .bones
                 .iter()
@@ -963,7 +992,13 @@ impl BoxModel {
     pub fn prepared(&self, path: &str) -> PreparedModel {
         let skeleton = self.skeleton();
         let inverse_binds = skeleton.model_matrices(&skeleton.rest()).iter().map(Mat4::inverse).collect();
-        let skin = Skin { joints: (0..skeleton.bones.len()).collect(), inverse_binds, bounds: Vec::new(), shapes: Vec::new(), place: None };
+        let skin = Skin {
+            joints: (0..skeleton.bones.len()).collect(),
+            inverse_binds,
+            bounds: Vec::new(),
+            shapes: self.shapes.clone(),
+            place: None,
+        };
         let mut model = PreparedModel {
             path: path.to_string(),
             meshes: Vec::new(),
@@ -1005,8 +1040,9 @@ impl BoxModel {
             lods.push(crate::lod::Lod::new(&far, tallest * self.pixel_size(), &data.vertices));
         }
         // One bone and nothing to play: nothing moves its boxes apart, so its part is drawn as it stands, with no skin,
-        // as a still model's is. Its bone stays, for what is held at it, and its vertices keep their weights.
-        let still = self.bones.len() == 1 && self.clips.is_empty();
+        // as a still model's is. Its bone stays, for what is held at it, and its vertices keep their weights. One with
+        // other shapes is skinned to take them.
+        let still = self.bones.len() == 1 && self.clips.is_empty() && self.shapes.is_empty();
         model.meshes.push((data, lods));
         // A plant's cubes, for its voxel impostor far off.
         model.plant_cubes = self.plant_cubes();
@@ -1210,11 +1246,12 @@ fn write_skin(skin: BoxSkin) -> (Option<[u32; 2]>, bool, Option<FileFaces>) {
     }
 }
 
-fn read_box(file: FileBox, colors: usize) -> Result<ModelBox> {
+fn read_box(file: FileBox, colors: usize, shapes: usize) -> Result<ModelBox> {
     let cubes = match &file.voxels {
         Some(text) => {
             let mut cubes = Voxels::from_text(file.size, text)?;
             cubes.set_bends(file.bends.as_deref().map(stretch::from_text).transpose()?);
+            cubes.set_moves(file.moves.as_deref().map(|text| shapes::Moves::from_text(text, shapes)).transpose()?);
             ensure!(cubes.colors().all(|cell| usize::from(cell) <= colors), "a cube of a colour the palette has not");
             Some(cubes)
         }
@@ -1258,6 +1295,7 @@ fn write_box(model_box: &ModelBox) -> FileBox {
         layer,
         voxels: model_box.voxels.as_ref().map(Voxels::to_text),
         bends: model_box.voxels.as_ref().and_then(Voxels::bends).map(stretch::to_text),
+        moves: model_box.voxels.as_ref().and_then(Voxels::moves).map(shapes::Moves::to_text),
     }
 }
 

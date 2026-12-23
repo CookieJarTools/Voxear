@@ -8282,6 +8282,12 @@ fn with_lean(gltf: &[u8]) -> Vec<u8> {
 /// The bar drawn at rest wearing `lean` of its blend shape, from its glTF or
 /// cooked.
 fn leaning_bar_render(cooked: bool, lean: f32) -> Option<Vec<u8>> {
+    leaning_bar_render_in(cooked, lean, voxear_render::DEFAULT_POSED_VERTICES)
+}
+
+/// [`leaning_bar_render`] with a pool of `room` posed vertices: none has the
+/// bar posed where it is drawn.
+fn leaning_bar_render_in(cooked: bool, lean: f32, room: u32) -> Option<Vec<u8>> {
     use voxear_render::{ModelPart, ModelRenderer, Pose, Sky};
     let mut renderer = renderer()?;
     let gltf = with_lean(&bent_bar());
@@ -8294,6 +8300,7 @@ fn leaning_bar_render(cooked: bool, lean: f32) -> Option<Vec<u8>> {
         false => renderer.upload_model(&model).unwrap(),
     };
     let mut world = World::new();
+    world.insert_resource(voxear_render::PosedVertexRoom(room));
     let turned = Quat::from_rotation_y(std::f32::consts::PI);
     world.spawn((Camera::default(), Transform::new(Vec3::new(0.0, 1.0, 4.0), turned, Vec3::ONE)));
     world.insert_resource(Sky { ambient: 1.0, ..Sky::default() });
@@ -8343,6 +8350,14 @@ fn a_blend_shape_worn_moves_the_vertices_it_moves_by_its_weight() {
     let halfway = [-0.5f32, 0.5].map(|x| lit(&half, Vec3::new(x, 1.9, 0.0)));
     assert_eq!(halfway, top, "half worn, half as far");
     assert_eq!(differing_pixels(&full, &cooked), 0, "cooked, the same");
+    // With no room for posed vertices, posed by its bones where it is drawn, it wears its shape all the same.
+    let at_none = leaning_bar_render_in(false, 0.0, 0).unwrap();
+    assert_eq!(differing_pixels(&at_none, &none), 0, "posed where it is drawn, worn at none");
+    for (lean, skinned) in [(0.5, &half), (1.0, &full)] {
+        let drawn = leaning_bar_render_in(false, lean, 0).unwrap();
+        let differing = differing_pixels(&drawn, skinned);
+        assert!(differing < 40, "posed where it is drawn, {lean} of it: {differing} pixels are otherwise");
+    }
 }
 
 /// The bar drawn, and with `hide_tip`, its tip's bone hidden from the camera.

@@ -21,6 +21,8 @@ pub struct BoxModelJob {
     model: String,
     clips: Vec<String>,
     pictures: Vec<(String, String)>,
+    /// Those of its other skins, by the skin.
+    skin_pictures: Vec<Vec<(String, String)>>,
     /// Those of items that come from files of their own, by the item.
     item_pictures: Vec<(usize, String, String)>,
     settings: BoxModelFromModel,
@@ -59,6 +61,11 @@ impl BoxModelJob {
         for given in &source.pictures {
             pictures.push((given.part.clone(), picture_of(given)?));
         }
+        let mut skin_pictures = Vec::new();
+        for skin in &source.settings.skins {
+            let theirs = skin.pictures.iter().map(|given| Ok((given.part.clone(), picture_of(given)?)));
+            skin_pictures.push(theirs.collect::<Result<Vec<_>>>()?);
+        }
         let mut settings = source.settings.clone();
         let mut item_pictures = Vec::new();
         for (index, item) in settings.items.iter_mut().enumerate() {
@@ -74,6 +81,7 @@ impl BoxModelJob {
             model,
             clips,
             pictures,
+            skin_pictures,
             item_pictures,
             settings,
             source: source.clone(),
@@ -99,6 +107,11 @@ impl BoxModelJob {
         for (part, path) in &self.pictures {
             pictures.insert(part.clone(), picture(path)?);
         }
+        let mut skins = Vec::new();
+        for given in &self.skin_pictures {
+            let theirs = given.iter().map(|(part, path)| Ok((part.clone(), picture(path)?)));
+            skins.push(theirs.collect::<Result<HashMap<_, _>>>()?);
+        }
         let mut item_pictures: HashMap<usize, HashMap<String, VoxelPicture>> = HashMap::new();
         for (item, part, path) in &self.item_pictures {
             item_pictures.entry(*item).or_default().insert(part.clone(), picture(path)?);
@@ -111,6 +124,7 @@ impl BoxModelJob {
             &mut read,
             &self.clips,
             pictures,
+            skins,
             item_pictures,
             Some(&fit),
             &self.settings,
@@ -190,14 +204,37 @@ pub fn write(content: &mut Content, path: &str, model: &BoxModel) -> Result<()> 
 }
 
 /// Writes what was made from a model: itself to `path`, and each of its
-/// items beside it. Returns the items' paths.
+/// items and its other skins beside it. Returns the items' paths.
 pub fn write_made(content: &mut Content, path: &str, made: &BoxModelMade) -> Result<Vec<String>> {
+    // A pack's own pictures are often named as a skin would be: only one made here before is written over.
+    let before = made_from(content, path).map(|made| made.source.settings.skins).unwrap_or_default();
+    let mut skins = Vec::new();
+    for skin in &made.skins {
+        let of = skin.item.as_ref().map_or_else(|| path.to_string(), |item| item_path(path, item));
+        let to = skin_path(&of, &skin.name);
+        let Some(mounts) = content.mounts() else { bail!("models in built content cannot change") };
+        let file = mounts.file(&to);
+        if file.exists() && before.iter().all(|before| before.name != skin.name) {
+            bail!("{to} is there already, which the skin {} would write over: call it something else", skin.name);
+        }
+        skins.push((to, file, &skin.sheet));
+    }
     write(content, path, &made.model)?;
     let mut items = Vec::new();
     for (name, item) in &made.items {
         let path = item_path(path, name);
         write(content, &path, item)?;
         items.push(path);
+    }
+    for (path, file, sheet) in &skins {
+        std::fs::write(file, sheet.to_png()?).with_context(|| format!("writing {}", file.display()))?;
+        if content.db().guid_of(path).is_none() {
+            content.rescan()?;
+        }
+        // A build ships each pixel as it is: a cube's colour is one of them.
+        let import = voxear_assets::TextureImport { compress: false, ..voxear_assets::TextureImport::read(file) };
+        import.write(file)?;
+        content.forget(path);
     }
     Ok(items)
 }
@@ -217,6 +254,13 @@ pub fn changed_by_hand(content: &Content, path: &str, source: &BoxModelSource) -
         .chain(items)
         .filter(|path| made_from(content, path).is_some_and(|made| made.changed))
         .collect()
+}
+
+/// Where another skin of the box model at `path` is kept, beside it:
+/// `Horse Black.png` for the Black of `Horse.boxmodel`.
+pub fn skin_path(path: &str, name: &str) -> String {
+    let model = item_path(path, name);
+    model.strip_suffix(".boxmodel").map(|stem| format!("{stem}.png")).unwrap_or(model)
 }
 
 /// The body's path, for the item `name` of it at `path`:

@@ -35,16 +35,18 @@
 
 use std::collections::{HashMap, HashSet};
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use voxear_core::math::{Mat4, Quat, Vec3};
 
 use super::{
     Bend, BoneRole, BoxBone, BoxClip, BoxKey, BoxModel, BoxSkin, BoxTrack, Ease, KEY_STEP, LARGEST_GRID, LONGEST_CLIP,
-    MOST_BONES, ModelBox, Sheet, Voxels,
+    MOST_BONES, MOST_SHAPES, ModelBox, Sheet, Voxels,
     apart::bends_of,
     bone_changes::{BoneChange, MeshOnBone, Rig},
     degrees,
+    shapes::{Moves, ShapeMove, moves_of},
+    voxels::cell_index,
 };
 use crate::{
     VoxelPicture, VoxelPrintFill, VoxelPrintPicture, VoxelPrintSettings,
@@ -125,6 +127,38 @@ pub struct FromModel {
     /// them, as antlers that should go with the head.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub on_bones: Vec<MeshOnBone>,
+    /// The model's other shapes it is made in, its cubes placed as each
+    /// moves the skin: a dragon with its longer horns.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub shapes: Vec<ShapeWorn>,
+    /// The names of the model's shapes it can still take once made, worn by
+    /// an Obj as blend shapes are, its cubes stretching to them. Only cubes
+    /// that `stretch` can.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub live_shapes: Vec<String>,
+    /// The other skins its model comes in, as an animal's coats: its cubes'
+    /// colours are chosen to stand for all of them, and each is made a
+    /// picture an Obj drawing it takes as its sheet.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub skins: Vec<ModelSkin>,
+}
+
+/// Another skin of a model: what it is called, and the pictures its parts
+/// have in place of those it is otherwise made with.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ModelSkin {
+    pub name: String,
+    pub pictures: Vec<VoxelPrintPicture>,
+}
+
+/// One of a model's shapes, and how much of it is worn: 0 for none, 1 for
+/// all of it.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ShapeWorn {
+    pub name: String,
+    pub weight: f32,
 }
 
 /// What a box model is made from: its model, the models whose clips it
@@ -229,6 +263,8 @@ pub struct ModelContents {
     pub materials: Vec<(String, String)>,
     /// Its bones, each after the one it hangs from.
     pub bones: Vec<SourceBone>,
+    /// The names of the other shapes its meshes can take.
+    pub shapes: Vec<String>,
     /// How many clips of its own it has.
     pub clips: usize,
 }
@@ -273,7 +309,21 @@ pub fn model_contents(path: &str, read: &mut crate::gltf_import::ReadFile) -> Re
     let bones =
         bones.map(|bone| SourceBone { name: bone.name.clone(), parent: bone.parent, role: role_of(&bone.name) });
     let bones = bones.collect();
-    Ok(ModelContents { meshes, materials, bones, clips: model.animation.map_or(0, |animation| animation.clips.len()) })
+    let mut shapes: Vec<String> = Vec::new();
+    for shape in
+        model.nodes[..shown].iter().filter_map(|node| model.meshes.get(node.mesh)).flat_map(|mesh| &mesh.0.shapes)
+    {
+        if !shapes.contains(&shape.name) {
+            shapes.push(shape.name.clone());
+        }
+    }
+    Ok(ModelContents {
+        meshes,
+        materials,
+        bones,
+        shapes,
+        clips: model.animation.map_or(0, |animation| animation.clips.len()),
+    })
 }
 
 /// How far an item's cubes stand out from their places, in cubes, so they
@@ -284,6 +334,17 @@ const ITEM_STANDS_OUT: f32 = 0.15;
 pub struct MadeFromModel {
     pub model: BoxModel,
     pub items: Vec<(String, BoxModel)>,
+    /// Its other skins, and those of its items that look otherwise in them.
+    pub skins: Vec<MadeSkin>,
+}
+
+/// Another skin of a made box model: the picture that is its sheet and its
+/// palette in one.
+pub struct MadeSkin {
+    pub name: String,
+    /// The item it is a skin of, by name, or none for the model itself.
+    pub item: Option<String>,
+    pub sheet: Sheet,
 }
 
 impl Default for FromModel {
@@ -301,12 +362,22 @@ impl Default for FromModel {
             items: Vec::new(),
             bones: Vec::new(),
             on_bones: Vec::new(),
+            shapes: Vec::new(),
+            live_shapes: Vec::new(),
+            skins: Vec::new(),
         }
     }
 }
 
 /// The most cubes across or a metre [`from_model`] makes.
 pub const MOST_CUBES: u32 = 512;
+
+/// The most of a shape a model is made in, either way: more folds its skin
+/// through itself.
+pub const MOST_WORN: f32 = 2.0;
+
+/// The most skins a box model is made in besides its own.
+pub const MOST_SKINS: usize = voxelize::MOST_OTHERS;
 
 /// The most colours a box model made from a model has.
 pub const MOST_MADE_COLOURS: u32 = 128;
@@ -332,14 +403,15 @@ pub fn from_model(
     fit: Option<FitClip>,
     settings: &FromModel,
 ) -> Result<MadeFromModel> {
-    from_parts(model, pictures, more, fit, settings, Vec::new())
+    from_parts(model, pictures, Vec::new(), more, fit, settings, Vec::new())
 }
 
-/// [`from_model`], with the models of items that come from files of their
-/// own.
+/// [`from_model`], with the pictures of its other skins, each by part, and
+/// the models of items that come from files of their own.
 fn from_parts(
     model: &PreparedModel,
     pictures: HashMap<String, VoxelPicture>,
+    skins_pictures: Vec<HashMap<String, VoxelPicture>>,
     more: &[(String, &ModelAnimation)],
     fit: Option<FitClip>,
     settings: &FromModel,
@@ -348,6 +420,22 @@ fn from_parts(
     let (mut surface, mut paints, mut point_bones, mut point_from) = voxelize::surface_of(model, pictures);
     if surface.triangles.is_empty() {
         bail!("the model has no triangles");
+    }
+    // Its paints in each of its other skins: its own but for the parts a skin has pictures for.
+    let paint_parts = voxelize::paint_parts(model);
+    let mut in_skins: Vec<Vec<voxelize::Paint>> = Vec::new();
+    for (skin, mut pictures) in settings.skins.iter().zip(skins_pictures) {
+        let mut theirs = paints.clone();
+        for (paint, part) in theirs.iter_mut().zip(&paint_parts) {
+            if let Some(picture) = part.as_ref().and_then(|part| pictures.remove(part)) {
+                paint.colour = [1.0; 4];
+                paint.picture = Some(std::sync::Arc::new(picture));
+            }
+        }
+        if let Some(part) = pictures.keys().min() {
+            bail!("the skin {} has a picture for {part}, which the model has not", skin.name);
+        }
+        in_skins.push(theirs);
     }
     let skeleton = match model.animation.as_ref().filter(|animation| !animation.skeleton.bones.is_empty()) {
         Some(animation) => animation.skeleton.clone(),
@@ -400,8 +488,41 @@ fn from_parts(
     let points = in_pose(&bound, &point_bones);
     // A file whose skins were each bound in a pose of their own has no one pose they all were: it is made at rest.
     let whole = reach(&points, &surface.triangles) <= reach(&resting, &surface.triangles) * FURTHEST_POSE;
-    let rest = if whole { bound } else { at_rest };
-    surface.points = if whole { points } else { resting };
+    let rest = if whole { bound } else { at_rest.clone() };
+    let base = if whole { points } else { resting };
+    // How far its shapes move each point in that pose: those it is made in move it now, those kept are laid on its cubes.
+    let shapes = voxelize::shapes_of(model);
+    let mut shaped = base.clone();
+    let mut live: Vec<(String, Vec<Vec3>)> = Vec::new();
+    for ShapeWorn { name, weight } in &settings.shapes {
+        shape_named(&shapes, name)?;
+        ensure!(weight.is_finite() && weight.abs() <= MOST_WORN, "{name} worn at {weight}: at most {MOST_WORN}");
+    }
+    for name in &settings.live_shapes {
+        shape_named(&shapes, name)?;
+        ensure!(settings.stretch, "{name} cannot stay live: only cubes that stretch take shapes once made");
+    }
+    ensure!(
+        settings.live_shapes.len() <= MOST_SHAPES,
+        "{} live shapes, more than {MOST_SHAPES}",
+        settings.live_shapes.len()
+    );
+    for (name, moves) in shapes {
+        let weight = settings.shapes.iter().filter(|shape| shape.name == name).map(|shape| shape.weight).sum::<f32>();
+        let kept = settings.live_shapes.contains(&name);
+        if weight == 0.0 && !kept {
+            continue;
+        }
+        let moved: Vec<Vec3> = surface.points.iter().zip(&moves).map(|(point, by)| *point + *by).collect();
+        let point_skins = PointSkins { bones: &point_bones, from: &point_from };
+        let moved = posed(&moved, &point_skins, skins, &skeleton, (&rest, &at_rest));
+        let moves: Vec<Vec3> = moved.iter().zip(&base).map(|(moved, base)| *moved - *base).collect();
+        shaped.iter_mut().zip(&moves).for_each(|(point, by)| *point += *by * weight);
+        if kept {
+            live.push((name, moves));
+        }
+    }
+    surface.points = shaped;
 
     // Its items apart from the rest, each its own cubes on the same bones at the same size.
     let in_item = |triangle: usize| {
@@ -429,6 +550,7 @@ fn from_parts(
         surface.uvs.extend(theirs.uvs);
         surface.triangles.extend(theirs.triangles.iter().map(|triangle| triangle.map(|point| point + points)));
         surface.paints.extend(theirs.paints.iter().map(|own| own + paint));
+        in_skins.iter_mut().for_each(|paints| paints.extend(their_paints.iter().cloned()));
         paints.extend(their_paints);
         point_bones.extend(bones);
         point_from.extend(from.into_iter().map(|from| PointFrom { part: part + from.part, skin: from.skin }));
@@ -441,9 +563,11 @@ fn from_parts(
             *bones = [(on, 1.0), (0, 0.0), (0, 0.0), (0, 0.0)];
         }
     }
+    // Points of items' own files have no shapes of the model's.
+    live.iter_mut().for_each(|(_, moves)| moves.resize(surface.points.len(), Vec3::ZERO));
     let rig = Rig::of(&skeleton, &settings.bones)?;
     rig.merge_skin(&mut point_bones);
-    let body = PartSkin::some_of(&surface, &point_bones, |triangle| worn[triangle].is_none());
+    let body = PartSkin::some_of(&surface, &point_bones, &live, |triangle| worn[triangle].is_none());
     if body.surface.triangles.is_empty() {
         bail!("every mesh of the model is one of its items: some must be the model itself");
     }
@@ -456,20 +580,31 @@ fn from_parts(
         CubeMeasure::Across => cubes / longest,
         CubeMeasure::PerMetre => cubes,
     };
-    let build = Build { skeleton: &skeleton, paints: &paints, rest: &rest, per, settings };
+    let names: Vec<String> = live.iter().map(|(name, _)| name.clone()).collect();
+    let build =
+        Build { skeleton: &skeleton, paints: &paints, in_skins: &in_skins, rest: &rest, per, settings, shapes: &names };
     let mut items = Vec::new();
+    let mut skins = Vec::new();
+    let mut add_skins = |model: &BoxModel, item: Option<&String>, palettes: Vec<Vec<[u8; 4]>>| {
+        for (skin, palette) in settings.skins.iter().zip(palettes).filter(|(_, palette)| *palette != model.palette) {
+            let sheet = BoxModel { sheet: model.sheet.clone(), palette, ..BoxModel::default() }.texture();
+            skins.push(MadeSkin { name: skin.name.clone(), item: item.cloned(), sheet });
+        }
+    };
     for (index, item) in settings.items.iter().enumerate() {
-        let skin = PartSkin::some_of(&surface, &point_bones, |triangle| worn[triangle] == Some(index));
+        let skin = PartSkin::some_of(&surface, &point_bones, &live, |triangle| worn[triangle] == Some(index));
         let settled = build.cubes_of(skin, &[], false).with_context(|| format!("making {}", item.name))?;
         let mut made = settled.model;
         rig.apply(&mut made)?;
+        add_skins(&made, Some(&item.name), settled.palettes);
         // A little out from the body's cubes, which it shares places with where it lies on them.
         made.bones.iter_mut().flat_map(|bone| &mut bone.boxes).for_each(|cubes| cubes.inflate = ITEM_STANDS_OUT);
         items.push((item.name.clone(), made));
     }
     let moves = moments(&takes, &skeleton, &rest);
-    let Cubes { model: mut made, blends, blend_at } = build.cubes_of(body, &moves, true)?;
+    let Cubes { model: mut made, palettes, blends, blend_at } = build.cubes_of(body, &moves, true)?;
     let were = rig.apply(&mut made)?;
+    add_skins(&made, None, palettes);
     let stands: Vec<Vec3> =
         rest.iter().enumerate().map(|(bone, place)| place.w_axis.truncate() + rig.moved(bone)).collect();
 
@@ -500,7 +635,7 @@ fn from_parts(
             made.clips.push(baked);
         }
     }
-    Ok(MadeFromModel { model: made, items })
+    Ok(MadeFromModel { model: made, items, skins })
 }
 
 /// What a model or an item of it is made of cubes with: the skeleton both
@@ -508,14 +643,20 @@ fn from_parts(
 struct Build<'a> {
     skeleton: &'a Skeleton,
     paints: &'a [voxelize::Paint],
+    /// The same in each of the model's other skins.
+    in_skins: &'a [Vec<voxelize::Paint>],
     rest: &'a [Mat4],
     per: f32,
     settings: &'a FromModel,
+    /// The names of the shapes kept live.
+    shapes: &'a [String],
 }
 
 /// Cubes on their bones, with the bones between two that were made for them.
 struct Cubes {
     model: BoxModel,
+    /// Its palette in each of the model's other skins.
+    palettes: Vec<Vec<[u8; 4]>>,
     blends: Vec<Blend>,
     blend_at: Vec<Vec3>,
 }
@@ -524,9 +665,9 @@ impl Build<'_> {
     /// The box model of `skin`, without its clips, whose bones move as
     /// `moves` through them. `between` allows bones between two.
     fn cubes_of(&self, skin: PartSkin, moves: &[Vec<Mat4>], between: bool) -> Result<Cubes> {
-        let PartSkin { mut surface, bones } = skin;
+        let PartSkin { mut surface, bones, mut shapes } = skin;
         let per = self.per;
-        surface.points.iter_mut().for_each(|point| *point *= per);
+        surface.points.iter_mut().chain(shapes.iter_mut().flatten()).for_each(|point| *point *= per);
         let print_settings = VoxelPrintSettings {
             voxels_per_metre: 1,
             scale: 1.0,
@@ -534,7 +675,7 @@ impl Build<'_> {
             fill: VoxelPrintFill::Solid,
             ..VoxelPrintSettings::default()
         };
-        let print = voxelize::voxelize(&surface, self.paints, &print_settings)?;
+        let (print, palettes) = voxelize::voxelize_in(&surface, self.paints, self.in_skins, &print_settings)?;
 
         let grid = Grid { size: print.size, solid: |cell: [i32; 3]| print.get(cell) != 0 };
         let parents: Vec<Option<usize>> = self.skeleton.bones.iter().map(|bone| bone.parent).collect();
@@ -568,10 +709,12 @@ impl Build<'_> {
             &links,
             if self.settings.stretch { 0 } else { self.settings.overlap },
         );
-        let bends = match self.settings.stretch {
+        let (bends, sources) = match self.settings.stretch {
             true => bends_of(&grid, &skin, &passes, print.origin),
-            false => HashMap::new(),
+            false => Default::default(),
         };
+        let moves = moves_of(&skin, &passes, &bends, &sources, &shapes);
+        let laid = (&bends, &moves);
 
         // Pivots in pixels in the model's space: where each bone stood as the skin was bound, and a bone between two
         // in the middle of its cubes.
@@ -587,6 +730,7 @@ impl Build<'_> {
             pixels_per_block: per,
             sheet: Sheet::filled(16, 16, [0; 4]),
             palette: print.palette.clone(),
+            shapes: self.shapes.to_vec(),
             ..BoxModel::default()
         };
         for (index, bone) in self.skeleton.bones.iter().enumerate() {
@@ -595,7 +739,7 @@ impl Build<'_> {
                 None => pivots[index],
             };
             let mut made_bone = BoxBone::new(&bone.name, bone.parent, pivot);
-            if let Some(sculpted) = sculpted_box(&cells[index], &print, pivots[index], &bends) {
+            if let Some(sculpted) = sculpted_box(&cells[index], &print, pivots[index], laid) {
                 made_bone.boxes.push(sculpted?);
             }
             made.bones.push(made_bone);
@@ -606,15 +750,16 @@ impl Build<'_> {
             let name = format!("{} to {} {part}%", self.skeleton.bones[from].name, self.skeleton.bones[to].name);
             let at = first + index;
             let mut made_bone = BoxBone::new(&name, Some(hangs[index]), pivots[at] - pivots[hangs[index]]);
-            if let Some(sculpted) = sculpted_box(&cells[at], &print, pivots[at], &bends) {
+            if let Some(sculpted) = sculpted_box(&cells[at], &print, pivots[at], laid) {
                 made_bone.boxes.push(sculpted?);
             }
             made.bones.push(made_bone);
         }
+        made.prune_shapes();
         if self.settings.roles {
             give_roles(&mut made);
         }
-        Ok(Cubes { model: made, blends, blend_at })
+        Ok(Cubes { model: made, palettes, blends, blend_at })
     }
 }
 
@@ -622,11 +767,19 @@ impl Build<'_> {
 struct PartSkin {
     surface: voxelize::Surface,
     bones: Vec<PointBones>,
+    /// How far each shape kept live moves each point.
+    shapes: Vec<Vec<Vec3>>,
 }
 
 impl PartSkin {
-    fn some_of(surface: &voxelize::Surface, bones: &[PointBones], keep: impl Fn(usize) -> bool) -> Self {
-        let mut some = Self { surface: voxelize::Surface::default(), bones: Vec::new() };
+    fn some_of(
+        surface: &voxelize::Surface,
+        bones: &[PointBones],
+        shapes: &[(String, Vec<Vec3>)],
+        keep: impl Fn(usize) -> bool,
+    ) -> Self {
+        let mut some =
+            Self { surface: voxelize::Surface::default(), bones: Vec::new(), shapes: vec![Vec::new(); shapes.len()] };
         let mut now: HashMap<u32, u32> = HashMap::new();
         for (index, triangle) in surface.triangles.iter().enumerate().filter(|(index, _)| keep(*index)) {
             let triangle = triangle.map(|point| {
@@ -634,6 +787,7 @@ impl PartSkin {
                     some.surface.points.push(surface.points[point as usize]);
                     some.surface.uvs.push(surface.uvs[point as usize]);
                     some.bones.push(bones[point as usize]);
+                    some.shapes.iter_mut().zip(shapes).for_each(|(some, (_, all))| some.push(all[point as usize]));
                     some.bones.len() as u32 - 1
                 })
             });
@@ -670,6 +824,7 @@ pub fn from_model_file(
     read: &mut crate::gltf_import::ReadFile,
     clip_files: &[String],
     pictures: HashMap<String, VoxelPicture>,
+    skins: Vec<HashMap<String, VoxelPicture>>,
     mut item_pictures: HashMap<usize, HashMap<String, VoxelPicture>>,
     fit: Option<FitClip>,
     settings: &FromModel,
@@ -697,6 +852,14 @@ pub fn from_model_file(
             bail!("two items are called {}", item.name);
         }
     }
+    for (index, skin) in settings.skins.iter().enumerate() {
+        ensure!(!skin.name.trim().is_empty(), "a skin with no name");
+        ensure!(
+            settings.skins[..index].iter().all(|other| other.name != skin.name),
+            "two skins are called {}",
+            skin.name
+        );
+    }
     let mut others = Vec::new();
     for (index, item) in settings.items.iter().enumerate() {
         let Some(file) = &item.file else { continue };
@@ -721,7 +884,7 @@ pub fn from_model_file(
         }
     }
     let more: Vec<(String, &ModelAnimation)> = more.iter().map(|(name, animation)| (name.clone(), animation)).collect();
-    from_parts(&model, pictures, &more, fit, settings, others)
+    from_parts(&model, pictures, skins, &more, fit, settings, others)
 }
 
 /// The model of an item's own file as it stands there, in the pose its skins
@@ -769,6 +932,18 @@ fn ensure_mesh(model: &PreparedModel, name: &str) -> Result<()> {
     has.sort_unstable();
     has.dedup();
     bail!("the model has no mesh called {name}: its meshes are {}", has.join(", "));
+}
+
+/// Refuses a `name` that none of the model's `shapes` has, with those it has.
+fn shape_named(shapes: &[(String, Vec<Vec3>)], name: &str) -> Result<()> {
+    if shapes.iter().any(|(own, _)| own == name) {
+        return Ok(());
+    }
+    if shapes.is_empty() {
+        bail!("the model has no shape called {name}: it has none");
+    }
+    let has: Vec<&str> = shapes.iter().map(|(own, _)| own.as_str()).collect();
+    bail!("the model has no shape called {name}: its shapes are {}", has.join(", "));
 }
 
 /// How a file read only for its clips is imported: as its settings say,
@@ -1233,7 +1408,7 @@ fn sculpted_box(
     cells: &[u32],
     print: &crate::VoxelPrint,
     pivot: Vec3,
-    bends: &HashMap<u32, Bend>,
+    (bends, moves): (&HashMap<u32, Bend>, &HashMap<u32, Vec<ShapeMove>>),
 ) -> Option<Result<ModelBox>> {
     let size = print.size;
     let cell = |index: u32| -> [i32; 3] {
@@ -1256,6 +1431,7 @@ fn sculpted_box(
         return Some(Err(error));
     }
     let mut voxels = Voxels::filled(across, 0);
+    let mut moved: Vec<(u32, ShapeMove)> = Vec::new();
     for &index in cells {
         let at = cell(index);
         let within = std::array::from_fn(|axis| at[axis] - low[axis]);
@@ -1263,6 +1439,13 @@ fn sculpted_box(
         if let Some(&bend) = bends.get(&index) {
             voxels.set_bend(within.map(|at| at as u32), bend);
         }
+        if let Some(moves) = moves.get(&index) {
+            let at = cell_index(across, within.map(|at| at as u32)) as u32;
+            moved.extend(moves.iter().map(|by| (at, *by)));
+        }
+    }
+    if !moved.is_empty() {
+        voxels.set_moves(Some(Moves::new(moved)));
     }
     let least = Vec3::new(low[0] as f32, low[1] as f32, low[2] as f32) - print.origin;
     let mut sculpted = ModelBox::new(least - pivot, across, [0, 0]);

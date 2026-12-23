@@ -87,8 +87,10 @@ const FIRST_SHAPE_WORDS: u64 = 64 * 1024;
 const MOST_SHAPE_WORDS: u64 = 64 * 1024 * 1024;
 const MAX_INDICES: u64 = 16 * 1024 * 1024;
 const MAX_MESHES: u64 = 16 * 1024;
-/// Enough for every index in meshlets of 64 triangles, half the most they hold.
-const MAX_MESHLETS: u64 = MAX_INDICES / (3 * 64);
+/// Enough for every index in meshlets of 32 triangles, as cubes fill them: a
+/// cube's faces share no vertices, so sixteen of them are the most a meshlet
+/// has room for.
+const MAX_MESHLETS: u64 = MAX_INDICES / (3 * 32);
 /// A meshlet has about half as many vertices as triangles; this allows three
 /// for every two.
 const MAX_MESHLET_VERTICES: u64 = MAX_INDICES / 2;

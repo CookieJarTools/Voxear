@@ -7,7 +7,7 @@ use voxear_core::math::{Quat, Vec3};
 use voxear_ecs::World;
 use voxear_render::{
     AntiAliasing, AntiAliasingMode, BlockLook, Camera, Light, MaterialDesc, PostProcess, Renderer, RendererSettings,
-    Sky, SurfaceLook,
+    Sky, SurfaceLook, ViewOptions,
 };
 use voxear_scene::Transform;
 use voxear_terrain::blocks::{BlockWorld, file::BlockFile};
@@ -15,9 +15,29 @@ use voxear_terrain::blocks::{BlockWorld, file::BlockFile};
 const WIDTH: u32 = 640;
 const HEIGHT: u32 = 360;
 
+std::thread_local! {
+    /// Whether this test's renderers light block faces one by one as they
+    /// are drawn (see [`both_ways_lit`]).
+    static FACE_BY_FACE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// What `draw` draws with each pixel of its blocks lit once, and with its
+/// faces lit one by one as they are drawn.
+fn both_ways_lit<T>(draw: impl Fn() -> Option<T>) -> Option<(T, T)> {
+    let once = draw()?;
+    FACE_BY_FACE.set(true);
+    let as_drawn = draw();
+    FACE_BY_FACE.set(false);
+    Some((once, as_drawn?))
+}
+
 fn renderer() -> Option<Renderer> {
     match Renderer::new_offscreen(WIDTH, HEIGHT, &RendererSettings::default()) {
-        Ok(renderer) => Some(renderer),
+        Ok(mut renderer) => {
+            let block_faces_once = !FACE_BY_FACE.get();
+            renderer.set_view_options(ViewOptions { block_faces_once, ..ViewOptions::default() });
+            Some(renderer)
+        }
         Err(error) => {
             eprintln!("skipping: no usable GPU ({error:#})");
             None
@@ -4254,6 +4274,45 @@ fn a_tree_of_logs_thins_as_its_trunk_rises_and_its_branches_are_thin_logs() {
     };
     let rows: Vec<usize> = (HEIGHT / 2..HEIGHT).step_by(12).map(across).collect();
     eprintln!("trunk across, from halfway down: {rows:?}");
+}
+
+#[test]
+fn a_pixel_of_blocks_lit_once_looks_as_it_does_lit_face_by_face() {
+    // Its share of pixels that differ by more than a little, which small faces' edges may.
+    let unlike = |name: &str, (once, as_drawn): &(Vec<u8>, Vec<u8>)| {
+        keep_image(&format!("{name} lit once.png"), once);
+        keep_image(&format!("{name} lit face by face.png"), as_drawn);
+        let pairs = once.chunks_exact(4).zip(as_drawn.chunks_exact(4));
+        let differ = pairs.filter(|(a, b)| (0..3).any(|c| a[c].abs_diff(b[c]) > 8)).count();
+        let share = differ as f32 / (WIDTH * HEIGHT) as f32;
+        eprintln!("{name}: {:.3}% of the pixels differ", share * 100.0);
+        share
+    };
+    // A wall of bricks and grass, its small cubes sunk and cutting into its outline.
+    let voxels = voxear_render::BlockVoxels { count: 8, relief: 4.0 };
+    let sun = Vec3::new(1.0, 0.25, -0.15);
+    let wall = |slabs: bool| {
+        let (eye, towards) = (Vec3::new(16.0, 6.0, 12.0), Vec3::new(0.0, 0.1, 1.0));
+        Some(small_cubes_scene(voxels, None, eye, towards, sun, slabs)?.0)
+    };
+    let Some(cubes) = both_ways_lit(|| wall(false)) else { return };
+    assert!(unlike("a wall of cubes", &cubes) < 0.002);
+    assert!(unlike("a wall of slabs", &both_ways_lit(|| wall(true)).unwrap()) < 0.002);
+    // A tree swaying in the wind: faces of leaves, sheets of them with a cut-out picture, and vines.
+    let tree = |bushy: bool, pictured: bool| {
+        let (eye, towards) = (Vec3::new(21.0, 10.5, 14.5), Vec3::new(0.3, 0.0, 1.0));
+        let wind = Some(2.0);
+        let look = TreeLook { bushy, pictured, vines: true, grown_vines: false, wind, smooth: false, foliage: true };
+        Some(tree_render(look, eye, towards)?.0[1].clone())
+    };
+    assert!(unlike("a swaying tree", &both_ways_lit(|| tree(false, false)).unwrap()) < 0.004);
+    assert!(unlike("a swaying tree of sheets", &both_ways_lit(|| tree(true, true)).unwrap()) < 0.004);
+    // A tree falling: a world drawn turned.
+    let falling = || {
+        let (eye, towards) = (Vec3::new(24.5, 11.0, 4.0), Vec3::new(0.0, 0.05, 1.0));
+        Some(oak_render(true, eye, towards, Some(Quat::from_rotation_z(-0.5)))?.0)
+    };
+    assert!(unlike("a falling tree", &both_ways_lit(falling).unwrap()) < 0.004);
 }
 
 #[test]

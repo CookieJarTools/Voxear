@@ -9,7 +9,7 @@ use voxear_core::math::{Quat, Vec3};
 use voxear_ecs::World;
 use voxear_render::{
     AntiAliasing, AntiAliasingMode, BlockLook, Camera, GpuBlockMotion, Light, MaterialDesc, PostProcess, Renderer,
-    RendererSettings, Sky, SurfaceLook,
+    RendererSettings, Sky, SurfaceLook, ViewOptions,
 };
 use voxear_scene::Transform;
 use voxear_terrain::blocks::{
@@ -214,6 +214,13 @@ fn each_shape_is_drawn_as_its_parts_beside_whole_blocks() {
     let (world, _) = scene(&mut renderer, &file, blocks);
     let pixels = render(&mut renderer, &world, 4);
     keep_image("block parts.png", &pixels);
+    // Each pixel lit once looks as it does lit part by part.
+    renderer.set_view_options(ViewOptions { block_faces_once: false, ..ViewOptions::default() });
+    let as_drawn = render(&mut renderer, &world, 4);
+    keep_image("block parts lit one by one.png", &as_drawn);
+    let pairs = pixels.chunks_exact(4).zip(as_drawn.chunks_exact(4));
+    let differ = pairs.filter(|(a, b)| (0..3).any(|c| a[c].abs_diff(b[c]) > 8)).count();
+    assert!(differ < pixels.len() / 4 / 500, "{differ} pixels differ lit part by part");
     let front = row as f32 + 1.0;
     // A whole block fills its column; a slab its lower half alone, the ground showing over it.
     assert!(is(seen(&pixels, Vec3::new(2.5, 4.75, front)), RED), "the cube's top half");

@@ -9,12 +9,6 @@
 
 #include "common.slang"
 
-// For each way a face faces (+x, -x, +y, -y, +z, -z): the axis it faces along, and the two across it, the first
-// crossed with the second facing out, as voxear_terrain::blocks::mesh has them.
-static const uint3 BLOCK_AXES[6] = {
-    uint3(0, 1, 2), uint3(0, 2, 1), uint3(1, 2, 0), uint3(1, 0, 2), uint3(2, 0, 1), uint3(2, 1, 0)
-};
-
 // A quad's corners in the order its two triangles take them, six vertices to a quad, as its water is drawn. Its ground
 // is drawn four vertices to a quad, which an index buffer takes in this order (src/blocks.rs, `quad_indices`).
 static const uint BLOCK_CORNERS[6] = { 0, 1, 2, 0, 2, 3 };
@@ -28,6 +22,16 @@ static uint blockRunStart = 0;
 uint blockRun()
 {
     return push.output + blockRunStart;
+}
+
+// The axis a face faces along, by the way it faces (+x, -x, +y, -y, +z, -z), and the two across it, the first crossed
+// with the second facing out, as voxear_terrain::blocks::mesh has them.
+uint3 blockAxes(uint facing)
+{
+    uint along = facing >> 1;
+    uint next = along == 2 ? 0 : along + 1;
+    uint after = along == 0 ? 2 : along - 1;
+    return (facing & 1) == 0 ? uint3(along, next, after) : uint3(along, after, next);
 }
 
 float3 blockAxis(uint axis)
@@ -357,7 +361,7 @@ BlockPoint cubeCorner(BlockWorld world, uint index, uint taken, bool loose)
         flip = bright.x + bright.z < bright.y + bright.w;
     }
     uint corner = flip ? (taken + 1) & 3 : taken;
-    uint3 axes = BLOCK_AXES[facing];
+    uint3 axes = blockAxes(facing);
     bool out = (facing & 1) == 0;
     // Its face is on the block's far side along a facing it faces along, on its near side against one.
     float3 p = float3(at) + blockAxis(axes.x) * (out ? 1.0 : 0.0);
@@ -397,6 +401,8 @@ BlockPoint cubeCorner(BlockWorld world, uint index, uint taken, bool loose)
 // The bits of a part quad's first and second quads' words (voxear_terrain::blocks::mesh::PART_HEAD and PART_TAIL).
 static const uint BLOCK_PART_HEAD = 1u << 24;
 static const uint BLOCK_PART_TAIL = 1u << 23;
+// And the first's for a part that moves.
+static const uint BLOCK_PART_MOVES = 1u << 23;
 
 // The six ways a block can face (voxear_terrain::blocks::shape::BlockFacing): north, east, south, west, up, down.
 float3 blockFacingWay(uint facing)
@@ -518,7 +524,7 @@ BlockPoint partPoint(BlockWorld world, uint2 head, uint2 tail, uint vertex)
     float3 axis = blockFacingWay((tail.x >> 17) & 7);
     float3 pivot = float3(tail.y & 31, (tail.y >> 5) & 31, (tail.y >> 10) & 31) * 0.5;
     uint corner = vertex;
-    uint3 axes = BLOCK_AXES[facing];
+    uint3 axes = blockAxes(facing);
     bool out = (facing & 1) == 0;
     // In sixteenths of its block, from its corner.
     float3 p = blockAxis(axes.x) * plane;

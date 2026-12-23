@@ -35,7 +35,7 @@ pub struct ShaderSet {
 impl ShaderSet {
     /// The shaders compiled into the binary at build time.
     pub fn embedded() -> Self {
-        let embedded: [(&str, &'static [u8]); 40] = [
+        let embedded: [(&str, &'static [u8]); 42] = [
             ("cull", include_bytes!(concat!(env!("OUT_DIR"), "/cull.spv"))),
             ("pyramid", include_bytes!(concat!(env!("OUT_DIR"), "/pyramid.spv"))),
             ("shadow", include_bytes!(concat!(env!("OUT_DIR"), "/shadow.spv"))),
@@ -68,6 +68,8 @@ impl ShaderSet {
             ("grass", include_bytes!(concat!(env!("OUT_DIR"), "/grass.spv"))),
             ("plant_voxels", include_bytes!(concat!(env!("OUT_DIR"), "/plant_voxels.spv"))),
             ("blocks", include_bytes!(concat!(env!("OUT_DIR"), "/blocks.spv"))),
+            ("blocks_once", include_bytes!(concat!(env!("OUT_DIR"), "/blocks_once.spv"))),
+            ("blocks_once_moving", include_bytes!(concat!(env!("OUT_DIR"), "/blocks_once_moving.spv"))),
             ("voxels", include_bytes!(concat!(env!("OUT_DIR"), "/voxels.spv"))),
             ("voxel_world", include_bytes!(concat!(env!("OUT_DIR"), "/voxel_world.spv"))),
             ("map", include_bytes!(concat!(env!("OUT_DIR"), "/map.spv"))),

@@ -5102,12 +5102,21 @@ impl View {
             && pipelines.surface_ids
             && setup.pack.as_ref().is_some_and(shader_packs::PackDraw::reads_surface_ids);
         let pack_normals = pack_normals || pack_ids;
+        // Worlds of cubes are lit once a pixel, after a depth pass that says which face each shows. A worn shader pack's
+        // surface programs light faces as they are drawn, and edges are drawn as lines.
+        let once = self.options.block_faces_once
+            && portal.is_none()
+            && !wireframe
+            && !pipelines.surface_ids
+            && setup.pack.as_ref().is_none_or(|draw| draw.worn.pack.modules.is_empty())
+            && view_blocks.as_ref().is_some_and(blocks::ViewBlocks::any_cubes);
         let depth_first = ambient_occlusion.is_some()
             || contact_shadows.is_some()
             || reflections.is_some()
             || pack_normals
             || voxel_shadows
-            || view_voxels.is_some();
+            || view_voxels.is_some()
+            || once;
         let surface = match depth_first || portal.is_some() {
             true => {
                 let usage = vk::ImageUsageFlags::COLOR_ATTACHMENT | vk::ImageUsageFlags::SAMPLED;
@@ -5123,6 +5132,14 @@ impl View {
                 let usage = vk::ImageUsageFlags::COLOR_ATTACHMENT | vk::ImageUsageFlags::SAMPLED;
                 let desc = ImageDesc::new(extent.width, extent.height, pipelines::SURFACE_ID_FORMAT, usage);
                 Some(fg.create_image(gpu, bindless, "surface ids", desc)?)
+            }
+            false => None,
+        };
+        let block_faces = match once {
+            true => {
+                let usage = vk::ImageUsageFlags::COLOR_ATTACHMENT | vk::ImageUsageFlags::SAMPLED;
+                let desc = ImageDesc::new(extent.width, extent.height, pipelines::FACE_FORMAT, usage);
+                Some(fg.create_image(gpu, bindless, "block faces", desc)?)
             }
             false => None,
         };
@@ -6063,6 +6080,7 @@ impl View {
             contact_shadows,
             surface,
             surface_ids,
+            block_faces,
             reflections,
             reflection_pyramid,
             atmosphere,

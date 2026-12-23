@@ -178,7 +178,7 @@ void groundCoverScatter(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadI
         {
             continue;
         }
-        // Looking up, a face runs along z first and x second (block_quads.slang, BLOCK_AXES).
+        // Looking up, a face runs along z first and x second (block_quads.slang, blockAxes).
         uint2 size = uint2(((first >> 15) & 31) + 1, ((first >> 20) & 31) + 1);
         if (world.surfaceCount > 0)
         {

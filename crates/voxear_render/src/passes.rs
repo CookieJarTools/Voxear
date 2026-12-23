@@ -223,6 +223,10 @@ pub struct Frame {
     /// What each pixel's surface is, written beside its normal by the depth
     /// passes, for a worn shader pack's passes that read it.
     pub surface_ids: Option<ImageId>,
+    /// Which face of a world of cubes each pixel shows, where the depth
+    /// passes write it for its light to be worked out once a pixel (see
+    /// `blocks::record_once`).
+    pub block_faces: Option<ImageId>,
     /// Screen-space reflections' image, and last frame's finished picture
     /// they read, when they are on; they need the depth drawn first too.
     pub reflections: Option<(ImageId, ImageId)>,
@@ -865,7 +869,7 @@ pub fn record(
                 crate::terrain::record_depth(fg, (pipelines, push), terrains, depth_targets);
             }
             if let Some(blocks) = &frame.blocks {
-                crate::blocks::record_depth(fg, (pipelines, push), blocks, depth_targets, false);
+                crate::blocks::record_depth(fg, (pipelines, push), blocks, depth_targets, frame.block_faces, false);
             }
             if let Some(grass) = &frame.grass {
                 crate::grass::record_depth(fg, (pipelines, push), grass, depth_targets, &pushes);
@@ -988,7 +992,11 @@ pub fn record(
         true => {
             depth_pass(fg, "Depth (late)", LIST_LATE);
             if let Some(blocks) = &frame.blocks {
-                crate::blocks::record_depth(fg, (pipelines, push), blocks, depth_targets, true);
+                crate::blocks::record_depth(fg, (pipelines, push), blocks, depth_targets, frame.block_faces, true);
+                if let Some(faces) = frame.block_faces {
+                    let textures = [fg.texture(faces), depth_texture];
+                    crate::blocks::record_surfaces(fg, (pipelines, push), blocks, depth_targets, faces, textures);
+                }
             }
             if let Some(ao) = ambient_occlusion {
                 let surface = frame.surface.expect("the depth passes' surface");
@@ -1044,9 +1052,24 @@ pub fn record(
                 let pipeline = pipelines.block_forward_on_depth;
                 let images = shading(ImageAccess::ColorAttachment);
                 let targets = (hdr, velocity, depth);
-                let both = crate::blocks::Drawn::Both;
+                let drawn = match frame.block_faces {
+                    Some(_) => crate::blocks::Drawn::Smooth,
+                    None => crate::blocks::Drawn::Both,
+                };
                 let buffers = &shading_buffers;
-                crate::blocks::record_opaque(fg, shading_push, pipeline, blocks, images, targets, buffers, both);
+                if let Some(faces) = frame.block_faces {
+                    let mut images = shading(ImageAccess::ColorAttachment);
+                    for (image, access) in &mut images {
+                        if *image == depth {
+                            *access = ImageAccess::Sampled;
+                        }
+                    }
+                    images.push((faces, ImageAccess::Sampled));
+                    let textures = [fg.texture(faces), depth_texture];
+                    let (targets, with) = ((hdr, velocity), (pipelines, shading_push));
+                    crate::blocks::record_once(fg, with, blocks, images, targets, textures, buffers);
+                }
+                crate::blocks::record_opaque(fg, shading_push, pipeline, blocks, images, targets, buffers, drawn);
             }
             if let Some(grass) = &frame.grass {
                 let pipeline = [
@@ -2009,7 +2032,7 @@ pub(crate) fn bind(ctx: &PassContext, pipeline: vk::Pipeline, bind_point: vk::Pi
     ctx.bindless.push(ctx.gpu, ctx.cmd, push);
 }
 
-fn clear_color(color: [f32; 4]) -> vk::ClearValue {
+pub(crate) fn clear_color(color: [f32; 4]) -> vk::ClearValue {
     vk::ClearValue { color: vk::ClearColorValue { float32: color } }
 }
 

@@ -475,6 +475,10 @@ pub struct ViewOptions {
     /// records of them kept there, rather than each frame on the CPU (see
     /// `foliage`). On by default; off, to compare.
     pub plants_on_gpu: bool,
+    /// Whether worlds of cubes are lit once a pixel, after a depth pass that
+    /// says which face each pixel shows (see `blocks::record_once`), rather
+    /// than face by face as they are drawn. On by default; off, to compare.
+    pub block_faces_once: bool,
     /// How the sun's shadows are drawn, whatever the scene's lighting says,
     /// as `vox render --sun-shadows` does, to compare.
     pub sun_shadows: Option<crate::SunShadows>,
@@ -509,6 +513,7 @@ impl Default for ViewOptions {
             upscaler: None,
             local_shadow_cache: true,
             plants_on_gpu: true,
+            block_faces_once: true,
             sun_shadows: None,
             lamp_shadows: None,
             cull_camera: None,

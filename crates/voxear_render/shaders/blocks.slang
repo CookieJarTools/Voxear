@@ -230,6 +230,18 @@ float3 blockSway(Frame* frame, BlockWorld world, BlockPoint b, float time)
     return far > most ? moved * (most / far) : moved;
 }
 
+// Set in both of a pixel's words that say which face it shows, so that as floats they are ordinary numbers, which every
+// GPU writes and reads bit for bit.
+static const uint BLOCK_FACE_KNOWN = 0x40000000;
+static const uint BLOCK_FACE_DEPTH = 0x3FFFFF;
+
+// The second of them: the face's world, and the upper bits of its depth, by which a pixel something else was drawn over
+// since is known.
+uint blockFaceWord(uint world, float depth)
+{
+    return BLOCK_FACE_KNOWN | (world << 22) | ((asuint(depth) >> 10) & BLOCK_FACE_DEPTH);
+}
+
 [shader("vertex")]
 VertexOut blockVertex(uint vertexId : SV_VertexID, uint runStart : SV_StartInstanceLocation)
 {
@@ -292,6 +304,33 @@ VertexOut blockVertex(uint vertexId : SV_VertexID, uint runStart : SV_StartInsta
     o.tint = 0;
     o.varying = varyingAt(push.frame, o, 0.0);
     return o;
+}
+
+// Whether the small cubes sunk into a face of a cube may be seen out through at this pixel, past an edge of the face that
+// meets the air (`edges` and `blocks` as blockCubes takes them): never further in from the edge than the ray to it runs
+// along the face on its way down to the deepest of them.
+bool blockOutlineNear(BlockWorld world, TerrainSurface drawn, float3 stands, float3 normal, uint edges, uint slot, uint extent)
+{
+    uint axis = abs(normal.x) > 0.5 ? 0 : (abs(normal.y) > 0.5 ? 1 : 2);
+    uint u = axis == 2 ? 0 : axis + 1;
+    uint v = axis == 0 ? 2 : axis - 1;
+    int3 chunk = world.origins[slot].xyz * 32;
+    // How many small cubes in from its sides toward -U, +U, -V and +V.
+    float3 place = (stands - world.corner) / world.blockSize;
+    float2 low = float2(chunk[u], chunk[v]) + float2(extent & 31, (extent >> 5) & 31);
+    float2 high = low + float2((extent >> 10) & 31, (extent >> 15) & 31) + 1.0;
+    float2 at = float2(place[u], place[v]);
+    float4 inside = float4(at.x - low.x, high.x - at.x, at.y - low.y, high.y - at.y) * world.voxels;
+    // How many the ray runs along each way before it is as deep as any small cube is sunk: grass sinks what it does not
+    // stand on by one.
+    float3 ray = -towardsEye(push.frame, stands);
+    float down = max(-dot(ray, normal), 0.05);
+    float relief = drawn.relief >= 0.0 ? drawn.relief : world.relief;
+    float deepest = clamp(round(relief), 1.0, float(BLOCK_RELIEF_DEEPEST));
+    float2 run = float2(ray[u], ray[v]) * (deepest / down);
+    float4 reached = float4(-run.x, run.x, -run.y, run.y) + 0.01;
+    bool4 open = (uint4(edges) & uint4(1, 2, 4, 8)) != 0;
+    return any(open & (reached >= inside));
 }
 
 // For a face that joins those of its block beside it, where on its surface's pictures the spot is read. The pictures
@@ -1038,6 +1077,14 @@ bool blockRingHidden(BlockWorld world, uint slot, float3 place, float2 pixel)
     return ((level & 1) == 0 ? threshold : 1.0 - threshold) >= shown;
 }
 
+// Nothing of the face is at this pixel. Lit once a pixel (blocks_once.slang), the depth pass has seen to that already.
+void blockGone()
+{
+#ifndef BLOCKS_LIT_ONCE
+    discard;
+#endif
+}
+
 // A face's own surface in place of the world's material: its pictures from the side it faces, each block's own,
 // darker where blocks close its corners in. Drawn smooth, each of its triangle's corners' kinds of ground as much as
 // the fragment is that corner's, a little sharpened, so sand meets grass over a soft edge rather than along the
@@ -1048,12 +1095,16 @@ bool terrainShading(
     normal = normalize(input.normal);
     terrainSunShare = 1.0;
     BlockWorld world = buffers()->blockWorlds[input.cluster & 0xFF];
+#ifdef BLOCKS_LIT_ONCE
+    static const bool smooth = false;
+#else
     bool smooth = (world.flags & BLOCKS_SMOOTH) != 0;
+#endif
     terrainKind = smooth ? PACK_BLOCK_SMOOTH : 0;
     uint slot = smooth ? uint(round(input.lightmapUv.x)) : (input.cluster >> 8) & 0xFFFF;
     if (blockRingHidden(world, slot, input.worldPosition - world.corner, input.position.xy))
     {
-        discard;
+        blockGone();
     }
     // The blocks closing a face's corners in shade the light from all round, as ambient occlusion does; the sun is
     // its shadow's to dim, so a sunlit floor stays sunlit up to the wall beside it.
@@ -1073,8 +1124,13 @@ bool terrainShading(
     float3 stands = input.worldPosition - input.moved;
     TerrainSpot spot;
     spot.place = stands - world.corner;
+#ifdef BLOCKS_LIT_ONCE
+    spot.dx = onceDx;
+    spot.dy = onceDy;
+#else
     spot.dx = ddx(spot.place);
     spot.dy = ddy(spot.place);
+#endif
     spot.distance = 0.0;
     TerrainLayer layer;
     if (smooth)
@@ -1145,18 +1201,22 @@ bool terrainShading(
         terrainLeafDepth = (ownMaterial.flags & MATERIAL_FOLIAGE) != 0 ? world.blockSize * BLOCK_LEAF_DEPTH : 0.0;
         if (cutoff > 0.0 && layer.base.a < cutoff)
         {
-            discard;
+            blockGone();
         }
         terrainKind |= cutoff > 0.0 ? PACK_BLOCK_CUT_OUT : 0;
     }
-    else if (((input.lod >> 8) & 3) != 0)
+    else if (loose)
     {
         // A sheet of leaves or of a vine: there only where its cells are, lit as its vertex says, matt.
         float high = spot.place.y / world.blockSize;
+#ifdef BLOCKS_LIT_ONCE
+        float4 look = blockSheetLook(world, input.lod, input.uv, onceUvDx, onceUvDy, high);
+#else
         float4 look = blockSheetLook(world, input.lod, input.uv, ddx(input.uv), ddy(input.uv), high);
+#endif
         if (look.a < 0.5)
         {
-            discard;
+            blockGone();
         }
         TerrainSurface sheet = world.surfaces[min(input.lod & 0xFF, world.surfaceCount - 1)];
         Material material = buffers()->materials[sheet.material];
@@ -1206,7 +1266,7 @@ bool terrainShading(
         // Seen through a small cube sunk at an edge that meets the air: nothing of the block is there.
         if (gone)
         {
-            discard;
+            blockGone();
         }
         // A small cube in another's shadow takes less of the sun, as a track's floor does.
         terrainTrackSun = cubes ? lerp(1.0, sunlit, shown) : 1.0;
@@ -1230,7 +1290,7 @@ bool terrainShading(
             // A quad more over a face drawn already (voxear_terrain::blocks::mesh) is there only where its fringe is.
             if (((round >> 8) & 1) != 0 && cover <= 0.0)
             {
-                discard;
+                blockGone();
             }
             if (cover > 0.0)
             {
@@ -1278,7 +1338,7 @@ bool terrainShading(
         float cutoff = material.alphaCutoff;
         if (cutoff > 0.0 && layer.base.a < cutoff)
         {
-            discard;
+            blockGone();
         }
         terrainKind |= (cutoff > 0.0 ? PACK_BLOCK_CUT_OUT : 0) | (part ? PACK_BLOCK_PART : 0) | (cubes ? PACK_BLOCK_CUBES : 0);
         // A face of leaves is lit as its sheets are, leaning up, so a crown is one soft mass; with no picture it is
@@ -1305,6 +1365,7 @@ bool terrainShading(
     metallic = layer.metallic;
     roughness = layer.roughness;
     normal = normalizeOr(layer.normal, normal);
+#ifndef BLOCKS_AT_REST
     if (!smooth && ((uint(input.uv.y + 0.5) >> 20) & 1) != 0 && ((input.lod >> 8) & 3) == 0)
     {
         // A moving part's pictures were read as it rests: its bumps turned as it is turned now.
@@ -1317,7 +1378,160 @@ bool terrainShading(
             normal = normalize(turnAbout(normal, hinge / turned, atan2(turned, dot(rested, now))));
         }
     }
+#endif
     return true;
+}
+
+// How much of surface `index` there is at the spot, 0 where its picture is clear: blockLayer's alpha alone.
+float blockAlpha(BlockWorld world, uint index, TerrainSpot spot, float3 normal)
+{
+    TerrainSurface surface = world.surfaces[min(index, world.surfaceCount - 1)];
+    Material material = buffers()->materials[surface.material];
+    uint side = abs(normal.y) > 0.5 ? 0 : (abs(normal.x) > 0.5 ? 1 : 2);
+    return material.baseColor.a * terrainColour(material, spot, side, surface.uvScale, surface.flags).a;
+}
+
+// A corner of a face for the depth pass of worlds of cubes: as blockVertex gives it, without what only its light takes.
+struct BlockFaceVertex
+{
+    float4 position : SV_Position;
+    float cuts[2] : SV_ClipDistance;
+    // Where it is from its world's corner, and from there where it stands unmoved and unswayed.
+    float3 place : TEXCOORD0;
+    float3 stands : TEXCOORD1;
+    float2 uv : TEXCOORD2;
+    nointerpolation float3 normal : NORMAL;
+    nointerpolation uint lod : TEXCOORD3;
+    nointerpolation uint cluster : TEXCOORD4;
+    // Which quad of its world's pool it is.
+    nointerpolation uint quad : TEXCOORD5;
+};
+
+[shader("vertex")]
+BlockFaceVertex blockFaceVertex(uint vertexId : SV_VertexID, uint runStart : SV_StartInstanceLocation)
+{
+    blockRunStart = runStart;
+    Frame* frame = push.frame;
+    BlockPoint b = blockPoint(vertexId);
+    BlockWorld world = buffers()->blockWorlds[push.level - 1];
+    float3 at = b.world + blockSway(frame, world, b, frame->time);
+    BlockFaceVertex o;
+    o.position = transform(frame->viewProj, float4(at, 1.0));
+    o.cuts[0] = cutAt(frame, at);
+    o.cuts[1] = clipAt(frame, at);
+    o.place = at - world.corner;
+    o.stands = b.world - b.posedBy - world.corner;
+    o.uv = b.loose != 0 ? b.across : float2(b.shade, float(b.joins | (b.part << 20)));
+    o.normal = b.normal;
+    o.lod = blockLooseWord(b);
+    o.cluster = (push.level - 1) | (b.slot << 8) | (b.edges << 24);
+    o.quad = blockRun() + vertexId / 4;
+    return o;
+}
+
+// Whether a face is there at a pixel, for the depth pass: what terrainShading finds of it, by the same steps in the
+// same order, with nothing worked out of how it looks.
+bool blockThere(BlockWorld world, BlockFaceVertex input)
+{
+    TerrainSpot spot;
+    spot.place = input.stands;
+    spot.dx = ddx(spot.place);
+    spot.dy = ddy(spot.place);
+    spot.distance = 0.0;
+    float3 stands = input.stands + world.corner;
+    float2 across = ddx(input.uv);
+    float2 along = ddy(input.uv);
+    uint slot = (input.cluster >> 8) & 0xFFFF;
+    if (blockRingHidden(world, slot, input.place, input.position.xy))
+    {
+        return false;
+    }
+    Material own = buffers()->materials[world.material];
+    if (own.alphaCutoff > 0.0 && own.baseColor.a * sampleBaseColor(own, input.uv).a < own.alphaCutoff)
+    {
+        return false;
+    }
+    if (world.surfaceCount == 0)
+    {
+        return true;
+    }
+    if (((input.lod >> 8) & 3) != 0)
+    {
+        return blockSheetLook(world, input.lod, input.uv, across, along, spot.place.y / world.blockSize).a >= 0.5;
+    }
+    uint index = input.lod & 0xFF;
+    uint round = uint(input.uv.y + 0.5);
+    uint level = (round >> 14) & 63;
+    TerrainSurface drawn = world.surfaces[min(index, world.surfaceCount - 1)];
+    Material material = buffers()->materials[drawn.material];
+    bool mixed = (drawn.flags & TERRAIN_SURFACE_MIXED) != 0;
+    bool fringe = mixed && ((round >> 8) & 1) != 0;
+    bool cutOut = material.alphaCutoff > 0.0;
+    float3 normal = ((round >> 20) & 1) != 0 ? blockFacingWay((round >> 21) & 7) : normalize(input.normal);
+    uint edges = level == 0 ? (input.cluster >> 24) & 15 : 0;
+    // Its small cubes matter where they may be seen out through past its edge, or move where a picture is read that may
+    // be clear.
+    float pixel = max(length(spot.dx), length(spot.dy)) * world.voxels;
+    bool cubes = world.voxels >= 1.0 && pixel < 0.8 * world.blockSize;
+    if (cubes && (cutOut || fringe || (edges != 0 && blockOutlineNear(world, drawn, stands, normal, edges, slot, input.lod >> 12))))
+    {
+        bool grows = (drawn.flags & TERRAIN_SURFACE_COVERED) != 0 && normal.y > 0.5 && world.cover.y > 0.0;
+        float thick = grows ? saturate(blockCoverAt(world, spot.place).a / BLOCK_MOST_COVER) : 0.0;
+        float grass = grows ? thick * BLOCK_GRASS_CUBES * blockCoverGone(world, input.place + world.corner) : 0.0;
+        uint3 faced = abs(normal.x) > 0.5 ? uint3(0, 1, 2) : (abs(normal.y) > 0.5 ? uint3(1, 2, 0) : uint3(2, 0, 1));
+        int3 chunkAt = world.origins[slot].xyz * 32;
+        uint extent = input.lod >> 12;
+        int2 first = int2(chunkAt[faced.y], chunkAt[faced.z]) + int2(extent & 31, (extent >> 5) & 31);
+        int4 spans = int4(first.x, first.x + int((extent >> 10) & 31), first.y, first.y + int((extent >> 15) & 31));
+        float3 facing;
+        float sunk, grain, shown, sunlit;
+        bool blade, gone;
+        blockCubes(world, index, stands, normal, grass, edges, spans, spot, facing, sunk, grain, shown, blade, sunlit, gone);
+        if (gone)
+        {
+            return false;
+        }
+    }
+    if (!cutOut && !fringe)
+    {
+        return true;
+    }
+    if (!mixed)
+    {
+        spot = blockJoined(world, index, spot, normal, round & 0xFF, level);
+    }
+    float alpha = cutOut ? blockAlpha(world, index, spot, normal) : 1.0;
+    if (mixed)
+    {
+        uint over = round & 0xFF;
+        uint from = (round >> 10) & 15;
+        bool corners = ((round >> 9) & 1) != 0;
+        uint sides = corners ? 0 : from;
+        uint touches = corners ? from : 0;
+        float cover = level == 0 ? blockFringe(world, over, spot, normal, sides, touches) : 0.0;
+        if (fringe && cover <= 0.0)
+        {
+            return false;
+        }
+        if (cutOut && cover > 0.0)
+        {
+            alpha = lerp(alpha, blockAlpha(world, over, blockFringeSpot(world, over, spot, normal, sides, touches), normal), cover);
+        }
+    }
+    return !cutOut || alpha >= material.alphaCutoff;
+}
+
+// The depth pass of worlds of cubes: which face each pixel shows, as floats' bits: its quad, then its world and its
+// depth's upper bits. What each pixel's surface and light are is worked out from it afterwards, once for each pixel
+// however small its triangles are (blocks_once.slang); here only whether the face is there.
+[shader("fragment")]
+float2 blockFaceFragment(BlockFaceVertex input) : SV_Target0
+{
+    if (!blockThere(buffers()->blockWorlds[input.cluster & 0xFF], input))
+    {
+        discard;
+    }
+    return asfloat(uint2(BLOCK_FACE_KNOWN | input.quad, blockFaceWord(input.cluster & 0xFF, input.position.z)));
 }
 
 struct BlockShadowOut

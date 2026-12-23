@@ -53,6 +53,16 @@ struct VertexOut
     nointerpolation uint tint : TINT;
 };
 
+#ifdef BLOCKS_LIT_ONCE
+// Lit once a pixel (blocks_once.slang), a pixel's neighbours may show other faces, so how its place in the world and on
+// its sheet change from pixel to pixel is worked out from its own; and whether those beside it show its face too, 1 or 0.
+static float3 onceDx = 0.0;
+static float3 onceDy = 0.0;
+static float2 onceUvDx = 0.0;
+static float2 onceUvDy = 0.0;
+static float onceWhole = 0.0;
+#endif
+
 struct FragmentOut
 {
     float4 color : SV_Target0;
@@ -240,6 +250,11 @@ float smoothedRoughness(Frame* frame, float3 normal, float roughness)
     float strength = frame->post.specularSmoothing;
     float3 dx = ddx(normal);
     float3 dy = ddy(normal);
+#ifdef BLOCKS_LIT_ONCE
+    // The pixels beside it may show other faces or none, whose normals say nothing of how rough this one is.
+    dx = onceWhole > 0.0 ? dx : float3(0.0);
+    dy = onceWhole > 0.0 ? dy : float3(0.0);
+#endif
     float variance = 0.5 * strength * (dot(dx, dx) + dot(dy, dy));
     float alpha = roughness * roughness;
     return sqrt(saturate(alpha + min(2.0 * variance, 0.18)));
@@ -1440,7 +1455,14 @@ float3 underwaterSunUnder(Frame* frame, float3 world, WaterOver over, out float3
     sky = exp(-absorb * depth);
     // Where its way down crossed the surface.
     float2 crossed = world.xz - bent.xz / slant * depth;
-    return exp(-absorb * depth / slant) * causticsAt(frame, crossed, depth, ddx(crossed), ddy(crossed));
+#ifdef BLOCKS_LIT_ONCE
+    float2 across = onceDx.xz + bent.xz / slant * onceDx.y;
+    float2 down = onceDy.xz + bent.xz / slant * onceDy.y;
+#else
+    float2 across = ddx(crossed);
+    float2 down = ddy(crossed);
+#endif
+    return exp(-absorb * depth / slant) * causticsAt(frame, crossed, depth, across, down);
 #endif
 }
 
@@ -1507,10 +1529,18 @@ FragmentOut shadeSurface(VertexOut input, bool frontFacing)
     Material material = buffers()->materials[input.material];
     turnToSeenSide(input, material, frontFacing);
 
-    float4 base = material.baseColor * sampleBaseColor(material, input.uv);
+#ifdef BLOCKS_LIT_ONCE
+    // A block's face has its own surface's pictures in place of its world's material's, but in a world with none; and no
+    // custom shader draws it.
+    bool pictures = buffers()->blockWorlds[input.cluster & 0xFF].surfaceCount == 0;
+    static const bool custom = false;
+#else
+    static const bool pictures = true;
     bool custom = material.shader != STANDARD_SHADER;
+#endif
+    float4 base = material.baseColor * (pictures ? sampleBaseColor(material, input.uv) : float4(1.0));
     // A custom shader's surface is cut out by its own alpha, below.
-    if (!custom && material.alphaCutoff > 0.0 && base.a < material.alphaCutoff)
+    if (pictures && !custom && material.alphaCutoff > 0.0 && base.a < material.alphaCutoff)
     {
         discard;
     }
@@ -1526,7 +1556,7 @@ FragmentOut shadeSurface(VertexOut input, bool frontFacing)
     {
         base.rgb *= instanceTint(drawnAs, material, sampleTintMask(material, input.uv));
     }
-    float4 metalRough = sampleTexture(material.metallicRoughnessTexture, input.uv);
+    float4 metalRough = pictures ? sampleTexture(material.metallicRoughnessTexture, input.uv) : float4(1.0);
     float metallic = material.metallic * metalRough.b;
     float roughness = material.roughness * metalRough.g;
 #ifdef TERRAIN_SHADING
@@ -1539,12 +1569,20 @@ FragmentOut shadeSurface(VertexOut input, bool frontFacing)
     seasonalSurface(frame, material, origin, shapeNormal(input, material), base.rgb, roughness);
     waterWetSurface(frame, input.worldPosition, shapeNormal(input, material), base.rgb, roughness);
     weatherSurface(frame, input.worldPosition, shapeNormal(input, material), base.rgb, roughness);
-    float3 emission = materialEmission(frame, material, input.material, input.uv, origin) * instanceGlow(drawnAs);
+    float3 emission = 0.0;
+    if (pictures || any(material.emissive > 0.0))
+    {
+        emission = materialEmission(frame, material, input.material, input.uv, origin) * instanceGlow(drawnAs);
+    }
     // A box model's glowing colour given a tint glows in it.
     if ((material.flags & MATERIAL_GLOW_GROUPS) != 0 && tinted(drawnAs))
     {
         emission *= instanceTint(drawnAs, material, sampleTintMask(material, input.uv));
     }
+#ifdef BLOCKS_LIT_ONCE
+    float3 normal = terrainSurfaced ? terrainNormal : surfaceNormal(input, material);
+    emission += terrainLight;
+#else
     float3 normal = surfaceNormal(input, material);
 #ifdef TERRAIN_SHADING
     normal = terrainSurfaced ? terrainNormal : normal;
@@ -1552,6 +1590,7 @@ FragmentOut shadeSurface(VertexOut input, bool frontFacing)
 #endif
     // A model's foot blended into the ground under it.
     groundBlend(frame, material, input.worldPosition, base, metallic, roughness, normal);
+#endif
     SurfaceOutput surface = materialSurface(base.rgb, base.a, normal, metallic, roughness, emission);
     if (custom)
     {

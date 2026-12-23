@@ -41,6 +41,10 @@ pub const SURFACE_FORMAT: vk::Format = vk::Format::A2B10G10R10_UNORM_PACK32;
 /// read it: its kind in the top bits and what of it below, the bits held as
 /// a float's (`depthFragment` in `shaders/occlusion.slang`), 0 for the sky.
 pub const SURFACE_ID_FORMAT: vk::Format = vk::Format::R32_SFLOAT;
+
+/// Which face of a world of blocks each pixel shows, two words held as
+/// floats' bits (`blockFaceFragment` in blocks.slang).
+pub const FACE_FORMAT: vk::Format = vk::Format::R32G32_SFLOAT;
 /// Its history, which blends a tenth of each frame in, so eight bits would
 /// stop short of the value it is heading for.
 pub const AO_HISTORY_FORMAT: vk::Format = vk::Format::R16_SFLOAT;
@@ -288,6 +292,11 @@ pub struct Pipelines {
     pub block_forward: vk::Pipeline,
     pub block_depth: vk::Pipeline,
     pub block_forward_on_depth: vk::Pipeline,
+    /// Their depth with the face each pixel shows beside it, and the pass
+    /// that then lights each pixel once (see `blocks::record_once`).
+    pub block_faces: vk::Pipeline,
+    pub block_once: [vk::Pipeline; 2],
+    pub block_once_surface: [vk::Pipeline; 2],
     /// Voxel Volumes (`shaders/voxels.slang`): the coarse rays, the depth
     /// pass and the opaque one, each a triangle over the screen writing its
     /// own depth.
@@ -539,7 +548,7 @@ impl Pipelines {
         (leave_voxel_world, progress): (bool, &mut dyn FnMut(usize, usize) -> bool),
     ) -> Result<Self> {
         let (modules, meshlets, ddgi, sizes) = Self::modules(gpu, shaders)?;
-        let later = leave_voxel_world.then_some(modules[31].handle);
+        let later = leave_voxel_world.then_some(modules[Self::voxel_world_module()].handle);
         let made = Self::make_all(
             gpu,
             layout,
@@ -553,6 +562,11 @@ impl Pipelines {
         made
     }
 
+    /// Which of [`MODULES`] is the endless Voxel Volumes'.
+    fn voxel_world_module() -> usize {
+        MODULES.iter().position(|name| *name == "voxel_world").expect("a module of its own")
+    }
+
     /// The shader modules the pipelines are made from, and how large each
     /// one's SPIR-V is: those of mesh shaders and ray queries only where the
     /// GPU has them.
@@ -560,7 +574,7 @@ impl Pipelines {
     fn modules(
         gpu: &Gpu,
         shaders: &ShaderSet,
-    ) -> Result<([ShaderModule; 36], Option<[ShaderModule; 3]>, Option<ShaderModule>, HashMap<vk::ShaderModule, usize>)>
+    ) -> Result<([ShaderModule; MODULES.len()], Option<[ShaderModule; 3]>, Option<ShaderModule>, HashMap<vk::ShaderModule, usize>)>
     {
         let mut sizes = HashMap::new();
         let mut module = |name: &str| {
@@ -569,44 +583,11 @@ impl Pipelines {
             sizes.insert(module.handle, spirv.len());
             Ok::<_, anyhow::Error>(module)
         };
-        let modules = [
-            module("cull")?,
-            module("pyramid")?,
-            module("shadow")?,
-            module("forward")?,
-            module("sky")?,
-            module("clusters")?,
-            module("post")?,
-            module("exposure")?,
-            module("ui")?,
-            module("preview")?,
-            module("debug")?,
-            module("ambient_occlusion")?,
-            module("volumetric")?,
-            module("ddgi_software")?,
-            module("glass")?,
-            module("foliage_push")?,
-            module("water")?,
-            module("particles")?,
-            module("smoke")?,
-            module("dice")?,
-            module("skinning")?,
-            module("terrain")?,
-            module("grass")?,
-            module("tracks")?,
-            module("erosion")?,
-            module("blocks")?,
-            module("particle_sim")?,
-            module("map")?,
-            module("portal")?,
-            module("probe_filter")?,
-            module("voxels")?,
-            module("voxel_world")?,
-            module("print_ghost")?,
-            module("crowd_search")?,
-            module("plant_voxels")?,
-            module("sprites")?,
-        ];
+        let mut modules = Vec::with_capacity(MODULES.len());
+        for name in MODULES {
+            modules.push(module(name)?);
+        }
+        let modules = modules.try_into().unwrap_or_else(|_| unreachable!("a module for each name"));
         // Only a GPU with mesh shaders can load their modules.
         let meshlets = match gpu.mesh_shader {
             Some(_) => Some([module("meshlet_task")?, module("meshlets")?, module("meshlet_shadow")?]),
@@ -743,6 +724,8 @@ impl Pipelines {
             tracks,
             erosion,
             blocks,
+            blocks_once,
+            blocks_once_moving,
             particle_sim,
             map,
             portal,
@@ -763,6 +746,17 @@ impl Pipelines {
                 blend,
                 ..GraphicsPipelineDesc::new(name, post, c"postVertex", entry)
             })
+        };
+        // The faces of worlds of cubes at rest, and those that move (blocks_once.slang).
+        let once_pair = |name, formats, entry| -> Result<[vk::Pipeline; 2]> {
+            let of = |module| {
+                graphics(&GraphicsPipelineDesc {
+                    color_formats: formats,
+                    cull: vk::CullModeFlags::NONE,
+                    ..GraphicsPipelineDesc::new(name, module, c"blockOnceVertex", entry)
+                })
+            };
+            Ok([of(blocks_once)?, of(blocks_once_moving)?])
         };
         let occlusion_pass = |name, entry, format: &'static [vk::Format]| {
             graphics(&GraphicsPipelineDesc {
@@ -1368,6 +1362,15 @@ impl Pipelines {
                 depth_compare: vk::CompareOp::GREATER_OR_EQUAL,
                 ..GraphicsPipelineDesc::new("Opaque (blocks)", blocks, c"blockVertex", c"fragmentMain")
             })?,
+            block_faces: graphics(&GraphicsPipelineDesc {
+                color_formats: &[FACE_FORMAT],
+                depth_format: Some(DEPTH_FORMAT),
+                depth_write: true,
+                depth_compare: vk::CompareOp::GREATER_OR_EQUAL,
+                ..GraphicsPipelineDesc::new("Depth (block faces)", blocks, c"blockFaceVertex", c"blockFaceFragment")
+            })?,
+            block_once: once_pair("Opaque (block faces)", scene_formats, c"blockOnceFragment")?,
+            block_once_surface: once_pair("Block surfaces", &[SURFACE_FORMAT], c"blockOnceSurface")?,
             voxel_coarse: maker.compute("Voxel coarse rays", voxels, c"voxelCoarse")?,
             voxel_light_cells: maker.compute("Voxel light cells", voxels, c"voxelLightCells")?,
             voxel_sun_map: maker.compute("Voxel sun map", voxels, c"voxelSunMap")?,
@@ -1988,6 +1991,11 @@ impl Pipelines {
             self.block_forward,
             self.block_depth,
             self.block_forward_on_depth,
+            self.block_faces,
+            self.block_once[0],
+            self.block_once[1],
+            self.block_once_surface[0],
+            self.block_once_surface[1],
             self.voxel_coarse,
             self.voxel_probe,
             self.voxel_depth,
@@ -2210,9 +2218,52 @@ fn mesh_pipelines(
     })
 }
 
+/// The shader modules every GPU loads, in the order [`Pipelines::make`]
+/// takes them.
+const MODULES: [&str; 38] = [
+    "cull",
+    "pyramid",
+    "shadow",
+    "forward",
+    "sky",
+    "clusters",
+    "post",
+    "exposure",
+    "ui",
+    "preview",
+    "debug",
+    "ambient_occlusion",
+    "volumetric",
+    "ddgi_software",
+    "glass",
+    "foliage_push",
+    "water",
+    "particles",
+    "smoke",
+    "dice",
+    "skinning",
+    "terrain",
+    "grass",
+    "tracks",
+    "erosion",
+    "blocks",
+    "blocks_once",
+    "blocks_once_moving",
+    "particle_sim",
+    "map",
+    "portal",
+    "probe_filter",
+    "voxels",
+    "voxel_world",
+    "print_ghost",
+    "crowd_search",
+    "plant_voxels",
+    "sprites",
+];
+
 /// The shader modules [`Pipelines::make`] makes pipelines of: every GPU's,
 /// the mesh shaders' where it has them, and ray queries' where it can trace.
-type Modules<'a> = (&'a [ShaderModule; 36], &'a Option<[ShaderModule; 3]>, &'a Option<ShaderModule>);
+type Modules<'a> = (&'a [ShaderModule; MODULES.len()], &'a Option<[ShaderModule; 3]>, &'a Option<ShaderModule>);
 
 /// What [`Pipelines::make`] asks for each pipeline: first noting each down,
 /// to make them all at once, then handing back what was made, in the order
@@ -2445,7 +2496,7 @@ mod tests {
         Pipelines::make(&noting, (&modules, &meshlets, &ddgi), FORMATS, false).unwrap();
         let Maker::Noting(_, jobs) = noting else { unreachable!("made noting") };
         let jobs: Vec<PipelineJob> =
-            jobs.into_inner().into_iter().filter(|job| job.module() == modules[31].handle).collect();
+            jobs.into_inner().into_iter().filter(|job| job.module() == modules[Pipelines::voxel_world_module()].handle).collect();
         let maker = gpu.pipeline_maker();
         let started = std::time::Instant::now();
         let took: Vec<(String, f32)> = std::thread::scope(|scope| {

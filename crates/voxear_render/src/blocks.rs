@@ -2323,6 +2323,16 @@ fn run_draws(smooth: bool, [first, count]: [u32; 2], draws: &mut Vec<BlockDraw>)
 }
 
 impl ViewBlocks {
+    /// Whether any world is drawn smooth.
+    fn any_smooth(&self) -> bool {
+        self.runs.iter().any(|&(_, smooth, _)| smooth)
+    }
+
+    /// Whether any world is drawn as cubes.
+    pub fn any_cubes(&self) -> bool {
+        self.runs.iter().any(|&(_, smooth, _)| !smooth)
+    }
+
     /// Writes every list's runs as indirect draws into the buffer `fit`
     /// gives with room for as many as they take, so a pass draws a world's
     /// list with one call however many runs it has.
@@ -2895,8 +2905,22 @@ pub(crate) fn draw_lamp_runs(ctx: &PassContext, view: &ViewBlocks, push: &Push, 
 /// list `from`, which may be another list drawn as `list` is, as the late
 /// list is drawn as the early one.
 fn draw_runs_from(ctx: &PassContext, view: &ViewBlocks, push: &Push, (from, list): (u32, u32)) {
-    for (world, (number, _, _)) in view.runs.iter().enumerate() {
-        view.draw_list(ctx, &Push { list, level: number + 1, ..*push }, world, from);
+    draw_worlds(ctx, view, push, (from, list), |_| true);
+}
+
+/// As `draw_runs_from`, of the worlds `drawn` takes by whether they are
+/// drawn smooth.
+fn draw_worlds(
+    ctx: &PassContext,
+    view: &ViewBlocks,
+    push: &Push,
+    (from, list): (u32, u32),
+    drawn: impl Fn(bool) -> bool,
+) {
+    for (world, &(number, smooth, _)) in view.runs.iter().enumerate() {
+        if drawn(smooth) {
+            view.draw_list(ctx, &Push { list, level: number + 1, ..*push }, world, from);
+        }
     }
 }
 
@@ -3006,31 +3030,107 @@ pub(crate) fn record_depth(
     (pipelines, push): (Pipelines, Push),
     view: &ViewBlocks,
     targets: crate::passes::DepthTargets,
+    faces: Option<ImageId>,
     late: bool,
 ) {
     let list = if late { BLOCK_LATE } else { LIST_EARLY };
-    if !draws(view, list) {
+    // The first clears the faces, whether or not it draws any.
+    if !draws(view, list) && (late || faces.is_none()) {
         return;
     }
     let reads = draw_reads(view);
     let view = view.clone();
     let name = if late { "Depth (blocks, late)" } else { "Depth (blocks)" };
-    fg.add_pass(name, &targets.images(), &reads, move |ctx| {
+    let mut images = targets.images();
+    images.extend(faces.map(|faces| (faces, ImageAccess::ColorAttachment)));
+    fg.add_pass(name, &images, &reads, move |ctx| {
+        if let Some(faces) = faces {
+            let clear = (!late).then(|| crate::passes::clear_color([0.0; 4]));
+            let color = attachment(ctx.view(faces), vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL, clear);
+            let depth = targets.depth_attachment(ctx, false);
+            begin_rendering(ctx, ctx.extent(targets.depth), &[color], Some(&depth));
+            bind(ctx, pipelines.block_faces, vk::PipelineBindPoint::GRAPHICS, &push);
+            draw_worlds(ctx, &view, &push, (list, LIST_EARLY), |smooth| !smooth);
+            unsafe { ctx.gpu.device.cmd_end_rendering(ctx.cmd) };
+            if !view.any_smooth() {
+                return;
+            }
+        }
         targets.begin(ctx);
         bind(ctx, pipelines.block_depth, vk::PipelineBindPoint::GRAPHICS, &push);
-        draw_runs_from(ctx, &view, &push, (list, LIST_EARLY));
+        draw_worlds(ctx, &view, &push, (list, LIST_EARLY), |smooth| smooth || faces.is_none());
+        unsafe { ctx.gpu.device.cmd_end_rendering(ctx.cmd) };
+    });
+}
+
+/// Draws over the whole picture with each of `pipelines`: that of the faces
+/// at rest, and that of the few that move.
+fn once(ctx: &PassContext, pipelines: [vk::Pipeline; 2], push: &Push) {
+    for pipeline in pipelines {
+        bind(ctx, pipeline, vk::PipelineBindPoint::GRAPHICS, push);
+        unsafe { ctx.gpu.device.cmd_draw(ctx.cmd, 3, 1, 0, 0) };
+    }
+}
+
+/// **Block surfaces**: the normal and roughness of each pixel `faces` says
+/// shows a face of a world of cubes, over what the depth passes wrote of
+/// everything else; `textures` are the faces' and the depth's.
+pub(crate) fn record_surfaces(
+    fg: &mut FrameGraph<'_>,
+    (pipelines, push): (Pipelines, Push),
+    view: &ViewBlocks,
+    targets: crate::passes::DepthTargets,
+    faces: ImageId,
+    textures: [voxear_rhi::TextureId; 2],
+) {
+    let reads: Vec<_> = view.pools.iter().map(|&id| (id, BufferAccess::ShaderRead)).collect();
+    let push = Push { output: 0, textures: [textures[0].0, textures[1].0, 0, 0], ..push };
+    let images = [
+        (faces, ImageAccess::Sampled),
+        (targets.depth, ImageAccess::Sampled),
+        (targets.surface, ImageAccess::ColorAttachment),
+    ];
+    fg.add_pass("Block surfaces", &images, &reads, move |ctx| {
+        begin_rendering(ctx, ctx.extent(targets.surface), &targets.colors(ctx, false), None);
+        once(ctx, pipelines.block_once_surface, &push);
+        unsafe { ctx.gpu.device.cmd_end_rendering(ctx.cmd) };
+    });
+}
+
+/// **Opaque (block faces)**: each pixel `faces` says shows a face of a world
+/// of cubes, lit once, over what the opaque passes drew; `textures` are the
+/// faces' and the depth's. Worlds drawn smooth are left to `record_opaque`.
+pub(crate) fn record_once(
+    fg: &mut FrameGraph<'_>,
+    (pipelines, push): (Pipelines, Push),
+    view: &ViewBlocks,
+    images: Vec<(ImageId, ImageAccess)>,
+    (hdr, velocity): (ImageId, ImageId),
+    textures: [voxear_rhi::TextureId; 2],
+    buffers: &[(BufferId, BufferAccess)],
+) {
+    let mut reads: Vec<_> = buffers.to_vec();
+    reads.extend(view.pools.iter().map(|&id| (id, BufferAccess::ShaderRead)));
+    let push = Push { output: 0, textures: [textures[0].0, textures[1].0, 0, 0], ..push };
+    fg.add_pass("Opaque (block faces)", &images, &reads, move |ctx| {
+        let layout = vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL;
+        let color = [attachment(ctx.view(hdr), layout, None), attachment(ctx.view(velocity), layout, None)];
+        begin_rendering(ctx, ctx.extent(hdr), &color, None);
+        once(ctx, pipelines.block_once, &push);
         unsafe { ctx.gpu.device.cmd_end_rendering(ctx.cmd) };
     });
 }
 
 /// Which of the camera's lists an opaque pass of blocks draws: those near
 /// it, those past them the late cull kept, or both, as a pass over the
-/// depth passes' depth does.
+/// depth passes' depth does; or both of worlds drawn smooth alone, where
+/// `record_once` lights the rest.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Drawn {
     Early,
     Late,
     Both,
+    Smooth,
 }
 
 /// **Opaque (blocks)**: the faces in view shaded, over what the opaque
@@ -3050,9 +3150,10 @@ pub(crate) fn record_opaque(
     let lists: &[u32] = match drawn {
         Drawn::Early => &[LIST_EARLY],
         Drawn::Late => &[BLOCK_LATE],
-        Drawn::Both => &[LIST_EARLY, BLOCK_LATE],
+        Drawn::Both | Drawn::Smooth => &[LIST_EARLY, BLOCK_LATE],
     };
-    if !lists.iter().any(|&list| draws(view, list)) {
+    let smooth_only = drawn == Drawn::Smooth;
+    if !lists.iter().any(|&list| draws(view, list)) || (smooth_only && !view.any_smooth()) {
         return;
     }
     let mut reads: Vec<_> = buffers.to_vec();
@@ -3066,7 +3167,7 @@ pub(crate) fn record_opaque(
         begin_rendering(ctx, ctx.extent(hdr), &color, Some(&target));
         bind(ctx, pipeline, vk::PipelineBindPoint::GRAPHICS, &push);
         for &list in lists {
-            draw_runs_from(ctx, &view, &push, (list, LIST_EARLY));
+            draw_worlds(ctx, &view, &push, (list, LIST_EARLY), |smooth| smooth || !smooth_only);
         }
         unsafe { ctx.gpu.device.cmd_end_rendering(ctx.cmd) };
     });

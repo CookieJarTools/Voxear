@@ -62,8 +62,15 @@ DepthOut depthSurface(VertexOut input, bool frontFacing)
     ditherLodFade(input);
     Material material = buffers()->materials[input.material];
     turnToSeenSide(input, material, frontFacing);
+#ifdef BLOCKS_LIT_ONCE
+    // A block's face, as shadeSurface takes it: its own surface's pictures, but in a world with none, and no custom shader.
+    bool pictures = buffers()->blockWorlds[input.cluster & 0xFF].surfaceCount == 0;
+    static const bool custom = false;
+#else
+    static const bool pictures = true;
     bool custom = material.shader != STANDARD_SHADER;
-    if (material.alphaCutoff > 0.0 && !custom)
+#endif
+    if (pictures && material.alphaCutoff > 0.0 && !custom)
     {
         float alpha = material.baseColor.a * sampleBaseColor(material, input.uv).a;
         if (alpha < material.alphaCutoff)
@@ -71,7 +78,7 @@ DepthOut depthSurface(VertexOut input, bool frontFacing)
             discard;
         }
     }
-    float roughness = material.roughness * sampleTexture(material.metallicRoughnessTexture, input.uv).g;
+    float roughness = material.roughness * (pictures ? sampleTexture(material.metallicRoughnessTexture, input.uv).g : 1.0);
     // Wet or snowy plants are as rough as the opaque passes shade them.
     float3 albedo = material.baseColor.rgb;
 #ifdef TERRAIN_SHADING
@@ -85,9 +92,13 @@ DepthOut depthSurface(VertexOut input, bool frontFacing)
 #endif
     float3 origin = buffers()->instances[input.instance].model.c3.xyz;
     seasonalSurface(push.frame, material, origin, shapeNormal(input, material), albedo, roughness);
+#ifdef BLOCKS_LIT_ONCE
+    float3 normal = terrainSurfaced ? terrainNormal : surfaceNormal(input, material);
+#else
     float3 normal = surfaceNormal(input, material);
 #ifdef TERRAIN_SHADING
     normal = terrainSurfaced ? terrainNormal : normal;
+#endif
 #endif
     // A custom shader's surface, cut out and as rough as shading has it.
     if (custom)

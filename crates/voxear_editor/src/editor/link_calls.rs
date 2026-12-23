@@ -835,6 +835,9 @@ impl Editor {
             "asset.rename" | "asset.move" | "asset.duplicate" | "asset.delete" => self.asset_file(call, args, renderer),
             "box_model.sheet_save" | "box_model.sheet_load" => self.box_model_sheet(call, args, renderer),
             "box_model.glow" => self.box_model_glow(args, renderer),
+            "box_model.bones" => self.box_model_bones(args),
+            "box_model.rig" => self.box_model_rig(args, renderer),
+            "box_model.model_contents" => self.box_model_model_contents(args),
             "box_model.make_from_model" => self.box_model_make_from_model(args, renderer),
             "particles.bake_flipbook" => self.particles_bake_flipbook(args, renderer),
             "particles.emit" => self.particles_emit(args),
@@ -2291,6 +2294,7 @@ impl Editor {
         }
         let (_, picture, _) = link::resolve_project_asset(&self.game, need(args, "picture")?)?;
         model.sheet = self.read_sheet_picture(&picture).map_err(failed)?;
+        model.changed_by_hand();
         let size = [model.sheet.width, model.sheet.height];
         self.save_box_model(&path, &model, renderer);
         // The Model window, open on it, shows it as saved.
@@ -2322,6 +2326,7 @@ impl Editor {
         let mut model = voxear_render::BoxModel::parse(&text).map_err(failed)?;
         let glow = voxear_render::BoxGlow { strength, glow: motion, speed };
         model.set_glow_of([r, g, b, 255], Some(glow));
+        model.changed_by_hand();
         self.save_box_model(&path, &model, renderer);
         self.model_file_changed(&path);
         let glows: Vec<Json> = model

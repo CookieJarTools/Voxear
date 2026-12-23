@@ -4932,6 +4932,18 @@ DockSpace .resizable-columns > .split-divider:active > .split-handle {
     border-color: var(--vx-text);
 }
 
+.model-rig-swatch:hover {
+    border-color: var(--vx-line);
+}
+
+/* The bone cubes are given to: as wide for a short name as a long one, so the bar keeps still. */
+.model-rig-bone {
+    width: 120px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
 .model-swatch-own {
     width: 22px;
     height: 22px;
@@ -5248,4 +5260,34 @@ DockSpace .resizable-columns > .split-divider:active > .split-handle {
 
 .vector.axes > .checkbox.axis-z > .toggle-label {
     color: var(--vx-z);
+}
+
+/* The Box Maker window: the Inspector's sections, with room for longer
+   labels, no wider than its fields are read across. */
+.box-make {
+    max-width: 640px;
+}
+
+.box-make .prop {
+    grid-template-columns: 120px minmax(0px, 1fr);
+}
+
+.box-make .prop.no-label {
+    grid-template-columns: minmax(0px, 1fr);
+}
+
+.box-make .prop-value > .box-make-use {
+    width: 92px;
+    flex-shrink: 0;
+}
+
+/* A mesh the model's file hides. */
+.box-make-hidden > .prop-label {
+    font-style: italic;
+}
+
+.box-make-status {
+    padding-top: 6px;
+    color: var(--vx-muted);
+    font-size: 11px;
 }

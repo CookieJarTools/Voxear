@@ -53,6 +53,7 @@ mod look_shader_inspector;
 mod shader_pack_inspector;
 mod attributes;
 pub mod audio_panel;
+pub mod box_model_window;
 mod build_window;
 pub mod code_editor;
 mod collection;

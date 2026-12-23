@@ -1391,6 +1391,29 @@ fn a_tool_makes_a_box_model_of_cubes_from_a_rigged_model_with_its_clips_and_thos
     assert_eq!(voxear_render::BoxModel::parse(&text).unwrap().clips.len(), 1);
     let wrong = json!({ "model": "Models/Bar.boxmodel" });
     assert!(ask(&mut editor, &mut renderer, "box_model.make_from_model", wrong).is_err(), "a box model already");
+
+    // The body's upper end given to the leg by a call, saved, and said to be changed by hand.
+    let listed = done(&mut editor, &mut renderer, "box_model.bones", json!({ "asset": "Models/Bar.boxmodel" }));
+    assert_eq!(listed["bones"][1]["name"], "Leg", "{listed}");
+    assert_eq!((&listed["bones"][1]["parent"], &listed["bones"][1]["idle"]), (&json!("Body"), &json!(false)));
+    let stroke = json!({ "asset": "Models/Bar.boxmodel", "at": [0, 1, 0], "reach": 0.2, "bone": "Leg" });
+    assert_eq!(done(&mut editor, &mut renderer, "box_model.rig", stroke.clone())["changed"], true);
+    assert_eq!(done(&mut editor, &mut renderer, "box_model.rig", stroke)["changed"], false, "the leg's already");
+    let wrong = json!({ "asset": "Models/Bar.boxmodel", "at": [0, 1, 0], "reach": 0.2, "bone": "Wing" });
+    assert!(ask(&mut editor, &mut renderer, "box_model.rig", wrong).is_err(), "no such bone");
+    // Made again as it was made, but for what is given; not over what was changed by hand unless told to.
+    let again = json!({
+        "model": "Models/Bar.gltf",
+        "again": true,
+        "bones": [{ "bone": "Leg", "name": "Shin", "role": "Tail" }],
+    });
+    let refused = ask(&mut editor, &mut renderer, "box_model.make_from_model", again.clone());
+    assert!(refused.is_err(), "changed by hand");
+    let mut again = again;
+    again["replace"] = json!(true);
+    let made = done(&mut editor, &mut renderer, "box_model.make_from_model", again);
+    assert_eq!(made["cubes_per_metre"].as_f64().map(f64::round), Some(16.0), "as coarse as it was: {made}");
+    assert!(made["roles"].as_array().unwrap().contains(&json!({ "bone": "Shin", "role": "Tail" })), "{made}");
 }
 
 #[test]

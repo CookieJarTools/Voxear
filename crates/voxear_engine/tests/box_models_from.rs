@@ -7,7 +7,7 @@ use voxear_engine::{
     Content, Engine, Levels,
     box_models_from::{self, BoxModelSource},
 };
-use voxear_render::{BoneRole, BoxModel, Pose, WornItem};
+use voxear_render::{BoneChange, BoneRole, BoxModel, MeshOnBone, Pose, WornItem, WornOn};
 use voxear_scene::Name;
 
 #[path = "support/skinned_bar.rs"]
@@ -126,7 +126,7 @@ fn a_mesh_of_its_own_is_left_out_or_made_an_item_worn_on_the_same_bones() {
     let without = box_models_from::make(&content, &BoxModelSource { settings, ..source.clone() }).unwrap();
     assert!(cubes(&without.model) < cubes(&both.model));
 
-    source.settings.items = vec![WornItem { name: "Hat".into(), meshes: vec!["Hat".into()] }];
+    source.settings.items = vec![WornItem { name: "Hat".into(), meshes: vec!["Hat".into()], ..WornItem::default() }];
     let made = box_models_from::make(&content, &source).unwrap();
     assert_eq!(cubes(&made.model), cubes(&without.model), "the bar as it is without it");
     let (name, hat) = &made.items[0];
@@ -144,6 +144,57 @@ fn a_mesh_of_its_own_is_left_out_or_made_an_item_worn_on_the_same_bones() {
     for (own, body) in worn.rest_matrices().iter().zip(made.model.rest_matrices()) {
         assert!(own.abs_diff_eq(body, 1e-4));
     }
+}
+
+#[test]
+fn an_item_from_another_file_goes_on_the_bones_of_its_names_or_on_one_bone() {
+    // The bar's own file again is a sleeve on the same bones; without its skin it is a thing at its own origin.
+    let dir = project();
+    let (gltf, _) = skinned_bar::bar();
+    std::fs::write(dir.path().join("Models/Sleeve.gltf"), &gltf).unwrap();
+    let still = gltf.replace("\"mesh\": 0, \"skin\": 0", "\"mesh\": 0, \"scale\": [0.5, 0.5, 0.5]");
+    assert_ne!(still, gltf);
+    std::fs::write(dir.path().join("Models/Horn.gltf"), &still).unwrap();
+    let content = Content::open(dir.path()).unwrap();
+    let guid = |path: &str| content.db().guid_of(path).unwrap().to_string();
+    let mut source = BoxModelSource { model: guid("Models/Bar.gltf"), ..BoxModelSource::default() };
+    let sleeve = WornItem { name: "Sleeve".into(), file: Some(guid("Models/Sleeve.gltf")), ..WornItem::default() };
+    let on = WornOn { bone: "Body".into(), position: [0.0, 0.5, 0.0], ..WornOn::default() };
+    let horn =
+        WornItem { name: "Horn".into(), file: Some(guid("Models/Horn.gltf")), on: Some(on), ..WornItem::default() };
+    let alone = box_models_from::make(&content, &source).unwrap().model;
+    source.settings.items = vec![sleeve.clone(), horn.clone()];
+    let made = box_models_from::make(&content, &source).unwrap();
+    assert_eq!(made.model.boxes().count(), alone.boxes().count(), "the bar as it was");
+    let height = |model: &BoxModel| {
+        let mesh = model.mesh_posed(&model.rest_matrices());
+        let heights = mesh.vertices.iter().map(|vertex| vertex.position[1]);
+        (heights.clone().fold(f32::MAX, f32::min), heights.fold(f32::MIN, f32::max))
+    };
+    let [(_, sleeve_made), (_, horn_made)] = &made.items[..] else { panic!("two items") };
+    let near = |a: f32, b: f32| (a - b).abs() < 0.05;
+    let (low, high) = height(sleeve_made);
+    assert!(near(low, 0.0) && near(high, 1.0), "over the bar: {low} to {high}");
+    assert!(sleeve_made.bones.iter().filter(|bone| !bone.boxes.is_empty()).count() > 1, "bends as the bar does");
+    // Body is half way up, and the horn half a metre above that and half a metre long.
+    let (low, high) = height(horn_made);
+    assert!(near(low, 1.0) && near(high, 1.5), "on top of the bar: {low} to {high}");
+    let worn: Vec<&str> =
+        horn_made.bones.iter().filter(|bone| !bone.boxes.is_empty()).map(|bone| bone.name.as_str()).collect();
+    assert_eq!(worn, ["Body"], "whole with its bone");
+    let refused = |item: WornItem| {
+        let mut source = source.clone();
+        source.settings.items = vec![sleeve.clone(), item];
+        format!("{:#}", box_models_from::make(&content, &source).err().expect("refused"))
+    };
+    let nowhere = WornOn { bone: "Tail".into(), ..WornOn::default() };
+    assert!(refused(WornItem { on: Some(nowhere), ..horn.clone() }).ends_with("no bone called Tail"));
+    assert!(refused(WornItem { name: "Sleeve".into(), ..horn }).ends_with("two items are called Sleeve"));
+    let has = box_models_from::contents_of(&content, "Models/Bar.gltf").unwrap();
+    let bones: Vec<_> = has.bones.iter().map(|bone| (bone.name.as_str(), bone.parent, bone.role)).collect();
+    assert_eq!(bones, [("Body", None, BoneRole::Body), ("Leg", Some(0), BoneRole::Leg)]);
+    assert_eq!(has.clips, 1);
+    assert_eq!(has.meshes.iter().map(|mesh| (mesh.name.as_str(), mesh.hidden)).collect::<Vec<_>>(), [("Bar", false)]);
 }
 
 #[test]
@@ -169,4 +220,63 @@ fn cubes_that_stretch_keep_the_weights_of_the_skin_and_come_back_from_the_file()
     box_models_from::write_made(&mut content, "Models/Bar.boxmodel", &made).unwrap();
     let text = std::fs::read_to_string(dir.path().join("Models/Bar.boxmodel")).unwrap();
     assert_eq!(bends(&BoxModel::parse(&text).unwrap()), bends(&made.model));
+}
+
+#[test]
+fn bones_are_merged_renamed_and_moved_the_clips_moving_the_skin_as_before_and_the_model_knows_what_made_it() {
+    let dir = project();
+    let mut content = Content::open(dir.path()).unwrap();
+    let guid = content.db().guid_of("Models/Bar.gltf").unwrap();
+    let mut source = BoxModelSource { model: guid.to_string(), ..BoxModelSource::default() };
+    let usual = box_models_from::make(&content, &source).unwrap().model;
+    let leg = |name: &str, moved| BoneChange {
+        bone: "Leg".into(),
+        name: Some(name.into()),
+        role: Some(BoneRole::Tail),
+        moved,
+        ..BoneChange::default()
+    };
+    // Where the lowest skin is at the end of the Kick.
+    let ends = |model: &BoxModel| {
+        let clip = &model.clips[0];
+        let bones = model.clip_matrices(clip, clip.length);
+        let mesh = model.mesh_posed(&bones);
+        let all = mesh.vertices.iter().map(|vertex| Vec3::from(vertex.position));
+        all.fold((Vec3::MAX, Vec3::MIN), |(low, high), at| (low.min(at), high.max(at)))
+    };
+    source.settings.bones = vec![leg("Shin", [0.0, 0.25, 0.0])];
+    let made = box_models_from::make(&content, &source).unwrap().model;
+    let shin = made.find_bone("Shin").expect("renamed");
+    assert!(made.find_bone("Leg").is_none());
+    assert_eq!(made.bones[shin].role, BoneRole::Tail);
+    assert!((made.bones[shin].pivot.y - 8.0).abs() < 0.1, "a quarter of a metre up: {}", made.bones[shin].pivot);
+    assert_eq!(made.clips[0].tracks[0].bone, "Shin");
+    let ((low, high), (was_low, was_high)) = (ends(&made), ends(&usual));
+    assert!((low - was_low).length() < 0.01 && (high - was_high).length() < 0.01, "{low} {high}, {was_low} {was_high}");
+
+    // Merged into the body, nothing is left for the clip to move.
+    source.settings.bones = vec![BoneChange { bone: "Leg".into(), into: Some("Body".into()), ..BoneChange::default() }];
+    let merged = box_models_from::make(&content, &source).unwrap();
+    assert_eq!(merged.model.bones.iter().map(|bone| bone.name.as_str()).collect::<Vec<_>>(), ["Body"]);
+    assert!(merged.model.clips.iter().all(|clip| clip.tracks.iter().all(|track| track.bone == "Body")));
+
+    // The file says what made it, and whether it was changed by hand since.
+    box_models_from::write_made(&mut content, "Models/Bar.boxmodel", &merged).unwrap();
+    let kept = box_models_from::made_from(&content, "Models/Bar.boxmodel").expect("kept with it");
+    assert_eq!((kept.changed, &kept.source), (false, &source));
+    let changed = || box_models_from::changed_by_hand(&content, "Models/Bar.boxmodel", &source);
+    assert!(changed().is_empty());
+    let mut model = merged.model.clone();
+    model.changed_by_hand();
+    std::fs::write(dir.path().join("Models/Bar.boxmodel"), model.to_text()).unwrap();
+    assert_eq!(changed(), ["Models/Bar.boxmodel"]);
+    assert_eq!(box_models_from::item_path("Models/Bar.boxmodel", "Hat"), "Models/Bar Hat.boxmodel");
+    assert_eq!(box_models_from::body_path("Models/Bar Hat.boxmodel", "Hat").as_deref(), Some("Models/Bar.boxmodel"));
+
+    // A mesh put whole on one bone goes only with that bone.
+    source.settings.bones = Vec::new();
+    source.settings.on_bones = vec![MeshOnBone { mesh: "Bar".into(), bone: "Body".into() }];
+    let whole = box_models_from::make(&content, &source).unwrap().model;
+    let (low, high) = ends(&whole);
+    assert!((high.y - low.y - 1.0).abs() < 0.05, "standing straight through its kick: {low} {high}");
 }

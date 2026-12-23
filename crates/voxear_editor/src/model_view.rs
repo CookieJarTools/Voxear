@@ -15,8 +15,8 @@
 
 use voxear_core::math::{Mat4, Vec2, Vec3};
 use voxear_render::{
-    BoxHit, BoxModel, Face, MAX_VIEW_SIZE, MaterialDesc, MaterialHandle, MeshData, MeshHandle, PreviewCamera, PreviewId,
-    PreviewOptions, PreviewPart, Renderer, TextureId, TextureSource, Vertex,
+    BoxHit, BoxModel, Face, MAX_VIEW_SIZE, MaterialDesc, MaterialHandle, MeshData, MeshHandle, PosedCubes,
+    PreviewCamera, PreviewId, PreviewOptions, PreviewPart, Renderer, TextureId, TextureSource, Vertex,
 };
 use voxear_ui::{Color, ImageRef, NodeId, Shape, Style, Ui};
 
@@ -90,6 +90,9 @@ pub enum ViewEvent {
     PaintEnded,
     /// A stroke of sculpting met this cube of a box, by this face of it.
     Sculpt(BoxHit),
+    /// A stroke of rigging met this cube, or this box of a model's that has
+    /// none, as the model stands posed.
+    Rig(BoxHit),
 }
 
 /// What a press on the model does.
@@ -110,6 +113,9 @@ pub enum ViewMode {
     /// A click picks the bone of the box under it, and handles round the
     /// bone picked turn it, as it stands posed.
     Pose,
+    /// A press on the model gives the cubes round the one under it to a
+    /// bone, as it stands posed; `reach` is how far round, in pixels.
+    Rig { reach: u32 },
 }
 
 /// Where the camera is: going round `target`, `distance` metres from it.
@@ -206,6 +212,10 @@ pub struct ModelView {
     stroke: Option<Vec2>,
     /// Where each bone is while the model is shown posed, in its space.
     posed: Option<Vec<Mat4>>,
+    /// Rigging, the model's cubes as they stood when the stroke that goes
+    /// on began, or as they stand between strokes, and the last one met.
+    cubes: Option<PosedCubes>,
+    met: Option<(usize, usize, Option<[u32; 3]>)>,
     dark: bool,
     /// Asked to draw again, as when the model or the camera changed.
     stale: bool,
@@ -238,6 +248,8 @@ impl ModelView {
             dragging: None,
             stroke: None,
             posed: None,
+            cubes: None,
+            met: None,
             dark: true,
             stale: true,
         }
@@ -287,6 +299,9 @@ impl ModelView {
             renderer.free_texture(texture);
         }
         (self.stale, self.posed) = (true, None);
+        if self.stroke.is_none() {
+            self.cubes = None;
+        }
         // Drawn as it stands, with nothing posing it: no skin is needed.
         let data = MeshData { skin: Vec::new(), ..model.mesh() };
         if data.indices.is_empty() {
@@ -333,9 +348,14 @@ impl ModelView {
         let handled = picked.filter(|_| matches!(mode, ViewMode::Shape | ViewMode::Pose));
         // Where the bones are: as last posed, while a pose is what is shown.
         let bones = match (mode, &self.posed) {
-            (ViewMode::Pose, Some(posed)) if posed.len() == model.bones.len() => posed.clone(),
+            (ViewMode::Pose | ViewMode::Rig { .. }, Some(posed)) if posed.len() == model.bones.len() => posed.clone(),
             _ => model.rest_matrices(),
         };
+        if !matches!(mode, ViewMode::Rig { .. }) {
+            self.cubes = None;
+        } else if self.cubes.is_none() {
+            self.cubes = Some(model.posed_cubes(&bones));
+        }
         let [_, _, width, height] = ui.rect(self.frame);
         if width < 1.0 || height < 1.0 {
             return Vec::new();
@@ -383,6 +403,12 @@ impl ModelView {
                         });
                     }
                 }
+            }
+        }
+        if let (ViewMode::Rig { reach }, Some(pointer), Some(cubes)) = (mode, self.pointer_in(ui), &self.cubes) {
+            let (origin, direction) = seen.ray(pointer);
+            if let Some(hit) = cubes.pick(origin, direction) {
+                drawn.extend(brush(hit.point, reach as f32 * model.pixel_size(), &seen));
             }
         }
         ui.set_shapes(self.overlay, drawn);
@@ -476,7 +502,7 @@ impl ModelView {
             }
             // A press on the model, painting, begins a stroke.
             (true, Some(_), Some(local))
-                if matches!(mode, ViewMode::Paint { .. } | ViewMode::Sculpt { .. })
+                if matches!(mode, ViewMode::Paint { .. } | ViewMode::Sculpt { .. } | ViewMode::Rig { .. })
                     && self.dab(model, seen, local, mode, &mut events) =>
             {
                 self.stroke = Some(local);
@@ -527,7 +553,10 @@ impl ModelView {
                 }
                 let turned = self.press.take().is_some_and(|press| press.moved);
                 let stroked = self.stroke.take().is_some();
+                self.met = None;
                 if stroked {
+                    // Met from now on as the stroke left them.
+                    self.cubes = None;
                     events.push(ViewEvent::PaintEnded);
                 }
                 if let (true, false, false, false, Some(local)) =
@@ -546,7 +575,7 @@ impl ModelView {
                             events.push(ViewEvent::Pick(hit.map(|hit| Picked::Bone(hit.bone))));
                         }
                         // A press made and let go between two frames paints its pixel all the same.
-                        ViewMode::Paint { .. } | ViewMode::Sculpt { .. } => {
+                        ViewMode::Paint { .. } | ViewMode::Sculpt { .. } | ViewMode::Rig { .. } => {
                             if self.dab(model, seen, local, mode, &mut events) {
                                 events.push(ViewEvent::PaintEnded);
                             }
@@ -561,9 +590,19 @@ impl ModelView {
     /// Paints the pixel of the model under a point of the view, and with
     /// the mode's mirror the one across the body from it. False where the
     /// point is off the model.
-    fn dab(&self, model: &BoxModel, seen: &Seen, at: Vec2, mode: ViewMode, events: &mut Vec<ViewEvent>) -> bool {
-        let bones = model.rest_matrices();
+    fn dab(&mut self, model: &BoxModel, seen: &Seen, at: Vec2, mode: ViewMode, events: &mut Vec<ViewEvent>) -> bool {
         let (origin, direction) = seen.ray(at);
+        if matches!(mode, ViewMode::Rig { .. }) {
+            let Some(hit) = self.cubes.as_ref().and_then(|cubes| cubes.pick(origin, direction)) else { return false };
+            // A cube is said once as the pointer rests on it.
+            let met = Some((hit.bone, hit.index, hit.cell));
+            if self.met != met {
+                self.met = met;
+                events.push(ViewEvent::Rig(hit));
+            }
+            return true;
+        }
+        let bones = model.rest_matrices();
         let Some(hit) = model.pick(&bones, origin, direction) else { return false };
         let across = Vec3::new(-1.0, 1.0, 1.0);
         let mirrored = matches!(mode, ViewMode::Paint { mirror: true, .. } | ViewMode::Sculpt { mirror: true })
@@ -599,6 +638,10 @@ impl ModelView {
             self.model_changed(renderer, model);
         }
         self.posed = Some(bones.to_vec());
+        // A stroke that goes on meets the cubes as it found them.
+        if self.stroke.is_none() {
+            self.cubes = None;
+        }
         let Some((mesh, texture, material)) = self.drawn else { return };
         let data = MeshData { skin: Vec::new(), ..model.mesh_posed(bones) };
         if data.indices.is_empty() {
@@ -959,6 +1002,21 @@ fn shapes(
         shapes.push(Shape::Circle { center: line.end.to_array(), radius, fill: color, border: ring });
     }
     shapes
+}
+
+/// The ring round what a stroke of rigging reaches, `reach` metres from
+/// `middle`, as it is seen.
+fn brush(middle: Vec3, reach: f32, seen: &Seen) -> Vec<Shape> {
+    let (_, right, up) = seen.camera.axes();
+    let round = |step: usize| {
+        let (sin, cos) = (step as f32 / 32.0 * std::f32::consts::TAU).sin_cos();
+        seen.project(middle + (right * cos + up * sin) * reach)
+    };
+    let line = |step| Some((round(step)?, round(step + 1)?));
+    let lines = (0..32).filter_map(line);
+    lines
+        .map(|(from, to)| Shape::Line { from: from.to_array(), to: to.to_array(), width: 1.5, color: Color::WHITE })
+        .collect()
 }
 
 #[cfg(test)]

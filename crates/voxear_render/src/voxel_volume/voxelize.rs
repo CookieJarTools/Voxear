@@ -11,7 +11,7 @@
 
 use std::collections::HashMap;
 
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 use voxear_core::math::{Mat4, Vec2, Vec3};
 
 use super::print::{LARGEST_PRINT, MOST_COLOURS, VoxelPrint, VoxelPrintFill, VoxelPrintSettings};
@@ -523,22 +523,29 @@ pub fn print_model(
     settings: &VoxelPrintSettings,
     pictures: HashMap<String, Picture>,
 ) -> Result<VoxelPrint> {
-    let model = prepare_for_voxels(path, read)?;
+    let (model, _) = prepare_for_voxels(path, read, false)?;
     let (surface, paints, _, _) = surface_of(&model, pictures);
     voxelize(&surface, &paints, settings)
 }
 
 /// The model at `path` read as its import settings say, with its materials
-/// and without LODs, as it is made into voxels.
+/// and without LODs, as it is made into voxels. With `hidden`, the parts its
+/// file hides come after those it shows, whose number comes with it.
 pub(crate) fn prepare_for_voxels(
     path: &str,
     read: &mut crate::gltf_import::ReadFile,
-) -> Result<crate::gltf_import::PreparedModel> {
+    hidden: bool,
+) -> Result<(crate::gltf_import::PreparedModel, usize)> {
     let meta = voxear_assets::meta_path(std::path::Path::new(path)).to_string_lossy().into_owned();
     let import = read(&meta).map(|bytes| voxear_assets::ModelImport::from_meta(&String::from_utf8_lossy(&bytes)));
     let import =
         voxear_assets::ModelImport { lods: false, own_lods: false, materials: true, ..import.unwrap_or_default() };
-    crate::gltf_import::prepare_with(path, read, &import)
+    if hidden && crate::fbx_import::is_fbx(path) {
+        return crate::fbx_import::prepare_parts(path, read, &import, true).with_context(|| format!("reading {path}"));
+    }
+    let model = crate::gltf_import::prepare_with(path, read, &import)?;
+    let shown = model.nodes.len();
+    Ok((model, shown))
 }
 
 /// The bones that move a point of a model, by their place in its skeleton,

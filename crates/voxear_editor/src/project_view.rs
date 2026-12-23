@@ -1302,7 +1302,10 @@ impl ProjectView {
             }
             if model {
                 menu.add(MenuItem::new("Make Voxel Print").enabled(open_to_new), MenuAction::MakeVoxelPrint);
-                menu.add(MenuItem::new("Make Box Model").enabled(open_to_new), MenuAction::MakeBoxModel);
+                // A box model opens the window as it was made itself.
+                let again = voxear_render::is_box_model(&self.contents.borrow().item(entry).path);
+                let label = if again { "Make Again…" } else { "Make Box Model…" };
+                menu.add(MenuItem::new(label).enabled(open_to_new), MenuAction::MakeBoxModel);
             }
             if material {
                 let variant = MenuItem::new("Create Material Variant").enabled(open_to_new);

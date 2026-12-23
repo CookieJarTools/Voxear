@@ -2609,7 +2609,9 @@ The sea, lakes, rivers and lava, built in. Manual: `manual/Water`.
     joint bends or a wing spreads. A mesh with no skin, as a moose's antlers, goes with the bone it hangs from.
     Meshes can be left out (`leave_out`) or made items to wear (`items`): box models beside it on the same skeleton, in
     cubes of the same size standing a little out, drawn by an Obj under it that follows its parent (`Horse
-    Saddle.boxmodel`). With `stretch` off, each cube goes whole with the one bone that keeps it nearest the skin through
+    Saddle.boxmodel`). An FBX's hidden meshes can be items or part of the body too, and so can a model in a file of
+    its own, on the bones of its names or whole on one. Teeth and lips that only touch are parted where they move
+    apart (`box_model/apart.rs`). With `stretch` off, each cube goes whole with the one bone that keeps it nearest the skin through
     the clips, skin two bones share to bones a quarter or half of the way between them (`in_between`), and each bone
     takes in a cube's depth of the bones it joins (`overlap`). Every source bone is a box
     bone of its name and parent, pivoted where it stands at rest and standing straight in the model's space, so Mob
@@ -2624,9 +2626,13 @@ The sea, lakes, rivers and lava, built in. Manual: `manual/Water`.
     rather than bones (as one program writes them, calling only a head or nothing a bone) now has the nodes its clips
     move in its skeleton's tree as bones. Bones take roles from their names (leg, arm, head, tail, wing, body), an arm
     that reaches the ground a leg and one reaching out further than the body stands tall a wing, so Mob Motion and Block
-    Mob walk it without clips. The Project panel's **Make Box Model** on a model makes one on a thread of its own;
-    `box_model.make_from_model` with every setting (`cubes`, `measure`, `colours`, `stretch`, `items`, `leave_out`,
-    `overlap`, `in_between`, `roles`, `clips`, `pictures`, `path`, `background`). Tried in private copies on a bought
+    Mob walk it without clips. The Project panel's **Make Box Model…** opens the Box Maker window on it with every
+    setting, which makes it on a thread of its own, and again as they are changed; `box_model.make_from_model` takes
+    the same, and `box_model.model_contents` lists what a model has. Its bones can be merged, hung elsewhere, renamed,
+    moved and given other roles, and a mesh put whole on one bone, before the clips are baked. A box model keeps what
+    it was made from, so **Make Again…** opens the window as it was made, and asks before replacing changes made by
+    hand. The Model window's **Rig** shows which bone moves each cube, in any moment of a clip, with a brush to give
+    cubes to a bone, smooth, part or join them (`box_model.bones`, `box_model.rig`). Tried in private copies on a bought
     fox (35 bones, 15 clip files) at 32, 64 and
     96 cubes across, a winged dragon (103 bones, 21 clip files and four other models beside it) at 64 and 256, a wyvern
     whose arms are its wings (105 bones, 131 clip files in a shared folder) at 256 and 512, and a horse (136 clips), a
@@ -2638,7 +2644,7 @@ The sea, lakes, rivers and lava, built in. Manual: `manual/Water`.
     keeping shared skin without clips, repeated clips left out, the overlap, the key thinning and the roles; an FBX
     whose legs are nulls; a skinned glTF made into cubes and its clip played by an Animator; the call in the editor, now
     and in the background, with a clip file beside it. Manual: Box Models, Driving the Editor from a Terminal. Not done:
-    settings in the Project panel's action and a Make Again that remembers them; blend shapes; the clip ranges a pack's
+    blend shapes; the clip ranges a pack's
     own settings cut a long take into (a take of many moves comes as one clip).
 
 ## Gameplay kits: game-ready systems

@@ -7,20 +7,12 @@ use std::collections::HashMap;
 
 use anyhow::{Context, Result, bail};
 use voxear_assets::{Access, AssetKind, AssetReader};
-use voxear_render::{BoxModel, BoxModelFromModel, BoxModelMade, VoxelPicture, VoxelPrintPicture};
+pub use voxear_render::BoxModelSource;
+use voxear_render::{
+    BoxModel, BoxModelFromModel, BoxModelMade, BoxModelMadeFrom, ModelContents, VoxelPicture, VoxelPrintPicture,
+};
 
 use crate::content::Content;
-
-/// What a box model is made from: its model, the models whose clips it
-/// plays too, the pictures its parts are coloured from in place of their
-/// own, each by reference, and how it is made.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct BoxModelSource {
-    pub model: String,
-    pub clips: Vec<String>,
-    pub pictures: Vec<VoxelPrintPicture>,
-    pub settings: BoxModelFromModel,
-}
 
 /// What making a box model needs, worked out from the project: its files'
 /// paths and a reader of its own, so it can be made on another thread
@@ -29,7 +21,11 @@ pub struct BoxModelJob {
     model: String,
     clips: Vec<String>,
     pictures: Vec<(String, String)>,
+    /// Those of items that come from files of their own, by the item.
+    item_pictures: Vec<(usize, String, String)>,
     settings: BoxModelFromModel,
+    /// As it was asked for, which the box model keeps.
+    source: BoxModelSource,
     reader: Box<dyn AssetReader>,
 }
 
@@ -55,13 +51,34 @@ impl BoxModelJob {
                 path_of(clip, AssetKind::Model).with_context(|| format!("{clip} is not a model in the project"))?,
             );
         }
+        let picture_of = |given: &VoxelPrintPicture| {
+            path_of(&given.picture, AssetKind::Texture)
+                .with_context(|| format!("{} is not a picture in the project", given.picture))
+        };
         let mut pictures = Vec::new();
         for given in &source.pictures {
-            let path = path_of(&given.picture, AssetKind::Texture)
-                .with_context(|| format!("{} is not a picture in the project", given.picture))?;
-            pictures.push((given.part.clone(), path));
+            pictures.push((given.part.clone(), picture_of(given)?));
         }
-        Ok(Self { model, clips, pictures, settings: source.settings.clone(), reader: content.worker_reader() })
+        let mut settings = source.settings.clone();
+        let mut item_pictures = Vec::new();
+        for (index, item) in settings.items.iter_mut().enumerate() {
+            let Some(file) = &mut item.file else { continue };
+            *file = path_of(file, AssetKind::Model)
+                .filter(|path| !voxear_render::is_box_model(path))
+                .with_context(|| format!("{file}, which {} comes from, is not a model in the project", item.name))?;
+            for given in &item.pictures {
+                item_pictures.push((index, given.part.clone(), picture_of(given)?));
+            }
+        }
+        Ok(Self {
+            model,
+            clips,
+            pictures,
+            item_pictures,
+            settings,
+            source: source.clone(),
+            reader: content.worker_reader(),
+        })
     }
 
     /// The model it is made from.
@@ -72,25 +89,41 @@ impl BoxModelJob {
     /// Reads the files and makes the box model: a second or more for a
     /// large model with many clips, so best on a thread of its own.
     pub fn run(mut self) -> Result<BoxModelMade> {
+        let reader = &mut self.reader;
+        let mut picture = |path: &str| -> Result<VoxelPicture> {
+            let bytes = reader.read(path)?;
+            let picture = image::load_from_memory(&bytes).with_context(|| format!("reading {path}"))?.to_rgba8();
+            Ok(VoxelPicture::new(picture.width(), picture.height(), picture.as_raw()))
+        };
         let mut pictures = HashMap::new();
         for (part, path) in &self.pictures {
-            let bytes = self.reader.read(path)?;
-            let picture = image::load_from_memory(&bytes).with_context(|| format!("reading {path}"))?.to_rgba8();
-            pictures.insert(part.clone(), VoxelPicture::new(picture.width(), picture.height(), picture.as_raw()));
+            pictures.insert(part.clone(), picture(path)?);
         }
-        let reader = &mut self.reader;
+        let mut item_pictures: HashMap<usize, HashMap<String, VoxelPicture>> = HashMap::new();
+        for (item, part, path) in &self.item_pictures {
+            item_pictures.entry(*item).or_default().insert(part.clone(), picture(path)?);
+        }
         let mut read = |path: &str| reader.read(path);
         // Clips of other files play as they would on the model itself: turning its bones, keeping their lengths.
         let fit = crate::animation::retarget::retarget;
-        voxear_render::box_model_from_model_file(
+        let mut made = voxear_render::box_model_from_model_file(
             &self.model,
             &mut read,
             &self.clips,
             pictures,
+            item_pictures,
             Some(&fit),
             &self.settings,
         )
-        .with_context(|| format!("making a box model of {}", self.model))
+        .with_context(|| format!("making a box model of {}", self.model))?;
+        let from = |item: Option<String>| {
+            Some(Box::new(BoxModelMadeFrom { changed: false, item, source: self.source.clone() }))
+        };
+        made.model.made_from = from(None);
+        for (name, item) in &mut made.items {
+            item.made_from = from(Some(name.clone()));
+        }
+        Ok(made)
     }
 
     /// Runs it on a thread of its own: the box model, or why it could not
@@ -105,6 +138,27 @@ impl BoxModelJob {
             .expect("a thread for a box model");
         receive
     }
+}
+
+/// What the model at `path` has to make a box model of: its meshes, those
+/// its file hides too, its materials and its bones.
+pub fn contents_of(content: &Content, path: &str) -> Result<ModelContents> {
+    let mut reader = content.worker_reader();
+    voxear_render::model_contents(path, &mut |path: &str| reader.read(path))
+}
+
+/// [`contents_of`] on a thread of its own, as a large model takes a second
+/// to read.
+pub fn read_contents(content: &Content, path: &str) -> std::sync::mpsc::Receiver<Result<ModelContents>> {
+    let (send, receive) = std::sync::mpsc::channel();
+    let (mut reader, path) = (content.worker_reader(), path.to_string());
+    std::thread::Builder::new()
+        .name("a model's contents".into())
+        .spawn(move || {
+            let _ = send.send(voxear_render::model_contents(&path, &mut |path: &str| reader.read(path)));
+        })
+        .expect("a thread for a model's contents");
+    receive
 }
 
 /// Makes the box model `source` says, read from `content`.
@@ -146,6 +200,29 @@ pub fn write_made(content: &mut Content, path: &str, made: &BoxModelMade) -> Res
         items.push(path);
     }
     Ok(items)
+}
+
+/// What the box model at `path` was made from, where it was made from a
+/// model and not built by hand.
+pub fn made_from(content: &Content, path: &str) -> Option<BoxModelMadeFrom> {
+    let text = std::fs::read_to_string(content.db().file(path)).ok()?;
+    BoxModel::parse(&text).ok()?.made_from.map(|made| *made)
+}
+
+/// Of the files making the box model at `path` as `source` says writes,
+/// those there already that were changed by hand since they were made.
+pub fn changed_by_hand(content: &Content, path: &str, source: &BoxModelSource) -> Vec<String> {
+    let items = source.settings.items.iter().map(|item| item_path(path, &item.name));
+    std::iter::once(path.to_string())
+        .chain(items)
+        .filter(|path| made_from(content, path).is_some_and(|made| made.changed))
+        .collect()
+}
+
+/// The body's path, for the item `name` of it at `path`:
+/// [`item_path`] the other way.
+pub fn body_path(path: &str, name: &str) -> Option<String> {
+    path.strip_suffix(&item_path("", name)).map(|stem| format!("{stem}.boxmodel"))
 }
 
 /// An item's path beside the box model at `path`: `Horse Saddle.boxmodel`

@@ -53,6 +53,19 @@ pub(crate) fn is_fbx(path: &str) -> bool {
 /// Reads and processes an FBX file without touching the GPU, as `settings`
 /// say.
 pub(crate) fn prepare(path: &str, read: &mut ReadFile, settings: &ModelImport) -> Result<PreparedModel> {
+    Ok(prepare_parts(path, read, settings, false)?.0)
+}
+
+/// [`prepare`], and with `hidden` the meshes hidden as the file was written
+/// too, as packs hide armour, spare antlers and lower-detail copies: their
+/// parts come after the others, and how many the others are comes with
+/// them.
+pub(crate) fn prepare_parts(
+    path: &str,
+    read: &mut ReadFile,
+    settings: &ModelImport,
+    hidden: bool,
+) -> Result<(PreparedModel, usize)> {
     let scene = load(&read(path)?, true, settings.units == Units::File)?;
     let (size, space) = (mesh_tools::size(settings), space(&scene.settings.axes));
     let (animation, skins, bones) = read_animation(&scene, space, size);
@@ -79,7 +92,14 @@ pub(crate) fn prepare(path: &str, read: &mut ReadFile, settings: &ModelImport) -
     };
     for node in scene.nodes.iter() {
         if let Some(mesh) = &node.mesh {
-            preparer.node(node, mesh, read);
+            preparer.node(node, mesh, &node.element.name, read);
+            preparer.under.resize(preparer.model.nodes.len(), bone_over(node, &bones));
+        }
+    }
+    let shown = preparer.model.nodes.len();
+    if hidden {
+        for (node, mesh, name) in hidden_meshes(&scene) {
+            preparer.node(node, mesh, &name, read);
             preparer.under.resize(preparer.model.nodes.len(), bone_over(node, &bones));
         }
     }
@@ -88,7 +108,27 @@ pub(crate) fn prepare(path: &str, read: &mut ReadFile, settings: &ModelImport) -
     let Preparer { mut model, under, .. } = preparer;
     model.animation = animation;
     crate::hung_meshes::hang(&mut model, &under, &called);
-    Ok(model)
+    Ok((model, shown))
+}
+
+/// The meshes no node has, each with the node it was hidden from and a name.
+/// A program that writes a hidden mesh writes the mesh and its node and
+/// leaves out only what joins the two, both in the one order: where there
+/// are as many of each they are joined again. Where there are not, a mesh is
+/// numbered and stands at the file's root.
+fn hidden_meshes(scene: &ufbx::Scene) -> Vec<(&ufbx::Node, &ufbx::Mesh, String)> {
+    let meshes: Vec<&ufbx::Mesh> =
+        scene.meshes.iter().filter(|mesh| mesh.element.instances.is_empty()).map(|mesh| &**mesh).collect();
+    let empty = |node: &&ufbx::Node| !node.is_root && node.attrib.is_none() && node.children.is_empty();
+    let mut nodes: Vec<&ufbx::Node> = scene.nodes.iter().map(|node| &**node).filter(empty).collect();
+    // The scene lists them by how deep they hang, the file in the order they were made.
+    nodes.sort_by_key(|node| node.element.element_id);
+    let paired = nodes.len() == meshes.len();
+    let each = meshes.into_iter().enumerate().map(|(index, mesh)| match nodes.get(index).filter(|_| paired) {
+        Some(node) => (*node, mesh, node.element.name.to_string()),
+        None => (&*scene.root_node, mesh, format!("Hidden {}", index + 1)),
+    });
+    each.collect()
 }
 
 /// The nearest of the model's bones among a node and those above it.
@@ -158,7 +198,11 @@ fn into_space(data: &mut MeshData, space: Mat4) {
     let turn = Mat3::from_mat4(space);
     let mirrored = turn.determinant() < 0.0;
     for shape in &mut data.shapes {
-        shape.positions.iter_mut().chain(&mut shape.normals).for_each(|moved| *moved = (turn * Vec3::from(*moved)).into());
+        shape
+            .positions
+            .iter_mut()
+            .chain(&mut shape.normals)
+            .for_each(|moved| *moved = (turn * Vec3::from(*moved)).into());
     }
     for v in &mut data.vertices {
         v.position = (turn * Vec3::from(v.position)).into();
@@ -210,8 +254,9 @@ struct Preparer {
 }
 
 impl Preparer {
-    /// A node's mesh, a piece for each material its faces use.
-    fn node(&mut self, node: &ufbx::Node, mesh: &ufbx::Mesh, read: &mut ReadFile) {
+    /// A node's mesh, a piece for each material its faces use, by `name` or
+    /// where that is empty the mesh's own.
+    fn node(&mut self, node: &ufbx::Node, mesh: &ufbx::Mesh, name: &str, read: &mut ReadFile) {
         // In Voxear's space, as its mesh is: the same turn on both sides of the node's matrix.
         let world = self.space * matrix(&node.geometry_to_world) * self.space.inverse();
         // A skinned mesh is where its bones put it, in the model's own space.
@@ -219,10 +264,11 @@ impl Preparer {
         let world = if skin.is_some() { Mat4::IDENTITY } else { world };
         let (scale, rotation, position) = world.to_scale_rotation_translation();
         let position = position * self.size;
-        let name = [&node.element.name, &mesh.element.name].into_iter().find(|name| !name.is_empty());
-        let name = name.map_or("mesh", |name| name);
+        let name = [name, &mesh.element.name, "mesh"].into_iter().find(|name| !name.is_empty()).unwrap_or_default();
         for part in mesh.material_parts.iter().filter(|part| part.num_triangles > 0) {
-            let material = mesh.materials.get(part.index as usize);
+            // A hidden mesh's materials are still its node's.
+            let of_mesh = mesh.materials.get(part.index as usize);
+            let material = of_mesh.or_else(|| node.materials.get(part.index as usize));
             let piece = PreparedNode {
                 skin,
                 name: name.to_string(),
@@ -436,12 +482,28 @@ fn read_animation(
     // Into Voxear's space and back, for the bind matrices.
     let into = Mat4::from_scale(Vec3::splat(size)) * space;
     let back = into.inverse();
+    // The binds of a mesh no node has are left in the file's own unit, though its points are not.
+    let unit = scene.metadata.geometry_scale as f32;
+    let hidden_skins: std::collections::HashSet<u32> = scene
+        .meshes
+        .iter()
+        .filter(|mesh| mesh.element.instances.is_empty())
+        .flat_map(|mesh| mesh.skin_deformers.iter().map(|skin| skin.element.typed_id))
+        .collect();
     let (mut skins, mut skin_of) = (Vec::new(), HashMap::new());
     for deformer in scene.skin_deformers.iter() {
         let bone =
             |cluster: &ufbx::SkinCluster| cluster.bone_node.as_ref().and_then(|n| bone_of.get(&n.element.typed_id));
         let joints = deformer.clusters.iter().map(|cluster| bone(cluster).copied().unwrap_or(0)).collect();
-        let inverse_binds = deformer.clusters.iter().map(|cluster| into * matrix(&cluster.geometry_to_bone) * back);
+        let hidden = hidden_skins.contains(&deformer.element.typed_id);
+        let bind = |cluster: &ufbx::SkinCluster| {
+            let mut bind = matrix(&cluster.geometry_to_bone);
+            if hidden {
+                bind.w_axis = (bind.w_axis.truncate() * unit).extend(1.0);
+            }
+            bind
+        };
+        let inverse_binds = deformer.clusters.iter().map(|cluster| into * bind(cluster) * back);
         skin_of.insert(deformer.element.typed_id, skins.len());
         skins.push(Skin { joints, inverse_binds: inverse_binds.collect(), bounds: Vec::new(), shapes: Vec::new(), place: None });
     }
@@ -793,6 +855,76 @@ Connections:  {
         let corner = |i: u32| Vec3::from(mesh.vertices[i as usize].position);
         let [a, b, c] = [mesh.indices[0], mesh.indices[1], mesh.indices[2]].map(corner);
         assert!((b - a).cross(c - a).y > 0.0, "wound as mirror_x winds them");
+    }
+
+    /// The floor with another of its mesh, Armour, on a bone a metre up; nothing joins the mesh to its node, as a
+    /// hidden mesh is written, unless `joined`.
+    fn armoured(joined: bool) -> String {
+        let start = FLOOR.find("\tGeometry: 100").unwrap();
+        let end = FLOOR.find("\tModel: 200").unwrap();
+        let mesh = FLOOR[start..end].replace("100, \"Geometry::Floor\"", "101, \"Geometry::\"");
+        let parts = r#"	Model: 201, "Model::Armour", "Mesh" {
+		Version: 232
+	}
+	Model: 202, "Model::Spine", "LimbNode" {
+		Version: 232
+		Properties70:  {
+			P: "Lcl Translation", "Lcl Translation", "", "A",0,0,100
+		}
+	}
+	NodeAttribute: 203, "NodeAttribute::Spine", "LimbNode" {
+		TypeFlags: "Skeleton"
+	}
+	Deformer: 600, "Deformer::", "Skin" {
+		Version: 101
+	}
+	Deformer: 601, "SubDeformer::", "Cluster" {
+		Version: 100
+		Indexes: *6 {
+			a: 0,1,2,3,4,5
+		}
+		Weights: *6 {
+			a: 1,1,1,1,1,1
+		}
+		Transform: *16 {
+			a: 1,0,0,0,0,1,0,0,0,0,1,0,0,0,-100,1
+		}
+		TransformLink: *16 {
+			a: 1,0,0,0,0,1,0,0,0,0,1,0,0,0,100,1
+		}
+	}
+"#;
+        let mut joins = r#"	C: "OO",300,200
+	C: "OO",201,0
+	C: "OO",202,0
+	C: "OO",203,202
+	C: "OO",300,201
+	C: "OO",600,101
+	C: "OO",601,600
+	C: "OO",202,601
+"#
+        .to_string();
+        if joined {
+            joins += "\tC: \"OO\",101,201\n";
+        }
+        format!("{}{mesh}{parts}{}", &FLOOR[..end], &FLOOR[end..]).replace("\tC: \"OO\",300,200\n", &joins)
+    }
+
+    #[test]
+    fn a_hidden_mesh_is_left_out_unless_asked_for_and_comes_by_its_nodes_name() {
+        let text = armoured(false);
+        let names = |model: &PreparedModel| model.nodes.iter().map(|node| node.name.clone()).collect::<Vec<_>>();
+        assert_eq!(names(&floor(&text, &[])), ["Floor", "Floor"], "as a model is drawn");
+        let mut read = |_: &str| -> Result<Vec<u8>> { Ok(text.as_bytes().to_vec()) };
+        let (model, shown) = prepare_parts("Models/Floor.fbx", &mut read, &ModelImport::default(), true).unwrap();
+        assert_eq!((names(&model), shown), (["Floor", "Floor", "Armour"].map(String::from).to_vec(), 2));
+        assert_eq!(model.nodes[2].material_part.as_deref(), Some("material0"), "its node's material");
+        // Bound to its bone in metres, as it would be shown.
+        let binds = |model: &PreparedModel| model.animation.as_ref().unwrap().skins[0].inverse_binds.clone();
+        let joined = floor(&armoured(true), &[]);
+        assert!(names(&joined).contains(&"Armour".to_string()));
+        assert!(binds(&model)[0].abs_diff_eq(binds(&joined)[0], 1e-5), "{:?} {:?}", binds(&model), binds(&joined));
+        assert!((binds(&model)[0].w_axis.truncate().length() - 1.0).abs() < 1e-5);
     }
 
     #[test]

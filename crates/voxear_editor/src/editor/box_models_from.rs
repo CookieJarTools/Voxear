@@ -1,26 +1,33 @@
 //! Box models made from rigged, animated models in the editor.
 //!
-//! A model's context menu in the Project panel makes a box model of cubes
-//! of it beside it (**Make Box Model**), 32 cubes across its longest side,
-//! with its own clips and those of the model files beside it named as it
-//! is, as a pack keeps `Fox_Run.fbx` beside `Fox.fbx`. It is made on a
-//! thread of its own, as a Voxel Print is; `box_model.make_from_model`
-//! makes one with every setting.
+//! A model's context menu in the Project panel opens the Box Maker
+//! window on it (see `box_model_window`), set to make a box model of cubes
+//! of it beside it, 32 cubes across its longest side, with its own clips and
+//! those of the model files beside it named as it is, as a pack keeps
+//! `Fox_Run.fbx` beside `Fox.fbx`. The models it names are read, and the box
+//! model is made, on threads of their own; `box_model.make_from_model` makes
+//! one with every setting too.
 
 use serde_json::{Value as Json, json};
 use voxear_assets::AssetKind;
 use voxear_engine::{
     box_models_from::{self, BoxModelJob, BoxModelSource},
-    local_link::ErrorKind,
+    local_link::{ErrorKind, LinkError},
 };
-use voxear_render::{BoxModel, BoxModelMade, CubeMeasure, Renderer, VoxelPrintPicture, WornItem};
+use voxear_render::{
+    BoneChange, BoneRole, BoxModel, BoxModelMade, CubeMeasure, MeshOnBone, ModelContents, Renderer, VoxelPrintPicture,
+    WornItem, WornOn,
+};
 
 use super::{
     Editor,
     link_calls::{Called, done},
 };
 use crate::{
-    link::{self, bad, need, opt_bool, opt_text, refuse},
+    box_model_window::{BoxModelWindow, MakeEvent, MakeField, Picked},
+    fields::Pick,
+    link::{self, bad, need, opt_bool, opt_text, opt_vector, refuse},
+    object_picker::{Chosen, PickFor},
     project_view::ProjectEvent,
 };
 
@@ -32,19 +39,151 @@ pub(super) struct MakingBoxModel {
     done: std::sync::mpsc::Receiver<anyhow::Result<BoxModelMade>>,
 }
 
+/// A model being read for the Box Maker window, on a thread of its own.
+pub(super) struct ReadingModel {
+    path: String,
+    done: std::sync::mpsc::Receiver<anyhow::Result<ModelContents>>,
+}
+
 impl Editor {
-    /// Makes a box model of the model at `model` beside it, with the clips
-    /// of the files beside it of its name.
-    pub(super) fn make_box_model_of(&mut self, model: &str) {
-        let Some(guid) = self.game.content.db().guid_of(model) else { return };
-        let content = &self.game.content;
-        let clips = box_models_from::clip_files_beside(content, model);
-        let clips = clips.iter().filter_map(|path| content.db().guid_of(path)).map(|guid| guid.to_string());
-        let source = BoxModelSource { model: guid.to_string(), clips: clips.collect(), ..BoxModelSource::default() };
-        let path = box_models_from::path_for(model);
-        if let Err(error) = self.start_box_model(&path, &source) {
-            self.notify(&format!("Could not make {path}: {error}"));
+    /// Opens the Box Maker window on the model at `model`: as the box
+    /// model beside it was made of it, or else with the clips of the files
+    /// beside it of its name. On a box model, as that was made.
+    pub fn open_box_make(&mut self, model: &str) {
+        if voxear_render::is_box_model(model) {
+            return self.open_box_make_again(model);
         }
+        let Some(picked) = self.picked(model) else { return };
+        let beside = box_models_from::path_for(model);
+        if !self.box_make.knows(&picked)
+            && let Some(made) = box_models_from::made_from(&self.game.content, &beside)
+            && made.source.model == picked.reference
+        {
+            return self.open_box_make_again(&beside);
+        }
+        let beside = box_models_from::clip_files_beside(&self.game.content, model);
+        let beside = beside.iter().filter_map(|path| self.picked(path)).collect();
+        self.box_make.open(picked, beside);
+        self.show_panel("make-box-model");
+    }
+
+    /// Opens the Box Maker window as the box model at `path` was made,
+    /// or for an item, as the model it is of was.
+    fn open_box_make_again(&mut self, path: &str) {
+        let Some(made) = box_models_from::made_from(&self.game.content, path) else {
+            return self.notify(&format!("{path} was built by hand, not made from a model"));
+        };
+        let find = |reference: &str| {
+            let guid = self.game.content.parse(reference).ok()?.guid()?;
+            let path = self.game.content.db().get(guid)?.path.clone();
+            Some(Picked { reference: reference.to_string(), path })
+        };
+        let Some(model) = find(&made.source.model) else {
+            return self.notify(&format!("The model {path} was made from is not in the project"));
+        };
+        let body = made.item.as_ref().and_then(|item| box_models_from::body_path(path, item));
+        let path = body.unwrap_or_else(|| path.to_string());
+        self.box_make.open_made(model, path, &made.source, &find);
+        self.show_panel("make-box-model");
+    }
+
+    /// The Box Maker window.
+    pub fn box_make(&self) -> &BoxModelWindow {
+        &self.box_make
+    }
+
+    /// Follows the Box Maker window: reads the models it names, opens
+    /// the picker for its fields, and makes what it asks for.
+    pub(super) fn update_box_make(&mut self) {
+        let shown = self.shown(self.nodes.make_box_model_panel);
+        for path in self.box_make.unread() {
+            if shown && !self.box_make_reads.iter().any(|read| read.path == path) {
+                let done = box_models_from::read_contents(&self.game.content, &path);
+                self.box_make_reads.push(ReadingModel { path, done });
+            }
+        }
+        let window = &mut self.box_make;
+        self.box_make_reads.retain(|read| {
+            let contents = match read.done.try_recv() {
+                Ok(contents) => contents.map_err(|error| format!("{error:#}")),
+                Err(std::sync::mpsc::TryRecvError::Empty) => return true,
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => Err(format!("{} could not be read", read.path)),
+            };
+            window.read(&read.path, contents);
+            false
+        });
+        let making = self.box_model_jobs.first().map(|job| job.path.as_str());
+        let db = self.game.content.db();
+        let event = self.box_make.update(&mut self.ui, shown, making, &|path| db.guid_of(path).is_some());
+        match event {
+            None => {}
+            Some(MakeEvent::Ping(path)) => {
+                self.show_panel("project");
+                self.project.reveal(&mut self.ui, &path);
+            }
+            Some(MakeEvent::Browse(field, anchor)) => {
+                let (kind, title) = match field.takes_picture() {
+                    true => (AssetKind::Texture, "Select Texture"),
+                    false => (AssetKind::Model, "Select Model"),
+                };
+                let mut choices = self.asset_choices(kind);
+                // A box model is what it makes, not what it makes one of.
+                choices.retain(|choice| match &choice.pick {
+                    Chosen::Value(Pick::Asset(Some(path))) => !voxear_render::is_box_model(path),
+                    _ => true,
+                });
+                self.picker.open(&mut self.ui, (PickFor::MakeBoxModel(field), anchor), title, choices, "");
+            }
+            Some(MakeEvent::Drop(field, source)) => {
+                for path in self.dragged_assets(&source) {
+                    self.put_box_make(&field, &path);
+                }
+            }
+            Some(MakeEvent::Make(path, source)) => {
+                // What was changed by hand is replaced only once that has been said.
+                let changed = box_models_from::changed_by_hand(&self.game.content, &path, &source);
+                if !changed.is_empty() && self.box_make.ask_to_replace(changed) {
+                    return;
+                }
+                self.box_make.ask_to_replace(Vec::new());
+                if let Err(error) = self.start_box_model(&path, &source) {
+                    self.notify(&format!("Could not make {path}: {error}"));
+                }
+            }
+        }
+    }
+
+    /// Puts the asset picked, or none, in a field of the Box Maker
+    /// window.
+    pub(super) fn pick_box_make(&mut self, field: &MakeField, pick: &Pick) {
+        match pick {
+            Pick::Asset(Some(path)) => self.put_box_make(field, path),
+            Pick::Asset(None) => self.box_make.set(field, None),
+            _ => {}
+        }
+    }
+
+    /// Puts the asset at `path` in a field of the Box Maker window,
+    /// where it is of the kind the field takes.
+    fn put_box_make(&mut self, field: &MakeField, path: &str) {
+        let wanted = if field.takes_picture() { AssetKind::Texture } else { AssetKind::Model };
+        let Some(picked) = self.picked(path) else { return };
+        let db = self.game.content.db();
+        let kind = db.guid_of(path).and_then(|guid| db.get(guid)).map(|entry| entry.kind);
+        if kind != Some(wanted) || voxear_render::is_box_model(path) {
+            let takes = if field.takes_picture() { "a picture" } else { "a .gltf, .glb or .fbx model" };
+            return self.notify(&format!("Only {takes} goes there"));
+        }
+        match field {
+            MakeField::Model => self.open_box_make(path),
+            _ => self.box_make.set(field, Some(picked)),
+        }
+    }
+
+    /// The asset at `path`, as the Box Maker window holds it.
+    fn picked(&self, path: &str) -> Option<Picked> {
+        let guid = self.game.content.db().guid_of(path)?;
+        Some(Picked { reference: guid.to_string(), path: path.to_string() })
     }
 
     /// Starts making the box model at `path` as `source` says, on a thread
@@ -116,7 +255,24 @@ impl Editor {
         if kind != AssetKind::Model || voxear_render::is_box_model(&model) {
             return Err(refuse(ErrorKind::WrongValue, "`model` is not a .gltf, .glb or .fbx model"));
         }
-        let mut source = BoxModelSource { model: guid.to_string(), ..BoxModelSource::default() };
+        let path = opt_text(args, "path").map_or_else(|| box_models_from::path_for(&model), str::to_string);
+        if !voxear_render::is_box_model(&path) {
+            return Err(bad(format!("{path} does not end .boxmodel")));
+        }
+        let kept = match opt_bool(args, "again") {
+            Some(true) => {
+                let made = box_models_from::made_from(&self.game.content, &path);
+                let made = made.filter(|made| made.item.is_none() && made.source.model == guid.to_string());
+                let made = made.ok_or_else(|| {
+                    refuse(ErrorKind::WrongValue, format!("{path} does not say it was made from {model}"))
+                })?;
+                Some(made.source)
+            }
+            _ => None,
+        };
+        let again = kept.is_some();
+        let mut source =
+            kept.unwrap_or_else(|| BoxModelSource { model: guid.to_string(), ..BoxModelSource::default() });
         let settings = &mut source.settings;
         if let Some(cubes) = args.get("cubes").and_then(Json::as_u64) {
             settings.cubes = (cubes as u32).clamp(1, voxear_render::MOST_BOX_MODEL_CUBES);
@@ -144,14 +300,25 @@ impl Editor {
             settings.stretch = stretch;
         }
         if let Some(names) = args.get("leave_out").filter(|names| !names.is_null()) {
-            let names = names.as_array().map(|names| names.iter().map(|name| name.as_str().map(str::to_string)));
-            settings.leave_out = names
-                .and_then(|names| names.collect::<Option<_>>())
-                .ok_or_else(|| bad("`leave_out` is a list of meshes' names"))?;
+            settings.leave_out = names_in(names).ok_or_else(|| bad("`leave_out` is a list of meshes' names"))?;
         }
         if let Some(items) = args.get("items").filter(|items| !items.is_null()) {
-            let items = items.as_array().and_then(|items| items.iter().map(read_item).collect::<Option<_>>());
-            settings.items = items.ok_or_else(|| bad("`items` is [{ \"name\": …, \"meshes\": [<name>, …] }]"))?;
+            let items = items.as_array().ok_or_else(|| bad("`items` is a list"))?;
+            settings.items = items.iter().map(|item| self.read_item(item)).collect::<Result<_, _>>()?;
+        }
+        if let Some(names) = args.get("bring_in").filter(|names| !names.is_null()) {
+            settings.bring_in = names_in(names).ok_or_else(|| bad("`bring_in` is a list of meshes' names"))?;
+        }
+        if let Some(changes) = args.get("bones").filter(|changes| !changes.is_null()) {
+            let changes = changes.as_array().ok_or_else(|| bad("`bones` is a list"))?;
+            settings.bones = changes.iter().map(read_bone_change).collect::<Result<_, _>>()?;
+        }
+        if let Some(on) = args.get("on_bones").filter(|on| !on.is_null()) {
+            let on = on.as_array().ok_or_else(|| bad("`on_bones` is a list of { mesh, bone }"))?;
+            settings.on_bones = on
+                .iter()
+                .map(|on| Ok(MeshOnBone { mesh: name_in(on, "mesh")?, bone: name_in(on, "bone")? }))
+                .collect::<Result<_, LinkError>>()?;
         }
         source.clips = match args.get("clips").filter(|clips| !clips.is_null()) {
             Some(clips) => {
@@ -166,25 +333,22 @@ impl Editor {
                 }
                 found
             }
+            None if again => source.clips,
             None => {
                 let content = &self.game.content;
                 let beside = box_models_from::clip_files_beside(content, &model);
                 beside.iter().filter_map(|path| content.db().guid_of(path)).map(|guid| guid.to_string()).collect()
             }
         };
-        if let Some(pictures) = args.get("pictures").and_then(Json::as_array) {
-            for given in pictures {
-                let part = need(given, "part")?.as_str().ok_or_else(|| bad("a picture's `part` is text"))?;
-                let (guid, _, kind) = link::resolve_project_asset(&self.game, need(given, "picture")?)?;
-                if kind != AssetKind::Texture {
-                    return Err(refuse(ErrorKind::WrongValue, format!("the picture for {part} is not a picture")));
-                }
-                source.pictures.push(VoxelPrintPicture { part: part.to_string(), picture: guid.to_string() });
-            }
+        if !again || args.get("pictures").is_some_and(|pictures| !pictures.is_null()) {
+            source.pictures = self.read_pictures(args)?;
         }
-        let path = opt_text(args, "path").map_or_else(|| box_models_from::path_for(&model), str::to_string);
-        if !voxear_render::is_box_model(&path) {
-            return Err(bad(format!("{path} does not end .boxmodel")));
+        let changed = box_models_from::changed_by_hand(&self.game.content, &path, &source);
+        if !changed.is_empty() && opt_bool(args, "replace") != Some(true) {
+            let changed = changed.join(", ");
+            let said =
+                format!("{changed} changed by hand since it was made; `replace` true makes it anew all the same");
+            return Err(refuse(ErrorKind::WrongValue, said));
         }
         if opt_bool(args, "background") == Some(true) {
             self.start_box_model(&path, &source).map_err(|error| refuse(ErrorKind::WrongValue, error))?;
@@ -208,15 +372,121 @@ impl Editor {
         }
         done(made_answer(&self.game, &path, &made, &items))
     }
+
+    /// `box_model.model_contents`: the meshes a model's file has, those it
+    /// hides too, its materials and its bones.
+    pub(super) fn box_model_model_contents(&mut self, args: &Json) -> Called {
+        let (_, model, kind) = link::resolve_project_asset(&self.game, need(args, "model")?)?;
+        if kind != AssetKind::Model || voxear_render::is_box_model(&model) {
+            return Err(refuse(ErrorKind::WrongValue, "`model` is not a .gltf, .glb or .fbx model"));
+        }
+        let has = box_models_from::contents_of(&self.game.content, &model)
+            .map_err(|error| refuse(ErrorKind::WrongValue, format!("{error:#}")))?;
+        let meshes: Vec<Json> = has
+            .meshes
+            .iter()
+            .map(|mesh| {
+                json!({
+                    "name": mesh.name,
+                    "materials": mesh.materials,
+                    "triangles": mesh.triangles,
+                    "hidden": mesh.hidden,
+                })
+            })
+            .collect();
+        let materials: Vec<Json> =
+            has.materials.iter().map(|(part, name)| json!({ "part": part, "name": name })).collect();
+        let bones: Vec<Json> = has
+            .bones
+            .iter()
+            .map(|bone| {
+                let parent = bone.parent.and_then(|parent| has.bones.get(parent)).map(|parent| &parent.name);
+                json!({ "name": bone.name, "parent": parent, "role": bone.role.label() })
+            })
+            .collect();
+        done(json!({ "meshes": meshes, "materials": materials, "bones": bones, "clips": has.clips }))
+    }
+
+    /// An item a call names: `{ "name", "meshes", "file", "pictures" }`, or
+    /// a mesh's name alone.
+    fn read_item(&self, item: &Json) -> Result<WornItem, LinkError> {
+        if let Some(name) = item.as_str() {
+            return Ok(WornItem { name: name.to_string(), meshes: vec![name.to_string()], ..WornItem::default() });
+        }
+        let name = need(item, "name")?.as_str().ok_or_else(|| bad("an item's `name` is text"))?.to_string();
+        let file = match item.get("file").filter(|file| !file.is_null()) {
+            Some(file) => {
+                let (guid, path, kind) = link::resolve_project_asset(&self.game, file)?;
+                if kind != AssetKind::Model {
+                    return Err(refuse(ErrorKind::WrongValue, format!("{path} is not a model")));
+                }
+                Some(guid.to_string())
+            }
+            None => None,
+        };
+        let meshes = match item.get("meshes").filter(|meshes| !meshes.is_null()) {
+            Some(meshes) => names_in(meshes).ok_or_else(|| bad("an item's `meshes` is a list of meshes' names"))?,
+            None if file.is_some() => Vec::new(),
+            None => vec![name.clone()],
+        };
+        let on = item.get("on").filter(|on| !on.is_null()).map(read_place).transpose()?;
+        Ok(WornItem { name, meshes, file, on, pictures: self.read_pictures(item)? })
+    }
+
+    /// The pictures a call gives for a model's parts.
+    fn read_pictures(&self, args: &Json) -> Result<Vec<VoxelPrintPicture>, LinkError> {
+        let mut pictures = Vec::new();
+        for given in args.get("pictures").and_then(Json::as_array).into_iter().flatten() {
+            let part = need(given, "part")?.as_str().ok_or_else(|| bad("a picture's `part` is text"))?;
+            let (guid, _, kind) = link::resolve_project_asset(&self.game, need(given, "picture")?)?;
+            if kind != AssetKind::Texture {
+                return Err(refuse(ErrorKind::WrongValue, format!("the picture for {part} is not a picture")));
+            }
+            pictures.push(VoxelPrintPicture { part: part.to_string(), picture: guid.to_string() });
+        }
+        Ok(pictures)
+    }
 }
 
-/// An item a call names: `{ "name", "meshes" }`, or a mesh's name alone.
-fn read_item(item: &Json) -> Option<WornItem> {
-    if let Some(name) = item.as_str() {
-        return Some(WornItem { name: name.to_string(), meshes: vec![name.to_string()] });
-    }
-    let meshes = item.get("meshes")?.as_array()?.iter().map(|mesh| mesh.as_str().map(str::to_string));
-    Some(WornItem { name: item.get("name")?.as_str()?.to_string(), meshes: meshes.collect::<Option<_>>()? })
+/// Where on a model an item goes, as a call says: `{ "bone", "position",
+/// "rotation", "scale" }`.
+fn read_place(on: &Json) -> Result<WornOn, LinkError> {
+    let bone = need(on, "bone")?.as_str().ok_or_else(|| bad("an item's `on` has a `bone`, a name"))?;
+    Ok(WornOn {
+        bone: bone.to_string(),
+        position: opt_vector(on, "position")?.unwrap_or_default(),
+        rotation: opt_vector(on, "rotation")?.unwrap_or_default(),
+        scale: on.get("scale").and_then(Json::as_f64).map_or(1.0, |scale| scale as f32),
+    })
+}
+
+/// A bone made otherwise, as a call says: `{ "bone", "into", "name",
+/// "under", "role", "moved" }`.
+fn read_bone_change(change: &Json) -> Result<BoneChange, LinkError> {
+    let text = |key: &str| opt_text(change, key).map(str::to_string);
+    let role = opt_text(change, "role").map(|name| {
+        let mut roles = BoneRole::ALL.into_iter();
+        roles.find(|role| role.label().eq_ignore_ascii_case(name)).ok_or_else(|| bad(format!("`{name}` is no role")))
+    });
+    Ok(BoneChange {
+        bone: name_in(change, "bone")?,
+        into: text("into"),
+        name: text("name"),
+        under: text("under"),
+        role: role.transpose()?,
+        moved: opt_vector(change, "moved")?.unwrap_or_default(),
+    })
+}
+
+/// A name a call gives at `key`.
+fn name_in(given: &Json, key: &str) -> Result<String, LinkError> {
+    let name = need(given, key)?.as_str().ok_or_else(|| bad(format!("`{key}` is a name")))?;
+    Ok(name.to_string())
+}
+
+/// A list of names in a call.
+fn names_in(names: &Json) -> Option<Vec<String>> {
+    names.as_array()?.iter().map(|name| name.as_str().map(str::to_string)).collect()
 }
 
 /// What `box_model.make_from_model` answers with for a box model made.

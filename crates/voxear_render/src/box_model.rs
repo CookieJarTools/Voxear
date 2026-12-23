@@ -62,6 +62,9 @@ const PLANT_LOD_CUBE_PIXELS: f32 = 6.0;
 /// The least share of triangles a plant's next LOD must save to be kept.
 const PLANT_LOD_PROGRESS: f32 = 0.15;
 
+mod apart;
+mod bone_changes;
+mod cube_bones;
 mod clips;
 mod edit;
 mod from_model;
@@ -76,8 +79,10 @@ mod voxels;
 
 pub use clips::{BoxClip, BoxKey, BoxTrack, Ease, GlowKey, KEY_STEP, LONGEST_CLIP, MOST_CLIP_GLOW, on_step};
 pub use edit::BoxHit;
+pub use bone_changes::{BoneChange, MeshOnBone};
+pub use cube_bones::{PosedCubes, RigStroke};
 pub use from_model::{
-    CubeMeasure, FitClip, FromModel, MadeFromModel, WornItem, MOST_CUBES, MOST_MADE_COLOURS, from_model as box_model_from_model,
+    BoxModelSource, CubeMeasure, FitClip, FromModel, MadeFrom, MadeFromModel, ModelContents, ModelMesh, SourceBone, WornItem, WornOn, MOST_CUBES, MOST_MADE_COLOURS, from_model as box_model_from_model, model_contents,
     from_model_file as box_model_from_model_file, role_of,
 };
 pub use glow::{BoxGlow, GlowLook, MOST_GLOW};
@@ -470,6 +475,8 @@ pub struct BoxModel {
     /// The colours of its pixels and cubes that glow, by their red, green
     /// and blue, and how (see `glow`).
     pub glows: BTreeMap<[u8; 3], BoxGlow>,
+    /// What it was made from, where it was made from an animated model.
+    pub made_from: Option<Box<MadeFrom>>,
 }
 
 impl Default for BoxModel {
@@ -483,6 +490,7 @@ impl Default for BoxModel {
             wind_bend: 0.0,
             tints: BTreeMap::new(),
             glows: BTreeMap::new(),
+            made_from: None,
         }
     }
 }
@@ -510,6 +518,8 @@ struct FileModel {
     bones: Vec<FileBone>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     clips: Vec<clips::FileClip>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    made_from: Option<Box<MadeFrom>>,
 }
 
 /// Which tint a colour takes, as the file names it.
@@ -688,7 +698,7 @@ impl BoxModel {
         }
         let clips = Vec::new();
         let mut model =
-            Self { pixels_per_block: file.pixels_per_block, sheet, bones, clips, palette, wind_bend, tints, glows };
+            Self { pixels_per_block: file.pixels_per_block, sheet, bones, clips, palette, wind_bend, tints, glows, made_from: file.made_from };
         model.clips = clips::read(file.clips, &model).context("reading its clips")?;
         Ok(model)
     }
@@ -720,6 +730,7 @@ impl BoxModel {
                 })
                 .collect(),
             clips: clips::write(self),
+            made_from: self.made_from.clone(),
         };
         HEADING.to_string() + &toml::to_string(&file).expect("a box model is plain values")
     }

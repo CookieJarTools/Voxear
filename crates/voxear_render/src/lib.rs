@@ -142,7 +142,8 @@ pub use box_model::{
     ModelBox, Sheet, StarterPlant, Voxels, is_box_model, on_step,
 };
 pub use box_model::{
-    CubeMeasure, FitClip as BoxModelFitClip, FromModel as BoxModelFromModel, MadeFromModel as BoxModelMade, WornItem, MOST_CUBES as MOST_BOX_MODEL_CUBES,
+    BoneChange, PosedCubes, RigStroke, SourceBone, BoxModelSource, MadeFrom as BoxModelMadeFrom, MeshOnBone,
+    CubeMeasure, FitClip as BoxModelFitClip, FromModel as BoxModelFromModel, MadeFromModel as BoxModelMade, ModelContents, ModelMesh, WornItem, WornOn, model_contents, MOST_CUBES as MOST_BOX_MODEL_CUBES,
     MOST_MADE_COLOURS as MOST_BOX_MODEL_COLOURS, box_model_from_model, box_model_from_model_file,
     role_of as bone_role_of,
 };

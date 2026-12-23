@@ -10,7 +10,7 @@
 //! and how much each moves it, packed as text. A cube with none, as one
 //! added by hand, moves whole with its box's bone.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use anyhow::{Context, Result, ensure};
 use voxear_core::math::{Mat4, Vec3};
@@ -22,17 +22,20 @@ use crate::{
 };
 
 /// The bones that move a cube, by their places among the model's, and how
-/// much each does, out of what the four add up to.
+/// much each does, out of what the four add up to; and the sides on which it
+/// only touches the cube beside it, a bit for each of [`SIDES`], where the
+/// two part as they move (see `apart`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Bend {
     pub bones: [u8; 4],
     pub parts: [u8; 4],
+    pub apart: u8,
 }
 
 impl Bend {
     /// Moved by one bone alone.
     pub fn whole(bone: usize) -> Self {
-        Self { bones: [bone as u8, 0, 0, 0], parts: [u8::MAX, 0, 0, 0] }
+        Self { bones: [bone as u8, 0, 0, 0], parts: [u8::MAX, 0, 0, 0], apart: 0 }
     }
 
     /// The heaviest four of `shares`, each a bone and how much it moves it.
@@ -56,10 +59,10 @@ impl Bend {
     /// its share. `None` where all are gone.
     pub(super) fn moved(self, now: impl Fn(usize) -> Option<usize>) -> Option<Self> {
         let shares = self.shares().filter_map(|(bone, part)| Some((now(bone)? as u16, part)));
-        Self::new(&shares.collect::<Vec<_>>())
+        Some(Self { apart: self.apart, ..Self::new(&shares.collect::<Vec<_>>())? })
     }
 
-    fn shares(self) -> impl Iterator<Item = (usize, f32)> {
+    pub(super) fn shares(self) -> impl Iterator<Item = (usize, f32)> {
         (0..4)
             .filter(move |&slot| self.parts[slot] > 0)
             .map(move |slot| (usize::from(self.bones[slot]), f32::from(self.parts[slot])))
@@ -70,8 +73,8 @@ impl Bend {
 pub(super) type Bends = BTreeMap<u32, Bend>;
 
 /// The bytes the file keeps for each cube: how far on from the last it is,
-/// its bones and their parts.
-const BYTES: usize = 12;
+/// its bones and their parts, and the sides it only touches on.
+const BYTES: usize = 13;
 
 /// Bends as the file keeps them: every cube's first byte, then every
 /// second, and so on, which packs far smaller than cube by cube.
@@ -81,7 +84,7 @@ pub(super) fn to_text(bends: &Bends) -> String {
     for (row, (&at, bend)) in bends.iter().enumerate() {
         let on = (at - last).to_le_bytes();
         last = at;
-        for (column, byte) in on.into_iter().chain(bend.bones).chain(bend.parts).enumerate() {
+        for (column, byte) in on.into_iter().chain(bend.bones).chain(bend.parts).chain([bend.apart]).enumerate() {
             bytes[column * bends.len() + row] = byte;
         }
     }
@@ -97,7 +100,7 @@ pub(super) fn from_text(text: &str) -> Result<Bends> {
     let read = (0..count).map(|row| {
         let four = |from: usize| std::array::from_fn(|column| bytes[(from + column) * count + row]);
         at = at.wrapping_add(u32::from_le_bytes(four(0)));
-        (at, Bend { bones: four(4), parts: four(8) })
+        (at, Bend { bones: four(4), parts: four(8), apart: bytes[12 * count + row] })
     });
     Ok(read.collect())
 }
@@ -111,9 +114,10 @@ pub(super) fn stretches(at_rest: &Mat4, model_box: &ModelBox) -> bool {
         && model_box.voxels.as_ref().is_some_and(|cubes| cubes.bends().is_some())
 }
 
-const SIDES: [[i32; 3]; 6] = [[-1, 0, 0], [1, 0, 0], [0, -1, 0], [0, 1, 0], [0, 0, -1], [0, 0, 1]];
+/// The ways to the cubes beside one, each beside the way back.
+pub(super) const SIDES: [[i32; 3]; 6] = [[-1, 0, 0], [1, 0, 0], [0, -1, 0], [0, 1, 0], [0, 0, -1], [0, 0, 1]];
 
-fn beside(cell: [i32; 3], by: [i32; 3]) -> [i32; 3] {
+pub(super) fn beside(cell: [i32; 3], by: [i32; 3]) -> [i32; 3] {
     std::array::from_fn(|axis| cell[axis] + by[axis])
 }
 
@@ -124,6 +128,8 @@ struct Whole {
     cubes: Voxels,
     /// What moves each cube that has a side showing.
     bends: HashMap<[i32; 3], Bend>,
+    /// The corners cubes that only touch meet at.
+    parted: HashSet<[i32; 3]>,
     /// How far its corners stand out, in pixels, as its boxes are inflated.
     out: f32,
 }
@@ -164,25 +170,67 @@ impl Whole {
         each(&mut |at, _, _, _, color| cubes.set(size, at, color));
         let mut bends = HashMap::new();
         each(&mut |at, bone, own, cell, _| {
-            if SIDES.iter().any(|&by| cubes.get(size, beside(at, by)) == 0) {
-                let bend = own.bend(cell).filter(|bend| bend.shares().all(|(bone, _)| bone < rest.len()));
+            let bend = own.bend(cell).filter(|bend| bend.shares().all(|(bone, _)| bone < rest.len()));
+            let parts = bend.is_some_and(|bend| bend.apart != 0);
+            if parts || SIDES.iter().any(|&by| cubes.get(size, beside(at, by)) == 0) {
                 bends.insert(at, bend.unwrap_or(Bend::whole(bone)));
             }
         });
-        Some(Self { origin: from + Vec3::from(low.map(|at| at as f32)), cubes, bends, out: first.inflate })
+        let mut parted = HashSet::new();
+        for (&at, _) in bends.iter().filter(|(_, bend)| bend.apart != 0) {
+            parted.extend((0..8).map(|round| std::array::from_fn(|axis| at[axis] + (round >> axis & 1))));
+        }
+        let origin = from + Vec3::from(low.map(|at| at as f32));
+        Some(Self { origin, cubes, bends, parted, out: first.inflate })
     }
 
-    /// What moves the corner at `at`: as much of each bone as the cubes
-    /// round it that show have between them.
+    /// Whether the side of the cube at `cell` that is `side` of [`SIDES`]
+    /// shows: no cube is there, or one it only touches.
+    fn shows(&self, cell: [i32; 3], side: usize) -> bool {
+        self.cubes.get(self.cubes.size(), beside(cell, SIDES[side])) == 0 || self.parts(cell, side)
+    }
+
+    /// Whether the cube at `cell` only touches the one on that side of it.
+    fn parts(&self, cell: [i32; 3], side: usize) -> bool {
+        let says = |cell, side: usize| self.bends.get(&cell).is_some_and(|bend| bend.apart >> side & 1 != 0);
+        says(cell, side) || says(beside(cell, SIDES[side]), side ^ 1)
+    }
+
+    /// Of the eight cubes round the corner at `at`, a bit each, those there
+    /// that are joined to the one at `cell`, side to side: all of them, but
+    /// where some only touch.
+    fn round(&self, at: [i32; 3], cell: [i32; 3]) -> u8 {
+        let cell_of = |round: usize| -> [i32; 3] { std::array::from_fn(|axis| at[axis] - (round >> axis & 1) as i32) };
+        let there = |round: usize| self.cubes.get(self.cubes.size(), cell_of(round)) != 0;
+        if !self.parted.contains(&at) {
+            return (0..8).filter(|&round| there(round)).fold(0, |all, round| all | 1 << round);
+        }
+        let first = (0..8).find(|&round| cell_of(round) == cell).unwrap_or(0);
+        let (mut all, mut front) = (1u8 << first, vec![first]);
+        while let Some(round) = front.pop() {
+            for axis in 0..3 {
+                // The one across this axis is before it, or after where the bit takes it back.
+                let (next, side) = (round ^ 1 << axis, axis * 2 + (round >> axis & 1));
+                if all >> next & 1 == 0 && there(next) && !self.parts(cell_of(round), side) {
+                    all |= 1 << next;
+                    front.push(next);
+                }
+            }
+        }
+        all
+    }
+
+    /// What moves the corner at `at` that the cubes `of` round it share: as
+    /// much of each bone as those of them that show have between them.
     /// Beside it, which way the corner stands out: away from the cubes round
     /// it along each axis they are all on one side of.
-    fn corner(&self, at: [i32; 3]) -> Corner {
+    fn corner(&self, at: [i32; 3], of: u8) -> Corner {
         let mut out = [0i32; 3];
         let mut sides = [[false; 2]; 3];
         let mut shares: Vec<(usize, f32)> = Vec::with_capacity(8);
         for round in 0..8 {
             let cell = std::array::from_fn(|axis| at[axis] - (round >> axis & 1));
-            if self.cubes.get(self.cubes.size(), cell) == 0 {
+            if of >> round & 1 == 0 {
                 continue;
             }
             for (axis, sides) in sides.iter_mut().enumerate() {
@@ -237,17 +285,16 @@ pub(super) fn build(data: &mut MeshData, model: &BoxModel, rest: &[Mat4], bones:
     let moves: Vec<Mat4> = bones.iter().zip(rest).map(|(bone, rest)| *bone * rest.inverse()).collect();
     let still = moves.iter().all(|moves| moves.abs_diff_eq(Mat4::IDENTITY, 1e-5));
     let size = whole.cubes.size();
-    let mut known: HashMap<[i32; 3], Corner> = HashMap::new();
+    let mut known: HashMap<([i32; 3], u8), Corner> = HashMap::new();
     for face in Face::ALL {
         let normal = face.normal();
         let (across, down) = face.across_and_down();
         let axis_of = |way: Vec3| way.abs().max_position();
         let (n, u, v) = (axis_of(normal), axis_of(across), axis_of(down));
-        let out = normal.as_ivec3().to_array();
+        let side = SIDES.iter().position(|by| *by == normal.as_ivec3().to_array()).unwrap_or(0);
         let corners = [-across - down, across - down, across + down, down - across];
         // Every side that shows this way, layer by layer and row by row.
-        let mut showing: Vec<[i32; 3]> =
-            whole.bends.keys().copied().filter(|cell| whole.cubes.get(size, beside(*cell, out)) == 0).collect();
+        let mut showing: Vec<[i32; 3]> = whole.bends.keys().copied().filter(|cell| whole.shows(*cell, side)).collect();
         showing.sort_unstable_by_key(|cell| (cell[n], cell[v], cell[u]));
         let wide = size[u] as usize;
         let mut place = vec![0u32; wide * size[v] as usize];
@@ -259,7 +306,8 @@ pub(super) fn build(data: &mut MeshData, model: &BoxModel, rest: &[Mat4], bones:
                     let middle = Vec3::from(cell.map(|at| at as f32)) + Vec3::splat(0.5) + normal * 0.5;
                     let corners = corners.map(|corner| {
                         let corner = (middle + corner * 0.5).round().as_ivec3().to_array();
-                        *known.entry(corner).or_insert_with(|| whole.corner(corner))
+                        let of = whole.round(corner, *cell);
+                        *known.entry((corner, of)).or_insert_with(|| whole.corner(corner, of))
                     });
                     Side { color: whole.cubes.get(size, *cell), corners }
                 })
@@ -383,6 +431,33 @@ mod tests {
         };
         assert_eq!(corners(&bent), corners(&straight));
         assert_eq!(open_edges(&bent), open_edges(&straight));
+    }
+
+    #[test]
+    fn a_bar_parted_in_the_middle_opens_there_with_both_ends_closed() {
+        let mut model = bar();
+        for bone in 0..2 {
+            let cubes = model.bones[bone].boxes[0].voxels.as_mut().unwrap();
+            for cell in 0..16u32 {
+                let (at, y) = ([cell % 2, (cell / 2) % 4, cell / 8], (cell / 2) % 4);
+                // SIDES has up at 3 and down at 2.
+                let apart = [(y == 3, 1 << 3), (y == 0, 1 << 2)][bone];
+                let bend = Bend { apart: if apart.0 { apart.1 } else { 0 }, ..Bend::whole(bone) };
+                cubes.set_bend(at, bend);
+            }
+        }
+        let read = BoxModel::parse(&model.to_text()).unwrap();
+        assert_eq!(read.bones[0].boxes[0].voxels, model.bones[0].boxes[0].voxels, "the parting is in the file");
+        let mut bones = model.rest_matrices();
+        let pixel = model.pixel_size();
+        bones[1] = Mat4::from_translation(Vec3::Y * 4.0 * pixel) * bones[1];
+        let open = model.mesh_posed(&bones);
+        // Two bars of 2 by 4 by 2, each with its six sides, and nothing between them.
+        let at = |index: u32| Vec3::from(open.vertices[index as usize].position);
+        let area: f32 =
+            open.indices.chunks(3).map(|t| (at(t[1]) - at(t[0])).cross(at(t[2]) - at(t[0])).length() * 0.5).sum();
+        assert!((area - 80.0 * pixel * pixel).abs() < 1e-4, "{}", area / (pixel * pixel));
+        assert!(open.vertices.iter().all(|v| !(4.1 * pixel..7.9 * pixel).contains(&v.position[1])));
     }
 
     #[test]

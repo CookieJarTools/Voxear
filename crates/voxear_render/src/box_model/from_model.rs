@@ -41,10 +41,13 @@ use voxear_core::math::{Mat4, Quat, Vec3};
 
 use super::{
     Bend, BoneRole, BoxBone, BoxClip, BoxKey, BoxModel, BoxSkin, BoxTrack, Ease, KEY_STEP, LARGEST_GRID, LONGEST_CLIP,
-    MOST_BONES, ModelBox, Sheet, Voxels, degrees,
+    MOST_BONES, ModelBox, Sheet, Voxels,
+    apart::bends_of,
+    bone_changes::{BoneChange, MeshOnBone, Rig},
+    degrees,
 };
 use crate::{
-    VoxelPicture, VoxelPrintFill, VoxelPrintSettings,
+    VoxelPicture, VoxelPrintFill, VoxelPrintPicture, VoxelPrintSettings,
     gltf_import::PreparedModel,
     skeleton::{Bone, BonePose, Clip, ModelAnimation, Skeleton, Skin},
     voxel_volume::voxelize::{self, PointBones, PointFrom},
@@ -106,18 +109,171 @@ pub struct FromModel {
     /// The names of the model's meshes it is made without, as a saddle or
     /// the spare antlers and lower-detail copies packs keep in one file.
     pub leave_out: Vec<String>,
+    /// The names of meshes the model's file hides that it is made with, as
+    /// another mane in place of one left out. Hidden meshes are otherwise
+    /// part of it only as items.
+    pub bring_in: Vec<String>,
     /// What it wears, made apart from it: a saddle, reins or armour, each a
     /// box model of its own on the same bones at the same size, for an Obj
     /// under the model's that follows its parent.
     pub items: Vec<WornItem>,
+    /// Its bones made otherwise than the model's: merged, hung elsewhere,
+    /// renamed, moved or given another role.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub bones: Vec<BoneChange>,
+    /// Its meshes that go whole with one bone, whatever the file says moves
+    /// them, as antlers that should go with the head.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub on_bones: Vec<MeshOnBone>,
+}
+
+/// What a box model is made from: its model, the models whose clips it
+/// plays too, the pictures its parts are coloured from in place of their
+/// own, each by reference, and how it is made.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct BoxModelSource {
+    pub model: String,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub clips: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub pictures: Vec<VoxelPrintPicture>,
+    pub settings: FromModel,
+}
+
+/// What a box model was made from, kept with it so it can be made again
+/// with some of it changed.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MadeFrom {
+    /// Whether it has been changed by hand since, which making it again
+    /// would undo.
+    #[serde(skip_serializing_if = "is_false")]
+    pub changed: bool,
+    /// The item of it this is, by its name, or none for the body.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub item: Option<String>,
+    pub source: BoxModelSource,
+}
+
+fn is_false(value: &bool) -> bool {
+    !value
 }
 
 /// A part of a model made as a box model of its own.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct WornItem {
     pub name: String,
-    /// The names of the model's meshes it is.
+    /// The names of the meshes it is, shown or hidden: the model's, or
+    /// those of `file`. None is all that `file` shows.
     pub meshes: Vec<String>,
+    /// Another model it comes from, made to go on this one, as a pack's
+    /// horns or manes: skinned to bones of the same names, or standing
+    /// where it goes on the model.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
+    /// Where on the model it goes, for a `file` made at its own origin, as
+    /// horns are; without it, where the file has it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub on: Option<WornOn>,
+    /// Pictures the parts of `file` are coloured from in place of their own.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub pictures: Vec<VoxelPrintPicture>,
+}
+
+/// Where on a model an item's origin goes: at a bone, whole with it, and
+/// from there moved, turned and scaled along the model's own axes.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WornOn {
+    pub bone: String,
+    /// In metres.
+    pub position: [f32; 3],
+    /// About X, Y and Z in degrees, as an Obj is turned.
+    pub rotation: [f32; 3],
+    pub scale: f32,
+}
+
+impl Default for WornOn {
+    fn default() -> Self {
+        Self { bone: String::new(), position: [0.0; 3], rotation: [0.0; 3], scale: 1.0 }
+    }
+}
+
+/// An item's own model, read from its file, with its pictures by part.
+pub(super) struct ItemModel {
+    item: usize,
+    model: PreparedModel,
+    pictures: HashMap<String, VoxelPicture>,
+}
+
+/// A mesh of a model's file, as one that makes a box model picks from them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ModelMesh {
+    pub name: String,
+    /// The materials its faces use, as pictures are given for them.
+    pub materials: Vec<String>,
+    pub triangles: usize,
+    /// Whether the file hides it.
+    pub hidden: bool,
+}
+
+/// What the model at a path has to make a box model of.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ModelContents {
+    /// Its meshes, those its file hides last.
+    pub meshes: Vec<ModelMesh>,
+    /// Its materials: each one's part, as pictures are given for it, and
+    /// its name.
+    pub materials: Vec<(String, String)>,
+    /// Its bones, each after the one it hangs from.
+    pub bones: Vec<SourceBone>,
+    /// How many clips of its own it has.
+    pub clips: usize,
+}
+
+/// A bone of a model a box model can be made of.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SourceBone {
+    pub name: String,
+    /// The bone it hangs from, by its place among them.
+    pub parent: Option<usize>,
+    /// The part of the body its name says it moves.
+    pub role: BoneRole,
+}
+
+/// What the model at `path` has to make a box model of.
+pub fn model_contents(path: &str, read: &mut crate::gltf_import::ReadFile) -> Result<ModelContents> {
+    let (model, shown) = voxelize::prepare_for_voxels(path, read, true)?;
+    let mut meshes: Vec<ModelMesh> = Vec::new();
+    for (index, node) in model.nodes.iter().enumerate() {
+        let triangles = model.meshes.get(node.mesh).map_or(0, |(mesh, _)| mesh.indices.len() / 3);
+        let hidden = index >= shown;
+        let at = meshes.iter().position(|mesh| mesh.name == node.name && mesh.hidden == hidden);
+        let at = at.unwrap_or_else(|| {
+            meshes.push(ModelMesh { name: node.name.clone(), materials: Vec::new(), triangles: 0, hidden });
+            meshes.len() - 1
+        });
+        meshes[at].triangles += triangles;
+        let mesh = &mut meshes[at];
+        if let Some(part) = node.material_part.clone().filter(|part| !mesh.materials.contains(part)) {
+            mesh.materials.push(part);
+        }
+    }
+    let mut materials: Vec<(String, String)> = Vec::new();
+    for node in &model.nodes {
+        let (Some(part), Some(material)) = (&node.material_part, node.material) else { continue };
+        if !materials.iter().any(|(known, _)| known == part) {
+            materials.push((part.clone(), model.materials[material].name.clone()));
+        }
+    }
+    materials.sort_by_key(|(part, _)| (part.len(), part.clone()));
+    let bones = model.animation.iter().flat_map(|animation| &animation.skeleton.bones);
+    let bones =
+        bones.map(|bone| SourceBone { name: bone.name.clone(), parent: bone.parent, role: role_of(&bone.name) });
+    let bones = bones.collect();
+    Ok(ModelContents { meshes, materials, bones, clips: model.animation.map_or(0, |animation| animation.clips.len()) })
 }
 
 /// How far an item's cubes stand out from their places, in cubes, so they
@@ -141,7 +297,10 @@ impl Default for FromModel {
             in_between: true,
             stretch: true,
             leave_out: Vec::new(),
+            bring_in: Vec::new(),
             items: Vec::new(),
+            bones: Vec::new(),
+            on_bones: Vec::new(),
         }
     }
 }
@@ -173,7 +332,20 @@ pub fn from_model(
     fit: Option<FitClip>,
     settings: &FromModel,
 ) -> Result<MadeFromModel> {
-    let (mut surface, paints, mut point_bones, point_from) = voxelize::surface_of(model, pictures);
+    from_parts(model, pictures, more, fit, settings, Vec::new())
+}
+
+/// [`from_model`], with the models of items that come from files of their
+/// own.
+fn from_parts(
+    model: &PreparedModel,
+    pictures: HashMap<String, VoxelPicture>,
+    more: &[(String, &ModelAnimation)],
+    fit: Option<FitClip>,
+    settings: &FromModel,
+    others: Vec<ItemModel>,
+) -> Result<MadeFromModel> {
+    let (mut surface, mut paints, mut point_bones, mut point_from) = voxelize::surface_of(model, pictures);
     if surface.triangles.is_empty() {
         bail!("the model has no triangles");
     }
@@ -224,7 +396,7 @@ pub fn from_model(
         posed(&surface.points, &PointSkins { bones, from: &point_from }, skins, &skeleton, (pose, &at_rest))
     };
     let resting = in_pose(&at_rest, &point_bones);
-    hang_loose_parts(&mut point_bones, &point_from, &resting);
+    hang_loose_parts(&mut point_bones, &point_from, &resting, 0);
     let points = in_pose(&bound, &point_bones);
     // A file whose skins were each bound in a pose of their own has no one pose they all were: it is made at rest.
     let whole = reach(&points, &surface.triangles) <= reach(&resting, &surface.triangles) * FURTHEST_POSE;
@@ -234,9 +406,43 @@ pub fn from_model(
     // Its items apart from the rest, each its own cubes on the same bones at the same size.
     let in_item = |triangle: usize| {
         let part = point_from[surface.triangles[triangle][0] as usize].part;
-        settings.items.iter().position(|item| item.meshes.contains(&model.nodes[part].name))
+        settings.items.iter().position(|item| item.file.is_none() && item.meshes.contains(&model.nodes[part].name))
     };
-    let worn: Vec<Option<usize>> = (0..surface.triangles.len()).map(in_item).collect();
+    let mut worn: Vec<Option<usize>> = (0..surface.triangles.len()).map(in_item).collect();
+    // Those of files of their own stand as the files have them, which is as the model was modelled.
+    let first = model.nodes.len();
+    for ItemModel { item, model: other, pictures } in others {
+        let (mut theirs, their_paints, mut bones, mut from) = standing(&other, pictures, &skeleton);
+        if let Some(on) = &settings.items[item].on {
+            let bone = skeleton.find(&on.bone).with_context(|| format!("the model has no bone called {}", on.bone))?;
+            let [x, y, z] = on.rotation.map(f32::to_radians);
+            let turn = Quat::from_euler(voxear_core::math::EulerRot::YXZ, y, x, z);
+            let at = rest[bone].transform_point3(Vec3::ZERO) + Vec3::from(on.position);
+            let place = Mat4::from_scale_rotation_translation(Vec3::splat(on.scale), turn, at);
+            theirs.points.iter_mut().for_each(|point| *point = place.transform_point3(*point));
+            bones.fill([(bone as u16, 1.0), (0, 0.0), (0, 0.0), (0, 0.0)]);
+            from.iter_mut().for_each(|from| from.skin = Some(0));
+        }
+        let (points, paint, part) = (surface.points.len() as u32, paints.len() as u16, first + point_from.len());
+        worn.resize(worn.len() + theirs.triangles.len(), Some(item));
+        surface.points.extend(theirs.points);
+        surface.uvs.extend(theirs.uvs);
+        surface.triangles.extend(theirs.triangles.iter().map(|triangle| triangle.map(|point| point + points)));
+        surface.paints.extend(theirs.paints.iter().map(|own| own + paint));
+        paints.extend(their_paints);
+        point_bones.extend(bones);
+        point_from.extend(from.into_iter().map(|from| PointFrom { part: part + from.part, skin: from.skin }));
+    }
+    hang_loose_parts(&mut point_bones, &point_from, &surface.points, first);
+    for MeshOnBone { mesh, bone } in &settings.on_bones {
+        let on = skeleton.find(bone).with_context(|| format!("the model has no bone called {bone}"))? as u16;
+        let theirs = point_from.iter().zip(&mut point_bones);
+        for (_, bones) in theirs.filter(|(from, _)| model.nodes.get(from.part).is_some_and(|node| node.name == *mesh)) {
+            *bones = [(on, 1.0), (0, 0.0), (0, 0.0), (0, 0.0)];
+        }
+    }
+    let rig = Rig::of(&skeleton, &settings.bones)?;
+    rig.merge_skin(&mut point_bones);
     let body = PartSkin::some_of(&surface, &point_bones, |triangle| worn[triangle].is_none());
     if body.surface.triangles.is_empty() {
         bail!("every mesh of the model is one of its items: some must be the model itself");
@@ -256,12 +462,16 @@ pub fn from_model(
         let skin = PartSkin::some_of(&surface, &point_bones, |triangle| worn[triangle] == Some(index));
         let settled = build.cubes_of(skin, &[], false).with_context(|| format!("making {}", item.name))?;
         let mut made = settled.model;
+        rig.apply(&mut made)?;
         // A little out from the body's cubes, which it shares places with where it lies on them.
         made.bones.iter_mut().flat_map(|bone| &mut bone.boxes).for_each(|cubes| cubes.inflate = ITEM_STANDS_OUT);
         items.push((item.name.clone(), made));
     }
     let moves = moments(&takes, &skeleton, &rest);
     let Cubes { model: mut made, blends, blend_at } = build.cubes_of(body, &moves, true)?;
+    let were = rig.apply(&mut made)?;
+    let stands: Vec<Vec3> =
+        rest.iter().enumerate().map(|(bone, place)| place.w_axis.truncate() + rig.moved(bone)).collect();
 
     // The clips baked, each name once.
     let mut names: HashSet<String> = HashSet::new();
@@ -281,7 +491,7 @@ pub fn from_model(
                 name = format!("{base} {count}");
             }
             let between = Blends { blends: &blends, at: &blend_at };
-            let baked = bake_clip(&name, clip, (&source, &skeleton, &rest), &between, &made, per);
+            let baked = bake_clip(&name, clip, (&source, &skeleton, &rest, &stands), &between, (&made, &were), per);
             // Another model beside it, as the same character in other colours, repeats the take it was bound in.
             if !take.file.is_empty() && made.clips.iter().any(|made| same_moves(made, &baked)) {
                 names.remove(&name);
@@ -336,7 +546,7 @@ impl Build<'_> {
             0
         };
         let between = Between { first, room, fewest: FEWEST_BETWEEN };
-        let (owners, blends, votes) = owners(&grid, &skin, &parents, moves, (print.origin, per), &between);
+        let (owners, blends, passes) = owners(&grid, &skin, &parents, moves, (print.origin, per), &between);
         // A bone between two hangs from the upper one, and joins both and the others between the same two.
         let hangs: Vec<usize> = blends.iter().map(|blend| hangs_from(*blend, &parents)).collect();
         let mut all_parents = parents.clone();
@@ -358,7 +568,10 @@ impl Build<'_> {
             &links,
             if self.settings.stretch { 0 } else { self.settings.overlap },
         );
-        let bends = if self.settings.stretch { bends_of(&grid, votes) } else { HashMap::new() };
+        let bends = match self.settings.stretch {
+            true => bends_of(&grid, &skin, &passes, print.origin),
+            false => HashMap::new(),
+        };
 
         // Pivots in pixels in the model's space: where each bone stood as the skin was bound, and a bone between two
         // in the middle of its cubes.
@@ -457,14 +670,47 @@ pub fn from_model_file(
     read: &mut crate::gltf_import::ReadFile,
     clip_files: &[String],
     pictures: HashMap<String, VoxelPicture>,
+    mut item_pictures: HashMap<usize, HashMap<String, VoxelPicture>>,
     fit: Option<FitClip>,
     settings: &FromModel,
 ) -> Result<MadeFromModel> {
-    let mut model = voxelize::prepare_for_voxels(path, read)?;
-    for name in settings.leave_out.iter().chain(settings.items.iter().flat_map(|item| &item.meshes)) {
+    let (mut model, shown) = voxelize::prepare_for_voxels(path, read, true)?;
+    let of_model = settings.items.iter().filter(|item| item.file.is_none()).flat_map(|item| &item.meshes);
+    for name in settings
+        .leave_out
+        .iter()
+        .chain(&settings.bring_in)
+        .chain(of_model.clone())
+        .chain(settings.on_bones.iter().map(|on| &on.mesh))
+    {
         ensure_mesh(&model, name)?;
     }
-    model.nodes.retain(|node| !settings.leave_out.contains(&node.name));
+    let of_model: HashSet<&String> = of_model.collect();
+    let mut index = 0;
+    model.nodes.retain(|node| {
+        index += 1;
+        let wanted = index <= shown || of_model.contains(&node.name) || settings.bring_in.contains(&node.name);
+        wanted && !settings.leave_out.contains(&node.name)
+    });
+    for (index, item) in settings.items.iter().enumerate() {
+        if settings.items[..index].iter().any(|other| other.name == item.name) {
+            bail!("two items are called {}", item.name);
+        }
+    }
+    let mut others = Vec::new();
+    for (index, item) in settings.items.iter().enumerate() {
+        let Some(file) = &item.file else { continue };
+        let (mut other, shown) = voxelize::prepare_for_voxels(file, read, true)?;
+        for name in &item.meshes {
+            ensure_mesh(&other, name).with_context(|| format!("reading {file}"))?;
+        }
+        match item.meshes.is_empty() {
+            true => other.nodes.truncate(shown),
+            false => other.nodes.retain(|node| item.meshes.contains(&node.name)),
+        }
+        let pictures = item_pictures.remove(&index).unwrap_or_default();
+        others.push(ItemModel { item: index, model: other, pictures });
+    }
     let mut more: Vec<(String, ModelAnimation)> = Vec::new();
     for file in clip_files {
         let import = clip_import(file, read);
@@ -475,7 +721,43 @@ pub fn from_model_file(
         }
     }
     let more: Vec<(String, &ModelAnimation)> = more.iter().map(|(name, animation)| (name.clone(), animation)).collect();
-    from_model(&model, pictures, &more, fit, settings)
+    from_parts(&model, pictures, &more, fit, settings, others)
+}
+
+/// The model of an item's own file as it stands there, in the pose its skins
+/// were bound in, its points given to the bones of `skeleton` of the names of
+/// its own, or of the nearest above that `skeleton` has.
+fn standing(
+    model: &PreparedModel,
+    pictures: HashMap<String, VoxelPicture>,
+    skeleton: &Skeleton,
+) -> (voxelize::Surface, Vec<voxelize::Paint>, Vec<PointBones>, Vec<PointFrom>) {
+    let (mut surface, paints, mut bones, mut from) = voxelize::surface_of(model, pictures);
+    let Some(animation) = &model.animation else {
+        from.iter_mut().for_each(|from| from.skin = None);
+        return (surface, paints, bones, from);
+    };
+    let own = &animation.skeleton;
+    let rest = own.model_matrices(&own.rest());
+    let bound = own.model_matrices(&bound_pose(&animation.skins, own));
+    let skins = PointSkins { bones: &bones, from: &from };
+    surface.points = posed(&surface.points, &skins, &animation.skins, own, (&bound, &rest));
+    let now: Vec<Option<usize>> = (0..own.bones.len())
+        .map(|bone| {
+            std::iter::successors(Some(bone), |&at| own.bones[at].parent)
+                .find_map(|at| skeleton.find(&own.bones[at].name))
+        })
+        .collect();
+    for (bones, from) in bones.iter_mut().zip(&mut from) {
+        let mut mapped = PointBones::default();
+        let moved = bones.iter().filter(|(_, weight)| *weight > 0.0);
+        let shares = moved.filter_map(|(bone, weight)| Some((now[usize::from(*bone)]? as u16, *weight)));
+        mapped.iter_mut().zip(shares).for_each(|(slot, share)| *slot = share);
+        *bones = mapped;
+        // One whose bones the model has none of hangs from the skin nearest it.
+        from.skin = from.skin.filter(|_| mapped[0].1 > 0.0);
+    }
+    (surface, paints, bones, from)
 }
 
 /// Refuses a `name` that none of the model's meshes has, with those they do.
@@ -545,16 +827,17 @@ const HUNG_POINTS: usize = 400;
 const SKIN_POINTS: usize = 20_000;
 
 /// Gives each part no skin moves and that hangs from no bone (see
-/// `hung_meshes`), as a cube must go with some bone, to the bone of the skin nearest it, as the model stands in `points`: what it
-/// hangs from.
-fn hang_loose_parts(bones: &mut [PointBones], from: &[PointFrom], points: &[Vec3]) {
+/// `hung_meshes`) to the bone of the skin nearest it, as the model stands in
+/// `points`: a cube must go with some bone. Parts before the `first` have
+/// theirs already.
+fn hang_loose_parts(bones: &mut [PointBones], from: &[PointFrom], points: &[Vec3], first: usize) {
     let thinned = |points: Vec<usize>, most: usize| {
         let every = points.len().div_ceil(most).max(1);
         points.into_iter().step_by(every).collect::<Vec<_>>()
     };
     let skinned = thinned((0..points.len()).filter(|&point| from[point].skin.is_some()).collect(), SKIN_POINTS);
     let mut parts: HashMap<usize, Vec<usize>> = HashMap::new();
-    for point in (0..points.len()).filter(|&point| from[point].skin.is_none()) {
+    for point in (0..points.len()).filter(|&point| from[point].skin.is_none() && from[point].part >= first) {
         if bones[point].iter().any(|(_, weight)| *weight > 0.0) {
             continue;
         }
@@ -635,27 +918,33 @@ fn reach(points: &[Vec3], triangles: &[[u32; 3]]) -> f32 {
 }
 
 /// The voxels a model was made into, as the bone split reads them.
-struct Grid<F: Fn([i32; 3]) -> bool> {
-    size: [u32; 3],
-    solid: F,
+pub(super) struct Grid<F: Fn([i32; 3]) -> bool> {
+    pub(super) size: [u32; 3],
+    pub(super) solid: F,
 }
 
 impl<F: Fn([i32; 3]) -> bool> Grid<F> {
-    fn index(&self, [x, y, z]: [i32; 3]) -> u32 {
+    pub(super) fn index(&self, [x, y, z]: [i32; 3]) -> u32 {
         x as u32 + self.size[0] * (y as u32 + self.size[1] * z as u32)
     }
 
-    fn cell(&self, index: u32) -> [i32; 3] {
+    pub(super) fn cell(&self, index: u32) -> [i32; 3] {
         let [sx, sy, _] = self.size;
         [(index % sx) as i32, (index / sx % sy) as i32, (index / (sx * sy)) as i32]
     }
 
+    /// Whether `cell` is in the grid and solid.
+    pub(super) fn holds(&self, cell: [i32; 3]) -> bool {
+        (0..3).all(|axis| cell[axis] >= 0 && (cell[axis] as u32) < self.size[axis]) && (self.solid)(cell)
+    }
+
     /// The six cells beside `cell` that are in the grid and solid.
-    fn beside(&self, cell: [i32; 3]) -> impl Iterator<Item = [i32; 3]> + '_ {
+    pub(super) fn beside(&self, cell: [i32; 3]) -> impl Iterator<Item = [i32; 3]> + '_ {
         const SIDES: [[i32; 3]; 6] = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
-        SIDES.into_iter().map(move |[dx, dy, dz]| [cell[0] + dx, cell[1] + dy, cell[2] + dz]).filter(|&next| {
-            (0..3).all(|axis| next[axis] >= 0 && (next[axis] as u32) < self.size[axis]) && (self.solid)(next)
-        })
+        SIDES
+            .into_iter()
+            .map(move |[dx, dy, dz]| [cell[0] + dx, cell[1] + dy, cell[2] + dz])
+            .filter(|&next| self.holds(next))
     }
 }
 
@@ -687,38 +976,72 @@ const NO_BONE: u16 = u16::MAX;
 
 /// A model's skin: its points, in cubes, its triangles, and the bones that
 /// move each point.
-struct Skinned<'a> {
-    points: &'a [Vec3],
-    triangles: &'a [[u32; 3]],
-    bones: &'a [PointBones],
+pub(super) struct Skinned<'a> {
+    pub points: &'a [Vec3],
+    pub triangles: &'a [[u32; 3]],
+    pub bones: &'a [PointBones],
 }
 
 /// The bones the skin through each cell is moved by, and how much each does.
 type Votes = Vec<(u32, Vec<(u16, f32)>)>;
 
-/// What moves each cube on the outside: the bones of the skin through it, or
-/// for one the skin does not pass through, those of the cube beside it.
-fn bends_of<F: Fn([i32; 3]) -> bool>(grid: &Grid<F>, votes: Votes) -> HashMap<u32, Bend> {
-    let mut bends: HashMap<u32, Bend> =
-        votes.into_iter().filter_map(|(cell, vote)| Some((cell, Bend::new(&vote)?))).collect();
-    let shows = |cell: [i32; 3]| grid.beside(cell).count() < 6;
-    let mut front: Vec<u32> = bends.keys().copied().collect();
-    while !front.is_empty() {
-        front.sort_unstable();
-        let mut next = Vec::new();
-        for index in front {
-            let bend = bends[&index];
-            for beside in grid.beside(grid.cell(index)).filter(|&beside| shows(beside)) {
-                if let std::collections::hash_map::Entry::Vacant(entry) = bends.entry(grid.index(beside)) {
-                    entry.insert(bend);
-                    next.push(grid.index(beside));
+/// A triangle through a cell: how much its corners each count there, more
+/// the nearer it is to the cell's middle.
+#[derive(Clone, Copy)]
+pub(super) struct Pass {
+    pub triangle: u32,
+    pub shares: [f32; 3],
+}
+
+/// The triangles through each cell.
+pub(super) type Passes = HashMap<u32, Vec<Pass>>;
+
+/// The bones triangles through a cell are moved by there, in their order.
+pub(super) fn shares_at(skin: &Skinned, passes: &[Pass]) -> Vec<(u16, f32)> {
+    let mut vote: Vec<(u16, f32)> = Vec::new();
+    for pass in passes {
+        for (share, corner) in pass.shares.into_iter().zip(skin.triangles[pass.triangle as usize]) {
+            let bones = &skin.bones[corner as usize];
+            let weighed: f32 = bones.iter().map(|(_, weight)| weight).sum();
+            // A point no skin moves goes with the first bone.
+            let bones = if weighed > 0.0 { &bones[..] } else { &[(0, 1.0)][..] };
+            for &(bone, weight) in bones.iter().filter(|(_, weight)| *weight > 0.0) {
+                match vote.iter_mut().find(|vote| vote.0 == bone) {
+                    Some(vote) => vote.1 += share * weight,
+                    None => vote.push((bone, share * weight)),
                 }
             }
         }
-        front = next;
     }
-    bends.retain(|&index, _| shows(grid.cell(index)));
-    bends
+    vote.sort_unstable_by_key(|(bone, _)| *bone);
+    vote
+}
+
+/// The triangles that pass through each solid cell.
+pub(super) fn passes_of<F: Fn([i32; 3]) -> bool>(grid: &Grid<F>, skin: &Skinned, origin: Vec3) -> Passes {
+    let mut passes = Passes::new();
+    for (index, triangle) in skin.triangles.iter().enumerate() {
+        let [a, b, c] = triangle.map(|i| skin.points[i as usize] + origin);
+        let low = a.min(b).min(c).floor().max(Vec3::ZERO);
+        let top = Vec3::from(grid.size.map(|side| side as f32 - 1.0));
+        let high = a.max(b).max(c).floor().min(top);
+        for z in low.z as i32..=high.z as i32 {
+            for y in low.y as i32..=high.y as i32 {
+                for x in low.x as i32..=high.x as i32 {
+                    let cell = [x, y, z];
+                    let middle = Vec3::new(x as f32 + 0.5, y as f32 + 0.5, z as f32 + 0.5);
+                    if !(grid.solid)(cell) || !voxelize::overlaps([a - middle, b - middle, c - middle]) {
+                        continue;
+                    }
+                    let (u, v, w) = voxelize::nearest_on(middle, a, b, c);
+                    let closeness = 1.0 / ((a * u + b * v + c * w).distance(middle) + 0.1);
+                    let shares = [u, v, w].map(|share| share * closeness);
+                    passes.entry(grid.index(cell)).or_default().push(Pass { triangle: index as u32, shares });
+                }
+            }
+        }
+    }
+    passes
 }
 
 /// The bone each solid cell goes to, by its place in the grid. A cell the
@@ -736,48 +1059,9 @@ fn owners<F: Fn([i32; 3]) -> bool>(
     moves: &[Vec<Mat4>],
     (origin, per): (Vec3, f32),
     between: &Between,
-) -> (HashMap<u32, u16>, Vec<Blend>, Votes) {
-    let Skinned { points, triangles, bones: point_bones } = *skin;
-    let mut votes: HashMap<u32, HashMap<u16, f32>> = HashMap::new();
-    for triangle in triangles {
-        let corners = triangle.map(|i| points[i as usize] + origin);
-        let [a, b, c] = corners;
-        let low = a.min(b).min(c).floor().max(Vec3::ZERO);
-        let top = Vec3::from(grid.size.map(|side| side as f32 - 1.0));
-        let high = a.max(b).max(c).floor().min(top);
-        for z in low.z as i32..=high.z as i32 {
-            for y in low.y as i32..=high.y as i32 {
-                for x in low.x as i32..=high.x as i32 {
-                    let cell = [x, y, z];
-                    let middle = Vec3::new(x as f32 + 0.5, y as f32 + 0.5, z as f32 + 0.5);
-                    if !(grid.solid)(cell) || !voxelize::overlaps([a - middle, b - middle, c - middle]) {
-                        continue;
-                    }
-                    let (u, v, w) = voxelize::nearest_on(middle, a, b, c);
-                    let nearest = a * u + b * v + c * w;
-                    let closeness = 1.0 / (nearest.distance(middle) + 0.1);
-                    let vote = votes.entry(grid.index(cell)).or_default();
-                    for (share, &corner) in [u, v, w].into_iter().zip(triangle) {
-                        let bones = &point_bones[corner as usize];
-                        let weighed: f32 = bones.iter().map(|(_, weight)| weight).sum();
-                        // A point no skin moves goes with the first bone.
-                        let bones = if weighed > 0.0 { &bones[..] } else { &[(0, 1.0)][..] };
-                        for &(bone, weight) in bones.iter().filter(|(_, weight)| *weight > 0.0) {
-                            *vote.entry(bone).or_default() += share * weight * closeness;
-                        }
-                    }
-                }
-            }
-        }
-    }
-    let votes: Votes = votes
-        .into_iter()
-        .map(|(cell, vote)| {
-            let mut vote: Vec<(u16, f32)> = vote.into_iter().collect();
-            vote.sort_unstable_by_key(|(bone, _)| *bone);
-            (cell, vote)
-        })
-        .collect();
+) -> (HashMap<u32, u16>, Vec<Blend>, Passes) {
+    let passes = passes_of(grid, skin, origin);
+    let votes: Votes = passes.iter().map(|(cell, passes)| (*cell, shares_at(skin, passes))).collect();
     let mut owners: HashMap<u32, u16> = votes
         .iter()
         .map(|(cell, vote)| {
@@ -819,7 +1103,7 @@ fn owners<F: Fn([i32; 3]) -> bool>(
         next.sort_unstable();
         front = next;
     }
-    (owners, blends, votes)
+    (owners, blends, passes)
 }
 
 /// How few cubes a bone between two needs to be worth one.
@@ -1048,20 +1332,22 @@ struct Source<'a> {
 /// A clip of the source baked into the box model's own: a key every
 /// `KEY_STEP`, each bone where the source's moves the skin it was bound to,
 /// with every key a straight line through the keys either side would give
-/// left out, and every bone that never moves from rest left out.
+/// left out, and every bone that never moves from rest left out. `stands`
+/// is where each of the source's bones turns in the box model, and `were`
+/// which of them, or of those between two after them, each of `made` is.
 fn bake_clip(
     name: &str,
     clip: &Clip,
-    (source, skeleton, rest): (&Source, &Skeleton, &[Mat4]),
+    (source, skeleton, rest, stands): (&Source, &Skeleton, &[Mat4], &[Vec3]),
     between: &Blends,
-    made: &BoxModel,
+    (made, were): (&BoxModel, &[usize]),
     per: f32,
 ) -> BoxClip {
     let duration = clip.duration().clamp(0.0, LONGEST_CLIP);
     let steps = (duration / KEY_STEP).round().max(1.0) as usize;
     // A box bone stands straight where its source bone was bound: from the source bone's space to it.
     let unbinds: Vec<Mat4> =
-        rest.iter().map(|place| place.inverse() * Mat4::from_translation(place.w_axis.truncate())).collect();
+        rest.iter().zip(stands).map(|(place, stand)| place.inverse() * Mat4::from_translation(*stand)).collect();
     let parents: Vec<Option<usize>> = skeleton.bones.iter().map(|bone| bone.parent).collect();
     let mut sampled = source.skeleton.rest();
     let mut tracks: Vec<Vec<BoxKey>> = vec![Vec::with_capacity(steps + 1); made.bones.len()];
@@ -1082,7 +1368,7 @@ fn bake_clip(
         for (blend, &at) in between.blends.iter().zip(between.at) {
             let [from, to] = [blend.from, blend.to].map(|bone| {
                 let bone = usize::from(bone);
-                placed[bone] * Mat4::from_translation(-rest[bone].w_axis.truncate())
+                placed[bone] * Mat4::from_translation(-stands[bone])
             });
             let [from_turn, to_turn] = [blend.from, blend.to].map(|bone| turn_of(usize::from(bone), &placed, &parents));
             let turn = from_turn.slerp(to_turn, blend.part);
@@ -1091,8 +1377,8 @@ fn bake_clip(
         }
         for (index, bone) in made.bones.iter().enumerate() {
             let local = match bone.parent {
-                Some(parent) => placed[parent].inverse() * placed[index],
-                None => placed[index],
+                Some(parent) => placed[were[parent]].inverse() * placed[were[index]],
+                None => placed[were[index]],
             };
             let (mut scale, rotation, translation) = local.to_scale_rotation_translation();
             let mut turn = degrees(rotation);
@@ -1329,10 +1615,10 @@ mod tests {
         let points = [Vec3::ZERO, Vec3::Y * 2.0, Vec3::Y * 2.1, Vec3::new(0.0, 1.0, 3.0)];
         let mut bones = [PointBones::default(); 4];
         (bones[0][0], bones[1][0]) = ((1, 1.0), (4, 1.0));
-        hang_loose_parts(&mut bones, &from, &points);
+        hang_loose_parts(&mut bones, &from, &points, 0);
         assert_eq!([bones[2][0], bones[3][0]], [(4, 1.0); 2], "all of it, though one end is nearer the other");
         (bones[2][0], bones[3][0]) = ((2, 1.0), (2, 1.0));
-        hang_loose_parts(&mut bones, &from, &points);
+        hang_loose_parts(&mut bones, &from, &points, 0);
         assert_eq!([bones[2][0], bones[3][0]], [(2, 1.0); 2], "one its file hangs from a bone stays on it");
     }
 

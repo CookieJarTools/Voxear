@@ -3987,7 +3987,15 @@ poses, previews, reimports or cooks a model does a box model with no path of its
   the cubes that touch it: neighbours agree on every corner, so nothing opens as bones turn. Faces are merged only
   where all their corners move alike, which leaves no seam between a large face and small ones that bend beside it.
   Box models made from rigged models are made of them, in the pose the model's skins were bound in, so the renderer's
-  own skinning puts the cubes where it would put the model's skin. Their parts are skinned as a file's are, where
+  own skinning puts the cubes where it would put the model's skin. Skins that only touch are parted
+  (`box_model/apart.rs`): where two cubes side by side hold skins that are not joined there and that move apart in
+  some pose of the clips, the side between them is marked (`Bend::apart`), so each is closed on it and no corner is
+  shared across it. A model's bones can be made otherwise first (`box_model/bone_changes.rs`): skin of a bone merged
+  goes to the other before the cubes are made, and names, parents and pivots change between that and baking the clips,
+  which are worked out from the source's bones and so move the cubes the same. The Model window's Rig mode changes the
+  bends by hand (`box_model/cube_bones.rs`), its rays meeting the cubes where a clip's pose puts them
+  (`PosedCubes`). The file keeps what it was made from (`MadeFrom`), and whether it was changed by hand since.
+  Their parts are skinned as a file's are, where
   boxes bound whole to a bone are not.
 - **Sharp pixels** are a material flag, `MaterialDesc::pixels` (`MATERIAL_PIXELS`): the shaders read the base
   colour at the middle of the pixel a UV falls in, with the UV's own slopes picking the mip

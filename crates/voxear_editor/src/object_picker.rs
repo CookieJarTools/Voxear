@@ -135,6 +135,8 @@ pub enum PickFor {
     PlantRef { plant: String, field: crate::plant_inspector::PlantRef },
     /// The model or a part's picture of a Voxel Print.
     VoxelPrintRef { print: String, field: crate::voxel_print_inspector::PrintRef },
+    /// A field of the Box Maker window.
+    MakeBoxModel(crate::box_model_window::MakeField),
     /// A control's picture in the Prompt Icons at this path.
     PromptIcon { icons: String, slot: crate::prompt_icons_inspector::IconSlot },
     /// The Prompt Icons the project's input actions name.

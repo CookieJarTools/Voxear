@@ -17,7 +17,10 @@
 //! typing in its Key rows in the Inspector, keys it there.
 //!
 //! The bone or box picked shows its numbers in the Inspector (see
-//! `box_part_inspector`). Every change makes a step to undo, which Ctrl+Z
+//! `box_part_inspector`). Rig shows each cube in the colour of the bone that
+//! moves it, at rest or as a clip has it, and a stroke gives cubes to the
+//! bone picked, evens them out between bones, or parts those that should
+//! not stretch to each other (see [`RigTool`]). Every change makes a step to undo, which Ctrl+Z
 //! and Ctrl+Y reach while the window is the one last pressed in; changes
 //! close together to one row, and the whole of one drag, are one step. The
 //! file is saved once nothing is held: when a drag ends, not at each step
@@ -32,8 +35,8 @@ use std::{
 use voxear_core::math::Vec3;
 use voxear_engine::animation::{MobMotion, MobPoser, MotionInput};
 use voxear_render::{
-    BoxGlow, BoxHit, BoxKey, BoxModel, BoxSkin, Ease, Face, Glow, GlowKey, MOST_GLOW, Renderer, Sheet, TintSlot,
-    on_step,
+    BoxGlow, BoxHit, BoxKey, BoxModel, BoxSkin, Ease, Face, Glow, GlowKey, MOST_GLOW, Renderer, RigStroke, Sheet,
+    TintSlot, on_step,
 };
 use voxear_ui::{ColorPicker, DragSource, DropPlace, NodeId, PickedColor, Style, TreeItems, Ui};
 
@@ -49,6 +52,10 @@ use crate::{
 const MERGE_WITHIN: Duration = Duration::from_millis(800);
 /// The most steps kept to undo.
 const MOST_STEPS: usize = 200;
+/// How many clips' keys the steps kept have between them, and the fewest
+/// steps kept however many each has.
+const KEPT_KEYS: usize = 8_000_000;
+const LEAST_STEPS: usize = 12;
 /// The size a new box starts at, in pixels a side.
 const NEW_BOX: [u32; 3] = [4, 4, 4];
 /// A bone's number in the tree is its place among the bones times this; a
@@ -90,7 +97,38 @@ pub enum Mode {
     Paint,
     Motion,
     Animate,
+    Rig,
 }
+
+/// What a stroke of rigging does to the cubes round it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum RigTool {
+    /// Has the bone picked move them, as much more as the bar says.
+    #[default]
+    Give,
+    /// Brings what moves each nearer what moves those beside it.
+    Smooth,
+    /// Has cubes of different bones come apart, rather than stretch.
+    Part,
+    /// Has them share their corners again.
+    Join,
+    /// Picks the bone that moves the cube met.
+    Pick,
+}
+
+impl RigTool {
+    /// Each with its label and what it says of itself.
+    const ALL: [(RigTool, &str, &str); 5] = [
+        (RigTool::Give, "Give", "Gives the cubes brushed to the bone picked"),
+        (RigTool::Smooth, "Smooth", "Evens out what moves the cubes brushed, for a softer bend"),
+        (RigTool::Part, "Part", "Cubes of different bones come apart, as lips and teeth, rather than stretch"),
+        (RigTool::Join, "Join", "Cubes brushed stretch to each other again"),
+        (RigTool::Pick, "Pick", "Picks the bone that moves the cube pressed"),
+    ];
+}
+
+/// The furthest a stroke of rigging reaches, in cubes.
+const LARGEST_BRUSH: f32 = 64.0;
 
 /// What a stroke of sculpting does to the cubes it passes over.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -182,7 +220,10 @@ impl History {
             matches!((key, self.last), (Some(key), Some((last, at))) if key == last && at.elapsed() < MERGE_WITHIN);
         if !merges {
             self.done.push((before.clone(), picked));
-            if self.done.len() > MOST_STEPS {
+            // Fewer of a model with a great many keys, each step being the whole of it.
+            let keys = before.clips.iter().flat_map(|clip| &clip.tracks).map(|track| track.keys.len()).sum::<usize>();
+            let most = (KEPT_KEYS / keys.max(1)).clamp(LEAST_STEPS, MOST_STEPS);
+            while self.done.len() > most {
                 self.done.remove(0);
             }
         }
@@ -223,6 +264,8 @@ pub enum ModelEvent {
     /// Something was dropped on the sheet: a picture, when it is one, to
     /// paint the sheet from.
     DropOnSheet(DragSource),
+    /// Open the Box Maker window as the model at this path was made.
+    MakeAgain(String),
 }
 
 /// A row of the tree: its number, the row it is in, its name and its icon.
@@ -232,6 +275,8 @@ struct TreeRow {
     parent: Option<u64>,
     name: String,
     icon: &'static str,
+    /// The colour its bone's cubes are shown in, while they are.
+    color: Option<[u8; 4]>,
 }
 
 /// The tree's rows, shared with the tree itself.
@@ -259,6 +304,8 @@ impl TreeItems for ModelTree {
         let parts = ui.children(row);
         ui.set_icon(parts[0], shown.icon);
         ui.set_text(parts[1], &shown.name);
+        let color = shown.color.map(|[r, g, b, _]| format!("color: #{r:02x}{g:02x}{b:02x}"));
+        ui.set_inline_style(parts[0], &color.unwrap_or_default());
     }
 }
 
@@ -278,15 +325,22 @@ fn tree_part(id: u64) -> Picked {
     }
 }
 
-fn tree_rows(model: &BoxModel) -> Vec<TreeRow> {
+fn tree_rows(model: &BoxModel, coloured: bool) -> Vec<TreeRow> {
     let mut rows = Vec::new();
     for (at, bone) in model.bones.iter().enumerate() {
         let id = tree_id(Picked::Bone(at));
         let parent = bone.parent.map(|parent| tree_id(Picked::Bone(parent)));
-        rows.push(TreeRow { id, parent, name: bone.name.clone(), icon: "branch" });
+        let color = coloured.then(|| BoxModel::bone_shown(at));
+        rows.push(TreeRow { id, parent, name: bone.name.clone(), icon: "branch", color });
         for index in 0..bone.boxes.len() {
             let name = format!("Box {}", index + 1);
-            rows.push(TreeRow { id: tree_id(Picked::Box(at, index)), parent: Some(id), name, icon: "cube" });
+            rows.push(TreeRow {
+                id: tree_id(Picked::Box(at, index)),
+                parent: Some(id),
+                name,
+                icon: "cube",
+                color: None,
+            });
         }
     }
     rows
@@ -347,6 +401,28 @@ pub struct ModelPanel {
     paces: NodeId,
     attack: NodeId,
     hurt: NodeId,
+    /// Rigging it: what a stroke does, the bone it gives cubes to, how far
+    /// round and how much, and whether it keeps to the cubes of the bone it
+    /// began on, does the other side of the body too, and shows how much
+    /// the bone picked moves each cube.
+    rig_bar: NodeId,
+    rig_tools: NodeId,
+    rig_swatch: NodeId,
+    rig_bone: NodeId,
+    rig_reach: NodeId,
+    rig_much: NodeId,
+    rig_only: NodeId,
+    rig_symmetry: NodeId,
+    rig_weights: NodeId,
+    rig_again: NodeId,
+    /// The bone the stroke that goes on began on.
+    rig_from: Option<usize>,
+    /// The bone and colour the bar last showed, and whether the colours
+    /// drawn are others than they should be.
+    rig_shown: Option<Option<usize>>,
+    rig_stale: bool,
+    /// When the model was last drawn posed, and how long that took.
+    drew: Option<(Instant, Duration)>,
     /// What moves it while it is watched, made for the model's bones as they now are, and when it last moved.
     poser: Option<(MobPoser, Vec<voxear_render::BoneRole>, usize)>,
     moved_at: Option<Instant>,
@@ -397,6 +473,8 @@ impl ModelPanel {
         ui.add_segment(modes, "Paint", None);
         ui.add_segment(modes, "Motion", None);
         ui.add_segment(modes, "Animate", None);
+        let rig = ui.add_segment(modes, "Rig", None);
+        ui.set_tooltip(rig, "Which bone moves each cube", None);
         let group = |ui: &mut Ui| {
             let group = ui.panel(bar, Style::row());
             ui.add_class(group, "model-bar-group");
@@ -475,6 +553,37 @@ impl ModelPanel {
         let hurt = button(ui, motion_bar, "Hurt", "Has it flinch, as when it is hit");
         ui.set_visible(motion_bar, false);
 
+        let rig_bar = group(ui);
+        let rig_tools = ui.segmented(rig_bar);
+        for (_, label, tip) in RigTool::ALL {
+            let segment = ui.add_segment(rig_tools, label, None);
+            ui.set_tooltip(segment, tip, None);
+        }
+        let rig_swatch = ui.panel(rig_bar, Style::default());
+        ui.add_class(rig_swatch, "model-swatch");
+        ui.add_class(rig_swatch, "model-rig-swatch");
+        let rig_bone = ui.add_label(rig_bar, "");
+        ui.add_class(rig_bone, "model-rig-bone");
+        let field = |ui: &mut Ui, label: &str, value: &str, tip: &str| {
+            let label = ui.add_label(rig_bar, label);
+            ui.add_class(label, "model-timeline-label");
+            let field = ui.text_field(rig_bar, value);
+            for class in ["value-input", "number-input", "model-timeline-length"] {
+                ui.add_class(field, class);
+            }
+            ui.set_tooltip(field, tip, None);
+            field
+        };
+        let rig_reach = field(ui, "Size", "2", "How far round the pointer a stroke reaches, in cubes");
+        let rig_much = field(ui, "Strength", "1", "How much of the way Give goes: 1 for the bone picked alone");
+        let tip = "A stroke changes only cubes of the bone it began on, so one lip is done without the other";
+        let rig_only = button(ui, rig_bar, "One Bone", tip);
+        let rig_symmetry = button(ui, rig_bar, "Symmetry", "A stroke does the other side of the body too");
+        let tip = "Shows how much the bone picked moves each cube, in place of every bone's colour";
+        let rig_weights = button(ui, rig_bar, "Weights", tip);
+        let rig_again = button(ui, rig_bar, "Make Again…", "Opens the window it was made in, with its settings");
+        ui.set_visible(rig_bar, false);
+
         let frame = button(ui, bar, "Frame", "Looks at the whole model");
         let summary = ui.add_label(bar, "");
         ui.add_class(summary, "profiler-summary");
@@ -530,6 +639,20 @@ impl ModelPanel {
             paces,
             attack,
             hurt,
+            rig_bar,
+            rig_tools,
+            rig_swatch,
+            rig_bone,
+            rig_reach,
+            rig_much,
+            rig_only,
+            rig_symmetry,
+            rig_weights,
+            rig_again,
+            rig_from: None,
+            rig_shown: None,
+            rig_stale: false,
+            drew: None,
             poser: None,
             moved_at: None,
             timeline,
@@ -633,9 +756,11 @@ impl ModelPanel {
     /// The open model's file changed outside the editor: it is read again
     /// as `model`, a step to undo.
     pub fn reread(&mut self, model: BoxModel) {
+        let made_from = model.made_from.clone();
         self.change(model, None);
         if let Some(open) = self.open.as_mut() {
-            open.unsaved = false;
+            // Whether it was changed by hand is as its file says.
+            (open.unsaved, open.model.made_from) = (false, made_from);
         }
     }
 
@@ -812,11 +937,12 @@ impl ModelPanel {
     }
 
     /// The open model becomes `model`, as a step to undo.
-    pub fn change(&mut self, model: BoxModel, key: Option<EditKey>) {
+    pub fn change(&mut self, mut model: BoxModel, key: Option<EditKey>) {
         let Some(open) = self.open.as_mut() else { return };
         if model == open.model {
             return;
         }
+        model.changed_by_hand();
         open.history.record(&open.model, open.picked, key);
         // Pixels alone changed on a sheet of the same size: the shape the views have still stands.
         // A layer's pixels are its shape: which of them are solid is which stand out.
@@ -894,8 +1020,11 @@ impl ModelPanel {
     /// Takes out what is picked: a box, or a bone with all under it. While
     /// clips are keyed, the picked bone's key at the moment shown instead.
     pub fn delete_picked(&mut self) {
-        if self.mode == Mode::Animate {
-            return self.remove_key();
+        match self.mode {
+            Mode::Animate => return self.remove_key(),
+            // Nothing: what is picked is the bone to give cubes to.
+            Mode::Rig => return,
+            _ => {}
         }
         let Some((open, picked)) = self.open.as_ref().and_then(|open| Some((open, open.picked?))) else { return };
         let mut model = open.model.clone();
@@ -920,7 +1049,7 @@ impl ModelPanel {
 
     fn copy_picked(&mut self, mirrored: bool) {
         // Keying its clips, the model's shape is left as it is.
-        if self.mode == Mode::Animate {
+        if matches!(self.mode, Mode::Animate | Mode::Rig) {
             return;
         }
         let Some((open, picked)) = self.open.as_ref().and_then(|open| Some((open, open.picked?))) else { return };
@@ -1077,6 +1206,7 @@ impl ModelPanel {
             }
             self.update_bar(ui);
             self.update_paint_bar(ui);
+            self.update_rig_bar(ui);
             self.update_tree(ui);
             self.update_view(ui, renderer, scale);
             self.show(ui, renderer);
@@ -1102,14 +1232,16 @@ impl ModelPanel {
             2 => Mode::Paint,
             3 => Mode::Motion,
             4 => Mode::Animate,
+            5 => Mode::Rig,
             _ => Mode::Shape,
         };
         let (painting, sculpting) = (mode == Mode::Paint, mode == Mode::Sculpt);
         if mode != self.mode {
             // Back from being watched moving, or posed by a clip, it stands at rest again.
-            if let (Mode::Motion | Mode::Animate, Some(open)) = (self.mode, self.open.as_mut()) {
+            if let (Mode::Motion | Mode::Animate | Mode::Rig, Some(open)) = (self.mode, self.open.as_mut()) {
                 open.stale = true;
             }
+            (self.rig_shown, self.rig_from) = (None, None);
             (self.poser, self.moved_at) = (None, None);
             (self.playing, self.played_at, self.pose_stale) = (false, None, true);
             // Sculpting has the colour and Symmetry that painting has, and its own tools.
@@ -1121,11 +1253,13 @@ impl ModelPanel {
             ui.set_visible(self.shape_bar, mode == Mode::Shape);
             ui.set_visible(self.motion_bar, mode == Mode::Motion);
             ui.set_visible(self.sheet.frame_node(), painting);
-            ui.set_visible(self.timeline.frame_node(), mode == Mode::Animate);
+            ui.set_visible(self.rig_bar, mode == Mode::Rig);
+            // Rigging, the timeline picks the pose the model is put right in.
+            ui.set_visible(self.timeline.frame_node(), matches!(mode, Mode::Animate | Mode::Rig));
             ui.set_visible(self.picker_frame, false);
             // The timeline takes room from the view: the whole model is brought into what is left, once
             // the view has its new shape.
-            if mode == Mode::Animate {
+            if matches!(mode, Mode::Animate | Mode::Rig) {
                 self.frame_in = 2;
             }
         }
@@ -1307,7 +1441,9 @@ impl ModelPanel {
     /// played on while it plays, and the model drawn as the clip has it at
     /// the moment shown.
     fn update_clips(&mut self, ui: &mut Ui, renderer: &mut Renderer) {
-        let Some(open) = self.open.as_ref().filter(|_| self.mode == Mode::Animate) else { return };
+        let Some(open) = self.open.as_ref().filter(|_| matches!(self.mode, Mode::Animate | Mode::Rig)) else {
+            return;
+        };
         self.clip = self.clip.min(open.model.clips.len().saturating_sub(1));
         let picked = open.picked.map(Picked::bone);
         let events = self.timeline.update(ui, &open.model, self.clip, self.time, self.playing, picked);
@@ -1327,13 +1463,21 @@ impl ModelPanel {
             }
         }
         let at = (self.clip, self.time.to_bits());
-        if self.pose_stale || !self.view.is_posed() || self.posed != Some(at) {
+        // A large model takes a while to draw: a stroke on one goes on as it is drawn, half the time at most.
+        let resting = open.held.is_some() && self.drew.is_some_and(|(when, took)| when.elapsed() < took * 2);
+        let stale = self.pose_stale || !self.view.is_posed() || self.posed != Some(at);
+        if stale && !resting {
+            let began = Instant::now();
             let bones = match shown {
                 Some(clip) => open.model.clip_matrices(clip, self.time),
                 None => open.model.rest_matrices(),
             };
-            self.view.show_posed(renderer, &open.model, &bones);
+            match self.mode {
+                Mode::Rig => self.view.show_posed(renderer, &open.model.shown_by_bone(self.weighed(ui)), &bones),
+                _ => self.view.show_posed(renderer, &open.model, &bones),
+            }
             (self.pose_stale, self.posed) = (false, Some(at));
+            self.drew = Some((began, began.elapsed()));
         }
     }
 
@@ -1560,6 +1704,7 @@ impl ModelPanel {
             Mode::Sculpt => ViewMode::Sculpt { mirror: ui.is_checked(self.symmetry) },
             Mode::Motion => ViewMode::Look,
             Mode::Animate => ViewMode::Pose,
+            Mode::Rig => ViewMode::Rig { reach: self.rig_numbers(ui).0 as u32 },
         };
         // A stroke of sculpting meets the model as it found it: it adds one layer of cubes, and takes one.
         let met = open.held.as_ref().filter(|_| self.mode == Mode::Sculpt).unwrap_or(&open.model);
@@ -1567,17 +1712,25 @@ impl ModelPanel {
         if self.mode == Mode::Paint {
             events.extend(self.sheet.update(ui, &open.model, open.picked));
         }
+        if self.mode == Mode::Rig {
+            let met = events.iter().filter_map(|event| if let ViewEvent::Rig(hit) = event { Some(*hit) } else { None });
+            let met: Vec<BoxHit> = met.collect();
+            self.rig(ui, &met);
+        }
         for event in events {
             match event {
                 ViewEvent::Paint { pixel, within } => self.paint(pixel, within),
                 ViewEvent::Sculpt(hit) => self.sculpt(hit),
+                // Taken together, before.
+                ViewEvent::Rig(_) => {}
                 ViewEvent::PaintEnded => {
                     if let Some(open) = self.open.as_mut() {
                         open.history.seal();
-                        // What a stroke of sculpting held the model as.
-                        if self.mode == Mode::Sculpt {
+                        // What a stroke of sculpting or rigging held the model as.
+                        if matches!(self.mode, Mode::Sculpt | Mode::Rig) {
                             open.held = None;
                         }
+                        self.rig_from = None;
                     }
                 }
                 ViewEvent::Pick(picked) => self.pick(picked),
@@ -1642,6 +1795,7 @@ impl ModelPanel {
     /// Shows the model as it now is in the tree and the view, once it or
     /// what is picked changed.
     fn show(&mut self, ui: &mut Ui, renderer: &mut Renderer) {
+        let weighed = self.weighed(ui);
         let Some(open) = self.open.as_mut().filter(|open| open.stale || open.repainted) else { return };
         let (reshaped, repainted) = (open.stale, open.repainted);
         (open.stale, open.repainted) = (false, false);
@@ -1651,7 +1805,7 @@ impl ModelPanel {
         if !reshaped {
             return self.view.sheet_changed(renderer, &open.model);
         }
-        let rows = tree_rows(&open.model);
+        let rows = tree_rows(&open.model, self.mode == Mode::Rig);
         let boxes: usize = open.model.bones.iter().map(|bone| bone.boxes.len()).sum();
         let summary = format!("{} bones · {} boxes", open.model.bones.len(), boxes);
         if ui.text(self.summary) != summary {
@@ -1669,7 +1823,129 @@ impl ModelPanel {
         if ui.selected_items(self.tree) != lit {
             ui.select_items(self.tree, &lit);
         }
-        self.view.model_changed(renderer, &open.model);
+        // Rigging, its colours are its bones', which stay as they are while a stroke goes on.
+        if self.mode != Mode::Rig {
+            self.view.model_changed(renderer, &open.model);
+        } else if self.rig_stale || !self.view.is_posed() {
+            self.rig_stale = false;
+            self.view.model_changed(renderer, &open.model.shown_by_bone(weighed));
+        }
+        self.pose_stale = true;
+    }
+
+    /// The bone whose share of each cube is shown while rigging, or none
+    /// while every bone's colour is.
+    fn weighed(&self, ui: &Ui) -> Option<usize> {
+        self.picked().map(Picked::bone).filter(|_| ui.is_checked(self.rig_weights))
+    }
+
+    /// How far round a stroke of rigging reaches, in cubes, and how much of
+    /// the way it goes.
+    fn rig_numbers(&self, ui: &Ui) -> (f32, f32) {
+        let [reach, much] = read_numbers(ui, &[self.rig_reach, self.rig_much], &[2.0, 1.0])[..] else {
+            return (2.0, 1.0);
+        };
+        let within = |value: f32, least, most| if value.is_finite() { value.clamp(least, most) } else { most };
+        (within(reach, 1.0, LARGEST_BRUSH).round(), within(much, 0.0, 1.0))
+    }
+
+    /// Sets the brush: how far round it reaches, in cubes, and how much of
+    /// the way it goes.
+    pub fn set_rig_brush(&mut self, ui: &mut Ui, reach: f32, much: f32) {
+        write_numbers(ui, &[self.rig_reach, self.rig_much], &[reach, much]);
+    }
+
+    pub fn set_rig_tool(&mut self, ui: &mut Ui, tool: RigTool) {
+        ui.set_segment(self.rig_tools, tool as usize);
+    }
+
+    /// Whether how much the bone picked moves each cube is shown, in place
+    /// of every bone's colour.
+    pub fn set_rig_weights(&mut self, ui: &mut Ui, on: bool) {
+        ui.set_checked(self.rig_weights, on);
+    }
+
+    /// Whether a stroke of rigging changes only cubes of the bone it began on.
+    pub fn set_rig_one_bone(&mut self, ui: &mut Ui, on: bool) {
+        ui.set_checked(self.rig_only, on);
+    }
+
+    /// The bar while rigging: its toggles, and the bone cubes are given to.
+    fn update_rig_bar(&mut self, ui: &mut Ui) {
+        if self.mode != Mode::Rig {
+            return;
+        }
+        for toggle in [self.rig_only, self.rig_symmetry, self.rig_weights] {
+            if ui.clicked(toggle) {
+                let on = !ui.is_checked(toggle);
+                ui.set_checked(toggle, on);
+            }
+        }
+        let Some(open) = self.open.as_mut() else { return };
+        ui.set_visible(self.rig_again, open.model.made_from.is_some());
+        if ui.clicked(self.rig_again) {
+            self.pending.push(ModelEvent::MakeAgain(open.path.clone()));
+        }
+        let bone = open.picked.map(Picked::bone);
+        let name = bone.and_then(|bone| open.model.bones.get(bone)).map_or("Pick a bone", |bone| bone.name.as_str());
+        if ui.text(self.rig_bone) != name {
+            ui.set_text(self.rig_bone, name);
+        }
+        let [r, g, b, _] = bone.map_or([90, 94, 102, 255], BoxModel::bone_shown);
+        ui.set_inline_style(self.rig_swatch, &format!("background-color: #{r:02x}{g:02x}{b:02x}"));
+        // Coloured afresh once other colours are shown.
+        let weighed = bone.filter(|_| ui.is_checked(self.rig_weights));
+        if self.rig_shown != Some(weighed) {
+            (self.rig_shown, self.rig_stale, open.stale) = (Some(weighed), true, true);
+        }
+    }
+
+    /// The cubes a stroke of rigging met this frame, done to as the tool
+    /// says, with those across the body where Symmetry is on.
+    fn rig(&mut self, ui: &Ui, met: &[BoxHit]) {
+        let Some(open) = self.open.as_mut().filter(|_| !met.is_empty()) else { return };
+        let (tool, ..) = RigTool::ALL[ui.segment(self.rig_tools).min(RigTool::ALL.len() - 1)];
+        // Met as the stroke found it, whatever it has changed since.
+        let found = open.held.get_or_insert_with(|| open.model.clone()).clone();
+        let bone = open.picked.map(Picked::bone);
+        if tool == RigTool::Pick {
+            let bone = found.bone_of(&met[met.len() - 1]);
+            return self.pick(Some(Picked::Bone(bone)));
+        }
+        let (reach, much) = self.rig_numbers(ui);
+        let stroke = match (tool, bone) {
+            (RigTool::Give, Some(bone)) => RigStroke::Give { bone, much },
+            (RigTool::Smooth, _) => RigStroke::Smooth,
+            (RigTool::Part, _) => RigStroke::Part,
+            (RigTool::Join, _) => RigStroke::Join,
+            _ => return,
+        };
+        let from = *self.rig_from.get_or_insert_with(|| found.bone_of(&met[0]));
+        let only = Some(from).filter(|_| ui.is_checked(self.rig_only));
+        let symmetry = ui.is_checked(self.rig_symmetry);
+        let Some(open) = self.open.as_ref() else { return };
+        let mut model = open.model.clone();
+        for hit in met {
+            let Some(at) = found.cube_at_rest(hit) else {
+                // A plain box goes whole, where it is as it was found.
+                let RigStroke::Give { bone, .. } = stroke else { continue };
+                let there = |model: &BoxModel| model.bones.get(hit.bone)?.boxes.get(hit.index).cloned();
+                if bone != hit.bone && there(&model) == there(&found) {
+                    model.move_box(hit.bone, hit.index, bone);
+                }
+                continue;
+            };
+            model.rig_stroke(at, reach, only, stroke);
+            if symmetry && at.x.abs() > 0.01 {
+                let across = match stroke {
+                    RigStroke::Give { bone, much } => RigStroke::Give { bone: found.bone_across(bone), much },
+                    other => other,
+                };
+                let only = only.map(|only| found.bone_across(only));
+                model.rig_stroke(at * Vec3::new(-1.0, 1.0, 1.0), reach, only, across);
+            }
+        }
+        self.change(model, Some(EditKey::Stroke));
     }
 }
 
@@ -1694,7 +1970,7 @@ mod tests {
         let mut model = BoxModel::starter();
         let head = model.add_bone("Head", Some(0), Vec3::ZERO);
         model.add_box(head, Vec3::ZERO, [2, 2, 2], [0, 0]);
-        let rows = tree_rows(&model);
+        let rows = tree_rows(&model, false);
         let shown: Vec<(&str, Option<u64>)> = rows.iter().map(|row| (row.name.as_str(), row.parent)).collect();
         assert_eq!(shown, [("Body", None), ("Box 1", Some(0)), ("Head", Some(0)), ("Box 1", Some(BONE))]);
     }

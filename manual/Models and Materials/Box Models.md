@@ -230,6 +230,27 @@ A box model's clips are clips like any model's (see [[Animation Clips]]). Open t
 
 Going back to **Shape** puts the model at rest. Renaming a bone keeps its keys.
 
+### Which bone moves each cube
+
+Click **Rig** in the bar to see which bone moves each cube, and to put right cubes that follow the wrong one: an ear that stays behind as the head turns, or a lip stuck to a tooth. Every cube is shown in the colour of the bone that moves it most, and the same colour marks the bone in the tree.
+
+Mistakes show when the model moves, so the timeline is there too. Pick a clip and a moment where something looks wrong, and brush on the model as it stands then.
+
+1. Pick the bone the cubes should follow, in the tree, or with **Pick** on a cube that already follows it.
+2. Choose **Give** and brush over the cubes that are wrong. The ring round the pointer shows how far the brush reaches.
+
+| Tool | What it does |
+| --- | --- |
+| Give | Gives the cubes you brush to the bone picked |
+| Smooth | Evens out what moves the cubes you brush, so a hard fold becomes a soft bend |
+| Part | Cubes of different bones come apart as they move, as lips and teeth should, in place of stretching between them |
+| Join | Has them stretch between each other again |
+| Pick | Picks the bone that moves the cube you press |
+
+**Size** is how far the brush reaches, in cubes. **Strength** is how much of the way **Give** goes: 1 gives a cube to the bone alone, 0.5 half way. **One Bone** keeps a stroke to the cubes of the bone it began on, so you can do one lip without touching the other. **Symmetry** does the other side of the body too, with the bone on that side. **Weights** shows how much the picked bone moves each cube, from dark for not at all to orange for all of it.
+
+Cubes that stretch keep their place and only change bones. A cube of a box that moves whole goes to a box on the other bone, standing where it stood. A plain box goes whole.
+
 ### The sheet as a picture
 
 To paint a sheet in another program, click **Save Sheet** in the Paint bar. The sheet is written beside the model as a picture, `Fox Sheet.png` for `Fox.boxmodel`, in place of one saved before, and shows in the Project panel. It has the sheet's own pixels, holes see-through, laid out as the faces are.
@@ -443,6 +464,10 @@ times = [0.0, 0.05, 0.3]
 glow = [1.0, 4.0, 1.0]
 ```
 
+### What it was made from
+
+A box model made from an animated model ends with a `made_from` table: the model, the files its clips came from, the settings it was made with, and `changed = true` once you have changed it by hand. **Make Again…** reads it. The game does not use it, so you can delete the table.
+
 ## Colours for each Obj
 
 Every Obj drawing a box model can tint it a colour of its own, which multiplies its pixels and its cubes alike and keeps them sharp, near and far. Build a part grey, and one model does for every skin, hair or dye colour. See [[Tints and Parts]].
@@ -466,27 +491,58 @@ To make one walk, add a [[Mob Motion]] to the Obj that draws it, and a [[Block M
 
 ## Box models from animated models
 
-An animal or character you bought or downloaded with its animations can become a box model of cubes that still plays its own clips. Right-click a rigged model (`.gltf`, `.glb` or `.fbx`) in the Project panel and choose **Make Box Model**. The box model is made on a thread of its own while you go on working, and saved beside the model with the model's name: `Fox.fbx` gives `Fox.boxmodel`. It is selected once it is made.
+An animal or character you bought or downloaded with its animations can become a box model of cubes that still plays its own clips. Right-click a rigged model (`.gltf`, `.glb` or `.fbx`) in the Project panel and choose **Make Box Model…**. The **Box Maker** window opens on it, already filled in, so **Make** alone gives a good one. The box model is made on a thread of its own while you go on working, and saved beside the model with the model's name: `Fox.fbx` gives `Fox.boxmodel`. It is selected once it is made.
 
 What you get:
 
 - **Cubes.** The model is filled with cubes, 32 across its longest side, in the pose its skeleton was fitted to it in, which is how it was modelled: wings open, legs apart. It stands that way while no clip plays. It is solid all through and coloured from its pictures, as a [[Voxel Prints|Voxel Print]] is. Its colours are cut down to the 32 that stand for it best.
 - **Its skeleton.** Every bone of the model becomes a bone of the box model, with the same name and parent, and turning about the point where the model's bone stood. Each bone carries its cubes as one sculpted box (see [[#Sculpting with cubes]]).
-- **Cubes that stretch.** Each cube on the outside keeps the bones that move the model's skin there, up to four, and how much each does. Cubes side by side share their corners, so where a joint bends or a wing opens the cubes between stretch, as the triangles of the model do, and no gap opens. Where one bone moves everything, as in a head or a claw, the cubes keep their shape. A part with no skin, such as antlers that are a mesh of their own, goes with the bone of the skin nearest it.
+- **Cubes that stretch.** Each cube on the outside keeps the bones that move the model's skin there, up to four, and how much each does. Cubes side by side share their corners, so where a joint bends or a wing opens the cubes between stretch, as the triangles of the model do, and no gap opens. Where one bone moves everything, as in a head or a claw, the cubes keep their shape. Parts that only touch, such as the upper and lower teeth of a shut mouth, come apart as they move. A part with no skin, such as antlers that are a mesh of their own, goes with the bone of the skin nearest it.
 - **Its clips.** Every clip of the model comes across as a clip of the box model, keyed every twentieth of a second where it changes. They play on an [[Animator]] by name, and you can change them in the Model window like any clip. A clip that ends as it starts loops.
 - **Clips from the files beside it.** Packs often keep each animation in a file of its own, such as `Fox_Run.fbx` and `Fox_Idle.fbx` next to `Fox.fbx`. Model files in the same folder named as the model and then a `_`, `-` or space bring their clips too, so `Fox_Run.fbx` does but `FoxCorgi.fbx` does not. So do files in a folder next to it, such as `Fox/Animations` beside `Fox/Models`. Their bones are matched by name, and a file holding one clip names it: `Fox_Run`. They play as they would on the model itself: they turn its bones and keep their lengths, as an [[Animator]] plays a clip from another file. Another model beside it, such as the same character in other colours, brings nothing: a clip that moves the bones just as one already brought is left out.
 - **Roles.** Bones get roles from their names, so [[Mob Motion]] and [[Block Mobs|Block Mob]] can walk the box model without clips. Names with leg, thigh, foot or paw become legs; arm, hand or shoulder arms; and so on for the head, tail, wings and body. A front limb named as an arm that reaches the ground becomes a leg, as on a four-legged animal, and one that reaches out further than the body stands tall a wing.
 
 32 cubes across suits a stocky animal seen from afar. A slim one keeps its legs and face better at 64 to 96, and a large creature with wings, horns and claws keeps its detail at 256 to 512: its size is measured across its wings, so its head has far fewer cubes than the number says. A character that carries effects such as sword trails in its file is measured across them too: give it so many cubes a metre instead. Try a few sizes side by side and keep the one that reads best at the distance it is seen from. Making one takes a few seconds even at 512.
 
+### The Box Maker window
+
+| Section | What it sets |
+| --- | --- |
+| Model | The model, and where its box model is kept |
+| Cubes | How many cubes and colours, whether cubes stretch, and whether bones take roles |
+| Meshes | What becomes of each mesh of the model: **Body**, **Item** or **Left Out** |
+| Items from Other Files | Models of their own to make into items, and the bone each goes on |
+| Bones | Bones to merge, hang elsewhere, rename or move, and meshes that follow the wrong one |
+| Clips | The files whose clips come too |
+| Pictures | A picture for each part, for a pack that keeps them beside the model |
+
+Once the box model is made, the button reads **Make Again**. Change a setting and press it to make the box model anew over the last one. A box model keeps what it was made from, so you can come back to it another day: right-click it in the Project panel and choose **Make Again…**, or press **Make Again…** in the Model window's Rig bar.
+
+Making it again replaces what you changed by hand in the Model window. The window says so first, and the button reads **Replace** until you press it again. So settle the bones here first, and put single cubes right after.
+
+### Changing the bones
+
+A box model has the bones its model came with, which are not always the ones you want. Under **Bones**, press **Change a Bone**, pick it, and set what should be different:
+
+| Row | What it does |
+| --- | --- |
+| Merge Into | Gives its cubes to another bone and leaves it out. Use it for twist bones, and for fingers or toes you will never move on their own |
+| Name | What it is called in the box model |
+| Under | The bone it hangs from |
+| Role | The part of the body it moves, in place of what its name says |
+| Pivot Moved | How far the point it turns about is moved, in metres |
+
+The clips are baked afterwards, so they still move the cubes as they moved the model.
+
+When a whole mesh follows the wrong bone, as antlers that stay behind when the head turns, press **Put a Mesh on a Bone** and pick the mesh and the bone it should follow. When only some cubes are wrong, use [[#Which bone moves each cube|Rig]] in the Model window.
+
 ### Saddles, armour and other things to wear
 
-A model's file often holds what it wears as meshes of their own: a horse with its saddle and reins, a moose with its antlers. The box model is made of all of them together unless you say otherwise in `vox editor call box_model.make_from_model`:
+A model's file often holds what it wears as meshes of their own: a horse with its saddle and reins, a moose with its antlers. The window's **Meshes** section lists them all. Set one to **Item** and it becomes a box model of its own, on the same skeleton and in cubes of the same size, for a game to put on and take off. Two meshes given the same item name make one item. A saddle and reins set to **Item** on `Horse.fbx` give `Horse.boxmodel` with a bare back, and `Horse Saddle.boxmodel` and `Horse Reins.boxmodel` beside it. **Left Out** makes the box model without the mesh.
 
-- `items` makes them box models of their own, on the same skeleton and in cubes of the same size, for a game to put on and take off. `"items": ["Saddle", { "name": "Reins", "meshes": ["Reins", "Reins Head"] }]` on `Horse.fbx` gives `Horse.boxmodel` with a bare back, and `Horse Saddle.boxmodel` and `Horse Reins.boxmodel` beside it.
-- `leave_out` makes the box model without them: `["Saddle"]`.
+Packs often hide spare parts in an FBX file: armour, a second mane, other antlers. They are not drawn on the model, but the window lists them as hidden, and they start as **Left Out**. Set one to **Item** or **Body** to use it. Some hidden meshes are coarse copies of the ones that show, for drawing far away, and are best left out.
 
-A mesh the model does not have is answered with the names it has. Some packs hide spare parts before saving their file, which leaves their shapes in it joined to nothing: show them in a modelling program and export again to use them.
+A part kept in a file of its own goes under **Items from Other Files**. If its bones have the names of the model's, it follows them. If not, pick the bone it goes on under **On** and set its position, rotation and scale from that bone.
 
 To dress the horse, give it an Obj under it for each item, with a Model Renderer that draws the item and has **Follow parent** ticked. The item then moves with every clip the horse plays, bone by bone, and bends as its back does. Turn the Obj's **Active** off and on to take it off and put it on, from a script too:
 
@@ -506,11 +562,11 @@ To swap one saddle for another, set the model its Model Renderer draws, as in [[
 
 ### Cubes that keep their shape
 
-Set `stretch` to false in the same call for cubes that never change shape, each going whole with one bone. Joints then show gaps where they bend far, which `overlap` and `in_between` make smaller.
+Turn **Stretch** off for cubes that never change shape, each going whole with one bone. Joints then show gaps where they bend far, which **Overlap** and **In-Between Bones** make smaller.
 
 A box model made this way stands alone: it no longer needs the model it came from, and a build ships only the `.boxmodel`.
 
-Many packs keep their pictures beside the model instead of inside it. Those parts come out grey. Give each part its picture with `pictures`, as below; the part names are the ones the model's Inspector lists.
+Many packs keep their pictures beside the model instead of inside it. Those parts come out grey. Give each part its picture under **Pictures**; the part names are the ones the model's Inspector lists.
 
 `vox editor call` and `vox mcp` make one with every setting:
 
@@ -524,18 +580,29 @@ vox editor call box_model.make_from_model '{ "model": "Animals/Wolf.glb", "cubes
 | --- | --- |
 | `cubes` | How many cubes: across the model's longest side, or in a metre with `"measure": "per_metre"`. 32 unless given, at most 512 |
 | `colours` | The most colours its cubes are in, up to 128. 32 unless given |
-| `items` | Meshes made box models of their own to be worn, as above. None unless given |
+| `items` | Meshes made box models of their own to be worn: `["Saddle", { "name": "Reins", "meshes": ["Reins", "Reins Head"] }]`. One from another file has `file`, and `on` with a `bone`, `position`, `rotation` and `scale` where its bones are not the model's. `pictures` gives an item its own. None unless given |
+| `bring_in` | The names of hidden meshes to make part of the body. None unless given |
 | `leave_out` | The names of the model's meshes to make it without: `["Saddle", "Armour"]`. None unless given |
 | `stretch` | Whether cubes stretch between the bones that move them. True unless given |
 | `overlap` | Without `stretch`, how many cubes each bone takes in of the bones it joins, so joints show smaller gaps. 1 unless given, 0 for none |
 | `in_between` | Without `stretch`, whether skin two bones share goes to bones of its own part of the way between them. True unless given |
 | `roles` | Whether bones take roles from their names. True unless given |
+| `bones` | Bones to change: `[{ "bone": "Arm Twist", "into": "Arm" }, { "bone": "Bip01 Tail", "name": "Tail", "under": "Hips", "role": "Tail", "moved": [0, 0.1, 0] }]` |
+| `on_bones` | Meshes that go whole with one bone: `[{ "mesh": "Antlers", "bone": "Head" }]` |
+| `again` | True to start from how the box model was made, so you give only what should be different |
+| `replace` | True to replace a box model you have changed by hand. Without it that is refused |
 | `clips` | Model files whose clips come too. Left out, the files beside the model as above; `[]` for none |
 | `pictures` | A picture for each part in place of its own: `[{ "part": "material0", "picture": <asset> }]` |
 | `path` | Where it is kept, beside the model unless given |
 | `background` | True to make it on a thread of its own, as the Project panel does |
 
-The answer lists the bones that took roles and every clip with its length and whether it loops. One part can be at most 256 cubes along any side. A larger one is refused with a message saying so: ask for fewer cubes.
+`box_model.bones` lists a box model's bones and where each turns. `box_model.rig` does what a stroke in **Rig** does, on the cubes round a place:
+
+```
+vox editor call box_model.rig '{ "asset": "Animals/Moose.boxmodel", "at": [0.2, 1.9, 0.8], "reach": 0.1, "bone": "Head" }'
+```
+
+The answer to `box_model.make_from_model` lists the bones that took roles and every clip with its length and whether it loops. One part can be at most 256 cubes along any side. A larger one is refused with a message saying so: ask for fewer cubes.
 
 ## Still box models: crates, walls and buildings
 
@@ -551,7 +618,6 @@ To make one that things stand on and walk through, add a **Collider** with **Sha
 - On the timeline: zooming in on a long clip, copying keys, and moving several keys at once.
 - Rings that move or size a bone. Position and Scale are typed in the Inspector.
 - A cut-out face casts the shadow of the whole face, holes included.
-- **Make Box Model** in the Project panel takes the usual settings. Other sizes, colours and pictures are set through `box_model.make_from_model` for now, and there is no **Make Again** that remembers them.
 - A model's blend shapes, such as a face's, are not brought across to a box model made from it.
 - A take that a pack's own settings cut into several clips, as a run, a jump and a turn in one take, comes across as one clip.
 - Stretched cubes keep their colour and grid but not their shape: at a joint bent far they lean and squash.

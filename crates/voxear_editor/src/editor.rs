@@ -4,6 +4,7 @@
 
 mod biomes;
 mod box_models_from;
+mod box_rig;
 mod block_plants;
 mod color_popup;
 mod component_clipboard;
@@ -120,6 +121,7 @@ use crate::{
     asset_inspector::AssetAction,
     audio_panel::AudioPanel,
     block_database::BlockDatabase,
+    box_model_window::BoxModelWindow,
     build_window::BuildWindow,
     console::Console,
     entities_panel::EntitiesPanel,
@@ -244,6 +246,7 @@ struct Nodes {
     voxshade_panel: NodeId,
     /// The Model window's content, a box model to build.
     model_panel: NodeId,
+    make_box_model_panel: NodeId,
     memory_panel: NodeId,
     audio_panel: NodeId,
     blocks_panel: NodeId,
@@ -490,6 +493,9 @@ pub struct Editor {
     localization: LocalizationPanel,
     input_actions: InputPanel,
     build_window: BuildWindow,
+    /// The Box Maker window, and the models being read for it.
+    box_make: BoxModelWindow,
+    box_make_reads: Vec<box_models_from::ReadingModel>,
     packages: PackageManager,
     /// A reference field's search, and what its keys picked, done next frame.
     picker: ObjectPicker,
@@ -681,6 +687,7 @@ impl Editor {
             generator_panel: find(&ui, "generator-panel"),
             voxshade_panel: find(&ui, "voxshade-panel"),
             model_panel: find(&ui, "model-panel"),
+            make_box_model_panel: find(&ui, "make-box-model-panel"),
             memory_panel: find(&ui, "memory-panel"),
             audio_panel: find(&ui, "audio-panel"),
             blocks_panel: find(&ui, "blocks-panel"),
@@ -772,6 +779,7 @@ impl Editor {
         let input_actions = InputPanel::new(&mut ui, nodes.input_panel);
         let debug_texts = DebugTexts::new(&mut ui, nodes.debug_texts);
         let build_window = BuildWindow::new(&mut ui, nodes.build_panel);
+        let box_make = BoxModelWindow::new(&mut ui, nodes.make_box_model_panel);
         let packages = PackageManager::new(&mut ui, nodes.packages_panel);
         let parts = ["picker", "picker-back", "picker-title", "picker-field", "picker-list", "picker-empty"]
             .map(|name| find(&ui, name));
@@ -885,6 +893,8 @@ impl Editor {
             localization,
             input_actions,
             build_window,
+            box_make,
+            box_make_reads: Vec::new(),
             packages,
             picker,
             color_popup,
@@ -1258,6 +1268,10 @@ impl Editor {
                 profile_scope!("Model");
                 self.update_model(renderer);
             }
+            {
+                profile_scope!("Make Box Model");
+                self.update_box_make();
+            }
             self.fill_model_materials(renderer);
             self.fill_print_parts(renderer);
             self.fill_model_clips();
@@ -1468,7 +1482,7 @@ impl Editor {
             ProjectEvent::NewDimension { folder, anchor } => self.browse_dimension_kinds(folder, anchor),
             ProjectEvent::NewDataAsset { folder, anchor } => self.browse_definitions(folder, anchor),
             ProjectEvent::MakeVoxelPrint(model) => self.make_print_of(&model, renderer),
-            ProjectEvent::MakeBoxModel(model) => self.make_box_model_of(&model),
+            ProjectEvent::MakeBoxModel(model) => self.open_box_make(&model),
             ProjectEvent::MakeMaterialVariant(material) => {
                 if let Err(error) = self.make_material_variant(&material, renderer) {
                     self.notify(&format!("Could not make a variant of {material}: {error:#}"));
@@ -3289,6 +3303,7 @@ impl Editor {
                 (PickFor::VoxelPrintRef { print, field }, Chosen::Value(pick)) => {
                     self.pick_print_ref(&print, &field, &pick)
                 }
+                (PickFor::MakeBoxModel(field), Chosen::Value(pick)) => self.pick_box_make(&field, &pick),
                 (PickFor::PromptIcon { icons, slot }, Chosen::Value(pick)) => self.pick_prompt_icon(&icons, &slot, &pick),
                 (PickFor::InputPromptIcons, Chosen::Value(pick)) => self.pick_input_prompt_icons(&pick),
                 (PickFor::ProjectSetting(key), Chosen::Value(pick)) => self.pick_project_setting(key, &pick),

@@ -66,6 +66,28 @@ impl Editor {
         self.model.set_carve(&mut self.ui, carve);
     }
 
+    /// Picks what a stroke of rigging does in the Model window.
+    pub fn set_model_rig_tool(&mut self, tool: crate::model_panel::RigTool) {
+        self.model.set_rig_tool(&mut self.ui, tool);
+    }
+
+    /// How far round a stroke of rigging reaches in the Model window, in
+    /// cubes, and how much of the way it goes, 0 to 1.
+    pub fn set_model_rig_brush(&mut self, reach: f32, much: f32) {
+        self.model.set_rig_brush(&mut self.ui, reach, much);
+    }
+
+    /// Whether a stroke of rigging changes only cubes of the bone it began on.
+    pub fn set_model_rig_one_bone(&mut self, on: bool) {
+        self.model.set_rig_one_bone(&mut self.ui, on);
+    }
+
+    /// Whether the Model window shows how much the bone picked moves each
+    /// cube, while rigging.
+    pub fn set_model_rig_weights(&mut self, on: bool) {
+        self.model.set_rig_weights(&mut self.ui, on);
+    }
+
     /// Picks what a stroke of paint does in the Model window.
     pub fn set_model_tool(&mut self, tool: Tool) {
         self.model.set_tool(&mut self.ui, tool);
@@ -139,6 +161,7 @@ impl Editor {
             match event {
                 ModelEvent::Save(path, model) => self.save_box_model(&path, &model, renderer),
                 ModelEvent::Inspect(part) => self.inspect_model(part),
+                ModelEvent::MakeAgain(path) => self.open_box_make(&path),
                 ModelEvent::SaveSheet(path, sheet) => match self.save_box_sheet(&path, &sheet, renderer) {
                     Ok(saved) => self.notify(&format!("Saved the sheet as {saved}")),
                     Err(error) => self.notify(&format!("Could not save the sheet: {error:#}")),

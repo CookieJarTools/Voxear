@@ -224,6 +224,9 @@ An error has a `kind` a script can test for: `no_such_obj`, `no_such_component`,
 | `distortion.play`, `distortion.pulse` | Play a [[Distortion]] preset at a place, and lay a quick bend over the whole screen |
 | `crowds.get` | Read the crowd's settings, how many are in each tier and kept as records far off, and how many are posed a frame |
 | `graph.comments`, `graph.comment.add`, `graph.comment.set`, `graph.comment.remove` | Read and change the comments of a generator's graph or a VoxShade shader |
+| `voxshade.read`, `voxshade.kinds`, `voxshade.write` | Read a [[VoxShade]] shader's graph with each node's ports and any errors, list the kinds of node and property there are, and write a whole graph at once |
+| `voxshade.node.add`, `voxshade.node.set`, `voxshade.node.remove`, `voxshade.wire`, `voxshade.unwire` | Add, change and remove a VoxShade shader's nodes, and wire an output into an input or take the wire away, ports named by number or label |
+| `voxshade.property.set`, `voxshade.property.remove` | Add or change a property of a VoxShade shader, with its kind, default, range and tooltip, or remove it with the nodes that read it (see [[VoxShade#From a terminal or an assistant]]) |
 | `generator.profile` | Time a World Generator node by node as the world is made: `on=true` starts, `on=false` stops, and each call gives the nodes' times, the slowest first |
 | `reflection_probe.capture`, `reflection_probes.bake` | Capture a Reflection Probe again, and bake the open level's probes beside it |
 | `reverb_probes.bake` | Bake the open level's Reverb Probes beside it |
@@ -233,6 +236,8 @@ An error has a `kind` a script can test for: `no_such_obj`, `no_such_component`,
 | `lighting.get`, `lighting.set` | Read the open scene's lighting as the Lighting page shows it, and change one of its settings |
 | `lighting.scene`, `lighting.copy` | Name the lighting settings the open scene is lit by, or none, and make a copy of them, or of the scene's own, that it is then lit by |
 | `lighting.bake`, `lighting.bake_status`, `lighting.bake_cancel`, `lighting.probe_light` | Bake the open level's lightmaps and light probes beside it, see how a bake goes or give it up, and read the baked probes' light at a point |
+| `material.get`, `material.set`, `material.variant` | Read a material's values and which of them its own file sets, change them or its parent, and make a variant beside it (see [[Materials#Material variants]]) |
+| `shader.globals`, `shader.global.set` | List the global values every custom shader reads, each with its kind, default, range and value now, and set one by its name, such as `Madness.sanity`; one set while playing lasts until play stops (see [[Custom Shaders#Global values]]) |
 | `shader_pack.list`, `shader_pack.wear`, `shader_pack.options` | List the shader packs there are, wear one in the Scene view and the game, and read or set the worn pack's options |
 | `look_pack.list`, `look_pack.wear`, `texture_pack.list`, `texture_pack.wear` | List the look packs and texture packs there are, and wear one, as the Lighting page's menus do |
 | `look_pack.get`, `look_pack.set` | Read a look pack of the project's, and write one of its settings, its look shader and that shader's properties among them, as its Inspector page does |
@@ -382,7 +387,6 @@ Some of the editor's work is done with brushes and canvases rather than fields:
 - sculpting and painting terrain
 - painting plants
 - editing a World Generator's graph's nodes and wires (its comments have calls)
-- editing a VoxShade shader's nodes and wires (the same)
 - building a box model in the Model window
 
-For these, a tool can write the files themselves (the `.terrain`, `.worldgen` or `.voxshade` file) and call `files.look`. A VoxShade shader read with `asset.get` comes back as JSON, its nodes, wires and properties as its file has them, and one written and looked at compiles into the project's shaders as one saved in its panel does. Calls for them come later.
+For these, a tool can write the files themselves, such as the `.terrain` or `.worldgen` file, and call `files.look`. Calls for them come later.

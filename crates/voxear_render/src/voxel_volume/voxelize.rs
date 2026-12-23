@@ -111,7 +111,8 @@ type Skin = HashMap<u32, [f32; 4]>;
 
 /// Makes `surface`, coloured with `paints`, into a print as `settings` say.
 pub fn voxelize(surface: &Surface, paints: &[Paint], settings: &VoxelPrintSettings) -> Result<VoxelPrint> {
-    voxelize_in(surface, paints, &[], settings).map(|(print, _)| print)
+    let settings = VoxelPrintSettings { colours: settings.colours.min(MOST_COLOURS), ..settings.clone() };
+    voxelize_in(surface, paints, &[], &settings).map(|(print, _)| print)
 }
 
 /// The most sets of paints besides its own a surface is made in at once.
@@ -119,7 +120,8 @@ pub(crate) const MOST_OTHERS: usize = 7;
 
 /// [`voxelize`] with other sets of paints for the same surface, as the coats
 /// one animal comes in: each comes back as a palette in place of the print's
-/// own, its colours chosen so the same voxels stand for every set.
+/// own, its colours chosen so the same voxels stand for every set. In as many
+/// colours as `settings` say, more than a print's own most if they do.
 pub(crate) fn voxelize_in(
     surface: &Surface,
     paints: &[Paint],
@@ -189,7 +191,7 @@ pub(crate) fn voxelize_in(
     // The colours, each as many times as voxels have it, made the nearest of a few.
     let mut times = vec![0u32; srgb.len()];
     kind.iter().zip(&colour_of).filter(|(k, _)| **k != 0).for_each(|(_, &colour)| times[colour as usize] += 1);
-    let most = settings.colours.clamp(1, MOST_COLOURS) as usize;
+    let most = settings.colours.clamp(1, u32::from(u8::MAX)) as usize;
     let (places, palettes) = match in_others.is_empty() {
         true => few_colours(&srgb, &times, most),
         false => {
@@ -836,6 +838,19 @@ mod tests {
         assert_eq!(palette.len(), 6);
         // Both runs are kept: some colours blue and some not.
         assert!(palette.iter().any(|c| c[2] > 150) && palette.iter().any(|c| c[2] < 80), "{palette:?}");
+    }
+
+    #[test]
+    fn a_box_model_may_have_more_colours_than_a_print() {
+        // A thin post with a colour for each of its voxels up it.
+        let surface = closed_box(Vec3::splat(2.0), Vec3::new(0.02, 2.0, 0.02));
+        let pixels: Vec<u8> = (0..=255u8).flat_map(|at| [at, at.wrapping_mul(7), 255 - at, 255]).collect();
+        let many = Paint { picture: Some(Arc::new(Picture::new(1, 256, &pixels))), ..two_colours() };
+        let settings = VoxelPrintSettings { voxels_per_metre: 256, colours: 255, ..VoxelPrintSettings::default() };
+        let print = voxelize(&surface, std::slice::from_ref(&many), &settings).unwrap();
+        assert_eq!(print.palette.len(), MOST_COLOURS as usize);
+        let (made, _) = voxelize_in(&surface, &[many], &[], &settings).unwrap();
+        assert!(made.palette.len() > MOST_COLOURS as usize, "{}", made.palette.len());
     }
 
     #[test]

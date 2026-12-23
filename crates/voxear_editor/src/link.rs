@@ -2252,7 +2252,7 @@ pub const CALLS: &[CallInfo] = &[
             maybe("path", ArgKind::Text, "Where it is kept, a project path ending .boxmodel."),
             maybe("cubes", ArgKind::Whole, "How many cubes, across its longest side or a metre as `measure` says, up to 512: 32 unless given."),
             maybe("measure", ArgKind::Choice(&["across", "per_metre"]), "Whether `cubes` is across the model's longest side or a metre: across unless given."),
-            maybe("colours", ArgKind::Whole, "The most colours its cubes are in, up to 128: 32 unless given."),
+            maybe("colours", ArgKind::Whole, "The most colours its cubes are in, up to 255: 32 unless given."),
             maybe("stretch", ArgKind::Toggle, "Whether cubes stretch between the bones that move them, as the model's own skin does, so no gap opens: true unless given. False has each cube go whole with one bone, never out of shape."),
             maybe("overlap", ArgKind::Whole, "How many cubes round each bone's own it takes in of the bones it joins, so bent knees and elbows show fewer gaps, where they do not stretch: 1 unless given, 0 for none."),
             maybe("in_between", ArgKind::Toggle, "Whether skin two bones share, as a wing's membrane between its fingers, goes to bones of its own a quarter or half of the way from one to the other, so it opens in steps rather than tearing, where they do not stretch: true unless given."),

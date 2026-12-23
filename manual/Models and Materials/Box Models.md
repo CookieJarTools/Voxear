@@ -599,7 +599,7 @@ public sealed class Coat : Behaviour
 
 An item can have skins of its own instead, picked apart from the model's, as horns in several colours. Set the skin's **For** to the item. It then comes in those skins alone: `Dragon Horns Gold.png` beside `Dragon Horns.boxmodel`.
 
-The cubes' colours are shared between the skins, so a model in several keeps more detail with more **Colours**: 96 or 128 for four realistic coats. A picture belongs to the box model it was made with. Make the model again and its pictures are made again with it.
+The cubes' colours are shared between the skins, so a model in several keeps more detail with more **Colours**: 128 for a few plain coats, and up to 255 for several realistic ones. A picture belongs to the box model it was made with. Make the model again and its pictures are made again with it.
 
 ### Cubes that keep their shape
 

@@ -403,7 +403,7 @@ pub const MOST_WORN: f32 = 2.0;
 pub const MOST_SKINS: usize = voxelize::MOST_OTHERS;
 
 /// The most colours a box model made from a model has.
-pub const MOST_MADE_COLOURS: u32 = 128;
+pub const MOST_MADE_COLOURS: u32 = super::MOST_COLORS as u32;
 
 /// How far a baked key may be from the line between the keys either side
 /// for it to be left out: degrees, pixels and how large.

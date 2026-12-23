@@ -2954,7 +2954,7 @@ impl Renderer {
         let cameras: Vec<(Option<voxear_ecs::Entity>, f32)> =
             self.views.iter().map(|view| (view.options.camera, aspect)).collect();
         let viewers = skinning::viewers(world, &cameras);
-        self.skinning.prepare(&self.gpu, assets, world, self.frame_index, frame.slot, viewers.as_deref())?;
+        self.skinning.prepare(&self.gpu, assets, world, self.frame_index, viewers.as_deref())?;
         let globals = world.resource::<ShaderGlobalValues>().map_or(&[][..], |values| &values.0[..]);
         assets.write_shader_globals(frame.slot, globals);
         self.captures.finish(&self.gpu, frame.slot);
@@ -3063,7 +3063,7 @@ impl Renderer {
         }
         let mut fg = graph.begin(gpu, frame.slot);
         impostor_bakes.record(&mut fg, pipelines, assets, gpu, bindless)?;
-        skinning.record(&mut fg, *pipelines, frame.slot);
+        skinning.record(&mut fg, *pipelines);
         let particle_pool = particle_sim.import(&mut fg);
         let particle_step = particle_sim.step(&mut fg, frame.slot);
         let terrain_draws = terrains.record(&mut fg, frames);

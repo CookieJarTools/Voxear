@@ -334,9 +334,9 @@ pub(crate) struct Skinning {
     /// This frame's posed parts, for each view to mark its instances.
     pub posed: Arc<HashMap<Owner, Posed>>,
     matrices: Vec<FrameMatrices>,
-    /// The frame slot last prepared, whose matrices are last frame's.
+    /// Which of `matrices` last frame wrote.
     last_slot: Option<usize>,
-    /// The slot this frame's are in.
+    /// Which of them is this frame's (see `turn_of`).
     slot: usize,
     counts: crate::PosedCounts,
     warned: bool,
@@ -347,6 +347,16 @@ pub(crate) struct Skinning {
 /// A part's pose this frame, by its mesh, its pose and its skin: Objs
 /// posed alike share it.
 type Shared = (MeshHandle, usize, u32);
+
+/// How many buffers of matrices are written in turn: one more than the frames
+/// in flight, as a frame reads the one before's too, for motion, and may
+/// still be reading it when the next but one is written.
+const MATRICES_IN_TURN: usize = FRAMES_IN_FLIGHT + 1;
+
+/// Which buffer of matrices frame `frame` writes.
+fn turn_of(frame: u64) -> usize {
+    (frame % MATRICES_IN_TURN as u64) as usize
+}
 
 /// The rows of matrices' room that hold the weights of shapes whose block
 /// starts at `block`, as common.slang's `wearShapes` reads them back from
@@ -364,7 +374,7 @@ fn shape_rows(block: u32, weights: &[f32]) -> Vec<[f32; 4]> {
 
 impl Skinning {
     /// Works out this frame's skinning: each posed part's bones' matrices,
-    /// written for frame slot `slot`, and a skinned part's posed vertices'
+    /// written to the next buffer in turn, and a skinned part's posed vertices'
     /// room, kept from frame to frame. Parts no longer posed give theirs back.
     /// `viewers` are the cameras that may see them, `None` for any.
     pub fn prepare(
@@ -373,13 +383,13 @@ impl Skinning {
         assets: &Assets,
         world: &World,
         frame: u64,
-        slot: usize,
         viewers: Option<&[Viewer]>,
     ) -> Result<()> {
         self.jobs.clear();
         self.groups.clear();
         self.weights.clear();
         self.make_pool(gpu, world, frame)?;
+        let slot = turn_of(frame);
         self.last_slot = (self.slot != slot && self.matrices.len() > self.slot).then_some(self.slot);
         self.slot = slot;
         // Last frame's posed parts, whose matrices are in last frame's buffer, where their motion starts.
@@ -777,12 +787,12 @@ impl Skinning {
 
     /// Records this frame's skinning, before anything draws: one dispatch,
     /// a thread group for each 64 vertices of every part.
-    pub fn record(&self, fg: &mut FrameGraph<'_>, pipelines: Pipelines, slot: usize) {
+    pub fn record(&self, fg: &mut FrameGraph<'_>, pipelines: Pipelines) {
         if self.jobs.is_empty() {
             return;
         }
         let groups = self.groups.len() as u32;
-        let pointers = self.matrices[slot].pointers.address;
+        let pointers = self.matrices[self.slot].pointers.address;
         fg.add_pass("Skinning", &[], &[], move |ctx| {
             let push = Push { buffers: pointers, size: [groups, 0], ..Push::default() };
             crate::passes::bind(ctx, pipelines.skinning, vk::PipelineBindPoint::COMPUTE, &push);
@@ -827,6 +837,16 @@ mod tests {
         let off = BonesOff { off: vec![false, true, false, false] };
         assert_eq!(off.reach(&skeleton), vec![None, Some(1), Some(1), None], "drawn in to the head");
         assert!(BonesOff::default().reach(&skeleton).iter().all(Option::is_none));
+    }
+
+    #[test]
+    fn no_frame_writes_the_matrices_one_in_flight_reads() {
+        for frame in 10..20u64 {
+            for in_flight in frame + 1 - FRAMES_IN_FLIGHT as u64..frame {
+                assert_ne!(turn_of(frame), turn_of(in_flight), "its own");
+                assert_ne!(turn_of(frame), turn_of(in_flight - 1), "and those it moved from");
+            }
+        }
     }
 
     #[test]

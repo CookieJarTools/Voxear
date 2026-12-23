@@ -2592,13 +2592,13 @@ The sea, lakes, rivers and lava, built in. Manual: `manual/Water`.
     unscaled, whatever pose the file of clips stands in (one saved lying down sent a fighter getting up into the air).
     The same body is known by most bones and a leg being as long, as cameras and hand targets kept in a rig differ from
     file to file.
+    Tests: a body with two legs whose clip rolls every bone, and one getting up from the ground.
   - ~~**Meshes with no skin follow their bones:**~~ done (`hung_meshes`): a mesh of an animated glTF or FBX with no skin
     of its own, as antlers beside a skinned body, was drawn where the file had it at rest while the body moved. It now
     hangs from the nearest bone above it in the file, or, joined to none, from the bone of the skin it lies on where it
     is small beside it; anything else stays put. Of 114 skinned FBX files of bought packs, only an antler and a boar's
     fang were joined to no bone, both of them the body's. Tests: a hat under a bone in an FBX, one lying on the skin, a
     wall and a mesh clear of the skin left alone, and a flag drawn unposed, posed, moved and from baked frames.
-    Tests: a body with two legs whose clip rolls every bone, and one getting up from the ground.
   - ~~**Box models from animated models:**~~ done: a rigged `.gltf`, `.glb` or `.fbx` becomes a `.boxmodel` of cubes
     that keeps its skeleton and plays its clips (`box_model/from_model.rs`). The model is voxelised whole as a Voxel
     Print is (32 cubes across its longest side, up to 512, or so many a metre; 32 colours), in the pose its
@@ -2644,8 +2644,16 @@ The sea, lakes, rivers and lava, built in. Manual: `manual/Water`.
     keeping shared skin without clips, repeated clips left out, the overlap, the key thinning and the roles; an FBX
     whose legs are nulls; a skinned glTF made into cubes and its clip played by an Animator; the call in the editor, now
     and in the background, with a clip file beside it. Manual: Box Models, Driving the Editor from a Terminal. Not done:
-    blend shapes; the clip ranges a pack's
+    the clip ranges a pack's
     own settings cut a long take into (a take of many moves comes as one clip).
+  - ~~**Shapes and skins of box models:**~~ done: a model's other shapes (longer horns, a fat belly, a blink) are sliders
+    in the Box Maker window that make its cubes in that shape, or are kept **Live** (`box_model/shapes.rs`), so the Obj
+    wears them as blend shapes from its Model Renderer or `SetBlendShape`, the cubes stretching to them. Up to 7 other
+    **Skins** are saved as pictures beside the box model and worn as its Model Renderer's `Sheet`, changed as the game
+    plays, all on one set of cubes. `box_model.make_from_model` takes `shapes`, `live_shapes` and `skins`. Blend shapes
+    also work now on models posed by their bones where they are drawn. Tests: a shape made in the cubes and one kept
+    live, skins that write over no other picture, a shape worn with no room for posed vertices. Manual: Box Models,
+    Blend Shapes. Not done: clips that move shapes come across without them; items take none of the model's shapes.
 
 ## Gameplay kits: game-ready systems
 

@@ -39,8 +39,9 @@ use crate::{
 /// vertex is of, and a plant's coarser LODs made of its cubes halved. 21:
 /// an FBX clip's turns keyed across a half turn taken the short way, so
 /// clips cooked before are cooked again. 22: a plant's cubes as one grid,
-/// for its voxel impostor.
-pub const COOKED_VERSION: u32 = 22;
+/// for its voxel impostor. 23: meshes with no skin hung from their bones, each
+/// skin of theirs saying where its mesh is at rest.
+pub const COOKED_VERSION: u32 = 23;
 const MAGIC: &[u8; 8] = b"VXMODEL\0";
 const NONE: u32 = u32::MAX;
 /// Where each part of the payload starts, a multiple of a compressed
@@ -624,6 +625,10 @@ impl Writer {
             }
             self.u32(skin.shapes.len() as u32);
             skin.shapes.iter().for_each(|name| self.str(name));
+            self.u32(u32::from(skin.place.is_some()));
+            if let Some(place) = skin.place {
+                self.f32s(&place.to_cols_array());
+            }
         }
         self.u32(animation.clips.len() as u32);
         for clip in &animation.clips {
@@ -714,6 +719,9 @@ impl Reader<'_> {
                 skin.bounds.push((Vec3::from_array(self.f32s()?), Vec3::from_array(self.f32s()?)));
             }
             skin.shapes = (0..self.u32()?).map(|_| self.str()).collect::<Result<_>>()?;
+            if self.u32()? != 0 {
+                skin.place = Some(Mat4::from_cols_array(&self.f32s()?));
+            }
             skins.push(skin);
         }
         let mut clips = Vec::new();

@@ -170,6 +170,10 @@ Pictures can be packed inside the FBX file, or kept beside it. FBX files often n
 
 Not yet read: vertex colours, see-through materials, metal and roughness pictures, and the cameras and lights in the file.
 
+### Meshes with no skin
+
+A character's antlers, hat or sword is often a mesh of its own that the file does not weight to any bones. In a glTF or FBX file made to animate, such a mesh moves with the bone it is under in the file. If it is under none, it moves with the part of the body it lies on, as long as it is smaller than the body. Put a mesh under the bone it belongs to in your modelling program to be sure of which one it follows. A mesh that stands clear of the body, or is about as large as it is, stays where it is.
+
 ## The built-in shapes
 
 Every project has three shapes ready to use, which the Hierarchy's **+** button makes:

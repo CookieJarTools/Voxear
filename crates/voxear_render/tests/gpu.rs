@@ -10200,6 +10200,93 @@ fn a_clip_played_from_its_baked_frames_poses_as_the_clip_does() {
     assert!(differing_pixels(&half, &played) > 200, "half way is not the end");
 }
 
+/// How the flag's bone stands in [`flag_render`].
+#[derive(Clone, Copy, PartialEq)]
+enum Flown {
+    /// No pose at all.
+    Unposed,
+    /// The Bend clip's end, posed here, the flag's part moved up by so much.
+    Posed(f32),
+    /// The same, from the clip's baked frames.
+    Baked,
+}
+
+/// The bent bar with a flag of no skin under its tip's bone, over its top.
+fn flag_render(flown: Flown) -> Option<Vec<u8>> {
+    use std::sync::Arc;
+    use voxear_core::math::Mat4;
+    use voxear_render::{ModelPart, ModelRenderer, PlayedClip, Pose, Sky};
+    let mut renderer = renderer()?;
+    let mut file: serde_json::Value = serde_json::from_slice(&bent_bar()).unwrap();
+    let cloth = serde_json::json!({ "primitives": [{ "attributes": { "POSITION": 0 }, "indices": 1 }] });
+    file["meshes"].as_array_mut().unwrap().push(cloth);
+    let flag = serde_json::json!({ "name": "Flag", "mesh": 1, "translation": [0, 1.2, 0], "scale": [1.5, 0.1, 1] });
+    file["nodes"].as_array_mut().unwrap().push(flag);
+    file["nodes"][1]["children"] = serde_json::json!([3]);
+    let gltf = serde_json::to_vec(&file).unwrap();
+    let model = voxear_render::prepare_model("Flag.gltf", &mut |_| Ok(gltf.clone())).unwrap();
+    let imported = renderer.upload_model(&model).unwrap();
+    let mut world = World::new();
+    let turned = Quat::from_rotation_y(std::f32::consts::PI);
+    world.spawn((Camera::default(), Transform::new(Vec3::new(0.0, 1.0, 4.0), turned, Vec3::ONE)));
+    world.insert_resource(Sky { ambient: 1.0, ..Sky::default() });
+    let bright = renderer.add_material(&MaterialDesc { emissive: [4.0, 4.0, 4.0], ..MaterialDesc::default() }).unwrap();
+    let up = if let Flown::Posed(up) = flown { up } else { 0.0 };
+    let part = |(index, node): (usize, &voxear_render::ImportedNode)| {
+        let up = if node.name == "Flag" { Vec3::Y * up } else { Vec3::ZERO };
+        ModelPart {
+            mesh: node.mesh,
+            material: bright,
+            transform: Mat4::from_scale_rotation_translation(node.scale, node.rotation, node.position + up),
+            node: index as u32,
+            skin: node.skin.map(|skin| skin as u32),
+        }
+    };
+    let parts = imported.nodes.iter().enumerate().map(part).collect();
+    let animation = imported.animation.clone().unwrap();
+    let clip = Arc::new(animation.clips[0].clone());
+    let drawn = ModelRenderer { animation: Some(animation.clone()), ..ModelRenderer::new(parts) };
+    let bar = world.spawn((drawn, Transform::default()));
+    match flown {
+        Flown::Unposed => {}
+        Flown::Posed(_) => {
+            let mut pose = animation.skeleton.rest();
+            clip.sample(1.0, false, &mut pose);
+            world.insert(bar, Pose { bones: animation.skeleton.model_matrices(&pose).into() });
+        }
+        Flown::Baked => {
+            world.insert(bar, PlayedClip { clip, time: 1.0, looping: false });
+        }
+    }
+    let cube = renderer.primitive(Primitive::Cube).unwrap();
+    let dark = renderer.add_material(&MaterialDesc { base_color: [0.02, 0.02, 0.02, 1.0], ..MaterialDesc::default() }).unwrap();
+    world.spawn((MeshRenderer::new(cube, dark), Transform::new(Vec3::new(0.0, 1.0, -3.0), Quat::IDENTITY, Vec3::new(20.0, 20.0, 0.2))));
+    world.insert_resource(steady_post());
+    run(&mut renderer, &world, &mut 0.0, 4);
+    Some(renderer.read_pixels().unwrap().2)
+}
+
+#[test]
+fn a_mesh_with_no_skin_is_drawn_with_the_bone_it_is_under() {
+    let Some(unposed) = flag_render(Flown::Unposed) else { return };
+    let [bent, raised, baked] =
+        [Flown::Posed(0.0), Flown::Posed(0.3), Flown::Baked].map(|flown| flag_render(flown).unwrap());
+    keep_image("flag unposed.png", &unposed);
+    keep_image("flag bent.png", &bent);
+    keep_image("flag raised.png", &raised);
+    let (eye, ahead) = (Vec3::new(0.0, 1.0, 4.0), Quat::from_rotation_y(std::f32::consts::PI));
+    let lit = |pixels: &[u8], x: f32, y: f32| rgb_at(pixels, on_screen(eye, ahead, Vec3::new(x, y, 0.0)))[0] > 150;
+    // The flag's middle is 1.3 m above the tip's joint, itself a metre up; a quarter turn lays it out to one side.
+    assert!(lit(&unposed, 0.0, 2.3), "with no pose, where the model has it");
+    assert!(!lit(&bent, 0.0, 2.3), "gone from there as the bar bends");
+    let sides = [-1.3, 1.3].map(|x| lit(&bent, x, 1.0));
+    assert!(sides[0] ^ sides[1], "out to one side with its bone: {sides:?}");
+    let side = if sides[0] { -1.0 } else { 1.0 };
+    assert!(lit(&raised, side * 1.6, 1.0) && !lit(&raised, side * 1.3, 1.0), "a part moved up is that much further out");
+    let differing = differing_pixels(&bent, &baked);
+    assert!(differing < 20, "from the clip's baked frames, the same: {differing} pixels differ");
+}
+
 /// A firework played as an effect: four rockets sent up from just over a floor, living half a second, and the green
 /// sparks the rockets' sub-emitter sends out on `on`, ten each time, which drift slowly and live three seconds. For
 /// Hit the rockets instead fall onto the floor from a metre up, meeting it by the depth, and live three seconds.

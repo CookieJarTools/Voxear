@@ -2592,6 +2592,12 @@ The sea, lakes, rivers and lava, built in. Manual: `manual/Water`.
     unscaled, whatever pose the file of clips stands in (one saved lying down sent a fighter getting up into the air).
     The same body is known by most bones and a leg being as long, as cameras and hand targets kept in a rig differ from
     file to file.
+  - ~~**Meshes with no skin follow their bones:**~~ done (`hung_meshes`): a mesh of an animated glTF or FBX with no skin
+    of its own, as antlers beside a skinned body, was drawn where the file had it at rest while the body moved. It now
+    hangs from the nearest bone above it in the file, or, joined to none, from the bone of the skin it lies on where it
+    is small beside it; anything else stays put. Of 114 skinned FBX files of bought packs, only an antler and a boar's
+    fang were joined to no bone, both of them the body's. Tests: a hat under a bone in an FBX, one lying on the skin, a
+    wall and a mesh clear of the skin left alone, and a flag drawn unposed, posed, moved and from baked frames.
     Tests: a body with two legs whose clip rolls every bone, and one getting up from the ground.
   - ~~**Box models from animated models:**~~ done: a rigged `.gltf`, `.glb` or `.fbx` becomes a `.boxmodel` of cubes
     that keeps its skeleton and plays its clips (`box_model/from_model.rs`). The model is voxelised whole as a Voxel
@@ -2600,7 +2606,7 @@ The sea, lakes, rivers and lava, built in. Manual: `manual/Water`.
     bound apart from the body). Its cubes stretch (`box_model/stretch.rs`): each cube that shows keeps up to four bones
     and their shares from the skin through it (`Voxels::bend`, `bends` in the file), all such boxes are meshed as one
     skin, and each corner is moved by the average of the cubes that touch it, so neighbours agree and nothing opens as a
-    joint bends or a wing spreads. A mesh with no skin, as a moose's antlers, goes with the bone of the skin nearest it.
+    joint bends or a wing spreads. A mesh with no skin, as a moose's antlers, goes with the bone it hangs from.
     Meshes can be left out (`leave_out`) or made items to wear (`items`): box models beside it on the same skeleton, in
     cubes of the same size standing a little out, drawn by an Obj under it that follows its parent (`Horse
     Saddle.boxmodel`). With `stretch` off, each cube goes whole with the one bone that keeps it nearest the skin through

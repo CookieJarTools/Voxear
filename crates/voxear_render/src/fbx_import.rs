@@ -24,7 +24,8 @@
 //!
 //! A skinned model's bones, and the nodes above them, make its skeleton, in
 //! the same space as its meshes; each skin's mesh sits where its bones put
-//! it, its vertices moved by their four heaviest bones. Each animation stack
+//! it, its vertices moved by their four heaviest bones, and a mesh with no
+//! skin hangs from the bone it is under (see `hung_meshes`). Each animation stack
 //! is a clip, sampled at `CLIP_RATE` from its start to its end.
 
 use std::collections::HashMap;
@@ -54,12 +55,13 @@ pub(crate) fn is_fbx(path: &str) -> bool {
 pub(crate) fn prepare(path: &str, read: &mut ReadFile, settings: &ModelImport) -> Result<PreparedModel> {
     let scene = load(&read(path)?, true, settings.units == Units::File)?;
     let (size, space) = (mesh_tools::size(settings), space(&scene.settings.axes));
-    let (animation, skins) = read_animation(&scene, space, size);
+    let (animation, skins, bones) = read_animation(&scene, space, size);
     let mut preparer = Preparer {
         settings: *settings,
         size,
         space,
         skins,
+        under: Vec::new(),
         model: PreparedModel {
             animation: None,
             roles: Vec::new(),
@@ -78,10 +80,27 @@ pub(crate) fn prepare(path: &str, read: &mut ReadFile, settings: &ModelImport) -
     for node in scene.nodes.iter() {
         if let Some(mesh) = &node.mesh {
             preparer.node(node, mesh, read);
+            preparer.under.resize(preparer.model.nodes.len(), bone_over(node, &bones));
         }
     }
-    preparer.model.animation = animation;
-    Ok(preparer.model)
+    let called = scene.nodes.iter().filter(|node| node.bone.is_some());
+    let called = called.filter_map(|node| bones.get(&node.element.typed_id).copied()).collect();
+    let Preparer { mut model, under, .. } = preparer;
+    model.animation = animation;
+    crate::hung_meshes::hang(&mut model, &under, &called);
+    Ok(model)
+}
+
+/// The nearest of the model's bones among a node and those above it.
+fn bone_over(node: &ufbx::Node, bones: &HashMap<u32, usize>) -> Option<usize> {
+    let mut at = Some(node);
+    while let Some(node) = at {
+        if let Some(&bone) = bones.get(&node.element.typed_id) {
+            return Some(bone);
+        }
+        at = node.parent.as_deref();
+    }
+    None
 }
 
 /// The project paths of the texture files an FBX file may read, in every
@@ -180,6 +199,8 @@ struct Preparer {
     space: Mat4,
     /// The model's skin for each of the file's skin deformers.
     skins: HashMap<u32, usize>,
+    /// The nearest bone at or above each of the model's nodes in the file.
+    under: Vec<Option<usize>>,
     model: PreparedModel,
     /// What is already made, by the file's mesh and part, material, and
     /// texture and whether it is read as sRGB; a texture not found is `None`.
@@ -363,7 +384,11 @@ impl Preparer {
 /// file's skin deformers: `None` for a file without bones. The skeleton
 /// holds every bone the skins use and every node the file calls a bone,
 /// with the nodes above them, parents first.
-fn read_animation(scene: &ufbx::Scene, space: Mat4, size: f32) -> (Option<ModelAnimation>, HashMap<u32, usize>) {
+fn read_animation(
+    scene: &ufbx::Scene,
+    space: Mat4,
+    size: f32,
+) -> (Option<ModelAnimation>, HashMap<u32, usize>, HashMap<u32, usize>) {
     let mut wanted = std::collections::HashSet::new();
     let used = scene.skin_deformers.iter().flat_map(|skin| skin.clusters.iter().filter_map(|c| c.bone_node.as_deref()));
     let named = scene.nodes.iter().filter(|node| node.bone.is_some()).map(|node| &**node);
@@ -388,7 +413,7 @@ fn read_animation(scene: &ufbx::Scene, space: Mat4, size: f32) -> (Option<ModelA
         }
     }
     if wanted.is_empty() {
-        return (None, HashMap::new());
+        return (None, HashMap::new(), HashMap::new());
     }
     // Down from the scene's root, so each parent comes before its children.
     let mut nodes: Vec<&ufbx::Node> = Vec::new();
@@ -418,7 +443,7 @@ fn read_animation(scene: &ufbx::Scene, space: Mat4, size: f32) -> (Option<ModelA
         let joints = deformer.clusters.iter().map(|cluster| bone(cluster).copied().unwrap_or(0)).collect();
         let inverse_binds = deformer.clusters.iter().map(|cluster| into * matrix(&cluster.geometry_to_bone) * back);
         skin_of.insert(deformer.element.typed_id, skins.len());
-        skins.push(Skin { joints, inverse_binds: inverse_binds.collect(), bounds: Vec::new(), shapes: Vec::new() });
+        skins.push(Skin { joints, inverse_binds: inverse_binds.collect(), bounds: Vec::new(), shapes: Vec::new(), place: None });
     }
     let rest = skeleton.rest();
     let clips = scene.anim_stacks.iter().map(|stack| {
@@ -441,7 +466,7 @@ fn read_animation(scene: &ufbx::Scene, space: Mat4, size: f32) -> (Option<ModelA
         Clip { name: clip_name(&stack.element.name), frames, poses, glow: Vec::new(), shapes }
     });
     let clips = clips.collect();
-    (Some(ModelAnimation { skeleton, skins, clips }), skin_of)
+    (Some(ModelAnimation { skeleton, skins, clips }), skin_of, bone_of)
 }
 
 /// The nodes any of the file's clips move, turn or size.
@@ -940,6 +965,73 @@ Connections:  {
         let animation = floor(&some, &[]).animation.expect("its bones");
         let names: Vec<&str> = animation.skeleton.bones.iter().map(|bone| bone.name.as_str()).collect();
         assert_eq!(names, ["hips", "thigh"], "the hips it calls a bone, and the thigh its clip moves");
+    }
+
+    /// [`WALK`] with a mesh of no skin, a triangle, drawn twice: as a hat
+    /// under the hips, 30 centimetres over them, turned and twice as large,
+    /// and as a sign under no bone.
+    fn walk_with_a_hat() -> String {
+        let objects = r#"
+	Geometry: 100, "Geometry::Tri", "Mesh" {
+		Vertices: *9 {
+			a: 0,0,0,10,0,0,0,0,10
+		}
+		PolygonVertexIndex: *3 {
+			a: 0,1,-3
+		}
+		GeometryVersion: 124
+	}
+	Model: 200, "Model::Hat", "Mesh" {
+		Version: 232
+		Properties70:  {
+			P: "Lcl Translation", "Lcl Translation", "", "A",0,0,30
+			P: "Lcl Rotation", "Lcl Rotation", "", "A",0,0,90
+			P: "Lcl Scaling", "Lcl Scaling", "", "A",2,2,2
+		}
+	}
+	Model: 201, "Model::Sign", "Mesh" {
+		Version: 232
+		Properties70:  {
+			P: "Lcl Translation", "Lcl Translation", "", "A",300,0,0
+		}
+	}
+}
+Connections:  {
+	C: "OO",200,2
+	C: "OO",201,0
+	C: "OO",100,200
+	C: "OO",100,201
+"#;
+        WALK.replacen("}\nConnections:  {\n", objects.trim_start_matches('\n'), 1)
+    }
+
+    #[test]
+    fn a_mesh_with_no_skin_follows_the_bone_it_is_under() {
+        let model = floor(&walk_with_a_hat(), &[]);
+        let animation = model.animation.as_ref().expect("its bones");
+        let node = |name: &str| model.nodes.iter().find(|node| node.name == name).unwrap();
+        let (hat, sign) = (node("Hat"), node("Sign"));
+        assert_eq!(sign.skin, None, "under no bone, it stays");
+        let skin = &animation.skins[hat.skin.expect("hung from the hips")];
+        assert_eq!(skin.joints, [1]);
+        assert!(hat.position.distance(Vec3::new(0.0, 1.2, 0.0)) < 1e-4, "its own place kept: {}", hat.position);
+        let place = Mat4::from_scale_rotation_translation(hat.scale, hat.rotation, hat.position);
+        assert_eq!(skin.place, Some(place));
+
+        // Each corner, drawn where the model has the hat, goes with the hips: nowhere at rest, to the front as they walk.
+        let mut pose = animation.skeleton.rest();
+        for (time, gone) in [(None, 0.0), (Some(1.0), 1.5)] {
+            if let Some(time) = time {
+                animation.clips[0].sample(time, false, &mut pose);
+            }
+            let hips = animation.skeleton.model_matrices(&pose)[1];
+            for vertex in &model.meshes[hat.mesh].0.vertices {
+                let corner = Vec3::from(vertex.position);
+                let drawn = (place * skin.matrix(0, hips, place)).transform_point3(corner);
+                let wanted = place.transform_point3(corner) + Vec3::Z * gone;
+                assert!(drawn.distance(wanted) < 1e-3, "{drawn}, not {wanted}");
+            }
+        }
     }
 
     /// A hip, a thigh under it and a shin 45 centimetres below that, with

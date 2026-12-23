@@ -157,6 +157,30 @@ impl Posed {
     }
 }
 
+/// How far a pose, or every pose of a clip, moves a mesh hung from one bone:
+/// how far its middle travels, and how much each metre from there turns away.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Swing {
+    travel: f32,
+    turn: f32,
+}
+
+impl Swing {
+    /// Takes in a pose that moves the mesh by `moved`, in its own space.
+    pub fn widen(&mut self, moved: Mat4) {
+        let away = moved - Mat4::IDENTITY;
+        let turned = [away.x_axis, away.y_axis, away.z_axis].into_iter().map(|axis| axis.truncate().length_squared());
+        self.turn = self.turn.max(turned.sum::<f32>().sqrt());
+        self.travel = self.travel.max(away.w_axis.truncate().length());
+    }
+
+    /// How far past its own bounds the mesh may be, drawn at `part`.
+    fn reach(&self, mesh: &MeshSkin, part: Mat4) -> f32 {
+        let size = part.to_scale_rotation_translation().0.abs().max_element();
+        (self.travel + self.turn * (mesh.centre.length() + mesh.radius)) * size
+    }
+}
+
 /// What posing a skinned part needs of its mesh, the same for every Obj
 /// drawing it: where its skin and vertices start, how many vertices, whether
 /// it is bound whole to bones, and its bounding sphere.
@@ -382,7 +406,12 @@ impl Skinning {
                     let matrices = start + frame * skin.joints.len() as u32;
                     let was = last.get(&owner).and_then(|posed| posed.by_bones).filter(|_| was_last);
                     let (before, before_baked) = (was.map(|bones| bones.matrices), was.is_some_and(|b| b.baked));
-                    let reach = (baked.reach + mesh.centre.length() + FLESH - mesh.radius).max(0.0);
+                    // A hung part is baked for its place in the model: one an Obj has moved from there goes by the
+                    // same turns about the model's middle.
+                    let reach = match baked.swings.get(skin_index as usize).copied().flatten() {
+                        Some(swing) => swing.reach(&mesh, part.transform),
+                        None => (baked.reach + mesh.centre.length() + FLESH - mesh.radius).max(0.0),
+                    };
                     let by_bones =
                         ByBones { matrices, before, skin: mesh.skin, weighted: !mesh.rigid, baked: true, before_baked };
                     posed.insert(owner, Posed { now: 0, before: 0, reach, by_bones: Some(by_bones) });
@@ -410,6 +439,8 @@ impl Skinning {
                 let Some(mesh) = mesh else { continue };
                 let owner = Owner { entity, plant: None, part: Some(index as u32), far_side: false };
                 let key = (part.mesh, Arc::as_ptr(&pose.bones) as *const Mat4 as usize, part.skin.unwrap_or(0));
+                // A hung part moved from its place in the model has matrices of its own.
+                let alone = alone || skin.place.is_some_and(|place| place != part.transform);
                 if !alone && let Some(same) = shared.get(&key) {
                     posed.insert(owner, *same);
                     counts.shared += 1;
@@ -425,7 +456,8 @@ impl Skinning {
                 // Each joint's matrix: where its bone is now, from where it was when the mesh was bound to it.
                 let matrices = (rows.len() / 4) as u32;
                 let mut far = 0.0f32;
-                for (&joint, bind) in skin.joints.iter().zip(&skin.inverse_binds) {
+                let mut swing = skin.place.map(|_| Swing::default());
+                for (index, &joint) in skin.joints.iter().enumerate() {
                     let bone = pose.bones.get(joint).copied().unwrap_or(Mat4::IDENTITY);
                     // Drawn in to a point, so its triangles cover nothing, in any pass.
                     let m = match gone.get(joint).copied().flatten() {
@@ -433,7 +465,13 @@ impl Skinning {
                             let at = pose.bones.get(off).copied().unwrap_or(bone).w_axis;
                             Mat4::from_cols(Vec4::ZERO, Vec4::ZERO, Vec4::ZERO, at).transpose()
                         }
-                        None => (bone * *bind).transpose(),
+                        None => {
+                            let moved = skin.matrix(index, bone, part.transform);
+                            if let Some(swing) = &mut swing {
+                                swing.widen(moved);
+                            }
+                            moved.transpose()
+                        }
                     };
                     let shown = if hidden(joint) { 1.0 } else { 0.0 };
                     rows.extend([
@@ -444,7 +482,10 @@ impl Skinning {
                     ]);
                     far = far.max(bone.w_axis.truncate().distance(mesh.centre));
                 }
-                let reach = (far + FLESH - mesh.radius).max(0.0);
+                let reach = match swing {
+                    Some(swing) => swing.reach(&mesh, part.transform),
+                    None => (far + FLESH - mesh.radius).max(0.0),
+                };
                 let by_bones = |weighted: bool| {
                     let was = last.get(&owner).and_then(|posed| posed.by_bones).filter(|_| was_last);
                     let (before, before_baked) = (was.map(|bones| bones.matrices), was.is_some_and(|b| b.baked));

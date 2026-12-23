@@ -35,6 +35,7 @@ mod foliage;
 mod frame_debugger;
 mod glass;
 mod gltf_import;
+mod hung_meshes;
 mod gpu;
 mod ddgi;
 pub mod memory_fit;

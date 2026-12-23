@@ -3911,6 +3911,15 @@ off in a crowd share poses by their clip and the nearest fifteenth of a second. 
 posed at all: its Obj's `PlayedClip` names the clip and how far in, and the passes that draw it read the bones'
 matrices from the clip's frames, baked once for each model it plays on (`voxear_render::baked_clips`).
 
+**Meshes with no skin** in an animated model, as antlers beside a skinned body or a wheel a clip turns, are hung from
+a bone at import, glTF and FBX alike (`voxear_render::hung_meshes`): each is given a skin of one bone, so it is posed,
+shadowed, baked for crowds and cooked as any part bound whole to a bone. The bone is the nearest at or above the
+mesh's own node in the file, where the file calls it a bone, a skin uses it or a clip moves it, or any of these is so
+of one above it. A mesh the file joins to nothing that moves takes the bone of the skin nearest it, but only where it
+lies within a twentieth of the skin's longest side of it and is at most three quarters as long: the ground or a wall
+a character was modelled beside stays put. The skin keeps where the mesh is at rest (`Skin::place`) and the part keeps
+that place too, so it stands right with no pose, and one moved in the Inspector follows its bone from there.
+
 **State machines.** An Animation Graph (`.animgraph`, `voxear_engine::animation::graph`) is what an Animator plays in
 place of one clip: parameters (numbers, switches and triggers), and layers, each a state machine over the whole body
 or a part of it (the same `BodyPart` masks actions use), laid over the layers before it or added to them, by a weight

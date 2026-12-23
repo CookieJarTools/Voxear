@@ -952,7 +952,7 @@ impl BoxModel {
     pub fn prepared(&self, path: &str) -> PreparedModel {
         let skeleton = self.skeleton();
         let inverse_binds = skeleton.model_matrices(&skeleton.rest()).iter().map(Mat4::inverse).collect();
-        let skin = Skin { joints: (0..skeleton.bones.len()).collect(), inverse_binds, bounds: Vec::new(), shapes: Vec::new() };
+        let skin = Skin { joints: (0..skeleton.bones.len()).collect(), inverse_binds, bounds: Vec::new(), shapes: Vec::new(), place: None };
         let mut model = PreparedModel {
             path: path.to_string(),
             meshes: Vec::new(),

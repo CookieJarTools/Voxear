@@ -582,15 +582,16 @@ pub(crate) fn surface_of(
             });
             (paints.len() - 1) as u16
         });
-        // A skinned part's points are already the model's own.
+        let skin = node.skin.and_then(|skin| skins.get(skin));
+        // A skinned part's points are already the model's own; one hung from a bone has its place in it.
+        let hung = skin.is_some_and(|skin| skin.place.is_some());
         let place = match node.skin {
-            Some(_) => Mat4::IDENTITY,
-            None => Mat4::from_scale_rotation_translation(node.scale, node.rotation, node.position),
+            Some(_) if !hung => Mat4::IDENTITY,
+            _ => Mat4::from_scale_rotation_translation(node.scale, node.rotation, node.position),
         };
         let points: Vec<[f32; 3]> = mesh.vertices.iter().map(|v| v.position).collect();
         let uvs: Vec<[f32; 2]> = mesh.vertices.iter().map(|v| v.uv).collect();
         surface.add(place, &points, &uvs, &mesh.indices, paint);
-        let skin = node.skin.and_then(|skin| skins.get(skin));
         for at in 0..points.len() {
             let mut moved_by: PointBones = [(0, 0.0); 4];
             if let (Some(skin), Some(vertex)) = (skin, mesh.skin.get(at)) {
@@ -600,7 +601,7 @@ pub(crate) fn surface_of(
                 }
             }
             bones.push(moved_by);
-            point_from.push(PointFrom { part, skin: node.skin.filter(|_| skin.is_some()) });
+            point_from.push(PointFrom { part, skin: node.skin.filter(|_| skin.is_some() && !hung) });
         }
     }
     (surface, paints, bones, point_from)

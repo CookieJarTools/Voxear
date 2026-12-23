@@ -123,6 +123,25 @@ pub struct Skin {
     pub bounds: Vec<(Vec3, Vec3)>,
     /// The names of the blend shapes of the meshes it moves, each once.
     pub shapes: Vec<String>,
+    /// For a mesh with no skin in its file, hung whole from the one joint
+    /// here: where the model has it at rest. It is drawn from its own place,
+    /// not from the model's as a skinned mesh is, so it stands right with no
+    /// pose at all. `None` for a skin of the file's.
+    pub place: Option<Mat4>,
+}
+
+impl Skin {
+    /// What moves a vertex bound to `joint` when its bone is at `bone`, the
+    /// mesh's part drawn at `part` in the model. A hung mesh's bone moves it
+    /// before its part places it, and a part moved from its place at rest
+    /// follows the bone from where it was moved to.
+    pub fn matrix(&self, joint: usize, bone: Mat4, part: Mat4) -> Mat4 {
+        let bind = self.inverse_binds[joint];
+        let Some(place) = self.place else { return bone * bind };
+        let out = part.inverse();
+        // A part squashed flat shows nothing, wherever its bone is.
+        if out.is_finite() { out * bone * bind * place.inverse() * part } else { Mat4::IDENTITY }
+    }
 }
 
 /// An animation: every bone's pose at each of its frames, `CLIP_RATE` a

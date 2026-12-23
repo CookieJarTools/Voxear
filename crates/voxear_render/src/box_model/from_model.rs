@@ -544,8 +544,8 @@ struct PointSkins<'a> {
 const HUNG_POINTS: usize = 400;
 const SKIN_POINTS: usize = 20_000;
 
-/// Gives each part no skin moves, as antlers or a hat of their own, to the
-/// bone of the skin nearest it, as the model stands in `points`: what it
+/// Gives each part no skin moves and that hangs from no bone (see
+/// `hung_meshes`), as a cube must go with some bone, to the bone of the skin nearest it, as the model stands in `points`: what it
 /// hangs from.
 fn hang_loose_parts(bones: &mut [PointBones], from: &[PointFrom], points: &[Vec3]) {
     let thinned = |points: Vec<usize>, most: usize| {
@@ -555,6 +555,9 @@ fn hang_loose_parts(bones: &mut [PointBones], from: &[PointFrom], points: &[Vec3
     let skinned = thinned((0..points.len()).filter(|&point| from[point].skin.is_some()).collect(), SKIN_POINTS);
     let mut parts: HashMap<usize, Vec<usize>> = HashMap::new();
     for point in (0..points.len()).filter(|&point| from[point].skin.is_none()) {
+        if bones[point].iter().any(|(_, weight)| *weight > 0.0) {
+            continue;
+        }
         parts.entry(from[point].part).or_default().push(point);
     }
     for part in parts.into_values() {
@@ -607,7 +610,9 @@ fn posed(
 /// skin that has it: where it was bound from its parent, a top bone where it
 /// stands at rest.
 fn bound_pose(skins: &[Skin], skeleton: &Skeleton) -> Vec<BonePose> {
-    let binds = bind_matrices(skins.iter().rev(), skeleton);
+    // A mesh hung from a bone was bound to none.
+    let bound = skins.iter().rev().filter(|skin| skin.place.is_none());
+    let binds = bind_matrices(bound, skeleton);
     let pose = skeleton.bones.iter().enumerate().map(|(index, bone)| match bone.parent {
         None => bone.rest,
         Some(parent) => {
@@ -1326,6 +1331,9 @@ mod tests {
         (bones[0][0], bones[1][0]) = ((1, 1.0), (4, 1.0));
         hang_loose_parts(&mut bones, &from, &points);
         assert_eq!([bones[2][0], bones[3][0]], [(4, 1.0); 2], "all of it, though one end is nearer the other");
+        (bones[2][0], bones[3][0]) = ((2, 1.0), (2, 1.0));
+        hang_loose_parts(&mut bones, &from, &points);
+        assert_eq!([bones[2][0], bones[3][0]], [(2, 1.0); 2], "one its file hangs from a bone stays on it");
     }
 
     #[test]

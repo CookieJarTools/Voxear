@@ -16,7 +16,7 @@ use voxear_core::math::{Mat4, Vec3};
 use voxear_ecs::Component;
 use voxear_rhi::{Buffer, Gpu, MemoryLocation, vk};
 
-use crate::{Clip, ModelAnimation};
+use crate::{Clip, ModelAnimation, skinning::Swing};
 
 /// Frames a second clips are baked at.
 pub const BAKE_RATE: f32 = 30.0;
@@ -47,6 +47,8 @@ pub(crate) struct Baked {
     pub frames: u32,
     pub skins: Vec<u32>,
     pub reach: f32,
+    /// How far the clip swings each skin's mesh that hangs from a bone.
+    pub swings: Vec<Option<Swing>>,
 }
 
 impl Baked {
@@ -101,6 +103,7 @@ impl BakedClips {
         let skeleton = &animation.skeleton;
         let mut pose = skeleton.rest();
         let mut skins = Vec::with_capacity(animation.skins.len());
+        let mut swings = Vec::with_capacity(animation.skins.len());
         let mut reach = 0.0f32;
         let mut bones: Vec<Vec<Mat4>> = Vec::with_capacity(frames as usize);
         for frame in 0..frames {
@@ -109,17 +112,23 @@ impl BakedClips {
         }
         for skin in &animation.skins {
             skins.push((self.rows.len() / 4) as u32);
+            let mut swing = skin.place.map(|_| Swing::default());
             for posed in &bones {
-                for (&joint, bind) in skin.joints.iter().zip(&skin.inverse_binds) {
+                for (index, &joint) in skin.joints.iter().enumerate() {
                     let bone = posed.get(joint).copied().unwrap_or(Mat4::IDENTITY);
-                    let m = (bone * *bind).transpose();
+                    let moved = skin.matrix(index, bone, skin.place.unwrap_or_default());
+                    if let Some(swing) = &mut swing {
+                        swing.widen(moved);
+                    }
+                    let m = moved.transpose();
                     self.rows.extend([m.x_axis.to_array(), m.y_axis.to_array(), m.z_axis.to_array(), [0.0; 4]]);
                     reach = reach.max(bone.w_axis.truncate().distance(Vec3::ZERO));
                 }
             }
+            swings.push(swing);
         }
         let (animation, clip) = (Arc::downgrade(animation), Arc::downgrade(clip));
-        Some(Baked { animation, clip, frames, skins, reach })
+        Some(Baked { animation, clip, frames, skins, reach, swings })
     }
 
     /// Sends what was baked since last to the GPU, the buffer made again

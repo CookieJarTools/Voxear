@@ -63,7 +63,8 @@ pub struct ImportedNode {
     /// `material<index>`, or `None` for glTF's default material.
     pub material_part: Option<String>,
     /// The skin that moves its mesh, among the model's animation's skins;
-    /// its place is then the model's own, as the skin's bones place it.
+    /// its place is then the model's own, as the skin's bones place it, but
+    /// for a mesh hung from a bone, which keeps its own (see `Skin::place`).
     pub skin: Option<usize>,
 }
 
@@ -451,15 +452,22 @@ fn read_model(path: &str, read: &mut ReadFile, settings: &ModelImport) -> Result
         meshes: HashMap::new(),
         textures: HashMap::new(),
         materials: HashMap::new(),
+        from: Vec::new(),
     };
     let scene = document.default_scene().or_else(|| document.scenes().next()).context("the file has no scenes")?;
     for node in scene.nodes() {
         preparer.visit(&node, Mat4::IDENTITY).with_context(|| format!("reading {path}"))?;
     }
     let size = preparer.size;
-    preparer.model.animation =
+    let read =
         read_animation(&document, &scene, &preparer.buffers, size).with_context(|| format!("reading {path}"))?;
-    Ok(preparer.model)
+    let Preparer { mut model, from, .. } = preparer;
+    if let Some((animation, bone_over)) = read {
+        model.animation = Some(animation);
+        let under: Vec<Option<usize>> = from.iter().map(|node| bone_over.get(node).copied()).collect();
+        crate::hung_meshes::hang(&mut model, &under, &std::collections::HashSet::new());
+    }
+    Ok(model)
 }
 
 /// Uploads a prepared model and returns its drawable pieces.
@@ -681,6 +689,8 @@ struct Preparer {
     meshes: HashMap<(usize, usize), usize>,
     textures: HashMap<(usize, bool), usize>,
     materials: HashMap<usize, usize>,
+    /// The file's node each of the model's nodes is from.
+    from: Vec<usize>,
 }
 
 impl Preparer {
@@ -713,6 +723,7 @@ impl Preparer {
                     material_part: primitive.material().index().map(|i| format!("material{i}")),
                     skin,
                 });
+                self.from.push(node.index());
             }
         }
         for child in node.children() {
@@ -1003,7 +1014,7 @@ fn read_animation(
     scene: &gltf::Scene,
     buffers: &[gltf::buffer::Data],
     size: f32,
-) -> Result<Option<ModelAnimation>> {
+) -> Result<Option<(ModelAnimation, HashMap<usize, usize>)>> {
     if document.skins().len() == 0 && document.animations().len() == 0 {
         return Ok(None);
     }
@@ -1032,7 +1043,7 @@ fn read_animation(
     let nodes: Vec<gltf::Node> = document.nodes().collect();
     let mut bone_of: HashMap<usize, usize> = HashMap::new();
     let mut bones = Vec::new();
-    for index in order.into_iter().filter(|index| wanted.contains(index)) {
+    for &index in order.iter().filter(|index| wanted.contains(index)) {
         let node = &nodes[index];
         let (translation, rotation, scale) = node.transform().decomposed();
         bone_of.insert(index, bones.len());
@@ -1058,14 +1069,22 @@ fn read_animation(
             None => vec![Mat4::IDENTITY; joints.len()],
         };
         ensure!(binds.len() == joints.len(), "a skin has {} joints but {} bind matrices", joints.len(), binds.len());
-        skins.push(Skin { joints, inverse_binds: binds, bounds: Vec::new(), shapes: Vec::new() });
+        skins.push(Skin { joints, inverse_binds: binds, bounds: Vec::new(), shapes: Vec::new(), place: None });
     }
     let skeleton = Skeleton { bones };
     let mut clips = Vec::new();
     for animation in document.animations() {
         clips.push(read_clip(&animation, buffers, &skeleton, &bone_of, size)?);
     }
-    Ok(Some(ModelAnimation { skeleton, skins, clips }))
+    // The nearest bone at or above every node, down from the scene's, so a node's parent has its own by then.
+    let mut bone_over = bone_of;
+    for index in order {
+        let above = parents.get(&index).and_then(|parent| bone_over.get(parent).copied());
+        if let Some(above) = above {
+            bone_over.entry(index).or_insert(above);
+        }
+    }
+    Ok(Some((ModelAnimation { skeleton, skins, clips }, bone_over)))
 }
 
 /// One animation, every bone's pose sampled at `CLIP_RATE` from its start to

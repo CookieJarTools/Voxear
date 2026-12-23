@@ -20,7 +20,8 @@ pub struct ModelPart {
     pub transform: Mat4,
     pub node: u32,
     /// The skin among its model's animation's that moves it, for a skinned
-    /// part; it then sits where its bones put it, at the model's own place.
+    /// part; it then sits where its bones put it, at the model's own place,
+    /// but for a mesh hung whole from a bone, whose place its bone moves.
     pub skin: Option<u32>,
 }
 

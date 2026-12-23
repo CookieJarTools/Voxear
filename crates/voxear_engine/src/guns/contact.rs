@@ -127,7 +127,7 @@ mod tests {
         };
         let binds = skeleton.model_matrices(&skeleton.rest()).iter().map(|bone| bone.inverse()).collect();
         let bounds = vec![(Vec3::splat(-0.02), Vec3::splat(0.02)), (Vec3::splat(-0.01), Vec3::splat(0.01))];
-        let skin = Skin { joints: vec![0, 1], inverse_binds: binds, bounds, shapes: Vec::new() };
+        let skin = Skin { joints: vec![0, 1], inverse_binds: binds, bounds, shapes: Vec::new(), place: None };
         let animation = Arc::new(ModelAnimation { skeleton, skins: vec![skin], clips: Vec::new() });
         let part = ModelPart {
             mesh: MeshHandle(0),

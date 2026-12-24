@@ -1,13 +1,16 @@
 //! Retargeting: a clip made for one model's skeleton plays on another's.
 //!
 //! On the same rig, it goes by name, bone by bone. Each bone the two share
-//! by name turns as the clip turns it; it keeps the character's own length,
-//! but for the root and hips, whose travel and height the clip gives,
-//! scaled by how much taller or shorter the character stands, and for bones
-//! that sit where the clip's do, which move as the clip moves them. Bones
-//! the clip does not have stay at rest. A clip whose file gives its bones
-//! other axes, as one saved with Z up beside a model saved with Y up, is
-//! first turned to the character's (see `rolled`).
+//! by name turns as the clip turns it. In a clip made for this very body,
+//! known by its bones being as long (see `Body`), it also moves as the clip
+//! moves it, as the feathers of a wing that folds do. On another body it
+//! keeps the character's own length, but for the root and hips, whose
+//! travel and height the clip gives, scaled by how much taller or shorter
+//! the character stands, and for bones that sit where the clip's do, which
+//! move as the clip moves them. Bones the clip does not have stay at rest.
+//! A clip whose file gives its bones other axes, as one saved with Z up
+//! beside a model saved with Y up, is first turned to the character's (see
+//! `rolled`).
 //!
 //! Between humanoids whose rigs name their bones otherwise, as
 //! `DEF-upper_arm.L` and `upperarm_l`, it goes by their parts (see `Rig`):
@@ -18,7 +21,6 @@
 //! as the clip's does, so a rig standing with its arms down plays a clip
 //! made with them out. The root and hips travel as by name.
 
-use std::collections::HashSet;
 use std::sync::{Arc, Weak};
 
 use voxear_core::math::{Mat3, Mat4, Quat, Vec3};
@@ -85,43 +87,40 @@ struct Made {
 
 /// `clip`, made for `source`, made to play on `target`: by their humanoids'
 /// parts when the two rigs name them otherwise, else by name. By name, a
-/// bone that sits where it does in the clip's skeleton, to a millimetre,
-/// moves as the clip moves it, as a gun's bolt or a carried gun's bone
-/// keyed in another file of the same rig.
+/// clip made for this very body moves every bone as it is, one that slides
+/// too, as the feathers of a wing that folds. On any other body, a bone
+/// moves as the clip moves it only where it sits where it does in the
+/// clip's skeleton, to a millimetre, as a gun's bolt or a carried gun's
+/// bone keyed in another file of the same rig.
 pub fn retarget(source: &Skeleton, clip: &Clip, target: &Skeleton) -> Clip {
-    retarget_sliding(source, clip, target, &HashSet::new())
-}
-
-/// [`retarget`], where the bones named in `slid` are known to slide from
-/// where they hang in the clips of this rig, as the feathers of a wing that
-/// folds: on a body of the clip's own size they move as the clip moves them,
-/// and how long the file has them says nothing of the body.
-pub fn retarget_sliding(source: &Skeleton, clip: &Clip, target: &Skeleton, slid: &HashSet<String>) -> Clip {
     if let Some(pairs) = part_pairs(source, target) {
         return by_parts(source, clip, target, &pairs);
     }
     let rest = target.rest();
     let from: Vec<Option<usize>> = target.bones.iter().map(|bone| source.find(&bone.name)).collect();
-    let slides: Vec<bool> = target.bones.iter().map(|bone| slid.contains(&bone.name)).collect();
-    let firm = firm(&from, &slides);
-    let roll = rolled(source, target, &firm);
+    let roll = rolled(source, target, &from);
     let in_ours = |bone: usize, pose: &BonePose| match roll {
         Some(roll) => with_axes(pose, roll, source.bones[bone].parent.is_none()),
         None => *pose,
     };
     let source_rest: Vec<BonePose> = source.rest().iter().enumerate().map(|(bone, pose)| in_ours(bone, pose)).collect();
+    let body = Body::of(&source_rest, &rest, &from, target);
+    let sizes = sizes(target);
     // On a body of the clip's own size a bone also moves as the clip moves it where it is only as long as the clip's:
     // a file of clips stands in one of their poses, its spine slid from where the character has it at rest.
-    let one_body = same_lengths(&source_rest, &rest, &firm, target);
     let alike: Vec<bool> = from
         .iter()
         .zip(&rest)
-        .zip(&slides)
-        .map(|((from, at_rest), &slides)| {
+        .zip(&sizes)
+        .map(|((from, at_rest), size)| {
             from.is_some_and(|from| {
-                let (theirs, ours) = (source_rest[from].translation, at_rest.translation);
+                let (theirs, ours) = (source_rest[from].translation * *size, at_rest.translation * *size);
                 let as_long = (theirs.length() - ours.length()).abs() < 1e-3 + ours.length() * 0.01;
-                theirs.distance(ours) < 1e-3 || (one_body && (as_long || slides))
+                match body {
+                    Body::Its => true,
+                    Body::AsLarge => as_long || theirs.distance(ours) < 1e-3,
+                    Body::Another => theirs.distance(ours) < 1e-3,
+                }
             })
         })
         .collect();
@@ -136,9 +135,11 @@ pub fn retarget_sliding(source: &Skeleton, clip: &Clip, target: &Skeleton, slid:
     });
     // A body of the clip's own size travels as the clip does, whatever pose its file stands in: one saved lying down
     // has its hips by the ground, and says nothing of how tall it is.
-    let scale = match one_body {
-        true => 1.0,
-        false => height(target).zip(height(source)).filter(|(_, was)| *was > 1e-3).map_or(1.0, |(now, was)| now / was),
+    let scale = match body {
+        Body::Its | Body::AsLarge => 1.0,
+        Body::Another => {
+            height(target).zip(height(source)).filter(|(_, was)| *was > 1e-3).map_or(1.0, |(now, was)| now / was)
+        }
     };
     let mut poses = Vec::with_capacity(clip.frames * rest.len());
     for frame in 0..clip.frames {
@@ -164,18 +165,76 @@ pub fn retarget_sliding(source: &Skeleton, clip: &Clip, target: &Skeleton, slid:
     Clip { name: clip.name.clone(), frames: clip.frames, poses, glow: clip.glow.clone(), shapes: clip.shapes.clone() }
 }
 
-/// The bones the skeletons share that say how large each body is: those
-/// that do not slide, or all where most do, as in clips of several bodies.
-fn firm(from: &[Option<usize>], slides: &[bool]) -> Vec<Option<usize>> {
-    let firm: Vec<Option<usize>> = from.iter().zip(slides).map(|(from, slides)| from.filter(|_| !slides)).collect();
-    let many = |of: &[Option<usize>]| of.iter().flatten().count();
-    if many(&firm) * 4 < many(from) { from.to_vec() } else { firm }
+/// Whose body a clip was made for, next to the one it plays on.
+#[derive(Clone, Copy)]
+enum Body {
+    /// This very one: the bones that hang elsewhere in the clip's file hang
+    /// there as its clips have them, folded or drawn in.
+    Its,
+    /// One as large.
+    AsLarge,
+    Another,
 }
 
-/// How much of the bones two skeletons share must agree for the skeletons
-/// to be one body: not all, as files of one body differ in the bones that
-/// help it, such as a camera or what the hands reach for.
+/// How much of the bones two skeletons share must be as long in both for
+/// the skeletons to be one body: not all, as files of one body differ in the
+/// bones that help it, such as a camera or what the hands reach for.
 const MOST: f32 = 0.75;
+
+/// How much of them must be as long to a thousandth for a clip to be made
+/// for this very body. Files of one body agree so in most bones however it
+/// is posed, wings folded and all; two bodies on one rig hardly in any but
+/// their hands. And at least this many, as two may agree by chance.
+const EXACT: f32 = 0.5;
+const ENOUGH: usize = 4;
+
+impl Body {
+    fn of(source: &[BonePose], target: &[BonePose], from: &[Option<usize>], skeleton: &Skeleton) -> Self {
+        let sizes = sizes(skeleton);
+        let long = |bone: usize| {
+            let long = |pose: &BonePose| pose.translation.length() * sizes[bone];
+            Some((long(&source[from[bone]?]), long(&target[bone])))
+        };
+        // The legs too, which say how far the hips travel.
+        let legs = leg(skeleton).into_iter().filter_map(long);
+        let (theirs, ours) = legs.fold((0.0, 0.0), |(theirs, ours), leg| (theirs + leg.0, ours + leg.1));
+        let places = places(source, target, from, skeleton);
+        if places.is_empty() || !about((theirs - ours).abs(), ours) {
+            return Self::Another;
+        }
+        let count = |same: fn(f32, f32) -> bool| {
+            places.iter().filter(|(theirs, ours)| same((theirs.length() - ours.length()).abs(), ours.length())).count()
+        };
+        let exact = count(|off, length| off < 1e-5 + length * 1e-3);
+        // Two people may have the same hands, which are most of their bones; their arms and legs say who is who.
+        let limbs = |bone: usize| long(bone).is_none_or(|(theirs, ours)| about((theirs - ours).abs(), ours));
+        if exact >= ENOUGH.max((places.len() as f32 * EXACT).ceil() as usize)
+            && limb_bones(skeleton).into_iter().all(limbs)
+        {
+            Self::Its
+        } else if count(about) as f32 >= places.len() as f32 * MOST {
+            Self::AsLarge
+        } else {
+            Self::Another
+        }
+    }
+}
+
+/// The bones that say how long a humanoid's arms and legs are: none for any
+/// other skeleton.
+fn limb_bones(skeleton: &Skeleton) -> Vec<usize> {
+    let Some(rig) = Rig::find(skeleton) else { return Vec::new() };
+    let arms = rig.arms.iter().flat_map(|arm| [arm.forearm, arm.hand]);
+    arms.chain(rig.legs.iter().flatten().flat_map(|leg| [leg.shin, leg.foot])).collect()
+}
+
+/// How large a metre of each bone's place is in the model at rest: what the
+/// bones it hangs from are scaled by, as a file may hang a whole body of
+/// small bones from one a hundred times as large.
+fn sizes(skeleton: &Skeleton) -> Vec<f32> {
+    let there = skeleton.model_matrices(&skeleton.rest());
+    skeleton.bones.iter().map(|bone| bone.parent.map_or(1.0, |parent| there[parent].x_axis.length())).collect()
+}
 
 /// Whether two lengths, or two places a distance apart, are one within what
 /// files of one body differ by.
@@ -184,26 +243,19 @@ fn about(off: f32, length: f32) -> bool {
 }
 
 /// The bones the two skeletons share that sit away from the bone they hang
-/// from, each as where it sits from it in the source and in the target.
+/// from, each as where it sits from it in the source and in the target, in
+/// metres of the model.
 /// The hips are left out: how high a root has them is how the body stands,
 /// as low as the ground for one lying down, and not how large it is.
 fn places(source: &[BonePose], target: &[BonePose], from: &[Option<usize>], skeleton: &Skeleton) -> Vec<(Vec3, Vec3)> {
     let hips = named(skeleton, &["hips", "pelvis"]);
+    let sizes = sizes(skeleton);
     let hung = (0..target.len()).filter(|&bone| skeleton.bones[bone].parent.is_some() && Some(bone) != hips);
-    hung.filter_map(|bone| Some((source[from[bone]?].translation, target[bone].translation)))
-        .filter(|(_, ours)| ours.length() > 1e-3)
-        .collect()
-}
-
-/// Whether two skeletons are one body: most of the bones they share as long
-/// in both, and their legs as long, which say how far the hips travel.
-fn same_lengths(source: &[BonePose], target: &[BonePose], from: &[Option<usize>], skeleton: &Skeleton) -> bool {
-    let places = places(source, target, from, skeleton);
-    let same = places.iter().filter(|(theirs, ours)| about((theirs.length() - ours.length()).abs(), ours.length()));
-    let legs = leg(skeleton).into_iter().filter_map(|bone| Some((source[from[bone]?], target[bone])));
-    let (theirs, ours) = legs
-        .fold((0.0, 0.0), |(theirs, ours), (a, b)| (theirs + a.translation.length(), ours + b.translation.length()));
-    !places.is_empty() && same.count() as f32 >= places.len() as f32 * MOST && about((theirs - ours).abs(), ours)
+    hung.filter_map(|bone| {
+        Some((source[from[bone]?].translation * sizes[bone], target[bone].translation * sizes[bone]))
+    })
+    .filter(|(_, ours)| ours.length() > 1e-3)
+    .collect()
 }
 
 /// The bones of one leg, from a foot up to the one under the hips: none for
@@ -526,7 +578,8 @@ mod tests {
         for foot in [3, 5] {
             taller.bones[foot].rest.translation.y = -1.6;
         }
-        assert!(!same_lengths(&standing(0.9).rest(), &taller.rest(), &std::array::from_fn::<_, 6, _>(Some), &taller));
+        let body = Body::of(&standing(0.9).rest(), &taller.rest(), &std::array::from_fn::<_, 6, _>(Some), &taller);
+        assert!(matches!(body, Body::Another));
     }
 
     #[test]
@@ -544,20 +597,84 @@ mod tests {
         assert_eq!(pose[1].scale, Vec3::ONE, "a bone the clip leaves as made stays so");
     }
 
+    /// A bird: a body with legs, and a wing of a few feathers.
+    fn bird() -> Skeleton {
+        let mut bird = beast();
+        let mut add = |name: &str, parent, x: f32, y: f32| {
+            let rest = BonePose { translation: Vec3::new(x, y, 0.0), ..BonePose::default() };
+            bird.bones.push(Bone { name: name.into(), parent: Some(parent), rest });
+        };
+        add("Neck", 1, 0.0, 0.3);
+        add("Head", 6, 0.0, 0.2);
+        add("Wing", 1, 0.3, 0.1);
+        for (feather, x) in [0.1, 0.2, 0.3, 0.4].into_iter().enumerate() {
+            add(&format!("Feather {feather}"), 8, x, 0.0);
+        }
+        bird
+    }
+
+    /// The bird's file of a clip whose feathers are all drawn in, held so for
+    /// a frame and drawn in further in the next.
+    fn folded() -> (Skeleton, Clip) {
+        let mut source = bird();
+        source.bones[9..].iter_mut().for_each(|feather| feather.rest.translation *= 0.25);
+        let mut further = source.rest();
+        further[9..].iter_mut().for_each(|feather| feather.translation *= 0.5);
+        let poses = [source.rest(), further].concat();
+        (source, Clip { name: "Fold".into(), frames: 2, poses, ..Clip::default() })
+    }
+
     #[test]
-    fn a_bone_that_slides_in_the_clips_slides_on_the_model() {
-        let target = beast();
-        // The file stands with a foot drawn in, and its clip draws it in further.
-        let mut source = beast();
-        source.bones[3].rest.translation = Vec3::new(0.0, -0.5, 0.1);
-        let mut frame = source.rest();
-        frame[3].translation = Vec3::new(0.0, -0.4, 0.1);
-        let clip = Clip { name: "Fold".into(), frames: 1, poses: frame, glow: Vec::new(), shapes: Vec::new() };
-        assert_eq!(retarget(&source, &clip, &target).frame(0)[3].translation, target.bones[3].rest.translation);
-        let slid = HashSet::from(["L Foot".to_string()]);
-        let fitted = retarget_sliding(&source, &clip, &target, &slid);
-        assert_eq!(fitted.frame(0)[3].translation, Vec3::new(0.0, -0.4, 0.1), "where the clip slides it");
-        assert_eq!(fitted.frame(0)[5].translation, target.bones[5].rest.translation, "the other as it was");
+    fn a_wing_folded_in_the_file_of_a_clip_is_folded_on_the_model() {
+        let (source, clip) = folded();
+        let fitted = retarget(&source, &clip, &bird());
+        assert_eq!(fitted.frame(0)[11].translation.x, 0.3 * 0.25, "held where the file has it");
+        assert_eq!(fitted.frame(1)[11].translation.x, 0.3 * 0.125, "drawn in further as the clip does");
+        // A smaller bird on the same rig keeps its own feathers' lengths.
+        let mut smaller = bird();
+        smaller.bones[1..].iter_mut().for_each(|bone| bone.rest.translation *= 0.8);
+        assert_eq!(retarget(&source, &clip, &smaller).frame(0)[11].translation.x, 0.3 * 0.8, "its own");
+    }
+
+    /// The same where the whole body hangs from a bone a hundred times as
+    /// large, as some files have it, each bone's own place a hundredth.
+    #[test]
+    fn a_body_of_small_bones_under_a_large_one_is_measured_as_it_stands() {
+        let small = |mut skeleton: Skeleton| {
+            skeleton.bones[0].rest.scale = Vec3::splat(100.0);
+            skeleton.bones[1..].iter_mut().for_each(|bone| bone.rest.translation *= 0.01);
+            skeleton
+        };
+        let (source, _) = folded();
+        let (source, target) = (small(source), small(bird()));
+        let still = |skeleton: &Skeleton| Clip { frames: 1, poses: skeleton.rest(), ..Clip::default() };
+        let close = |a: f32, b: f32| (a - b).abs() < 1e-6;
+        let fitted = retarget(&source, &still(&source), &target).frame(0)[11].translation.x;
+        assert!(close(fitted, 0.003 * 0.25), "{fitted}: folded");
+        let mut smaller = target.clone();
+        smaller.bones[1..].iter_mut().for_each(|bone| bone.rest.translation *= 0.8);
+        let fitted = retarget(&target, &still(&target), &smaller).frame(0)[11].translation.x;
+        assert!(close(fitted, 0.003 * 0.8), "{fitted}: the smaller bird's own");
+    }
+
+    #[test]
+    fn two_people_with_the_same_hands_keep_their_own_arms() {
+        use crate::animation::rig::tests::body;
+        let person = || {
+            body(|part, side| match side {
+                Some(left) => format!("{part}_{}", if left { "l" } else { "r" }),
+                None => part.to_string(),
+            })
+        };
+        let (source, mut target) = (person(), person());
+        let arms = Rig::find(&target).expect("a humanoid").arms;
+        for arm in &arms {
+            target.bones[arm.forearm].rest.translation *= 1.2;
+            target.bones[arm.hand].rest.translation *= 1.2;
+        }
+        let clip = Clip { frames: 1, poses: source.rest(), ..Clip::default() };
+        let hand = arms[0].hand;
+        assert_eq!(retarget(&source, &clip, &target).frame(0)[hand].translation, target.bones[hand].rest.translation);
     }
 
     #[test]

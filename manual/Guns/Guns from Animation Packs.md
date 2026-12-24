@@ -12,7 +12,7 @@ Voxear holds such a gun by its clips, in your character's own hands. The clips s
 
 ## Bringing a pack in
 
-Bring the gun's model and the model with the arms clips into your project as glTF or FBX files (see [[Models]]). Keep each gun's clips in the gun's own file, or in a file of the same skeleton: a clip from another file plays on the gun's bones that sit where the clip's do.
+Bring the gun's model and the model with the arms clips into your project as glTF or FBX files (see [[Models]]). Keep each gun's clips in the gun's own file, or in a file of the same skeleton: a clip from another file made for this gun plays on all of its bones, and one made for another gun only on those that sit where the clip's do.
 
 A pack's normal maps may be made with their green pointing down, which lights the surface as if from below. Turn on **Flip Green** in each normal map's import settings.
 

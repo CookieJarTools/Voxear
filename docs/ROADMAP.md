@@ -2593,6 +2593,15 @@ The sea, lakes, rivers and lava, built in. Manual: `manual/Water`.
     The same body is known by most bones and a leg being as long, as cameras and hand targets kept in a rig differ from
     file to file.
     Tests: a body with two legs whose clip rolls every bone, and one getting up from the ground.
+  - ~~**Clips from files of their own move every bone:**~~ done (2026-12-24, `retarget::Body`): a clip kept in a file
+    beside the model kept each bone the model's own length, so the feathers of a folded wing stood out as if spread and
+    a bone that carries the whole body never sank or rose. A clip made for the very body it plays on now moves every
+    bone as it has it. It is known by half of the shared bones being as long to a thousandth with the legs as long, and
+    a person's arms too: files of one body agree in 62% or more, two bodies on one rig in 19% at most. Of 51 creatures'
+    1,117 clip files, all but one now play just as made, that one made for a smaller rider. The Box Maker fits its clips
+    the same way, in place of a search of its own for bones that slide. Tests: a bird whose file has its wing folded, on
+    itself and on a smaller bird; the same hung from a bone a hundred times as large; and two people with the same hands
+    and other arms.
   - ~~**Meshes with no skin follow their bones:**~~ done (`hung_meshes`): a mesh of an animated glTF or FBX with no skin
     of its own, as antlers beside a skinned body, was drawn where the file had it at rest while the body moved. It now
     hangs from the nearest bone above it in the file, or, joined to none, from the bone of the skin it lies on where it

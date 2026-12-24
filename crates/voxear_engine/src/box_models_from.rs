@@ -131,9 +131,8 @@ impl BoxModelJob {
             given.items.entry(*item).or_default().insert(theirs.part.clone(), picture(theirs)?);
         }
         let mut read = |path: &str| reader.read(path);
-        // Clips of other files play as they would on the model itself: turning its bones, keeping their lengths but for
-        // those that slide.
-        let fit = crate::animation::retarget::retarget_sliding;
+        // Clips of other files play as they would on the model itself.
+        let fit = crate::animation::retarget::retarget;
         let mut made = voxear_render::box_model_from_model_file(
             &self.model,
             &mut read,

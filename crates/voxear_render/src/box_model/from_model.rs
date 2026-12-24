@@ -58,9 +58,8 @@ use crate::{
 };
 
 /// Makes a clip made for one skeleton, the first, play on another, the
-/// last, as a model plays a clip of another file; the bones named slide
-/// from where they hang in the clips, as feathers of a wing that folds.
-pub type FitClip<'a> = &'a dyn Fn(&Skeleton, &Clip, &Skeleton, &HashSet<String>) -> Clip;
+/// last, as a model plays a clip of another file.
+pub type FitClip<'a> = &'a dyn Fn(&Skeleton, &Clip, &Skeleton) -> Clip;
 
 /// How [`from_model`] measures the size of the cubes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -486,7 +485,6 @@ fn from_parts(
     let itself: Vec<Option<usize>> = (0..skeleton.bones.len()).map(Some).collect();
     let own = model.animation.iter().map(|animation| (String::new(), animation));
     let mut takes: Vec<Take> = Vec::new();
-    let slid = sliding(more.iter().map(|(_, animation)| *animation));
     for (file, animation) in own.chain(more.iter().map(|(file, animation)| (file.clone(), *animation))) {
         let map: Vec<Option<usize>> = skeleton.bones.iter().map(|bone| animation.skeleton.find(&bone.name)).collect();
         if map.iter().all(Option::is_none) {
@@ -494,7 +492,7 @@ fn from_parts(
         }
         let take = match (file.is_empty(), fit) {
             (false, Some(fit)) => Take {
-                clips: animation.clips.iter().map(|clip| fit(&animation.skeleton, clip, &skeleton, &slid)).collect(),
+                clips: animation.clips.iter().map(|clip| fit(&animation.skeleton, clip, &skeleton)).collect(),
                 skeleton: &skeleton,
                 map: itself.clone(),
                 file,
@@ -1595,33 +1593,6 @@ struct Take<'a> {
     map: Vec<Option<usize>>,
 }
 
-/// The bones that slide in files of clips, by name: those that move from
-/// where they hang from another within a file, or hang longer in one than in
-/// the next, as one file holds a wing open and another holds it folded.
-fn sliding<'a>(files: impl Iterator<Item = &'a ModelAnimation>) -> HashSet<String> {
-    // The shortest and longest each hangs in any file, and how far it moves in one.
-    let mut hung: HashMap<&str, (f32, f32, f32)> = HashMap::new();
-    for animation in files {
-        let bones = &animation.skeleton.bones;
-        let mut within = vec![(Vec3::MAX, Vec3::MIN); bones.len()];
-        for pose in animation.clips.iter().flat_map(|clip| clip.poses.chunks_exact(bones.len().max(1))) {
-            for ((low, high), pose) in within.iter_mut().zip(pose) {
-                (*low, *high) = (low.min(pose.translation), high.max(pose.translation));
-            }
-        }
-        for (bone, (low, high)) in bones.iter().zip(within) {
-            if bone.parent.is_none() || low.x > high.x {
-                continue;
-            }
-            let long = ((low + high) * 0.5).length();
-            let of = hung.entry(&bone.name).or_insert((long, long, 0.0));
-            *of = (of.0.min(long), of.1.max(long), of.2.max(low.distance(high)));
-        }
-    }
-    let slides = |(shortest, longest, moved): &(f32, f32, f32)| moved.max(longest - shortest) > 1e-3 + longest * 0.02;
-    hung.iter().filter(|(_, hung)| slides(hung)).map(|(name, _)| name.to_string()).collect()
-}
-
 /// How many moments of its clips a model is looked at in, at most, to say
 /// which bone each cube goes with.
 const MOST_MOMENTS: usize = 96;
@@ -1913,25 +1884,6 @@ mod tests {
 
     /// A strip of cells along X, split by two bones' weights: the left
     /// half's triangle all the first bone's, the right's the second's.
-    #[test]
-    fn bones_that_hang_longer_in_one_file_of_clips_than_in_another_slide() {
-        let at = |x: f32| BonePose { translation: Vec3::X * x, ..BonePose::default() };
-        let bone = |name: &str, parent| Bone { name: name.into(), parent, rest: BonePose::default() };
-        let skeleton = Skeleton { bones: vec![bone("Hips", None), bone("Hand", Some(0)), bone("Feather", Some(1))] };
-        let file = |poses: Vec<BonePose>| ModelAnimation {
-            skeleton: skeleton.clone(),
-            clips: vec![Clip { frames: poses.len() / 3, poses, ..Clip::default() }],
-            ..ModelAnimation::default()
-        };
-        let open = file([at(0.0), at(1.0), at(0.5)].to_vec());
-        let folded = file([at(3.0), at(1.0), at(0.2)].to_vec());
-        let folds = file([at(0.0), at(1.0), at(0.5), at(9.0), at(1.0), at(0.2)].to_vec());
-        assert!(sliding([&open].into_iter()).is_empty());
-        let feather = HashSet::from(["Feather".to_string()]);
-        assert_eq!(sliding([&open, &folded].into_iter()), feather, "longer in one than in the other");
-        assert_eq!(sliding([&folds].into_iter()), feather, "it slides in one");
-    }
-
     #[test]
     fn each_cell_goes_to_the_bone_whose_skin_passes_through_it_and_the_inside_to_the_nearest() {
         // A bar 8 cells long, 3 tall, 1 deep: its top and bottom rows the skin, its middle row inside.

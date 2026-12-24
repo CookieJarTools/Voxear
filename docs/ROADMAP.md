@@ -2640,7 +2640,11 @@ The sea, lakes, rivers and lava, built in. Manual: `manual/Water`.
     a second to six each: both walk as their sources do, and 64 and up keep a slim animal's legs and face. Since
     (2026-12-23): an FBX's collision meshes (`UCX_` and the like) and lower-detail copies (`_LOD1` and up beside a
     `_LOD0`) start left out, an item bound apart from its skeleton goes where the model's bones are, and a model is made
-    in up to 255 colours, 128 before. Tests: a bent
+    in up to 255 colours, 128 before. Since (2026-12-24): folded wings, tails and lips no longer pull their cubes into
+    strings (what moves each cube is fitted to where its skin goes through the clips, `box_model/follow.rs`, gaps run
+    in between parts that come apart, and bones that slide in clip files, as folding feathers do, keep their slide),
+    pictures can have **Gaps** that make no cubes, as between feathers, a head's small painted eyes are found, or
+    placed by hand, and stay dark (`box_model/eyes.rs`), and **Walls** make a model hollow. Tests: a bent
     bar with no open edge and no side inside it, bends kept in the file and following their bones as bones are moved, a
     mesh left out, made an item and hung from the skin nearest it, arms that are wings, bones between two, the bone
     split, the membrane going with the fingers that fold it, the parent

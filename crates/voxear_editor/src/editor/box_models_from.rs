@@ -15,8 +15,8 @@ use voxear_engine::{
     local_link::{ErrorKind, LinkError},
 };
 use voxear_render::{
-    BoneChange, BoneRole, BoxModel, BoxModelMade, CubeMeasure, MeshOnBone, ModelContents, ModelSkin, Renderer,
-    ShapeWorn, VoxelPrintPicture, WornItem, WornOn,
+    BoneChange, BoneRole, BoxModel, BoxModelMade, CubeMeasure, MeshOnBone, ModelContents, ModelEye, ModelSkin,
+    Renderer, ShapeWorn, VoxelPrintPicture, WornItem, WornOn,
 };
 
 use super::{
@@ -83,7 +83,7 @@ impl Editor {
         };
         let body = made.item.as_ref().and_then(|item| box_models_from::body_path(path, item));
         let path = body.unwrap_or_else(|| path.to_string());
-        self.box_make.open_made(model, path, &made.source, &find);
+        self.box_make.open_made(model, path, &made, &find);
         self.show_panel("make-box-model");
     }
 
@@ -221,6 +221,7 @@ impl Editor {
         for (path, started, made) in done {
             let written = made.and_then(|made| {
                 let items = box_models_from::write_made(&mut self.game.content, &path, &made)?;
+                self.box_make.found(&path, &made.eyes);
                 Ok((made.model, items))
             });
             let (model, items) = match written {
@@ -299,6 +300,16 @@ impl Editor {
         if let Some(stretch) = opt_bool(args, "stretch") {
             settings.stretch = stretch;
         }
+        if let Some(walls) = args.get("walls").and_then(Json::as_u64) {
+            settings.walls = (walls as u32).min(voxear_render::MOST_BOX_MODEL_CUBES);
+        }
+        if let Some(find) = opt_bool(args, "find_eyes") {
+            settings.find_eyes = find;
+        }
+        if let Some(eyes) = args.get("eyes").filter(|eyes| !eyes.is_null()) {
+            let eyes = eyes.as_array().ok_or_else(|| bad("`eyes` is a list of { at, size }"))?;
+            settings.eyes = eyes.iter().map(read_eye).collect::<Result<_, _>>()?;
+        }
         if let Some(names) = args.get("leave_out").filter(|names| !names.is_null()) {
             settings.leave_out = names_in(names).ok_or_else(|| bad("`leave_out` is a list of meshes' names"))?;
         }
@@ -365,10 +376,10 @@ impl Editor {
             return done(json!({ "making": { "path": path } }));
         }
         let started = std::time::Instant::now();
-        let (made, items) = box_models_from::make(&self.game.content, &source)
+        let (made, items, eyes) = box_models_from::make(&self.game.content, &source)
             .and_then(|made| {
                 let items = box_models_from::write_made(&mut self.game.content, &path, &made)?;
-                Ok((made.model, items))
+                Ok((made.model, items, made.eyes))
             })
             .map_err(|error| refuse(ErrorKind::WrongValue, format!("{error:#}")))?;
         tracing::info!("made the box model {path} in {:.1} s", started.elapsed().as_secs_f32());
@@ -380,7 +391,7 @@ impl Editor {
             }
             self.model_file_changed(path);
         }
-        done(made_answer(&self.game, &path, &made, &items))
+        done(made_answer(&self.game, &path, &made, &items, &eyes))
     }
 
     /// `box_model.model_contents`: the meshes a model's file has, those it
@@ -463,7 +474,8 @@ impl Editor {
             if kind != AssetKind::Texture {
                 return Err(refuse(ErrorKind::WrongValue, format!("the picture for {part} is not a picture")));
             }
-            pictures.push(VoxelPrintPicture { part: part.to_string(), picture: guid.to_string() });
+            let gaps = opt_bool(given, "gaps") == Some(true);
+            pictures.push(VoxelPrintPicture { part: part.to_string(), picture: guid.to_string(), gaps });
         }
         Ok(pictures)
     }
@@ -479,6 +491,13 @@ fn read_place(on: &Json) -> Result<WornOn, LinkError> {
         rotation: opt_vector(on, "rotation")?.unwrap_or_default(),
         scale: on.get("scale").and_then(Json::as_f64).map_or(1.0, |scale| scale as f32),
     })
+}
+
+/// Where an eye of a model is, as a call says: `{ "at", "size" }`, in metres.
+fn read_eye(eye: &Json) -> Result<ModelEye, LinkError> {
+    let at = opt_vector(eye, "at")?.ok_or_else(|| bad("an eye's `at` is [x, y, z] in metres"))?;
+    let size = need(eye, "size")?.as_f64().ok_or_else(|| bad("an eye's `size` is a number of metres"))?;
+    Ok(ModelEye { at, size: size as f32 })
 }
 
 /// A shape a call has a model made in: `{ "name", "weight" }`, or its name
@@ -522,7 +541,7 @@ fn names_in(names: &Json) -> Option<Vec<String>> {
 }
 
 /// What `box_model.make_from_model` answers with for a box model made.
-fn made_answer(game: &voxear_engine::Game, path: &str, made: &BoxModel, items: &[String]) -> Json {
+fn made_answer(game: &voxear_engine::Game, path: &str, made: &BoxModel, items: &[String], eyes: &[ModelEye]) -> Json {
     let items: Vec<Json> = items.iter().map(|path| link::asset_ref(game, path)).collect();
     let clips: Vec<Json> = made
         .clips
@@ -544,5 +563,6 @@ fn made_answer(game: &voxear_engine::Game, path: &str, made: &BoxModel, items: &
         "clips": clips,
         "roles": roles,
         "items": items,
+        "eyes": eyes,
     })
 }

@@ -47,7 +47,13 @@ impl Bend {
     pub fn new(shares: &[(u16, f32)]) -> Option<Self> {
         let mut shares: Vec<(u16, f32)> = shares.iter().copied().filter(|share| share.1 > 0.0).collect();
         shares.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
+        // Less the fifth: a bone fades out before another takes its place, so cubes side by side whose fourth and fifth
+        // change places are moved alike.
+        let fifth = shares.get(4).map_or(0.0, |share| share.1);
         shares.truncate(4);
+        if shares.first().is_some_and(|most| most.1 > fifth) {
+            shares.iter_mut().for_each(|share| share.1 -= fifth);
+        }
         let all: f32 = shares.iter().map(|share| share.1).sum();
         if all <= 0.0 {
             return None;
@@ -476,6 +482,47 @@ mod tests {
         };
         assert_eq!(corners(&bent), corners(&straight));
         assert_eq!(open_edges(&bent), open_edges(&straight));
+    }
+
+    #[test]
+    fn cubes_that_meet_at_an_edge_hold_on_to_each_other_unless_one_is_marked() {
+        let mut model = BoxModel { palette: vec![[200, 0, 0, 255]], ..BoxModel::default() };
+        model.bones.push(BoxBone::new("One", None, Vec3::ZERO));
+        model.bones.push(BoxBone::new("Other", Some(0), Vec3::ZERO));
+        for (bone, from) in [(0, Vec3::new(-1.0, -1.0, 0.0)), (1, Vec3::ZERO)] {
+            let mut cubes = Voxels::filled([1, 1, 1], 1);
+            cubes.set_bend([0, 0, 0], Bend::whole(bone));
+            model.add_box(bone, from, [1, 1, 1], [0, 0]).voxels = Some(cubes);
+        }
+        let pixel = model.pixel_size();
+        let mut bones = model.rest_matrices();
+        bones[1] = Mat4::from_translation(Vec3::ONE * 3.0 * pixel) * bones[1];
+        let area = |model: &BoxModel| -> f32 {
+            let mesh = model.mesh_posed(&bones);
+            let at = |index: u32| Vec3::from(mesh.vertices[index as usize].position) / pixel;
+            mesh.indices.chunks(3).map(|t| (at(t[1]) - at(t[0])).cross(at(t[2]) - at(t[0])).length() * 0.5).sum()
+        };
+        assert!(area(&model) > 14.0, "pulled out: {}", area(&model));
+        // SIDES has right at 1, which nothing is on.
+        let cubes = model.bones[0].boxes[0].voxels.as_mut().unwrap();
+        cubes.set_bend([0, 0, 0], Bend { apart: 1 << 1, ..Bend::whole(0) });
+        assert!((area(&model) - 12.0).abs() < 1e-3, "two cubes: {}", area(&model));
+    }
+
+    #[test]
+    fn a_fifth_bone_as_strong_as_the_fourth_leaves_neither() {
+        let bend = |fourth: f32, fifth: f32| {
+            let bend = Bend::new(&[(0, 0.4), (1, 0.2), (2, 0.2), (3, fourth), (4, fifth)]).unwrap();
+            bend.shares().collect::<Vec<_>>()
+        };
+        let of = |shares: &[(usize, f32)], bone: usize| {
+            shares.iter().filter(|share| share.0 == bone).map(|share| share.1).sum::<f32>()
+        };
+        // Whichever of the two is the more by a hair, the cube goes to the same place.
+        for (shares, bone) in [(bend(0.101, 0.099), 3), (bend(0.099, 0.101), 4)] {
+            assert!(of(&shares, bone) < 0.02 * 255.0, "{shares:?}");
+            assert!((of(&shares, 0) - 0.6 * 255.0).abs() < 3.0, "{shares:?}");
+        }
     }
 
     #[test]

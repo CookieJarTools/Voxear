@@ -21,17 +21,26 @@ use crate::content::Content;
 pub struct BoxModelJob {
     model: String,
     clips: Vec<String>,
-    pictures: Vec<(String, String)>,
+    pictures: Vec<PartPicture>,
     /// Those of its other skins, by the skin.
-    skin_pictures: Vec<Vec<(String, String)>>,
+    skin_pictures: Vec<Vec<PartPicture>>,
     /// Those of items that come from files of their own, by the item.
-    item_pictures: Vec<(usize, String, String)>,
+    item_pictures: Vec<(usize, PartPicture)>,
     /// Those of the skins of items that have their own, by the item and skin.
-    item_skin_pictures: HashMap<usize, Vec<Vec<(String, String)>>>,
+    item_skin_pictures: HashMap<usize, Vec<Vec<PartPicture>>>,
     settings: BoxModelFromModel,
     /// As it was asked for, which the box model keeps.
     source: BoxModelSource,
     reader: Box<dyn AssetReader>,
+}
+
+/// A picture given for a part of a model.
+#[derive(Clone)]
+struct PartPicture {
+    part: String,
+    path: String,
+    /// Whether no cube is made where it is see-through.
+    gaps: bool,
 }
 
 impl BoxModelJob {
@@ -56,17 +65,16 @@ impl BoxModelJob {
                 path_of(clip, AssetKind::Model).with_context(|| format!("{clip} is not a model in the project"))?,
             );
         }
-        let picture_of = |given: &VoxelPrintPicture| {
-            path_of(&given.picture, AssetKind::Texture)
-                .with_context(|| format!("{} is not a picture in the project", given.picture))
+        let picture_of = |given: &VoxelPrintPicture| -> Result<PartPicture> {
+            let path = path_of(&given.picture, AssetKind::Texture)
+                .with_context(|| format!("{} is not a picture in the project", given.picture))?;
+            // A part with gaps has them in every skin.
+            let gapped = |other: &VoxelPrintPicture| other.part == given.part && other.gaps;
+            let gaps = given.gaps || source.pictures.iter().any(gapped);
+            Ok(PartPicture { part: given.part.clone(), path, gaps })
         };
-        let mut pictures = Vec::new();
-        for given in &source.pictures {
-            pictures.push((given.part.clone(), picture_of(given)?));
-        }
-        let of_skin = |skin: &ModelSkin| -> Result<Vec<(String, String)>> {
-            skin.pictures.iter().map(|given| Ok((given.part.clone(), picture_of(given)?))).collect()
-        };
+        let pictures = source.pictures.iter().map(picture_of).collect::<Result<_>>()?;
+        let of_skin = |skin: &ModelSkin| -> Result<Vec<PartPicture>> { skin.pictures.iter().map(picture_of).collect() };
         let skin_pictures = source.settings.skins.iter().map(of_skin).collect::<Result<_>>()?;
         let mut settings = source.settings.clone();
         let mut item_pictures = Vec::new();
@@ -78,7 +86,8 @@ impl BoxModelJob {
                 .filter(|path| !voxear_render::is_box_model(path))
                 .with_context(|| format!("{file}, which {} comes from, is not a model in the project", item.name))?;
             for given in &item.pictures {
-                item_pictures.push((index, given.part.clone(), picture_of(given)?));
+                // Its file's parts are its own, whatever the model's of that name have.
+                item_pictures.push((index, PartPicture { gaps: given.gaps, ..picture_of(given)? }));
             }
         }
         Ok(Self {
@@ -103,25 +112,28 @@ impl BoxModelJob {
     /// large model with many clips, so best on a thread of its own.
     pub fn run(mut self) -> Result<BoxModelMade> {
         let reader = &mut self.reader;
-        let mut picture = |path: &str| -> Result<VoxelPicture> {
-            let bytes = reader.read(path)?;
-            let picture = image::load_from_memory(&bytes).with_context(|| format!("reading {path}"))?.to_rgba8();
-            Ok(VoxelPicture::new(picture.width(), picture.height(), picture.as_raw()))
+        let mut picture = |given: &PartPicture| -> Result<VoxelPicture> {
+            let bytes = reader.read(&given.path)?;
+            let picture = image::load_from_memory(&bytes).with_context(|| format!("reading {}", given.path))?;
+            let picture = picture.to_rgba8();
+            let of = if given.gaps { VoxelPicture::with_gaps } else { VoxelPicture::new };
+            Ok(of(picture.width(), picture.height(), picture.as_raw()))
         };
-        let mut by_part = |given: &Vec<(String, String)>| -> Result<HashMap<String, VoxelPicture>> {
-            given.iter().map(|(part, path)| Ok((part.clone(), picture(path)?))).collect()
+        let mut by_part = |given: &Vec<PartPicture>| -> Result<HashMap<String, VoxelPicture>> {
+            given.iter().map(|given| Ok((given.part.clone(), picture(given)?))).collect()
         };
         let mut given = BoxModelPictures { model: by_part(&self.pictures)?, ..BoxModelPictures::default() };
         given.skins = self.skin_pictures.iter().map(&mut by_part).collect::<Result<_>>()?;
         for (item, skins) in &self.item_skin_pictures {
             given.item_skins.insert(*item, skins.iter().map(&mut by_part).collect::<Result<_>>()?);
         }
-        for (item, part, path) in &self.item_pictures {
-            given.items.entry(*item).or_default().insert(part.clone(), picture(path)?);
+        for (item, theirs) in &self.item_pictures {
+            given.items.entry(*item).or_default().insert(theirs.part.clone(), picture(theirs)?);
         }
         let mut read = |path: &str| reader.read(path);
-        // Clips of other files play as they would on the model itself: turning its bones, keeping their lengths.
-        let fit = crate::animation::retarget::retarget;
+        // Clips of other files play as they would on the model itself: turning its bones, keeping their lengths but for
+        // those that slide.
+        let fit = crate::animation::retarget::retarget_sliding;
         let mut made = voxear_render::box_model_from_model_file(
             &self.model,
             &mut read,
@@ -132,9 +144,12 @@ impl BoxModelJob {
         )
         .with_context(|| format!("making a box model of {}", self.model))?;
         let from = |item: Option<String>| {
-            Some(Box::new(BoxModelMadeFrom { changed: false, item, source: self.source.clone() }))
+            Some(Box::new(BoxModelMadeFrom { item, source: self.source.clone(), ..BoxModelMadeFrom::default() }))
         };
         made.model.made_from = from(None);
+        if let Some(from) = made.model.made_from.as_mut().filter(|from| from.source.settings.eyes.is_empty()) {
+            from.found_eyes = made.eyes.clone();
+        }
         for (name, item) in &mut made.items {
             item.made_from = from(Some(name.clone()));
         }

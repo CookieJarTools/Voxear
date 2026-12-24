@@ -3657,7 +3657,8 @@ impl Editor {
                 if kind != AssetKind::Texture {
                     return Err(refuse(ErrorKind::WrongValue, format!("the picture for {part} is not a picture")));
                 }
-                settings.pictures.push(VoxelPrintPicture { part: part.to_string(), picture: guid.to_string() });
+                let gaps = opt_bool(given, "gaps") == Some(true);
+                settings.pictures.push(VoxelPrintPicture { part: part.to_string(), picture: guid.to_string(), gaps });
             }
         }
         let path = match (&made_again, args.get("path").and_then(Json::as_str)) {

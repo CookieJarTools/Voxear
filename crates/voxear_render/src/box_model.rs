@@ -67,6 +67,8 @@ mod bone_changes;
 mod clips;
 mod cube_bones;
 mod edit;
+mod eyes;
+mod follow;
 mod from_model;
 mod glow;
 mod layer;
@@ -75,6 +77,7 @@ mod plant_cubes;
 mod plants;
 mod rig;
 mod shapes;
+mod skins;
 mod stretch;
 mod voxels;
 
@@ -82,6 +85,7 @@ pub use bone_changes::{BoneChange, MeshOnBone};
 pub use clips::{BoxClip, BoxKey, BoxTrack, Ease, GlowKey, KEY_STEP, LONGEST_CLIP, MOST_CLIP_GLOW, on_step};
 pub use cube_bones::{PosedCubes, RigStroke};
 pub use edit::BoxHit;
+pub use eyes::ModelEye;
 pub use from_model::{
     BoxModelSource, CubeMeasure, FitClip, FromModel, GivenPictures, MOST_CUBES, MOST_MADE_COLOURS, MOST_SKINS,
     MOST_WORN, MadeFrom, MadeFromModel, ModelContents, ModelMesh, ModelSkin, ShapeWorn, SourceBone, WornItem, WornOn,

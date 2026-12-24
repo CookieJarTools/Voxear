@@ -18,6 +18,7 @@
 //! as the clip's does, so a rig standing with its arms down plays a clip
 //! made with them out. The root and hips travel as by name.
 
+use std::collections::HashSet;
 use std::sync::{Arc, Weak};
 
 use voxear_core::math::{Mat3, Mat4, Quat, Vec3};
@@ -88,12 +89,22 @@ struct Made {
 /// moves as the clip moves it, as a gun's bolt or a carried gun's bone
 /// keyed in another file of the same rig.
 pub fn retarget(source: &Skeleton, clip: &Clip, target: &Skeleton) -> Clip {
+    retarget_sliding(source, clip, target, &HashSet::new())
+}
+
+/// [`retarget`], where the bones named in `slid` are known to slide from
+/// where they hang in the clips of this rig, as the feathers of a wing that
+/// folds: on a body of the clip's own size they move as the clip moves them,
+/// and how long the file has them says nothing of the body.
+pub fn retarget_sliding(source: &Skeleton, clip: &Clip, target: &Skeleton, slid: &HashSet<String>) -> Clip {
     if let Some(pairs) = part_pairs(source, target) {
         return by_parts(source, clip, target, &pairs);
     }
     let rest = target.rest();
     let from: Vec<Option<usize>> = target.bones.iter().map(|bone| source.find(&bone.name)).collect();
-    let roll = rolled(source, target, &from);
+    let slides: Vec<bool> = target.bones.iter().map(|bone| slid.contains(&bone.name)).collect();
+    let firm = firm(&from, &slides);
+    let roll = rolled(source, target, &firm);
     let in_ours = |bone: usize, pose: &BonePose| match roll {
         Some(roll) => with_axes(pose, roll, source.bones[bone].parent.is_none()),
         None => *pose,
@@ -101,15 +112,16 @@ pub fn retarget(source: &Skeleton, clip: &Clip, target: &Skeleton) -> Clip {
     let source_rest: Vec<BonePose> = source.rest().iter().enumerate().map(|(bone, pose)| in_ours(bone, pose)).collect();
     // On a body of the clip's own size a bone also moves as the clip moves it where it is only as long as the clip's:
     // a file of clips stands in one of their poses, its spine slid from where the character has it at rest.
-    let one_body = same_lengths(&source_rest, &rest, &from, target);
+    let one_body = same_lengths(&source_rest, &rest, &firm, target);
     let alike: Vec<bool> = from
         .iter()
         .zip(&rest)
-        .map(|(from, at_rest)| {
+        .zip(&slides)
+        .map(|((from, at_rest), &slides)| {
             from.is_some_and(|from| {
                 let (theirs, ours) = (source_rest[from].translation, at_rest.translation);
                 let as_long = (theirs.length() - ours.length()).abs() < 1e-3 + ours.length() * 0.01;
-                theirs.distance(ours) < 1e-3 || (one_body && as_long)
+                theirs.distance(ours) < 1e-3 || (one_body && (as_long || slides))
             })
         })
         .collect();
@@ -150,6 +162,14 @@ pub fn retarget(source: &Skeleton, clip: &Clip, target: &Skeleton) -> Clip {
         keep_signs(&mut poses, frame, rest.len());
     }
     Clip { name: clip.name.clone(), frames: clip.frames, poses, glow: clip.glow.clone(), shapes: clip.shapes.clone() }
+}
+
+/// The bones the skeletons share that say how large each body is: those
+/// that do not slide, or all where most do, as in clips of several bodies.
+fn firm(from: &[Option<usize>], slides: &[bool]) -> Vec<Option<usize>> {
+    let firm: Vec<Option<usize>> = from.iter().zip(slides).map(|(from, slides)| from.filter(|_| !slides)).collect();
+    let many = |of: &[Option<usize>]| of.iter().flatten().count();
+    if many(&firm) * 4 < many(from) { from.to_vec() } else { firm }
 }
 
 /// How much of the bones two skeletons share must agree for the skeletons
@@ -522,6 +542,22 @@ mod tests {
         assert_eq!(pose[2].scale, Vec3::new(1.0, 0.5, 1.0), "squashed as the clip squashes it");
         assert_eq!(pose[3].scale, Vec3::splat(3.0), "grown from its own size as the clip grows it from the clip's");
         assert_eq!(pose[1].scale, Vec3::ONE, "a bone the clip leaves as made stays so");
+    }
+
+    #[test]
+    fn a_bone_that_slides_in_the_clips_slides_on_the_model() {
+        let target = beast();
+        // The file stands with a foot drawn in, and its clip draws it in further.
+        let mut source = beast();
+        source.bones[3].rest.translation = Vec3::new(0.0, -0.5, 0.1);
+        let mut frame = source.rest();
+        frame[3].translation = Vec3::new(0.0, -0.4, 0.1);
+        let clip = Clip { name: "Fold".into(), frames: 1, poses: frame, glow: Vec::new(), shapes: Vec::new() };
+        assert_eq!(retarget(&source, &clip, &target).frame(0)[3].translation, target.bones[3].rest.translation);
+        let slid = HashSet::from(["L Foot".to_string()]);
+        let fitted = retarget_sliding(&source, &clip, &target, &slid);
+        assert_eq!(fitted.frame(0)[3].translation, Vec3::new(0.0, -0.4, 0.1), "where the clip slides it");
+        assert_eq!(fitted.frame(0)[5].translation, target.bones[5].rest.translation, "the other as it was");
     }
 
     #[test]

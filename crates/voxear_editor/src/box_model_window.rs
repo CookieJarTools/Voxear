@@ -5,12 +5,14 @@
 //! It starts filled in, so **Make** alone makes a good one: 32 cubes across,
 //! the model's own clips and those of the files beside it of its name, and
 //! every mesh its file shows. Below are its sections, each of what can be
-//! changed: how fine and how many colours; what each mesh is, part of the
+//! changed: how fine, how many colours and how thick its walls are; where its
+//! eyes are; what each mesh is, part of the
 //! body, an item to wear or left out, those the file hides among them; items
 //! that come from other files, as horns, and the bone they go on; the bones
 //! made otherwise, merged, hung elsewhere, renamed or moved; the model's
 //! other shapes, each made in or kept live for an Obj to wear; the clips;
-//! a picture for each material whose file names none; and the other skins
+//! a picture for each material whose file names none, with gaps where it is
+//! see-through; and the other skins
 //! the model comes in, each with pictures of its own.
 //!
 //! A box model keeps what it was made from, so the window opens on one again
@@ -20,13 +22,15 @@
 //! makes the box model, on threads of their own (see
 //! `editor::box_models_from`).
 
+mod eyes;
+
 use std::collections::{BTreeMap, HashMap};
 
 use voxear_engine::box_models_from::{BoxModelSource, path_for};
 use voxear_render::{
-    BoneChange, BoneRole, BoxModelFromModel, CubeMeasure, MOST_BOX_MODEL_COLOURS, MOST_BOX_MODEL_CUBES,
-    MOST_BOX_MODEL_SKINS, MeshOnBone, ModelContents, ModelSkin, ShapeWorn, SourceBone, VoxelPrintPicture, WornItem,
-    WornOn,
+    BoneChange, BoneRole, BoxModelFromModel, BoxModelMadeFrom, CubeMeasure, MOST_BOX_MODEL_COLOURS,
+    MOST_BOX_MODEL_CUBES, MOST_BOX_MODEL_SKINS, MeshOnBone, ModelContents, ModelEye, ModelSkin, ShapeWorn, SourceBone,
+    VoxelPrintPicture, WornItem, WornOn,
 };
 use voxear_ui::{DragSource, NodeId, Style, Ui};
 
@@ -81,6 +85,17 @@ pub struct Picked {
     pub path: String,
 }
 
+/// A picture picked for a part, and whether no cube is made where it is
+/// see-through.
+#[derive(Clone)]
+struct PartPicture {
+    picked: Picked,
+    gaps: bool,
+}
+
+/// The pictures of a model's parts, by part.
+type Pictures = BTreeMap<String, PartPicture>;
+
 /// The most of a shape a model is made in, either way.
 const MOST_WORN: f32 = voxear_render::MOST_BOX_MODEL_WORN;
 
@@ -119,7 +134,7 @@ struct FileItem {
     scale: f32,
     /// Of its file's meshes, the one it is, or all it shows.
     mesh: Option<String>,
-    pictures: BTreeMap<String, Picked>,
+    pictures: Pictures,
 }
 
 /// Another skin of the model or of an item: its name, and the pictures it
@@ -129,7 +144,7 @@ struct Skin {
     name: String,
     /// The item it is for, by name, or none for the model.
     item: Option<String>,
-    pictures: BTreeMap<String, Picked>,
+    pictures: Pictures,
 }
 
 /// What a control in the window changes.
@@ -138,6 +153,7 @@ enum Control {
     Cubes,
     Measure,
     Colours,
+    Walls,
     Stretch,
     Overlap,
     InBetween,
@@ -159,6 +175,11 @@ enum Control {
     BoneUnder(usize),
     BoneRole(usize),
     BoneMoved(usize, [NodeId; 3]),
+    FindEyes,
+    EyePosition(usize, [NodeId; 3]),
+    EyeSize(usize),
+    /// Whether the picture of a part has gaps: the model's, or this item's.
+    Gaps(Option<usize>, String),
     /// A shape's slider and its number.
     Shape(String, NodeId),
     /// Whether a shape stays live, or all of them.
@@ -182,6 +203,7 @@ struct Field {
 struct Sections {
     model: NodeId,
     cubes: NodeId,
+    eyes: NodeId,
     meshes: NodeId,
     items: NodeId,
     bones: NodeId,
@@ -201,8 +223,10 @@ pub struct BoxModelWindow {
     meshes: Vec<Mesh>,
     items: Vec<FileItem>,
     clips: Vec<Picked>,
-    pictures: BTreeMap<String, Picked>,
+    pictures: Pictures,
     skins: Vec<Skin>,
+    /// The eyes found for it when it was last made.
+    found_eyes: Vec<ModelEye>,
     /// What each model named in the window has, or why it could not be read.
     contents: HashMap<String, Result<ModelContents, String>>,
     controls: Vec<(NodeId, Control)>,
@@ -213,6 +237,7 @@ pub struct BoxModelWindow {
     /// The same of its bones made otherwise.
     add_bone: Option<NodeId>,
     remove_bones: Vec<NodeId>,
+    eye_buttons: eyes::EyeButtons,
     /// The same of its meshes on one bone, each button with its mesh.
     add_on: Option<NodeId>,
     remove_on: Vec<(NodeId, usize)>,
@@ -232,8 +257,9 @@ struct Left {
     meshes: Vec<Mesh>,
     items: Vec<FileItem>,
     clips: Vec<Picked>,
-    pictures: BTreeMap<String, Picked>,
+    pictures: Pictures,
     skins: Vec<Skin>,
+    found_eyes: Vec<ModelEye>,
 }
 
 impl BoxModelWindow {
@@ -242,6 +268,7 @@ impl BoxModelWindow {
         let sections = Sections {
             model: rows(ui, "Model", "box"),
             cubes: rows(ui, "Cubes", "block"),
+            eyes: rows(ui, "Eyes", "eye"),
             meshes: rows(ui, "Meshes", "layers"),
             items: rows(ui, "Items from Other Files", "folder"),
             bones: rows(ui, "Bones", "branch"),
@@ -268,6 +295,7 @@ impl BoxModelWindow {
             clips: Vec::new(),
             pictures: BTreeMap::new(),
             skins: Vec::new(),
+            found_eyes: Vec::new(),
             contents: HashMap::new(),
             controls: Vec::new(),
             fields: Vec::new(),
@@ -275,6 +303,7 @@ impl BoxModelWindow {
             removes: Vec::new(),
             add_bone: None,
             remove_bones: Vec::new(),
+            eye_buttons: eyes::EyeButtons::default(),
             add_on: None,
             remove_on: Vec::new(),
             replaces: Vec::new(),
@@ -301,6 +330,7 @@ impl BoxModelWindow {
             clips: beside,
             pictures: BTreeMap::new(),
             skins: Vec::new(),
+            found_eyes: Vec::new(),
         });
         self.take_up(model, left);
     }
@@ -311,13 +341,15 @@ impl BoxModelWindow {
         &mut self,
         model: Picked,
         path: String,
-        source: &BoxModelSource,
+        made: &BoxModelMadeFrom,
         find: &dyn Fn(&str) -> Option<Picked>,
     ) {
         self.leave();
-        let pictures = |given: &[VoxelPrintPicture]| {
-            given.iter().filter_map(|given| Some((given.part.clone(), find(&given.picture)?))).collect()
+        let source = &made.source;
+        let picture = |given: &VoxelPrintPicture| {
+            Some((given.part.clone(), PartPicture { picked: find(&given.picture)?, gaps: given.gaps }))
         };
+        let pictures = |given: &[VoxelPrintPicture]| given.iter().filter_map(picture).collect();
         let from_file = |item: &WornItem| {
             let on = item.on.clone();
             Some(FileItem {
@@ -350,6 +382,7 @@ impl BoxModelWindow {
             clips: source.clips.iter().filter_map(|clip| find(clip)).collect(),
             pictures: pictures(&source.pictures),
             skins,
+            found_eyes: made.found_eyes.clone(),
         };
         self.take_up(model, left);
     }
@@ -366,6 +399,7 @@ impl BoxModelWindow {
                 clips: std::mem::take(&mut self.clips),
                 pictures: std::mem::take(&mut self.pictures),
                 skins: std::mem::take(&mut self.skins),
+                found_eyes: std::mem::take(&mut self.found_eyes),
             };
             self.left.insert(old.reference, left);
         }
@@ -380,6 +414,7 @@ impl BoxModelWindow {
         self.clips = left.clips;
         self.pictures = left.pictures;
         self.skins = left.skins;
+        self.found_eyes = left.found_eyes;
         // Read again: its file may have changed since.
         self.contents.remove(&model.path);
         self.model = Some(model);
@@ -608,8 +643,12 @@ impl BoxModelWindow {
         if !shown {
             return None;
         }
-        let event = self.pressed(ui);
+        // Rows shown for what it held before name bones, items and eyes it may no longer have.
+        if self.stale {
+            self.show(ui);
+        }
         self.follow_controls(ui);
+        let event = self.pressed(ui);
         if self.stale {
             self.show(ui);
         }
@@ -746,6 +785,7 @@ impl BoxModelWindow {
             self.meshes[mesh].on = None;
             self.stale = true;
         }
+        self.follow_eye_buttons(ui);
         if ui.clicked(self.make) && self.problem().is_none() {
             return self.source().map(|source| MakeEvent::Make(self.path.clone(), Box::new(source)));
         }
@@ -769,6 +809,24 @@ impl BoxModelWindow {
                 Control::Colours => {
                     if let Some(value) = typed {
                         settings.colours = whole(value, MOST_BOX_MODEL_COLOURS).max(1);
+                    }
+                }
+                Control::Walls => {
+                    if let Some(value) = typed {
+                        settings.walls = whole(value, MOST_BOX_MODEL_CUBES);
+                    }
+                }
+                Control::FindEyes if ui.changed(node) => settings.find_eyes = ui.is_checked(node),
+                Control::EyePosition(at, fields) => read_vector(ui, fields, &mut settings.eyes[at].at),
+                Control::EyeSize(at) => {
+                    if let Some(value) = typed {
+                        settings.eyes[at].size = value.max(0.0);
+                    }
+                }
+                Control::Gaps(item, part) if ui.changed(node) => {
+                    let pictures = item.map_or(&mut self.pictures, |item| &mut self.items[item].pictures);
+                    if let Some(picture) = pictures.get_mut(&part) {
+                        picture.gaps = ui.is_checked(node);
                     }
                 }
                 Control::Overlap => {
@@ -895,14 +953,15 @@ impl BoxModelWindow {
         self.removes.clear();
         self.remove_bones.clear();
         self.remove_on.clear();
-        let Sections { model, cubes, meshes, items, bones, shapes, clips, pictures, skins } = self.sections;
-        for rows in [model, cubes, meshes, items, bones, shapes, clips, pictures, skins] {
+        let Sections { model, cubes, eyes, meshes, items, bones, shapes, clips, pictures, skins } = self.sections;
+        for rows in [model, cubes, eyes, meshes, items, bones, shapes, clips, pictures, skins] {
             for child in ui.children(rows) {
                 ui.remove(child);
             }
         }
         self.show_model(ui, model);
         self.show_cubes(ui, cubes);
+        self.show_eyes(ui, eyes);
         self.show_meshes(ui, meshes);
         self.show_items(ui, items);
         self.show_bones(ui, bones);
@@ -945,6 +1004,10 @@ impl BoxModelWindow {
         let colours = number_row(ui, rows, "Colours", "", settings.colours as f32);
         tip(ui, colours, &format!("The most its cubes are in, up to {MOST_BOX_MODEL_COLOURS}"));
         self.controls.push((colours, Control::Colours));
+        let walls = number_row(ui, rows, "Walls", "", settings.walls as f32);
+        ui.set_name(walls, "box-make-walls");
+        tip(ui, walls, "How many cubes thick they are, hollow inside, as an egg's shell. 0 is solid");
+        self.controls.push((walls, Control::Walls));
         let stretch = toggle(ui, rows, "Stretch", settings.stretch);
         ui.set_name(stretch, "box-make-stretch");
         tip(
@@ -1066,7 +1129,9 @@ impl BoxModelWindow {
             if let Some(Ok(has)) = self.contents.get(&item.file.path) {
                 for (part, name) in &has.materials {
                     let which = MakeField::ItemPicture(at, part.clone());
-                    self.fields.push(picture_field(ui, body, part, name, which, item.pictures.get(part)));
+                    let picture = item.pictures.get(part);
+                    self.fields.push(picture_field(ui, body, part, name, which, picture));
+                    self.controls.extend(gaps_row(ui, body, Some(at), part, picture));
                 }
             }
         }
@@ -1230,7 +1295,9 @@ impl BoxModelWindow {
         let materials = materials.map(|has| has.materials.clone()).unwrap_or_default();
         for (part, name) in &materials {
             let which = MakeField::Picture(part.clone());
-            self.fields.push(picture_field(ui, rows, part, name, which, self.pictures.get(part)));
+            let picture = self.pictures.get(part);
+            self.fields.push(picture_field(ui, rows, part, name, which, picture));
+            self.controls.extend(gaps_row(ui, rows, None, part, picture));
         }
         if materials.is_empty() {
             text(ui, rows, "Materials", "None");
@@ -1289,10 +1356,10 @@ fn picture_field(
     part: &str,
     name: &str,
     which: MakeField,
-    picked: Option<&Picked>,
+    picture: Option<&PartPicture>,
 ) -> Field {
     let shown = slot(ui, rows, if name.is_empty() { part } else { name }, "texture");
-    let path = picked.map(|picked| picked.path.clone());
+    let path = picture.map(|picture| picture.picked.path.clone());
     show_slot(ui, shown, path.as_deref(), "Texture");
     if path.is_none() {
         ui.set_text(shown.label, "Its Own");
@@ -1306,6 +1373,20 @@ fn picture_field(
         clear
     });
     Field { which, slot: shown, path, clear }
+}
+
+/// Under a picture picked for a part, whether it has gaps.
+fn gaps_row(
+    ui: &mut Ui,
+    rows: NodeId,
+    item: Option<usize>,
+    part: &str,
+    picture: Option<&PartPicture>,
+) -> Option<(NodeId, Control)> {
+    let gaps = toggle(ui, rows, "Gaps", picture?.gaps);
+    ui.set_name(gaps, &format!("box-make-gaps-{part}"));
+    tip(ui, gaps, "No cubes where the picture is see-through, as between feathers");
+    Some((gaps, Control::Gaps(item, part.to_string())))
 }
 
 /// A mesh of the model as `settings` have it made.
@@ -1344,17 +1425,20 @@ fn bone_choice(ui: &mut Ui, holder: NodeId, first: Option<&str>, bones: &[Source
     choice
 }
 
-fn set_picture(pictures: &mut BTreeMap<String, Picked>, part: &str, picked: Option<Picked>) {
-    match picked {
-        Some(picked) => pictures.insert(part.to_string(), picked),
-        None => pictures.remove(part),
-    };
+/// Picks a part's picture, or none. Another in place of one has gaps where
+/// that had them.
+fn set_picture(pictures: &mut Pictures, part: &str, picked: Option<Picked>) {
+    let was = pictures.remove(part);
+    if let Some(picked) = picked {
+        pictures.insert(part.to_string(), PartPicture { picked, gaps: was.is_some_and(|was| was.gaps) });
+    }
 }
 
-fn pictures_of(pictures: &BTreeMap<String, Picked>) -> Vec<VoxelPrintPicture> {
-    let given = |(part, picked): (&String, &Picked)| VoxelPrintPicture {
+fn pictures_of(pictures: &Pictures) -> Vec<VoxelPrintPicture> {
+    let given = |(part, picture): (&String, &PartPicture)| VoxelPrintPicture {
         part: part.clone(),
-        picture: picked.reference.clone(),
+        picture: picture.picked.reference.clone(),
+        gaps: picture.gaps,
     };
     pictures.iter().map(given).collect()
 }

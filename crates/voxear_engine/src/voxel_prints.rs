@@ -29,7 +29,7 @@ use crate::content::Content;
 /// so it can be made on another thread while the editor goes on.
 pub struct PrintJob {
     model: String,
-    pictures: Vec<(String, String)>,
+    pictures: Vec<(String, String, bool)>,
     settings: VoxelPrintSettings,
     reader: Box<dyn AssetReader>,
 }
@@ -51,7 +51,7 @@ impl PrintJob {
         for given in &settings.pictures {
             let path = path_of(&given.picture, AssetKind::Texture)
                 .with_context(|| format!("{} is not a picture in the project", given.picture))?;
-            pictures.push((given.part.clone(), path));
+            pictures.push((given.part.clone(), path, given.gaps));
         }
         Ok(Self { model, pictures, settings: settings.clone(), reader: content.worker_reader() })
     }
@@ -65,10 +65,11 @@ impl PrintJob {
     /// large scan, so best on a thread of its own.
     pub fn run(mut self) -> Result<VoxelPrint> {
         let mut pictures = HashMap::new();
-        for (part, path) in &self.pictures {
+        for (part, path, gaps) in &self.pictures {
             let bytes = self.reader.read(path)?;
             let picture = image::load_from_memory(&bytes).with_context(|| format!("reading {path}"))?.to_rgba8();
-            pictures.insert(part.clone(), VoxelPicture::new(picture.width(), picture.height(), picture.as_raw()));
+            let of = if *gaps { VoxelPicture::with_gaps } else { VoxelPicture::new };
+            pictures.insert(part.clone(), of(picture.width(), picture.height(), picture.as_raw()));
         }
         let reader = &mut self.reader;
         let mut read = |path: &str| reader.read(path);

@@ -45,6 +45,8 @@ use super::{
     apart::bends_of,
     bone_changes::{BoneChange, MeshOnBone, Rig},
     degrees,
+    eyes::{self, ModelEye},
+    follow::Motion,
     shapes::{Moves, ShapeMove, moves_of},
     voxels::cell_index,
 };
@@ -56,8 +58,9 @@ use crate::{
 };
 
 /// Makes a clip made for one skeleton, the first, play on another, the
-/// last, as a model plays a clip of another file.
-pub type FitClip<'a> = &'a dyn Fn(&Skeleton, &Clip, &Skeleton) -> Clip;
+/// last, as a model plays a clip of another file; the bones named slide
+/// from where they hang in the clips, as feathers of a wing that folds.
+pub type FitClip<'a> = &'a dyn Fn(&Skeleton, &Clip, &Skeleton, &HashSet<String>) -> Clip;
 
 /// How [`from_model`] measures the size of the cubes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -108,6 +111,17 @@ pub struct FromModel {
     /// overlap and no bones between. Without it each cube goes whole with
     /// one bone, never out of shape.
     pub stretch: bool,
+    /// How many cubes thick it is inwards from its outside, hollow within, as
+    /// an egg that breaks into shell or a pot: 0 for solid all through.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub walls: u32,
+    /// Whether its eyes are found by their look where none are given, and
+    /// kept clear: painted into a skin a cube or two wide, they are lost
+    /// otherwise.
+    pub find_eyes: bool,
+    /// Where its eyes are, in place of those found.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub eyes: Vec<ModelEye>,
     /// The names of the model's meshes it is made without, as a saddle or
     /// the spare antlers and lower-detail copies packs keep in one file.
     pub leave_out: Vec<String>,
@@ -187,7 +201,14 @@ pub struct MadeFrom {
     /// The item of it this is, by its name, or none for the body.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub item: Option<String>,
+    /// The eyes found for it, where none were given.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub found_eyes: Vec<ModelEye>,
     pub source: BoxModelSource,
+}
+
+fn is_zero(value: &u32) -> bool {
+    *value == 0
 }
 
 fn is_false(value: &bool) -> bool {
@@ -359,6 +380,8 @@ pub struct MadeFromModel {
     pub items: Vec<(String, BoxModel)>,
     /// Its other skins, and those of its items that look otherwise in them.
     pub skins: Vec<MadeSkin>,
+    /// The eyes its cubes show, given or found.
+    pub eyes: Vec<ModelEye>,
 }
 
 /// Another skin of a made box model: the picture that is its sheet and its
@@ -380,6 +403,9 @@ impl Default for FromModel {
             roles: true,
             in_between: true,
             stretch: true,
+            walls: 0,
+            find_eyes: true,
+            eyes: Vec::new(),
             leave_out: Vec::new(),
             bring_in: Vec::new(),
             items: Vec::new(),
@@ -460,6 +486,7 @@ fn from_parts(
     let itself: Vec<Option<usize>> = (0..skeleton.bones.len()).map(Some).collect();
     let own = model.animation.iter().map(|animation| (String::new(), animation));
     let mut takes: Vec<Take> = Vec::new();
+    let slid = sliding(more.iter().map(|(_, animation)| *animation));
     for (file, animation) in own.chain(more.iter().map(|(file, animation)| (file.clone(), *animation))) {
         let map: Vec<Option<usize>> = skeleton.bones.iter().map(|bone| animation.skeleton.find(&bone.name)).collect();
         if map.iter().all(Option::is_none) {
@@ -467,7 +494,7 @@ fn from_parts(
         }
         let take = match (file.is_empty(), fit) {
             (false, Some(fit)) => Take {
-                clips: animation.clips.iter().map(|clip| fit(&animation.skeleton, clip, &skeleton)).collect(),
+                clips: animation.clips.iter().map(|clip| fit(&animation.skeleton, clip, &skeleton, &slid)).collect(),
                 skeleton: &skeleton,
                 map: itself.clone(),
                 file,
@@ -595,9 +622,18 @@ fn from_parts(
         CubeMeasure::PerMetre => cubes,
     };
     let names: Vec<String> = live.iter().map(|(name, _)| name.clone()).collect();
-    let build =
-        Build { skeleton: &skeleton, paints: &paints, in_skins: &in_skins, rest: &rest, per, settings, shapes: &names };
+    let build = Build {
+        skeleton: &skeleton,
+        paints: &paints,
+        in_skins: &in_skins,
+        rest: &rest,
+        per,
+        settings,
+        shapes: &names,
+        eyes: &[],
+    };
     let mut item_skins = given.item_skins;
+    let moves = moments(&takes, &skeleton, &rest);
     let mut items = Vec::new();
     let mut skins = Vec::new();
     let mut add_skins = |model: &BoxModel, item: Option<&WornItem>, palettes: Vec<Vec<[u8; 4]>>| {
@@ -621,7 +657,7 @@ fn from_parts(
             None => None,
         };
         let build = Build { in_skins: own_skins.as_deref().unwrap_or(&in_skins), ..build };
-        let settled = build.cubes_of(skin, &[], false).with_context(|| format!("making {}", item.name))?;
+        let settled = build.cubes_of(skin, &moves, false).with_context(|| format!("making {}", item.name))?;
         let mut made = settled.model;
         rig.apply(&mut made)?;
         add_skins(&made, Some(item), settled.palettes);
@@ -629,7 +665,11 @@ fn from_parts(
         made.bones.iter_mut().flat_map(|bone| &mut bone.boxes).for_each(|cubes| cubes.inflate = ITEM_STANDS_OUT);
         items.push((item.name.clone(), made));
     }
-    let moves = moments(&takes, &skeleton, &rest);
+    let eyes = match settings.find_eyes && settings.eyes.is_empty() {
+        true => eyes::found(&body.surface, &paints, &body.bones, heads(&skeleton)),
+        false => settings.eyes.clone(),
+    };
+    let build = Build { eyes: &eyes, ..build };
     let Cubes { model: mut made, palettes, blends, blend_at } = build.cubes_of(body, &moves, true)?;
     let were = rig.apply(&mut made)?;
     add_skins(&made, None, palettes);
@@ -663,7 +703,17 @@ fn from_parts(
             made.clips.push(baked);
         }
     }
-    Ok(MadeFromModel { model: made, items, skins })
+    Ok(MadeFromModel { model: made, items, skins, eyes })
+}
+
+/// Whether a bone is a head, as its name says, or hangs from one.
+fn heads(skeleton: &Skeleton) -> impl Fn(u16) -> bool + use<> {
+    let mut heads: Vec<bool> = Vec::with_capacity(skeleton.bones.len());
+    for bone in &skeleton.bones {
+        let under = bone.parent.is_some_and(|parent| heads.get(parent).copied().unwrap_or(false));
+        heads.push(under || role_of(&bone.name) == BoneRole::Head);
+    }
+    move |bone| heads.get(usize::from(bone)).copied().unwrap_or(false)
 }
 
 /// `paints` as they are in each of `skins`: the same but for those a skin has
@@ -714,6 +764,7 @@ struct Build<'a> {
     settings: &'a FromModel,
     /// The names of the shapes kept live.
     shapes: &'a [String],
+    eyes: &'a [ModelEye],
 }
 
 /// Cubes on their bones, with the bones between two that were made for them.
@@ -739,8 +790,9 @@ impl Build<'_> {
             fill: VoxelPrintFill::Solid,
             ..VoxelPrintSettings::default()
         };
-        let (print, palettes) = voxelize::voxelize_in(&surface, self.paints, self.in_skins, &print_settings)?;
-
+        let closer = eyes::closer(self.eyes, &surface, per);
+        let making = voxelize::Making { walls: self.settings.walls, closer: &closer };
+        let (print, palettes) = voxelize::voxelize_in(&surface, self.paints, self.in_skins, &print_settings, &making)?;
         let grid = Grid { size: print.size, solid: |cell: [i32; 3]| print.get(cell) != 0 };
         let parents: Vec<Option<usize>> = self.skeleton.bones.iter().map(|bone| bone.parent).collect();
         let skin = Skinned { points: &surface.points, triangles: &surface.triangles, bones: &bones };
@@ -774,11 +826,11 @@ impl Build<'_> {
             if self.settings.stretch { 0 } else { self.settings.overlap },
         );
         let (bends, sources) = match self.settings.stretch {
-            true => bends_of(&grid, &skin, &passes, print.origin),
+            true => bends_of(&grid, &skin, &passes, print.origin, Motion { moves, per, parents: &parents }),
             false => Default::default(),
         };
-        let moves = moves_of(&skin, &passes, &bends, &sources, &shapes);
-        let laid = (&bends, &moves);
+        let worn = moves_of(&skin, &passes, &bends, &sources, &shapes);
+        let laid = (&bends, &worn);
 
         // Pivots in pixels in the model's space: where each bone stood as the skin was bound, and a bone between two
         // in the middle of its cubes.
@@ -1543,6 +1595,33 @@ struct Take<'a> {
     map: Vec<Option<usize>>,
 }
 
+/// The bones that slide in files of clips, by name: those that move from
+/// where they hang from another within a file, or hang longer in one than in
+/// the next, as one file holds a wing open and another holds it folded.
+fn sliding<'a>(files: impl Iterator<Item = &'a ModelAnimation>) -> HashSet<String> {
+    // The shortest and longest each hangs in any file, and how far it moves in one.
+    let mut hung: HashMap<&str, (f32, f32, f32)> = HashMap::new();
+    for animation in files {
+        let bones = &animation.skeleton.bones;
+        let mut within = vec![(Vec3::MAX, Vec3::MIN); bones.len()];
+        for pose in animation.clips.iter().flat_map(|clip| clip.poses.chunks_exact(bones.len().max(1))) {
+            for ((low, high), pose) in within.iter_mut().zip(pose) {
+                (*low, *high) = (low.min(pose.translation), high.max(pose.translation));
+            }
+        }
+        for (bone, (low, high)) in bones.iter().zip(within) {
+            if bone.parent.is_none() || low.x > high.x {
+                continue;
+            }
+            let long = ((low + high) * 0.5).length();
+            let of = hung.entry(&bone.name).or_insert((long, long, 0.0));
+            *of = (of.0.min(long), of.1.max(long), of.2.max(low.distance(high)));
+        }
+    }
+    let slides = |(shortest, longest, moved): &(f32, f32, f32)| moved.max(longest - shortest) > 1e-3 + longest * 0.02;
+    hung.iter().filter(|(_, hung)| slides(hung)).map(|(name, _)| name.to_string()).collect()
+}
+
 /// How many moments of its clips a model is looked at in, at most, to say
 /// which bone each cube goes with.
 const MOST_MOMENTS: usize = 96;
@@ -1834,6 +1913,25 @@ mod tests {
 
     /// A strip of cells along X, split by two bones' weights: the left
     /// half's triangle all the first bone's, the right's the second's.
+    #[test]
+    fn bones_that_hang_longer_in_one_file_of_clips_than_in_another_slide() {
+        let at = |x: f32| BonePose { translation: Vec3::X * x, ..BonePose::default() };
+        let bone = |name: &str, parent| Bone { name: name.into(), parent, rest: BonePose::default() };
+        let skeleton = Skeleton { bones: vec![bone("Hips", None), bone("Hand", Some(0)), bone("Feather", Some(1))] };
+        let file = |poses: Vec<BonePose>| ModelAnimation {
+            skeleton: skeleton.clone(),
+            clips: vec![Clip { frames: poses.len() / 3, poses, ..Clip::default() }],
+            ..ModelAnimation::default()
+        };
+        let open = file([at(0.0), at(1.0), at(0.5)].to_vec());
+        let folded = file([at(3.0), at(1.0), at(0.2)].to_vec());
+        let folds = file([at(0.0), at(1.0), at(0.5), at(9.0), at(1.0), at(0.2)].to_vec());
+        assert!(sliding([&open].into_iter()).is_empty());
+        let feather = HashSet::from(["Feather".to_string()]);
+        assert_eq!(sliding([&open, &folded].into_iter()), feather, "longer in one than in the other");
+        assert_eq!(sliding([&folds].into_iter()), feather, "it slides in one");
+    }
+
     #[test]
     fn each_cell_goes_to_the_bone_whose_skin_passes_through_it_and_the_inside_to_the_nearest() {
         // A bar 8 cells long, 3 tall, 1 deep: its top and bottom rows the skin, its middle row inside.

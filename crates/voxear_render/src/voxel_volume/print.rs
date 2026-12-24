@@ -71,6 +71,11 @@ impl VoxelPrintFill {
 pub struct VoxelPrintPicture {
     pub part: String,
     pub picture: String,
+    /// Whether it is see-through where there is nothing, as between feathers
+    /// and strands of hair, and no cube is made there. A picture may keep
+    /// something else in its alpha, as how it shines, so this is asked for.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub gaps: bool,
 }
 
 /// How a print is made from its model, kept in its file so it can be made

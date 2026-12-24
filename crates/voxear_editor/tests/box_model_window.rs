@@ -329,6 +329,8 @@ fn the_window_opens_from_a_models_menu_filled_in_and_makes_what_its_fields_say()
     std::fs::write(dir.join("Models/Bar.gltf"), hatted).unwrap();
     let blue = voxear_render::Sheet::filled(2, 2, [10, 10, 200, 255]);
     std::fs::write(dir.join("Models/Blue Coat.png"), blue.to_png().unwrap()).unwrap();
+    let grey = voxear_render::Sheet::filled(2, 2, [90, 90, 90, 255]);
+    std::fs::write(dir.join("Models/Grey Coat.png"), grey.to_png().unwrap()).unwrap();
     std::fs::write(dir.join("Models/Bar_Again.gltf"), stepped).unwrap();
     std::fs::write(dir.join("Models/Bar.bin"), bin).unwrap();
     let mut editor =
@@ -398,6 +400,45 @@ fn the_window_opens_from_a_models_menu_filled_in_and_makes_what_its_fields_say()
     scroll_to(&mut editor, &mut renderer, name);
     type_in(&mut editor, &mut renderer, name, "Blue");
     shot(&mut renderer, "make_box_model_skins.png");
+
+    // Hollow, and two eyes put on by hand, the second starting opposite the first.
+    let walls = find(&editor, "box-make-walls");
+    scroll_to(&mut editor, &mut renderer, walls);
+    type_in(&mut editor, &mut renderer, walls, "2");
+    for (field, value) in [("box-make-eye-0", "0.1"), ("box-make-eye-size-1", "0.02")] {
+        let add = find(&editor, "box-make-add-eye");
+        scroll_to(&mut editor, &mut renderer, add);
+        click(&mut editor.ui, add);
+        for _ in 0..2 {
+            frame(&mut editor, &mut renderer);
+        }
+        let field = find(&editor, field);
+        scroll_to(&mut editor, &mut renderer, field);
+        type_in(&mut editor, &mut renderer, field, value);
+        frame(&mut editor, &mut renderer);
+    }
+    shot(&mut renderer, "make_box_model_eyes.png");
+    let settings = editor.box_make().source().unwrap().settings;
+    let eye = |x: f32, size: f32| voxear_render::ModelEye { at: [x, 0.0, 0.0], size };
+    assert_eq!((settings.walls, settings.eyes), (2, vec![eye(0.1, 0.05), eye(-0.1, 0.02)]));
+    // A picture of its own says where it has gaps, and still does with another in its place.
+    let own = voxear_editor::box_model_window::MakeField::Picture("material0".into());
+    editor.put_box_make(&own, "Models/Grey Coat.png");
+    for _ in 0..2 {
+        frame(&mut editor, &mut renderer);
+    }
+    let gaps = find(&editor, "box-make-gaps-material0");
+    scroll_to(&mut editor, &mut renderer, gaps);
+    click(&mut editor.ui, gaps);
+    for _ in 0..2 {
+        frame(&mut editor, &mut renderer);
+    }
+    shot(&mut renderer, "make_box_model_gaps.png");
+    editor.put_box_make(&own, "Models/Grey Coat.png");
+    for _ in 0..2 {
+        frame(&mut editor, &mut renderer);
+    }
+    assert!(editor.box_make().source().unwrap().pictures[0].gaps);
 
     // Coarser, its cubes whole on their bones, and its hat an item by a name of its own.
     let cubes = find(&editor, "box-make-cubes");

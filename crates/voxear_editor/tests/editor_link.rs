@@ -1376,6 +1376,23 @@ fn a_tool_makes_a_box_model_of_cubes_from_a_rigged_model_with_its_clips_and_thos
     let text = std::fs::read_to_string(dir.path().join("Models/Bar.boxmodel")).unwrap();
     let model = voxear_render::BoxModel::parse(&text).unwrap();
     assert!(model.boxes().all(|(_, _, sculpted)| sculpted.voxels.is_some()), "every box sculpted from cubes");
+    assert_eq!(made["eyes"], json!([]), "a bar has none");
+    // Hollow, with an eye where it is told, and as it was made but for that.
+    let hollow = json!({
+        "model": "Models/Bar.gltf",
+        "path": "Models/Bar Hollow.boxmodel",
+        "cubes": 16,
+        "walls": 2,
+        "find_eyes": false,
+        "eyes": [{ "at": [0.1, 0.9, 0.2], "size": 0.05 }],
+    });
+    let hollow = done(&mut editor, &mut renderer, "box_model.make_from_model", hollow);
+    assert_eq!(hollow["eyes"].as_array().map(Vec::len), Some(1), "{hollow}");
+    let kept = voxear_engine::box_models_from::made_from(&editor.game.content, "Models/Bar Hollow.boxmodel");
+    let kept = kept.unwrap().source.settings;
+    assert_eq!((kept.walls, kept.find_eyes, kept.eyes[0].at), (2, false, [0.1, 0.9, 0.2]));
+    let wrong = json!({ "model": "Models/Bar.gltf", "eyes": [{ "size": 0.05 }] });
+    assert!(ask(&mut editor, &mut renderer, "box_model.make_from_model", wrong).is_err(), "an eye that is nowhere");
     // Made on a thread of its own, as the Project panel's Make Box Model makes it, with no clips but its own.
     let background =
         json!({ "model": "Models/Bar.gltf", "path": "Models/Bar Fine.boxmodel", "clips": [], "background": true });

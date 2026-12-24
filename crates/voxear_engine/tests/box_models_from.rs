@@ -377,7 +377,8 @@ fn a_models_other_skins_are_pictures_that_colour_its_cubes_and_write_over_no_oth
     let mut content = Content::open(dir.path()).unwrap();
     let guid = |content: &Content, path: &str| content.db().guid_of(path).unwrap().to_string();
     let part = box_models_from::contents_of(&content, "Models/Bar.gltf").unwrap().materials[0].0.clone();
-    let picture = |path: &str| vec![VoxelPrintPicture { part: part.clone(), picture: guid(&content, path) }];
+    let picture =
+        |path: &str| vec![VoxelPrintPicture { part: part.clone(), picture: guid(&content, path), gaps: false }];
     let mut source = BoxModelSource {
         model: guid(&content, "Models/Bar.gltf"),
         pictures: picture("Red.png"),
@@ -414,6 +415,50 @@ fn a_models_other_skins_are_pictures_that_colour_its_cubes_and_write_over_no_oth
 }
 
 #[test]
+fn a_model_is_made_hollow_with_the_eyes_and_the_gaps_it_is_given() {
+    let dir = project();
+    let (gltf, bin) = skinned_bar::bar();
+    std::fs::write(dir.path().join("Models/Bar.gltf"), skinned_bar::painted(&gltf)).unwrap();
+    std::fs::write(dir.path().join("Models/Bar.bin"), bin).unwrap();
+    for (file, color) in [("Clear.png", [200, 10, 10, 0]), ("Red.png", [200, 10, 10, 255])] {
+        std::fs::write(dir.path().join(file), voxear_render::Sheet::filled(4, 4, color).to_png().unwrap()).unwrap();
+    }
+    let mut content = Content::open(dir.path()).unwrap();
+    let guid = |path: &str| content.db().guid_of(path).unwrap().to_string();
+    let part = box_models_from::contents_of(&content, "Models/Bar.gltf").unwrap().materials[0].0.clone();
+    let picture = |path: &str, gaps: bool| VoxelPrintPicture { part: part.clone(), picture: guid(path), gaps };
+    let (whole, cut, red) = (picture("Clear.png", false), picture("Clear.png", true), picture("Red.png", false));
+    let mut source =
+        BoxModelSource { model: guid("Models/Bar.gltf"), pictures: vec![whole.clone()], ..BoxModelSource::default() };
+    let cubes = |model: &BoxModel| -> usize {
+        model.boxes().filter_map(|(_, _, sculpted)| sculpted.voxels.as_ref()).map(|voxels| voxels.solid()).sum()
+    };
+    let solid = box_models_from::make(&content, &source).unwrap();
+    assert!(solid.eyes.is_empty(), "a bar has none: {:?}", solid.eyes);
+
+    // One cube thick, it has the same outside and fewer cubes; its eyes are those given, kept in its file.
+    source.settings.walls = 1;
+    source.settings.eyes = vec![voxear_render::ModelEye { at: [0.1, 0.9, 0.2], size: 0.05 }];
+    let hollow = box_models_from::make(&content, &source).unwrap();
+    assert!(cubes(&hollow.model) < cubes(&solid.model), "{} of {}", cubes(&hollow.model), cubes(&solid.model));
+    assert_eq!(hollow.eyes, source.settings.eyes);
+    box_models_from::write_made(&mut content, "Models/Bar.boxmodel", &hollow).unwrap();
+    let from = box_models_from::made_from(&content, "Models/Bar.boxmodel").unwrap();
+    assert_eq!((from.source.settings.walls, &from.source.settings.eyes), (1, &source.settings.eyes));
+    assert!(from.found_eyes.is_empty(), "given, not found");
+
+    // All see-through, it is whole as a picture is, and nothing where its picture has gaps; so in a skin of that part.
+    source.pictures = vec![cut.clone()];
+    let refused = |source: &BoxModelSource| format!("{:#}", box_models_from::make(&content, source).err().unwrap());
+    assert!(refused(&source).contains("may be all gaps"), "{}", refused(&source));
+    source.pictures = vec![red];
+    source.settings.skins = vec![ModelSkin { name: "Clear".into(), pictures: vec![whole] }];
+    assert!(box_models_from::make(&content, &source).is_ok());
+    source.settings.skins[0].pictures = vec![cut];
+    assert!(refused(&source).contains("may be all gaps"), "{}", refused(&source));
+}
+
+#[test]
 fn an_item_comes_in_the_models_skins_or_in_its_own_alone() {
     // The bar with a flat hat in the same paint, and the bar's file again as a sleeve.
     let dir = project();
@@ -436,7 +481,7 @@ fn an_item_comes_in_the_models_skins_or_in_its_own_alone() {
     let mut content = Content::open(dir.path()).unwrap();
     let guid = |path: &str| content.db().guid_of(path).unwrap().to_string();
     let part = box_models_from::contents_of(&content, "Models/Bar.gltf").unwrap().materials[0].0.clone();
-    let picture = |path: &str| vec![VoxelPrintPicture { part: part.clone(), picture: guid(path) }];
+    let picture = |path: &str| vec![VoxelPrintPicture { part: part.clone(), picture: guid(path), gaps: false }];
     let skin = |name: &str, path: &str| ModelSkin { name: name.into(), pictures: picture(path) };
     let hat = WornItem { name: "Hat".into(), meshes: vec!["Hat".into()], ..WornItem::default() };
     let sleeve = WornItem {

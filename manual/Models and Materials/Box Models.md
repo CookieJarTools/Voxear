@@ -495,11 +495,11 @@ An animal or character you bought or downloaded with its animations can become a
 
 What you get:
 
-- **Cubes.** The model is filled with cubes, 32 across its longest side, in the pose its skeleton was fitted to it in, which is how it was modelled: wings open, legs apart. It stands that way while no clip plays. It is solid all through and coloured from its pictures, as a [[Voxel Prints|Voxel Print]] is. Its colours are cut down to the 32 that stand for it best.
+- **Cubes.** The model is filled with cubes, 32 across its longest side, in the pose its skeleton was fitted to it in, which is how it was modelled: wings open, legs apart. It stands that way while no clip plays. It is solid all through, unless you give it [[#Hollow models|walls]], and coloured from its pictures, as a [[Voxel Prints|Voxel Print]] is. Its colours are cut down to the 32 that stand for it best.
 - **Its skeleton.** Every bone of the model becomes a bone of the box model, with the same name and parent, and turning about the point where the model's bone stood. Each bone carries its cubes as one sculpted box (see [[#Sculpting with cubes]]).
-- **Cubes that stretch.** Each cube on the outside keeps the bones that move the model's skin there, up to four, and how much each does. Cubes side by side share their corners, so where a joint bends or a wing opens the cubes between stretch, as the triangles of the model do, and no gap opens. Where one bone moves everything, as in a head or a claw, the cubes keep their shape. Parts that only touch, such as the upper and lower teeth of a shut mouth, come apart as they move. A part with no skin, such as antlers that are a mesh of their own, goes with the bone of the skin nearest it.
+- **Cubes that stretch.** Each cube on the outside keeps the bones that move the model's skin there, up to four, and how much each does. Cubes side by side share their corners, so where a joint bends or a wing opens the cubes between stretch, as the triangles of the model do, and no gap opens. Where one bone moves everything, as in a head or a claw, the cubes keep their shape. Parts that only touch, such as the lips of a shut mouth or a folded wing lying on the body, come apart as they move. A part with no skin, such as antlers that are a mesh of their own, goes with the bone of the skin nearest it.
 - **Its clips.** Every clip of the model comes across as a clip of the box model, keyed every twentieth of a second where it changes. They play on an [[Animator]] by name, and you can change them in the Model window like any clip. A clip that ends as it starts loops.
-- **Clips from the files beside it.** Packs often keep each animation in a file of its own, such as `Fox_Run.fbx` and `Fox_Idle.fbx` next to `Fox.fbx`. Model files in the same folder named as the model and then a `_`, `-` or space bring their clips too, so `Fox_Run.fbx` does but `FoxCorgi.fbx` does not. So do files in a folder next to it, such as `Fox/Animations` beside `Fox/Models`. Their bones are matched by name, and a file holding one clip names it: `Fox_Run`. They play as they would on the model itself: they turn its bones and keep their lengths, as an [[Animator]] plays a clip from another file. Another model beside it, such as the same character in other colours, brings nothing: a clip that moves the bones just as one already brought is left out.
+- **Clips from the files beside it.** Packs often keep each animation in a file of its own, such as `Fox_Run.fbx` and `Fox_Idle.fbx` next to `Fox.fbx`. Model files in the same folder named as the model and then a `_`, `-` or space bring their clips too, so `Fox_Run.fbx` does but `FoxCorgi.fbx` does not. So do files in a folder next to it, such as `Fox/Animations` beside `Fox/Models`. Their bones are matched by name, and a file holding one clip names it: `Fox_Run`. They play as they would on the model itself: they turn its bones and keep their lengths, as an [[Animator]] plays a clip from another file. Bones that slide in those files, such as feathers drawn in under a folded wing, slide on the box model too. Another model beside it, such as the same character in other colours, brings nothing: a clip that moves the bones just as one already brought is left out.
 - **Roles.** Bones get roles from their names, so [[Mob Motion]] and [[Block Mobs|Block Mob]] can walk the box model without clips. Names with leg, thigh, foot or paw become legs; arm, hand or shoulder arms; and so on for the head, tail, wings and body. A front limb named as an arm that reaches the ground becomes a leg, as on a four-legged animal, and one that reaches out further than the body stands tall a wing.
 
 32 cubes across suits a stocky animal seen from afar. A slim one keeps its legs and face better at 64 to 96, and a large creature with wings, horns and claws keeps its detail at 256 to 512: its size is measured across its wings, so its head has far fewer cubes than the number says. A character that carries effects such as sword trails in its file is measured across them too: give it so many cubes a metre instead. Try a few sizes side by side and keep the one that reads best at the distance it is seen from. Making one takes a few seconds even at 512.
@@ -509,18 +509,35 @@ What you get:
 | Section | What it sets |
 | --- | --- |
 | Model | The model, and where its box model is kept |
-| Cubes | How many cubes and colours, whether cubes stretch, and whether bones take roles |
+| Cubes | How many cubes and colours, how thick the walls are, whether cubes stretch, and whether bones take roles |
+| Eyes | Whether eyes are found, and where they are if you place them yourself |
 | Meshes | What becomes of each mesh of the model: **Body**, **Item** or **Left Out** |
 | Items from Other Files | Models of their own to make into items, and the bone each goes on |
 | Bones | Bones to merge, hang elsewhere, rename or move, and meshes that follow the wrong one |
 | Shapes | How much of each of the model's other shapes it is made in, and which stay live |
 | Clips | The files whose clips come too |
-| Pictures | A picture for each part, for a pack that keeps them beside the model |
+| Pictures | A picture for each part, for a pack that keeps them beside the model, and whether it has gaps |
 | Skins | Other sets of pictures, for an Obj to change into |
 
 Once the box model is made, the button reads **Make Again**. Change a setting and press it to make the box model anew over the last one. A box model keeps what it was made from, so you can come back to it another day: right-click it in the Project panel and choose **Make Again…**, or press **Make Again…** in the Model window's Rig bar.
 
 Making it again replaces what you changed by hand in the Model window. The window says so first, and the button reads **Replace** until you press it again. So settle the bones here first, and put single cubes right after.
+
+### Eyes
+
+An animal's eyes are often painted on its skin and only a cube or two wide. Averaged with the fur round them they would wash out, so the Box Maker looks for them: a small dark patch, the same on both sides of the head. It colours their cubes from a closer look, and shows a very small eye up to twice its size so its pupil is still there.
+
+It needs a bone with the **Head** role, and it leaves the model alone where it is not sure, as on a striped face or one with dark nostrils. After you make the model, **Found** under **Eyes** says how many it used. To move them, press **Change Those Found**. Where it found none, press **Add an Eye** and type where the eye is, in metres with the model at rest, and how wide. The second one starts opposite the first.
+
+Turn **Find Eyes** off for a model whose markings are taken for eyes.
+
+### Feathers, hair and torn edges
+
+Packs draw feathers, hair and ragged cloth on flat pieces whose picture is see-through between the strands. Turn on **Gaps** under that picture, and no cubes are made where it is see-through. A tuft that hangs by a few thin hairs stays joined, and crumbs of a few loose cubes at a feather's edge are left out. Leave it off for a picture that keeps something else in its alpha, such as how much it shines, or parts of the model will be missing. A part with gaps has them in every skin.
+
+### Hollow models
+
+A model is solid all through, which is what you want for an animal. For an egg, a vase or a helmet, set **Walls** to how many cubes thick it should be. Two or three make a shell that breaks into curved pieces when a clip opens it. 0 is solid.
 
 ### Changing the bones
 
@@ -620,7 +637,10 @@ vox editor call box_model.make_from_model '{ "model": "Animals/Wolf.glb", "cubes
 | Setting | What it does |
 | --- | --- |
 | `cubes` | How many cubes: across the model's longest side, or in a metre with `"measure": "per_metre"`. 32 unless given, at most 512 |
-| `colours` | The most colours its cubes are in, up to 128. 32 unless given |
+| `colours` | The most colours its cubes are in, up to 255. 32 unless given |
+| `walls` | How many cubes thick the model is, hollow inside. 0 unless given, for solid |
+| `find_eyes` | Whether eyes are found where you give none. True unless given |
+| `eyes` | Where the eyes are, one for each side: `[{ "at": [0.06, 1.2, 0.5], "size": 0.03 }]`, in metres with the model at rest |
 | `items` | Meshes made box models of their own to be worn: `["Saddle", { "name": "Reins", "meshes": ["Reins", "Reins Head"] }]`. One from another file has `file`, and `on` with a `bone`, `position`, `rotation` and `scale` where its bones are not the model's. `pictures` gives an item its own, and `skins`, listed as below, skins of its own in place of the model's. None unless given |
 | `bring_in` | The names of hidden meshes to make part of the body. None unless given |
 | `leave_out` | The names of the model's meshes to make it without: `["Saddle", "Armour"]`. None unless given |
@@ -635,7 +655,7 @@ vox editor call box_model.make_from_model '{ "model": "Animals/Wolf.glb", "cubes
 | `again` | True to start from how the box model was made, so you give only what should be different |
 | `replace` | True to replace a box model you have changed by hand. Without it that is refused |
 | `clips` | Model files whose clips come too. Left out, the files beside the model as above; `[]` for none |
-| `pictures` | A picture for each part in place of its own: `[{ "part": "material0", "picture": <asset> }]` |
+| `pictures` | A picture for each part in place of its own: `[{ "part": "material0", "picture": <asset>, "gaps": true }]`. With `gaps`, no cubes where it is see-through |
 | `skins` | Other skins, up to 7: `[{ "name": "Black", "pictures": [{ "part": "material0", "picture": <asset> }] }]`. None unless given |
 | `path` | Where it is kept, beside the model unless given |
 | `background` | True to make it on a thread of its own, as the Project panel does |
@@ -646,7 +666,7 @@ vox editor call box_model.make_from_model '{ "model": "Animals/Wolf.glb", "cubes
 vox editor call box_model.rig '{ "asset": "Animals/Moose.boxmodel", "at": [0.2, 1.9, 0.8], "reach": 0.1, "bone": "Head" }'
 ```
 
-The answer to `box_model.make_from_model` lists the bones that took roles and every clip with its length and whether it loops. One part can be at most 256 cubes along any side. A larger one is refused with a message saying so: ask for fewer cubes.
+The answer to `box_model.make_from_model` lists the bones that took roles, every clip with its length and whether it loops, and the eyes it used. One part can be at most 256 cubes along any side. A larger one is refused with a message saying so: ask for fewer cubes.
 
 ## Still box models: crates, walls and buildings
 

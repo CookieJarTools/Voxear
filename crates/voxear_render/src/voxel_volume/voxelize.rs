@@ -17,19 +17,46 @@ use voxear_core::math::{Mat4, Vec2, Vec3};
 
 use super::print::{LARGEST_PRINT, MOST_COLOURS, VoxelPrint, VoxelPrintFill, VoxelPrintSettings};
 
+mod bits;
+mod closer;
+
+pub(crate) use closer::Closer;
+use closer::look_closer;
+
 /// The most voxels a print's box holds while it is made.
 const MOST_CELLS: u64 = 400_000_000;
+
+/// How solid a picture with gaps must be on some skin through a voxel for
+/// the voxel to be made, 0 to 1.
+const SOLID: f32 = 0.4;
+
+/// How much the colour of what is wholly see-through counts, for where
+/// nothing else is.
+const LEAST_SEEN: f32 = 1e-3;
 
 /// A picture a surface is coloured from: its size, its pixels as sRGB RGBA8,
 /// and smaller copies of it, each half the last, for voxels much larger
 /// than its pixels.
 pub struct Picture {
     levels: Vec<(u32, u32, Vec<[f32; 4]>)>,
+    /// Whether no voxel is made where it is see-through.
+    gaps: bool,
 }
 
 impl Picture {
     /// A picture of `width` by `height` sRGB RGBA8 pixels.
     pub fn new(width: u32, height: u32, rgba: &[u8]) -> Self {
+        Self::made(width, height, rgba, false)
+    }
+
+    /// The same of one that is see-through in places, as between feathers or
+    /// strands of hair, where no voxel is made. The colour under what is
+    /// see-through, often black, stays out of what is beside it.
+    pub fn with_gaps(width: u32, height: u32, rgba: &[u8]) -> Self {
+        Self::made(width, height, rgba, true)
+    }
+
+    fn made(width: u32, height: u32, rgba: &[u8], gaps: bool) -> Self {
         let first: Vec<[f32; 4]> =
             rgba.chunks_exact(4).map(|p| [linear(p[0]), linear(p[1]), linear(p[2]), f32::from(p[3]) / 255.0]).collect();
         let mut levels = vec![(width.max(1), height.max(1), first)];
@@ -39,16 +66,21 @@ impl Picture {
             for y in 0..nh {
                 for x in 0..nw {
                     let mut sum = [0.0; 4];
+                    let mut much = 0.0;
                     for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
                         let p = last[(((y * 2 + dy).min(h - 1)) * w + (x * 2 + dx).min(w - 1)) as usize];
-                        (0..4).for_each(|i| sum[i] += p[i] * 0.25);
+                        let counts = if gaps { p[3].max(LEAST_SEEN) } else { 1.0 };
+                        (0..3).for_each(|i| sum[i] += p[i] * counts);
+                        sum[3] += p[3] * 0.25;
+                        much += counts;
                     }
+                    (0..3).for_each(|i| sum[i] /= much);
                     next[(y * nw + x) as usize] = sum;
                 }
             }
             levels.push((nw, nh, next));
         }
-        Self { levels }
+        Self { levels, gaps }
     }
 
     /// Its colour at `uv`, linear, from the level whose pixels are about
@@ -74,6 +106,17 @@ pub struct Paint {
     pub colour: [f32; 4],
     pub picture: Option<Arc<Picture>>,
     pub cutoff: Option<f32>,
+}
+
+impl Paint {
+    /// Its colour at `uv` in its picture's full detail, linear, or none in a
+    /// hole.
+    pub(crate) fn at(&self, uv: Vec2) -> Option<Vec3> {
+        let texel = self.picture.as_ref().map_or([1.0; 4], |picture| picture.at(uv, 1.0));
+        let least = self.picture.as_ref().filter(|picture| picture.gaps).map(|_| SOLID).or(self.cutoff);
+        let colour: [f32; 4] = std::array::from_fn(|i| self.colour[i] * texel[i]);
+        (!least.is_some_and(|least| colour[3] < least)).then(|| Vec3::new(colour[0], colour[1], colour[2]))
+    }
 }
 
 impl Default for Paint {
@@ -106,14 +149,29 @@ impl Surface {
 }
 
 /// The voxels of the skin: for each voxel a triangle passes through, the
-/// sum of its colours where they are nearest its middle, and how many.
-type Skin = HashMap<u32, [f32; 4]>;
+/// sum of its colours where they are nearest its middle, how many, and how
+/// solid the most solid of them is there.
+type Skin = HashMap<u32, [f32; 5]>;
 
 /// Makes `surface`, coloured with `paints`, into a print as `settings` say.
 pub fn voxelize(surface: &Surface, paints: &[Paint], settings: &VoxelPrintSettings) -> Result<VoxelPrint> {
     let settings = VoxelPrintSettings { colours: settings.colours.min(MOST_COLOURS), ..settings.clone() };
-    voxelize_in(surface, paints, &[], &settings).map(|(print, _)| print)
+    voxelize_in(surface, paints, &[], &settings, &Making::default()).map(|(print, _)| print)
 }
+
+/// How a surface is made into voxels, beyond what a print's settings say.
+#[derive(Default)]
+pub(crate) struct Making<'a> {
+    /// How many voxels are kept inwards from its outside: 0 for all.
+    pub walls: u32,
+    /// The places on it that are coloured from a closer look.
+    pub closer: &'a [Closer],
+}
+
+/// How many voxels each one looked at closer counts as when colours are
+/// chosen: a colour only an eye has is otherwise made the nearest of a
+/// coat's.
+const COUNTS_AS: u32 = 60;
 
 /// The most sets of paints besides its own a surface is made in at once.
 pub(crate) const MOST_OTHERS: usize = 7;
@@ -127,6 +185,7 @@ pub(crate) fn voxelize_in(
     paints: &[Paint],
     others: &[Vec<Paint>],
     settings: &VoxelPrintSettings,
+    making: &Making,
 ) -> Result<(VoxelPrint, Vec<Vec<[u8; 4]>>)> {
     if others.len() > MOST_OTHERS {
         bail!("{} other sets of pictures: at most {MOST_OTHERS}", others.len());
@@ -158,7 +217,20 @@ pub(crate) fn voxelize_in(
         );
     }
     let points: Vec<Vec3> = points.iter().map(|&p| p - least).collect();
-    let skin = skin_of(surface, &points, paints, size);
+    // The picture that says where each paint has gaps: its own, or that of the first other set that has one.
+    let gaps: Vec<Option<Arc<Picture>>> = (0..paints.len())
+        .map(|at| {
+            let mut sets = std::iter::once(paints).chain(others.iter().map(|paints| &paints[..]));
+            sets.find_map(|paints| paints.get(at)?.picture.clone().filter(|picture| picture.gaps))
+        })
+        .collect();
+    let closer: Vec<Closer> = making
+        .closer
+        .iter()
+        .map(|place| Closer { at: place.at * scale * per - least, radius: place.radius * scale * per, ..*place })
+        .collect();
+    let mut skin = skin_of(surface, &points, (paints, &gaps), size);
+    let looked_at = look_closer(surface, &points, paints, &closer, (size, &mut skin));
     if skin.is_empty() {
         bail!("no part of the model is solid: its pictures may be all holes");
     }
@@ -166,9 +238,11 @@ pub(crate) fn voxelize_in(
     // 0 outside, 1 skin, 2 inside; then each voxel's colour, as a place among the skin's.
     let mut kind = vec![2u8; cells];
     let mut colour_of = vec![u32::MAX; cells];
-    let average = |sum: &[f32; 4]| [sum[0], sum[1], sum[2]].map(|part| encode(part / sum[3]));
+    let average = |sum: &[f32; 5]| [sum[0], sum[1], sum[2]].map(|part| encode(part / sum[3]));
     let mut srgb: Vec<[u8; 3]> = Vec::with_capacity(skin.len());
+    let mut solid: Vec<bool> = Vec::with_capacity(skin.len());
     for (&cell, sum) in &skin {
+        solid.push(sum[4] >= SOLID);
         kind[cell as usize] = 1;
         colour_of[cell as usize] = srgb.len() as u32;
         srgb.push(average(sum));
@@ -177,7 +251,8 @@ pub(crate) fn voxelize_in(
     let in_others: Vec<Vec<[u8; 3]>> = others
         .iter()
         .map(|paints| {
-            let other = skin_of(surface, &points, paints, size);
+            let mut other = skin_of(surface, &points, (paints, &gaps), size);
+            look_closer(surface, &points, paints, &closer, (size, &mut other));
             skin.iter().map(|(cell, sum)| average(other.get(cell).unwrap_or(sum))).collect()
         })
         .collect();
@@ -188,9 +263,24 @@ pub(crate) fn voxelize_in(
         VoxelPrintFill::Shell => kind.iter_mut().filter(|k| **k == 2).for_each(|k| *k = 0),
     }
     colour_inside(&kind, &mut colour_of, size);
+    // A gap goes all the way in, as what is inside takes after the skin nearest it.
+    if solid.contains(&false) {
+        let see_through = |colour: u32| !solid.get(colour as usize).copied().unwrap_or(true);
+        let gaps: Vec<usize> = (0..cells).filter(|&cell| kind[cell] == 1 && see_through(colour_of[cell])).collect();
+        kind.iter_mut().zip(&colour_of).filter(|(_, colour)| see_through(**colour)).for_each(|(kind, _)| *kind = 0);
+        bits::tidy(&mut kind, &gaps, size);
+        if kind.iter().all(|kind| *kind == 0) {
+            bail!("no part of the model is solid: its pictures may be all gaps");
+        }
+    }
+    if making.walls > 0 {
+        hollow(&mut kind, size, making.walls);
+    }
     // The colours, each as many times as voxels have it, made the nearest of a few.
     let mut times = vec![0u32; srgb.len()];
     kind.iter().zip(&colour_of).filter(|(k, _)| **k != 0).for_each(|(_, &colour)| times[colour as usize] += 1);
+    let looked_at = looked_at.iter().map(|&cell| colour_of[cell as usize] as usize);
+    looked_at.for_each(|colour| times[colour] *= COUNTS_AS);
     let most = settings.colours.clamp(1, u32::from(u8::MAX)) as usize;
     let (places, palettes) = match in_others.is_empty() {
         true => few_colours(&srgb, &times, most),
@@ -235,7 +325,12 @@ fn few_colours<const N: usize>(colours: &[[u8; N]], times: &[u32], most: usize) 
 /// The voxels every triangle passes through, in voxels from the box's
 /// least corner, coloured where each is nearest their middles; on as many
 /// threads as there are cores.
-fn skin_of(surface: &Surface, points: &[Vec3], paints: &[Paint], size: [u32; 3]) -> Skin {
+fn skin_of(
+    surface: &Surface,
+    points: &[Vec3],
+    (paints, gaps): (&[Paint], &[Option<Arc<Picture>>]),
+    size: [u32; 3],
+) -> Skin {
     let threads = std::thread::available_parallelism().map_or(4, |n| n.get()).clamp(1, 16);
     let chunk = surface.triangles.len().div_ceil(threads).max(1);
     let parts: Vec<Skin> = std::thread::scope(|scope| {
@@ -247,8 +342,9 @@ fn skin_of(surface: &Surface, points: &[Vec3], paints: &[Paint], size: [u32; 3])
                 scope.spawn(move || {
                     let mut skin = Skin::new();
                     for (triangle, &paint) in triangles.iter().zip(kinds) {
+                        let gaps = gaps.get(usize::from(paint)).and_then(|gaps| gaps.as_deref());
                         let paint = paints.get(usize::from(paint));
-                        rasterize(surface, points, triangle, paint, size, &mut skin);
+                        rasterize(surface, points, triangle, (paint, gaps), size, &mut skin);
                     }
                     skin
                 })
@@ -260,8 +356,9 @@ fn skin_of(surface: &Surface, points: &[Vec3], paints: &[Paint], size: [u32; 3])
     let mut skin = parts.next().unwrap_or_default();
     for part in parts {
         for (cell, sum) in part {
-            let into = skin.entry(cell).or_insert([0.0; 4]);
+            let into = skin.entry(cell).or_insert([0.0; 5]);
             (0..4).for_each(|i| into[i] += sum[i]);
+            into[4] = into[4].max(sum[4]);
         }
     }
     skin
@@ -272,7 +369,7 @@ fn rasterize(
     surface: &Surface,
     points: &[Vec3],
     triangle: &[u32; 3],
-    paint: Option<&Paint>,
+    (paint, gaps): (Option<&Paint>, Option<&Picture>),
     size: [u32; 3],
     skin: &mut Skin,
 ) {
@@ -283,11 +380,12 @@ fn rasterize(
     // How many of its picture's pixels a voxel spans: the picture's pixels on the triangle, over its voxels.
     let area = (b - a).cross(c - a).length() * 0.5;
     let uv_area = ((uv[1] - uv[0]).perp_dot(uv[2] - uv[0])).abs() * 0.5;
-    let picture = paint.and_then(|paint| paint.picture.as_ref());
-    let across = match picture {
+    let picture = paint.and_then(|paint| paint.picture.as_deref());
+    let across_of = |picture: Option<&Picture>| match picture {
         Some(picture) if area > 1e-12 => (uv_area * picture.size().x * picture.size().y / area).sqrt(),
         _ => 1.0,
     };
+    let (across, across_gaps) = (across_of(picture), across_of(gaps));
     for z in low.z as u32..=high.z as u32 {
         for y in low.y as u32..=high.y as u32 {
             for x in low.x as u32..=high.x as u32 {
@@ -295,13 +393,14 @@ fn rasterize(
                 if !overlaps([a - middle, b - middle, c - middle]) {
                     continue;
                 }
+                let (u, v, w) = nearest_on(middle, a, b, c);
+                let at = uv[0] * u + uv[1] * v + uv[2] * w;
+                let solid = gaps.map_or(1.0, |gaps| gaps.at(at, across_gaps)[3]);
                 let colour = match paint {
                     Some(paint) => {
-                        let (u, v, w) = nearest_on(middle, a, b, c);
-                        let at = uv[0] * u + uv[1] * v + uv[2] * w;
                         let texel = picture.map_or([1.0; 4], |picture| picture.at(at, across));
                         let colour: [f32; 4] = std::array::from_fn(|i| paint.colour[i] * texel[i]);
-                        if paint.cutoff.is_some_and(|cutoff| colour[3] < cutoff) {
+                        if gaps.is_none() && paint.cutoff.is_some_and(|cutoff| colour[3] < cutoff) {
                             continue;
                         }
                         colour
@@ -309,9 +408,11 @@ fn rasterize(
                     None => [0.8, 0.8, 0.8, 1.0],
                 };
                 let cell = x + size[0] * (y + size[1] * z);
-                let sum = skin.entry(cell).or_insert([0.0; 4]);
-                (0..3).for_each(|i| sum[i] += colour[i]);
-                sum[3] += 1.0;
+                let sum = skin.entry(cell).or_insert([0.0; 5]);
+                let counts = solid.max(LEAST_SEEN);
+                (0..3).for_each(|i| sum[i] += colour[i] * counts);
+                sum[3] += counts;
+                sum[4] = sum[4].max(solid);
             }
         }
     }
@@ -387,6 +488,25 @@ pub(crate) fn nearest_on(p: Vec3, a: Vec3, b: Vec3, c: Vec3) -> (f32, f32, f32) 
     let denom = 1.0 / (va + vb + vc).max(1e-30);
     let (v, w) = (vb * denom, vc * denom);
     (1.0 - v - w, v, w)
+}
+
+/// Takes out what is further in than `walls` voxels from the outside, edges
+/// and corners counted as sides.
+fn hollow(kind: &mut [u8], size: [u32; 3], walls: u32) {
+    let mut kept = vec![false; kind.len()];
+    let mut front: Vec<usize> = (0..kind.len()).filter(|&i| kind[i] == 0).collect();
+    for _ in 0..walls {
+        let mut next = Vec::new();
+        for &i in &front {
+            for n in bits::round(i, size) {
+                if kind[n] != 0 && !std::mem::replace(&mut kept[n], true) {
+                    next.push(n);
+                }
+            }
+        }
+        front = next;
+    }
+    kind.iter_mut().zip(kept).filter(|(_, kept)| !kept).for_each(|(kind, _)| *kind = 0);
 }
 
 /// Marks every voxel the outside reaches, through the faces of voxels not
@@ -828,6 +948,67 @@ mod tests {
     }
 
     #[test]
+    fn a_picture_with_gaps_cuts_all_the_way_in_where_it_is_see_through() {
+        // Its top half is see-through, and red under that.
+        let surface = closed_box(Vec3::new(0.0, 0.5, 0.0), Vec3::splat(0.5));
+        let rgba = [200, 30, 30, 0, 30, 30, 200, 255];
+        let paint =
+            |of: fn(u32, u32, &[u8]) -> Picture| Paint { picture: Some(Arc::new(of(1, 2, &rgba))), ..two_colours() };
+        let settings = VoxelPrintSettings::default();
+        let print = voxelize(&surface, &[paint(Picture::with_gaps)], &settings).unwrap();
+        let at = |print: &VoxelPrint, p: Vec3| print.get((print.origin + p * 16.0).floor().as_ivec3().to_array());
+        for (x, z) in [(0.0, 0.0), (0.45, 0.0), (0.45, 0.45)] {
+            assert_eq!(at(&print, Vec3::new(x, 0.9, z)), 0, "cut at {x}, {z}");
+            assert_ne!(at(&print, Vec3::new(x, 0.1, z)), 0, "solid at {x}, {z}, inside too");
+        }
+        assert!(print.palette.iter().all(|colour| colour[2] > colour[0]), "none of its red: {:?}", print.palette);
+        // One whose alpha is something else is whole.
+        let whole = voxelize(&surface, &[paint(Picture::new)], &settings).unwrap();
+        assert_ne!(at(&whole, Vec3::new(0.0, 0.9, 0.0)), 0);
+    }
+
+    #[test]
+    fn walls_are_as_many_voxels_thick_as_asked_and_hollow_inside() {
+        let surface = closed_box(Vec3::new(0.0, 0.5, 0.0), Vec3::splat(0.49));
+        let settings = VoxelPrintSettings::default();
+        let with = |walls: u32| {
+            let making = Making { walls, ..Making::default() };
+            voxelize_in(&surface, &[two_colours()], &[], &settings, &making).unwrap().0
+        };
+        // 16 voxels a side.
+        for (walls, solid) in [(0, 16u32.pow(3)), (1, 16u32.pow(3) - 14u32.pow(3)), (3, 16u32.pow(3) - 10u32.pow(3))] {
+            assert_eq!(with(walls).solid as u32, solid, "{walls} thick");
+        }
+        assert_eq!(with(8).solid, with(0).solid, "too thick to be hollow");
+    }
+
+    #[test]
+    fn a_small_dark_place_looked_at_closer_keeps_its_colour() {
+        // A light picture with a dark pixel a third of a voxel wide.
+        let (wide, dark) = (48, 24);
+        let pixels = (0..wide * wide).flat_map(|at| {
+            let there = at % wide == dark && at / wide == dark;
+            if there { [10, 8, 6, 255] } else { [200, 180, 150, 255] }
+        });
+        let picture = Picture::new(wide, wide, &pixels.collect::<Vec<u8>>());
+        let paint = Paint { picture: Some(Arc::new(picture)), ..two_colours() };
+        let mut surface = Surface::default();
+        let corners = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 1.0, 0.0], [0.0, 1.0, 0.0]];
+        let uvs = corners.map(|[x, y, _]| [x, y]);
+        surface.add(Mat4::IDENTITY, &corners, &uvs, &[0, 1, 2, 0, 2, 3], 0);
+        let settings = VoxelPrintSettings { colours: 4, ..VoxelPrintSettings::default() };
+        let darkest = |closer: &[Closer]| {
+            let making = Making { closer, ..Making::default() };
+            let (print, _) = voxelize_in(&surface, std::slice::from_ref(&paint), &[], &settings, &making).unwrap();
+            print.palette.iter().map(|colour| colour[0]).min().unwrap()
+        };
+        assert!(darkest(&[]) > 120, "washed out: {}", darkest(&[]));
+        let middle = (dark as f32 + 0.5) / wide as f32;
+        let closer = Closer { at: Vec3::new(middle, middle, 0.0), out: Vec3::Z, radius: 0.02 };
+        assert!(darkest(&[closer]) < 60, "{}", darkest(&[closer]));
+    }
+
+    #[test]
     fn many_colours_are_made_the_nearest_of_a_few() {
         let mut counts = HashMap::new();
         for r in 0..32u8 {
@@ -849,7 +1030,7 @@ mod tests {
         let settings = VoxelPrintSettings { voxels_per_metre: 256, colours: 255, ..VoxelPrintSettings::default() };
         let print = voxelize(&surface, std::slice::from_ref(&many), &settings).unwrap();
         assert_eq!(print.palette.len(), MOST_COLOURS as usize);
-        let (made, _) = voxelize_in(&surface, &[many], &[], &settings).unwrap();
+        let (made, _) = voxelize_in(&surface, &[many], &[], &settings, &Making::default()).unwrap();
         assert!(made.palette.len() > MOST_COLOURS as usize, "{}", made.palette.len());
     }
 
@@ -863,7 +1044,8 @@ mod tests {
         };
         let settings = VoxelPrintSettings { voxels_per_metre: 8, colours: 2, ..VoxelPrintSettings::default() };
         let alone = voxelize(&surface, &[two_colours()], &settings).unwrap();
-        let (print, palettes) = voxelize_in(&surface, &[two_colours()], &[vec![other]], &settings).unwrap();
+        let (print, palettes) =
+            voxelize_in(&surface, &[two_colours()], &[vec![other]], &settings, &Making::default()).unwrap();
         assert_eq!((print.solid, print.palette.len(), palettes.len()), (alone.solid, 2, 1));
         let sorted = |palette: &[[u8; 4]]| {
             let mut palette = palette.to_vec();

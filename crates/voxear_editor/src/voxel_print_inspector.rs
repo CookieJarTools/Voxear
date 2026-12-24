@@ -167,9 +167,10 @@ impl VoxelPrintFields {
                 self.filled = false;
             }
             PrintRef::Picture(part) => {
+                let gaps = self.settings.pictures.iter().any(|given| given.part == *part && given.gaps);
                 self.settings.pictures.retain(|given| given.part != *part);
                 if let Some(picture) = reference {
-                    self.settings.pictures.push(VoxelPrintPicture { part: part.clone(), picture });
+                    self.settings.pictures.push(VoxelPrintPicture { part: part.clone(), picture, gaps });
                 }
             }
         }

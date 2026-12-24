@@ -7,7 +7,7 @@ use voxear_core::math::{Quat, Vec3};
 use voxear_ecs::World;
 use voxear_render::{
     AmbientOcclusion, AntiAliasing, AntiAliasingMode, BoxBone, BoxModel, Camera, Light, MaterialDesc, MeshRenderer,
-    ModelBox, PostProcess, Primitive, Renderer, RendererSettings, Sky, VoxelArea, VoxelAreaRules, VoxelBiomes,
+    ModelBox, OutputId, PostProcess, Primitive, Renderer, RendererSettings, Sky, VoxelArea, VoxelAreaRules, VoxelBiomes,
     VoxelCover, VoxelCoverKind, VoxelEdit, VoxelGenerator, VoxelGround, VoxelMaterial, VoxelPrint, VoxelPrintMaterial,
     VoxelPrintSettings, VoxelStamp, VoxelTrees, VoxelVolume, Voxels, WindZone,
 };
@@ -5506,4 +5506,32 @@ fn what_is_built_in_an_endless_volume_with_no_ground_collides_and_holds_as_its_a
     let held = VoxelVolume { anchor: VoxelAnchor::Everything, ..dug_out };
     let (_, done) = voxel_loosen(&held, &dug);
     assert!(done.pieces.is_empty() && done.loose == 0);
+}
+
+#[test]
+fn a_view_of_an_endless_volume_resized_over_and_over_is_drawn_as_before() {
+    // Looking out over the ground: the sky, whose pixels keep nothing of the depth pass, as well as the ground.
+    let mut scene = ground_from_above(true, 8.0, 8.0);
+    for (_, camera) in scene.query::<(&Camera, &mut Transform)>() {
+        camera.rotation = Quat::from_rotation_x(8f32.to_radians());
+    }
+    let Some(mut renderer) = renderer() else { return };
+    let before = render(&mut renderer, &scene, 3);
+    let mut time = 10.0;
+    // Smaller and larger, wide and tall, some of them odd, so what the view keeps is made again and drawn into in part.
+    let sizes = [(700, 380), (901, 451), (1200, 500), (1600, 521), (1901, 519), (1300, 651), (333, 777), (320, 180)];
+    for (width, height) in sizes.into_iter().cycle().take(sizes.len() * 5).chain([(WIDTH, HEIGHT)]) {
+        renderer.resize_output(OutputId::MAIN, width, height).expect("resized");
+        for _ in 0..6 {
+            time += 1.0 / 60.0;
+            renderer.render(&scene, time).expect("frame renders");
+        }
+        let (drawn_width, drawn_height, _) = renderer.read_pixels().expect("the GPU still draws");
+        assert_eq!((drawn_width, drawn_height), (width, height));
+    }
+    let after = render(&mut renderer, &scene, 3);
+    keep_image("voxels before resizing.png", &before);
+    keep_image("voxels after resizing.png", &after);
+    let apart = before.iter().zip(&after).filter(|(a, b)| a.abs_diff(**b) > 32).count();
+    assert!(apart * 100 < before.len(), "{apart} of {} channels differ after resizing", before.len());
 }

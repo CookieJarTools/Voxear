@@ -808,14 +808,27 @@ impl FrameBuffers {
     }
 
     /// Makes the buffer the voxels' depth pass keeps what it met in, with
-    /// room for a picture `size` pixels.
+    /// room for a picture `size` pixels, empty: the passes after it take what
+    /// is marked with this frame's number, and memory used before can hold
+    /// that number where the depth pass wrote nothing, as over the sky. What
+    /// follows it there is then read as a voxel, from addresses that are none.
     fn fit_voxels_seen(&mut self, gpu: &Gpu, slot: usize, size: [u32; 2]) -> Result<&Buffer> {
         let needed = voxel_volume::seen_bytes(size);
         if self.voxels_seen.as_ref().is_none_or(|seen| seen.size < needed) {
-            let usage = vk::BufferUsageFlags::STORAGE_BUFFER | vk::BufferUsageFlags::SHADER_DEVICE_ADDRESS;
+            let usage = vk::BufferUsageFlags::STORAGE_BUFFER
+                | vk::BufferUsageFlags::SHADER_DEVICE_ADDRESS
+                | vk::BufferUsageFlags::TRANSFER_DST
+                | vk::BufferUsageFlags::TRANSFER_SRC;
             let name = format!("{}voxels seen {slot}", self.prefix);
+            let made = gpu.create_buffer(&name, needed, usage, MemoryLocation::GpuOnly)?;
+            let empty = |cmd| unsafe { gpu.device.cmd_fill_buffer(cmd, made.handle, 0, vk::WHOLE_SIZE, 0) };
+            let emptied = gpu.immediate(empty);
+            if let Err(error) = emptied {
+                gpu.destroy_buffer(made);
+                return Err(error);
+            }
             // This slot's last frame is done with it.
-            if let Some(old) = self.voxels_seen.replace(gpu.create_buffer(&name, needed, usage, MemoryLocation::GpuOnly)?) {
+            if let Some(old) = self.voxels_seen.replace(made) {
                 gpu.destroy_buffer(old);
             }
         }
@@ -6919,5 +6932,35 @@ impl CustomShaders {
         static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
         let number = self.number.get_or_init(|| NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
         std::env::temp_dir().join(format!("voxear-custom-shaders-{}-{number}", std::process::id()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_the_voxels_depth_pass_met_starts_out_empty_in_memory_used_before() {
+        let gpu = match Gpu::new_headless() {
+            Ok(gpu) => gpu,
+            Err(error) => return eprintln!("skipping: no usable GPU ({error:#})"),
+        };
+        let mut frames = Frames::new(&gpu).unwrap();
+        let mut view = View::new(&gpu, 0).unwrap();
+        // Made, then made again for a larger picture, as when a window grows.
+        for size in [[64, 64], [640, 361]] {
+            // Memory let go of with something in it, as a level leaves behind once loaded.
+            let bytes = voxel_volume::seen_bytes(size);
+            let filled = vk::BufferUsageFlags::STORAGE_BUFFER | vk::BufferUsageFlags::TRANSFER_DST;
+            let used = gpu.create_buffer("used before", bytes, filled, MemoryLocation::GpuOnly).unwrap();
+            gpu.immediate(|cmd| unsafe { gpu.device.cmd_fill_buffer(cmd, used.handle, 0, vk::WHOLE_SIZE, 7) }).unwrap();
+            gpu.destroy_buffer(used);
+            let seen = view.buffers[0].fit_voxels_seen(&gpu, 0, size).unwrap();
+            let held = gpu.read_buffer(seen, 0, bytes).unwrap();
+            let left = held.iter().filter(|&&byte| byte != 0).count();
+            assert_eq!(left, 0, "bytes left from before in a view {size:?}");
+        }
+        view.retire(&mut frames);
+        frames.destroy(&gpu);
     }
 }

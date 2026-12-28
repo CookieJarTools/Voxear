@@ -97,6 +97,36 @@ fn a_skinned_model_becomes_cubes_on_its_bones_and_an_animator_plays_its_clip() {
 }
 
 #[test]
+fn a_file_of_the_move_the_model_holds_unnamed_names_it_and_one_of_its_other_colours_brings_nothing() {
+    let (gltf, mut bin) = skinned_bar::bar();
+    let unnamed = gltf.replace("\"Kick\"", "\"Take 001\"");
+    // The clips made of the bar's file with another beside it, both moving as `bin` has it.
+    let clips = |model: &str, beside: &str, bin: &[u8]| -> Vec<String> {
+        let dir = project();
+        let models = dir.path().join("Models");
+        std::fs::write(models.join("Bar.gltf"), model).unwrap();
+        std::fs::write(models.join(format!("{beside}.gltf")), &unnamed).unwrap();
+        std::fs::write(models.join("Bar.bin"), bin).unwrap();
+        let content = Content::open(dir.path()).unwrap();
+        let guid = |path: &str| content.db().guid_of(path).unwrap().to_string();
+        let files = box_models_from::clip_files_beside(&content, "Models/Bar.gltf");
+        assert_eq!(files, [format!("Models/{beside}.gltf")]);
+        let source = BoxModelSource {
+            model: guid("Models/Bar.gltf"),
+            clips: files.iter().map(|file| guid(file)).collect(),
+            ..BoxModelSource::default()
+        };
+        let made = box_models_from::make(&content, &source).unwrap().model;
+        made.clips.into_iter().map(|clip| clip.name).collect()
+    };
+    assert_eq!(clips(&unnamed, "Bar_Kick", &bin), ["Bar_Kick"], "named by the file");
+    assert_eq!(clips(&gltf, "Bar_Black", &bin), ["Kick"], "named already");
+    // Its last key turned as its first: the pose the bar was bound in.
+    bin.copy_within(344..360, 360);
+    assert_eq!(clips(&unnamed, "Bar_Black", &bin), ["Take 001"], "only a pose");
+}
+
+#[test]
 fn a_mesh_of_its_own_is_left_out_or_made_an_item_worn_on_the_same_bones() {
     // The bar with a flat hat: the bar's mesh again, squashed, no skin moving it, at the foot the Leg moves.
     let dir = project();

@@ -2631,7 +2631,8 @@ The sea, lakes, rivers and lava, built in. Manual: `manual/Water`.
     it starts loops. Clips kept in other files of the same skeleton come too, fitted as the model itself plays them
     (turning its bones, keeping their lengths): the model files named as it is and then a `_`, `-` or space, in its
     folder or one beside it (`Fox_Run.fbx` by `Fox.fbx`), a file of one clip naming it; a clip that moves the bones as
-    one already brought (another model of the same character beside it) is left out. An FBX whose clips move nulls
+    one already brought (another model of the same character beside it) is left out, and names that one where it is a
+    move the model's file holds as `Take 001` or `Scene` (2026-12-28). An FBX whose clips move nulls
     rather than bones (as one program writes them, calling only a head or nothing a bone) now has the nodes its clips
     move in its skeleton's tree as bones. Bones take roles from their names (leg, arm, head, tail, wing, body), an arm
     that reaches the ground a leg and one reaching out further than the body stands tall a wing, so Mob Motion and Block

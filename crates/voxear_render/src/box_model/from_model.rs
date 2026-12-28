@@ -693,12 +693,16 @@ fn from_parts(
             }
             let between = Blends { blends: &blends, at: &blend_at };
             let baked = bake_clip(&name, clip, (&source, &skeleton, &rest, &stands), &between, (&made, &were), per);
-            // Another model beside it, as the same character in other colours, repeats the take it was bound in.
-            if !take.file.is_empty() && made.clips.iter().any(|made| same_moves(made, &baked)) {
-                names.remove(&name);
+            let same = made.clips.iter_mut().find(|made| !take.file.is_empty() && same_moves(made, &baked));
+            let Some(same) = same else {
+                made.clips.push(baked);
                 continue;
-            }
-            made.clips.push(baked);
+            };
+            // A pack's model may hold one of its moves with no name of its own, which that move's file then names.
+            // Another model beside it, as the same character in other colours, repeats only the pose it was bound in.
+            let better = !is_named(&same.name) && is_named(&base) && is_moving(same);
+            let dropped = if better { std::mem::replace(&mut same.name, name) } else { name };
+            names.remove(&dropped);
         }
     }
     Ok(MadeFromModel { model: made, items, skins, eyes })
@@ -929,6 +933,33 @@ fn same_moves(one: &BoxClip, other: &BoxClip) -> bool {
         && one.looping == other.looping
         && one.tracks.len() == other.tracks.len()
         && one.tracks.iter().zip(&other.tracks).all(|(a, b)| same_track(a, b))
+}
+
+/// Whether a clip's name says what it is, and is not only what a tool calls
+/// a clip nobody named: `Take 001`, `Scene`, `Armature|Action`.
+fn is_named(name: &str) -> bool {
+    const SAY_NOTHING: [&str; 11] = [
+        "action",
+        "anim",
+        "animation",
+        "armature",
+        "armatureaction",
+        "baselayer",
+        "clip",
+        "default",
+        "layer",
+        "scene",
+        "take",
+    ];
+    let mut words = name.split(|letter: char| !letter.is_alphabetic()).filter(|word| !word.is_empty());
+    words.any(|word| !SAY_NOTHING.contains(&word.to_ascii_lowercase().as_str()))
+}
+
+/// Whether anything moves in a clip: it is more than one pose, or the step
+/// between two that a pose alone is baked as.
+fn is_moving(clip: &BoxClip) -> bool {
+    let stirs = |track: &BoxTrack| track.keys.iter().any(|key| !alike(key, &track.keys[0], KEEP_TURN, KEEP_MOVE));
+    clip.length > 1.5 * KEY_STEP && clip.tracks.iter().any(stirs)
 }
 
 /// [`from_model`] of the model file at `path`, read as its import settings
@@ -2077,6 +2108,18 @@ mod tests {
         };
         assert!(same_moves(&clip("Take 001", 90.0), &clip("Unka Toon", 90.0)));
         assert!(!same_moves(&clip("Take 001", 90.0), &clip("Walk", 45.0)));
+        assert!(is_moving(&clip("Take 001", 90.0)) && !is_moving(&clip("Take 001", 0.0)));
+        assert!(!is_moving(&BoxClip { length: KEY_STEP, ..clip("Take 001", 90.0) }), "one step is a pose");
+    }
+
+    #[test]
+    fn a_name_a_tool_gives_a_clip_nobody_named_says_nothing() {
+        for name in ["Take 001", "Scene", "Armature|Take 001|BaseLayer", "Default Take", "Clip 2", "", "001"] {
+            assert!(!is_named(name), "{name}");
+        }
+        for name in ["wasp_fly_die", "Take Off", "Action Idle", "Armature|Run", "Fox Take 001"] {
+            assert!(is_named(name), "{name}");
+        }
     }
 
     #[test]

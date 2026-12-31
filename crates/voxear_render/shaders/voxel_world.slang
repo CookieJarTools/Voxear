@@ -4876,8 +4876,13 @@ void voxelWorldPlaces(uint3 id: SV_DispatchThreadID)
             out[4] = 0;
             // The biome the place is, where there are biomes: the one laid there, or by its climate (biomeOf).
             float height = slots[min(outs.x, GENERATOR_SLOTS - 1)];
-            int biome = biomeOf(make, x, z, asfloat(out[1]), asfloat(out[2]), height - make->seaLevel, laid.laid);
-            out[19] = asuint(make->biomes == nullptr ? -1.0 : float(biome));
+            // Without any, their words are nowhere to be read.
+            int biome = -1;
+            if (make->biomes != nullptr)
+            {
+                biome = biomeOf(make, x, z, asfloat(out[1]), asfloat(out[2]), height - make->seaLevel, laid.laid);
+            }
+            out[19] = asuint(float(biome));
         }
         // What is read between columns apart is made at the place itself: exactly, as the CPU's Volume::carried makes
         // it. With no spread program, the run makes nothing and leaves its numbers 0.

@@ -2536,4 +2536,58 @@ mod tests {
         assert!(heard >= 1);
         bindless.destroy(&gpu);
     }
+
+    /// Keeps the data of one pipeline, and counts how often it was taken.
+    #[derive(Default)]
+    struct OneKept {
+        data: Mutex<Vec<u8>>,
+        taken: std::sync::atomic::AtomicUsize,
+    }
+
+    impl voxear_rhi::PipelineStore for OneKept {
+        fn find(&self, _: u64) -> Option<Vec<u8>> {
+            Some(self.data.lock().unwrap().clone()).filter(|data| !data.is_empty())
+        }
+
+        fn keep(&self, _: u64, data: Vec<u8>) {
+            *self.data.lock().unwrap() = data;
+        }
+
+        fn used(&self, _: u64) {
+            self.taken.fetch_add(1, Ordering::Relaxed);
+        }
+
+        fn wait_to_compile(&self) -> bool {
+            false
+        }
+    }
+
+    #[test]
+    fn data_the_driver_refuses_is_replaced_with_what_it_compiles() {
+        let Ok(mut gpu) = Gpu::new_headless() else { return eprintln!("skipping: no usable GPU") };
+        let store = Arc::new(OneKept::default());
+        gpu.keep_pipelines_in(store.clone());
+        let mut bindless = Bindless::new(&gpu).unwrap();
+        let shaders = ShaderSet::embedded();
+        let module = ShaderModule::new(&gpu, "crowd_search", shaders.get("crowd_search").unwrap()).unwrap();
+        // How often the data kept was taken, after making the pipeline once more.
+        let taken = || {
+            let made = gpu.pipeline_maker().compute(bindless.pipeline_layout, "crowd", &module, c"crowdSearchMain");
+            unsafe { gpu.device.destroy_pipeline(made.unwrap(), None) };
+            store.taken.load(Ordering::Relaxed)
+        };
+        assert_eq!((taken(), taken()), (0, 1), "compiled, then made from what was kept");
+        // Its header still right, but nothing the driver can use, as what it packed for another program is.
+        let spoilt = {
+            let mut data = store.data.lock().unwrap();
+            let half = data.len() / 2;
+            data[half..].iter_mut().for_each(|byte| *byte = !*byte);
+            data.clone()
+        };
+        assert_eq!(taken(), 1, "refused, and compiled");
+        assert!(*store.data.lock().unwrap() != spoilt, "what it compiled is kept, not what it refused");
+        assert_eq!(taken(), 2, "and taken by the next");
+        module.destroy(&gpu);
+        bindless.destroy(&gpu);
+    }
 }

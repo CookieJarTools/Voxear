@@ -1188,26 +1188,37 @@ decompression, background loading, unloading)*.
   the program ends without it (`exit_while_making`), once what it wrote is flushed.
 - **Kept on disk.** Every pipeline is made through the renderer's pipeline file (`pipeline_cache`), one for each GPU
   and driver, which keeps each pipeline's compiled data on its own (`voxear_rhi::PipelineStore`).
-  - A pipeline's key is a hash of its shaders' SPIR-V, entry points and state. Each is made through a driver
-    cache of its own, holding only the data kept for that key, which is let go once the pipeline is made: neither
-    the renderer nor the driver holds the whole file, only its index. The driver says whether it found the
-    pipeline there (`VkPipelineCreationFeedback`); when it compiled it, what it compiled is kept.
+  - A pipeline's key is a hash of its shaders' SPIR-V, entry points and state. Each is made through a driver cache of
+    its own, holding only the data kept for that key, which is let go once the pipeline is made: neither the renderer
+    nor the driver holds the whole file, only its index. The driver is asked to make it without compiling, and says
+    whether it used the data (`VkPipelineCreationFeedback`).
+  - Where it did not, the pipeline is compiled through an empty cache, and what that holds is kept. It must be empty:
+    a driver leaves data it refused in the cache in place of what it compiled, and keeping that gave every run after
+    the same data to refuse, and the pipeline to compile again.
+  - The driver may refuse data though its header is right. NVIDIA's packs a program's pipelines with a dictionary of
+    that program's own, which each pipeline's data holds (the 2 MB table below), and refuses data packed with another.
+    Two programs that share a file, as two test programs do, each compile the pipelines the other kept and put theirs
+    in their place; the same program run again finds them. With the driver's own cache turned off, two programs refuse
+    each other's all the same.
   - The driver's data for one pipeline repeats much of another's, the stages they share and a 2 MB table in each.
     The file cuts the data into pieces where its content says (a rolling hash, about 32 KB each) and keeps each
     piece once: 238 pipelines kept one by one came to 1.1 GB, and the same in pieces to about 0.5 GB, as the
     driver's whole cache did.
-  - The file is written again when pipelines were compiled, and once a day to mark those used. Pipelines unused
-    for a fortnight are let go, and past 1 GB those used longest ago, so the file holds what is used. Before, the
-    whole driver cache was saved and only ever grew, with every shader pack and custom shader any test made: one
-    file reached 1.5 GB, and a test program reading it held it two and three times over.
+  - The file is written again when pipelines were compiled. Pipelines unused for a fortnight are let go, and past 1 GB
+    those used longest ago, so the file holds what is used. Each has a number in the order they were last used, marked
+    in the file's index without writing the rest again: by the day alone, a full file chose among one day's pipelines
+    by their keys, and let the same ones go on every run. Before the pipelines were kept one by one, the whole driver
+    cache was saved and only ever grew, with every shader pack and custom shader any test made: one file reached 1.5
+    GB, and a test program reading it held it two and three times over.
   - A changed shader compiles only the pipelines it is in, as the others' keys are the same.
   - An installed engine keeps the files in the user's cache folder (`~/.cache/voxear/pipelines`,
     `%LOCALAPPDATA%\Voxear\Pipelines`). A build from source keeps them in `target/pipelines`, shared by every
     build folder under the checkout's `target`, so engine builds made while working never push out an installed
     one's.
-  - While the file holds no pipelines from a set of shaders yet, the first renderer to need them holds a lock
-    while it makes them; others, in the same program or another, wait and then read the file. Tests starting
-    together compile them once, not once each.
+  - The first renderer that has to compile a pipeline as it starts holds a lock until it has written what it compiled.
+    Others starting with the same shaders, in the same program or another, wait once they have to compile, and then
+    read the file. Tests starting together compile them once, not once each, whether the file lacked them or the
+    driver refused them.
   - A folder keeps the four files used last, and none unused for a month; files laid out as older builds wrote
     them go once unused for a day. `VOXEAR_PIPELINE_CACHE` turns it off (`0`) or names the folder.
   - Each version's shaders differ, so an installed nightly's first start makes its pipelines afresh, and every

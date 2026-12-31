@@ -17,22 +17,27 @@
 //! A shader changed while working on the engine compiles only the pipelines
 //! it is in. Pipelines not used for a fortnight are let go, and past
 //! [`HELD_AT_MOST`] those used longest ago, so the file stays the size of
-//! what is used.
+//! what is used. Each is numbered in the order they were last used: the day
+//! alone does not tell which of a day's pipelines are the older, and one
+//! day's work on the shaders can fill the file.
 //!
 //! The driver's data for one pipeline repeats much of another's: what their
 //! stages share, and tables the driver puts in all of it. The data is cut
 //! into pieces where its content says, the same wherever it starts, and
 //! each piece is kept once, however many pipelines hold it.
 //!
-//! While the file holds no pipelines from a set of shaders yet, the first
-//! renderer to need them makes them and the others, in this program or
-//! another, wait for it to write them: tests starting together then compile
-//! them once, not each.
+//! The first renderer that has to compile a pipeline as it starts makes the
+//! others with the same shaders, in this program or another, wait until it
+//! has written what it compiled: tests starting together then compile them
+//! once, not each. They wait only once they have to compile, whether the
+//! file lacks a pipeline or the driver refuses what is kept for it, as it
+//! may what another program made.
 
 use std::{
-    collections::{HashMap, HashSet},
+    cmp::Reverse,
+    collections::HashMap,
     fs::File,
-    io::{BufWriter, Read, Write},
+    io::{BufWriter, Read, Seek, SeekFrom, Write},
     ops::Range,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
@@ -50,19 +55,23 @@ const KEPT: usize = 4;
 const UNUSED_FOR: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 /// A pipeline not used for this many days is let go.
 const PIPELINE_UNUSED_DAYS: u32 = 14;
-/// How much a file holds at most: about two sets of the engine's shaders.
+/// How much a file holds at most. A whole set of the engine's shaders takes
+/// over half of it, and sets a few shaders apart share the rest of theirs.
 const HELD_AT_MOST: u64 = 1 << 30;
-/// How many shader sets a file remembers having made.
-const SETS_KEPT: usize = 32;
 const EXTENSION: &str = "pipelines";
 /// What a file begins with, and the version of how it is laid out.
 const MAGIC: &[u8; 8] = b"VOXPIPE2";
-/// The magic, and how many shader sets, pieces, pipelines and pieces of pipelines there are.
+/// The magic, and how many shader sets, pieces, pipelines and pieces of pipelines there are. Older builds list the
+/// sets they made, 8 bytes each; there are none now.
 const HEAD: usize = 24;
 /// A piece's hash, length and where it is.
 const PIECE: usize = 32;
-/// A pipeline's key, a hash of its data, the day it was last used, and where its pieces are listed.
+/// A pipeline's key, a hash of its data, the day it was last used, where its pieces are listed, and its number in the
+/// order pipelines were last used, which older builds leave 0.
 const ENTRY: usize = 32;
+/// Where in an entry the day it was last used is, and its number in the order of use.
+const ENTRY_DAY: usize = 16;
+const ENTRY_ORDER: usize = 28;
 /// The least, usual and most length of a piece.
 const PIECE_LENGTHS: (usize, usize, usize) = (8 << 10, 32 << 10, 128 << 10);
 
@@ -72,18 +81,31 @@ pub(crate) type SharedCacheFile = std::sync::Arc<std::sync::Mutex<PipelineCacheF
 /// The file a renderer's pipelines are kept in.
 pub(crate) struct PipelineCacheFile {
     kept: Arc<Kept>,
-    /// The fingerprint of the renderer's shaders.
-    set: u64,
-    /// Held while this renderer makes the pipelines no file had yet, so
-    /// others wait to read them in place of making them too.
-    making: Option<File>,
 }
 
 /// The pipelines in a file, and those compiled since it was read: what the
 /// GPU makes its pipelines through.
 struct Kept {
     path: PathBuf,
+    /// How much the file holds at most: [`HELD_AT_MOST`], but in tests.
+    most: u64,
+    /// The lock of the renderers starting with the same shaders.
+    making: PathBuf,
+    turn: Mutex<Turn>,
     state: Mutex<State>,
+}
+
+/// A renderer's turn to compile, taken by one at a time of those starting
+/// with the same shaders.
+#[derive(Default)]
+enum Turn {
+    /// It has not had to compile any yet.
+    #[default]
+    NotTaken,
+    /// It holds the lock, where there is one to be had, until it has written what it compiled.
+    Taken { _lock: Option<File> },
+    /// It has started: what it compiles from here on, others do not wait for.
+    Over,
 }
 
 #[derive(Default)]
@@ -91,17 +113,30 @@ struct State {
     read: Index,
     /// Compiled since the file was read, not written yet.
     made: HashMap<u64, Arc<Vec<u8>>>,
-    /// Found in the file and used since it was written.
-    used: HashSet<u64>,
+    /// Every pipeline found or compiled since the renderer started, and how many had been when it last was.
+    used: HashMap<u64, usize>,
     /// Pipelines found, and compiled, since the renderer started.
     counts: (usize, usize),
+}
+
+impl State {
+    /// Notes that the pipeline of `key` is the last used.
+    fn note_used(&mut self, key: u64) {
+        self.used.insert(key, self.counts.0 + self.counts.1);
+    }
+
+    /// Every pipeline used since the renderer started, those used longest ago first.
+    fn used_in_order(&self) -> Vec<u64> {
+        let mut used: Vec<u64> = self.used.keys().copied().collect();
+        used.sort_by_key(|key| self.used[key]);
+        used
+    }
 }
 
 /// A file's index, and the file open to read pipelines from.
 #[derive(Default)]
 struct Index {
     file: Option<Arc<File>>,
-    sets: Vec<u64>,
     pieces: Vec<Piece>,
     entries: HashMap<u64, Entry>,
     /// The pieces of every pipeline, in order: each entry's are a range of these.
@@ -117,8 +152,12 @@ struct Piece {
 
 #[derive(Clone)]
 struct Entry {
+    /// Where in the file the entry is.
+    at: u64,
     /// Days since 1970 when it was last used.
     day: u32,
+    /// Its number in the order pipelines were last used: the higher, the later.
+    order: u32,
     pieces: Range<u32>,
     /// What its data hashes to, to tell it was put together right.
     check: u64,
@@ -132,45 +171,42 @@ impl PipelineCacheFile {
         let header = gpu.pipeline_cache_header();
         let name = fnv(header.iter().chain(gpu.info.driver.as_bytes()).copied());
         let path = folder.join(format!("{name:016x}.{EXTENSION}"));
-        let set = shaders.fingerprint();
-        let mut read = Index::read(&path);
-        let mut making = None;
-        if !read.sets.contains(&set) {
-            // Another renderer may be making them now: wait for it, then read what it kept.
-            making = lock(&folder.join(format!("{name:016x}-{set:016x}.lock")));
-            read = Index::read(&path);
-            if read.sets.contains(&set) {
-                making = None;
-            }
-        }
+        let making = folder.join(format!("{name:016x}-{:016x}.lock", shaders.fingerprint()));
+        let read = Index::read(&path);
         if read.file.is_some() {
             // Marked used, so the folder keeps it over files not used lately.
             let _ = File::options().write(true).open(&path).and_then(|f| f.set_modified(SystemTime::now()));
             tracing::debug!("{} pipelines kept in {}", read.entries.len(), path.display());
         }
-        let kept = Arc::new(Kept { path, state: Mutex::new(State { read, ..State::default() }) });
+        let state = Mutex::new(State { read, ..State::default() });
+        let kept = Arc::new(Kept { path, most: HELD_AT_MOST, making, turn: Mutex::default(), state });
         gpu.keep_pipelines_in(kept.clone());
-        Some(Self { kept, set, making })
+        Some(Self { kept })
     }
 
     /// Writes the pipelines compiled since the file was read, and marks
-    /// those used as used today, letting go of those long unused.
+    /// every one this renderer used as the last used, letting go of those
+    /// long unused and those that no longer fit. Others waiting to compile
+    /// then read the file, whether or not it was written.
     pub fn save(&mut self) {
-        // Others waiting read the file once this is let go, whether or not it was written.
-        let _making = self.making.take();
+        self.write();
+        self.kept.end_turn();
+    }
+
+    fn write(&self) {
         let kept = &self.kept;
         // What to write, taken so pipelines can go on being made while it is written.
         let (made, used) = {
             let state = kept.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
             let (found, compiled) = state.counts;
             tracing::debug!("pipelines: {found} found in {}, {compiled} compiled", kept.path.display());
-            (state.made.clone(), state.used.clone())
+            (state.made.clone(), state.used_in_order())
         };
         // Written by one at a time, from what the file holds now: another program may have written it since.
         let Some(folder) = kept.path.parent() else { return };
         let _writing = lock(&kept.path.with_extension("lock"));
         let on_disk = Index::read(&kept.path);
-        let read = match write_merged(&kept.path, &on_disk, (&made, &used), self.set) {
+        let read = match write_merged(&kept.path, &on_disk, (&made, &used), kept.most) {
             Ok(true) => {
                 tidy(folder, KEPT);
                 Index::read(&kept.path)
@@ -184,7 +220,19 @@ impl PipelineCacheFile {
         let mut state = kept.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         state.read = read;
         state.made.retain(|key, _| !made.contains_key(key));
-        state.used.retain(|key| !used.contains(key));
+    }
+}
+
+impl Drop for PipelineCacheFile {
+    /// A renderer that failed to start saves nothing, and leaves the others to compile.
+    fn drop(&mut self) {
+        self.kept.end_turn();
+    }
+}
+
+impl Kept {
+    fn end_turn(&self) {
+        *self.turn.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Turn::Over;
     }
 }
 
@@ -216,13 +264,27 @@ impl PipelineStore for Kept {
     fn keep(&self, key: u64, data: Vec<u8>) {
         let mut state = self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         state.counts.1 += 1;
+        state.note_used(key);
         state.made.insert(key, Arc::new(data));
     }
 
     fn used(&self, key: u64) {
         let mut state = self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         state.counts.0 += 1;
-        state.used.insert(key);
+        state.note_used(key);
+    }
+
+    fn wait_to_compile(&self) -> bool {
+        let mut turn = self.turn.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        match *turn {
+            Turn::Over => return false,
+            Turn::Taken { .. } => return true,
+            Turn::NotTaken => {}
+        }
+        *turn = Turn::Taken { _lock: lock(&self.making) };
+        // What the renderer waited for kept, if there was one.
+        self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).read = Index::read(&self.path);
+        true
     }
 }
 
@@ -250,10 +312,9 @@ impl Index {
             return None;
         }
         file.read_exact(&mut rest).ok()?;
-        let (set_bytes, rest) = rest.split_at(sets * 8);
+        let (_older_builds, rest) = rest.split_at(sets * 8);
         let (piece_bytes, rest) = rest.split_at(pieces * PIECE);
         let (entry_bytes, list_bytes) = rest.split_at(entries * ENTRY);
-        let sets = set_bytes.chunks_exact(8).map(|set| long(set, 0)).collect();
         let pieces: Vec<Piece> = piece_bytes
             .chunks_exact(PIECE)
             .map(|piece| Piece {
@@ -270,56 +331,63 @@ impl Index {
             return None;
         }
         let mut read = HashMap::with_capacity(entries);
-        for entry in entry_bytes.chunks_exact(ENTRY) {
+        let first_entry = HEAD + sets * 8 + piece_bytes.len();
+        for (at, entry) in entry_bytes.chunks_exact(ENTRY).enumerate() {
             let (first, count) = (word(entry, 20), word(entry, 24));
             let pieces = first..first.checked_add(count)?;
             if pieces.end as usize > lists.len() {
                 return None;
             }
-            read.insert(long(entry, 0), Entry { check: long(entry, 8), day: word(entry, 16), pieces });
+            let (day, order) = (word(entry, ENTRY_DAY), word(entry, ENTRY_ORDER));
+            let at = (first_entry + at * ENTRY) as u64;
+            read.insert(long(entry, 0), Entry { at, day, order, pieces, check: long(entry, 8) });
         }
-        Some(Self { file: Some(Arc::new(file)), sets, pieces, entries: read, lists })
+        Some(Self { file: Some(Arc::new(file)), pieces, entries: read, lists })
     }
 }
 
-/// Writes the file at `path` again, when anything has changed: with what
-/// `on_disk` holds, and the pipelines made and used since it was read.
-/// Whether it was written.
+/// Writes the file at `path` again, when what it holds changes: with what
+/// `on_disk` holds, and the pipelines `made` since it was read, holding
+/// `most` bytes. Those `used` by the renderer, the last used last, are
+/// marked as used after every other. Whether it was written again.
 fn write_merged(
     path: &Path,
     on_disk: &Index,
-    (made, used): (&HashMap<u64, Arc<Vec<u8>>>, &HashSet<u64>),
-    set: u64,
+    (made, used): (&HashMap<u64, Arc<Vec<u8>>>, &[u64]),
+    most: u64,
 ) -> std::io::Result<bool> {
     let today = today();
-    let used_today = |key: &u64| used.contains(key) || made.contains_key(key);
-    let stale = |day: u32| today.saturating_sub(day) > PIPELINE_UNUSED_DAYS;
-    let changed = !made.is_empty()
-        || !on_disk.sets.contains(&set)
-        || on_disk.entries.iter().any(|(key, entry)| (used_today(key) && entry.day < today) || stale(entry.day));
-    if !changed {
+    let last = on_disk.entries.values().map(|entry| entry.order).max().unwrap_or(0);
+    let orders: HashMap<u64, u32> = used.iter().copied().zip((1..).map(|after| last.saturating_add(after))).collect();
+    let stale = |(key, entry): (&u64, &Entry)| {
+        !orders.contains_key(key) && today.saturating_sub(entry.day) > PIPELINE_UNUSED_DAYS
+    };
+    if made.is_empty() && !on_disk.entries.iter().any(stale) {
+        mark_used(path, on_disk, &orders, today)?;
         return Ok(false);
     }
-    // Each pipeline kept, with the day it was last used and its pieces: from the file, or cut from what was made.
+    // Each pipeline kept, with its number in the order of use, the day it was last used, and its pieces: from the
+    // file, or cut from what was made.
     enum From<'a> {
         Disk(u32),
         Made(&'a [u8]),
     }
-    let mut kept: Vec<(u64, u32, u64, Vec<(u128, From)>)> = Vec::new();
+    let mut kept: Vec<(u64, (u32, u32), u64, Vec<(u128, From)>)> = Vec::new();
     for (key, entry) in &on_disk.entries {
-        let day = if used_today(key) { today } else { entry.day };
-        if !made.contains_key(key) && !stale(day) {
+        let used = orders.get(key).map_or((entry.order, entry.day), |order| (*order, today));
+        if !made.contains_key(key) && !stale((key, entry)) {
             let list = &on_disk.lists[entry.pieces.start as usize..entry.pieces.end as usize];
             let pieces = list.iter().map(|at| (on_disk.pieces[*at as usize].hash, From::Disk(*at))).collect();
-            kept.push((*key, day, entry.check, pieces));
+            kept.push((*key, used, entry.check, pieces));
         }
     }
     for (key, data) in made {
         let pieces = cut(data).map(|piece| (piece_hash(piece), From::Made(piece))).collect();
-        kept.push((*key, today, piece_hash(data) as u64, pieces));
+        kept.push((*key, (orders[key], today), piece_hash(data) as u64, pieces));
     }
-    // Newest first, so those used longest ago are let go past the most a file holds.
-    kept.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+    // The last used first, so those used longest ago are let go past the most a file holds. Those an older build
+    // wrote have no number, only a day.
+    kept.sort_by_key(|(key, used, ..)| (Reverse(*used), *key));
     let length = |from: &From| match from {
         From::Disk(at) => on_disk.pieces[*at as usize].len as usize,
         From::Made(data) => data.len(),
@@ -327,13 +395,13 @@ fn write_merged(
     let mut numbered: HashMap<u128, u32> = HashMap::new();
     let mut pieces: Vec<(u128, &From)> = Vec::new();
     let mut lists: Vec<u32> = Vec::new();
-    let mut entries: Vec<(u64, u64, u32, Range<u32>)> = Vec::new();
+    let mut entries: Vec<(u64, u64, (u32, u32), Range<u32>)> = Vec::new();
     let mut held = 0u64;
-    for (key, day, check, list) in &kept {
+    for (key, used, check, list) in &kept {
         let new: HashMap<u128, &From> =
             list.iter().filter(|(hash, _)| !numbered.contains_key(hash)).map(|(hash, from)| (*hash, from)).collect();
         let adds: u64 = new.values().map(|from| length(from) as u64).sum();
-        if held + adds > HELD_AT_MOST {
+        if held + adds > most {
             break;
         }
         held += adds;
@@ -345,10 +413,8 @@ fn write_merged(
             });
             lists.push(at);
         }
-        entries.push((*key, *check, *day, first..lists.len() as u32));
+        entries.push((*key, *check, *used, first..lists.len() as u32));
     }
-    let mut sets = vec![set];
-    sets.extend(on_disk.sets.iter().filter(|other| **other != set).take(SETS_KEPT - 1));
 
     if let Some(folder) = path.parent() {
         std::fs::create_dir_all(folder)?;
@@ -358,13 +424,10 @@ fn write_merged(
     let written = (|| {
         let mut out = BufWriter::new(File::create(&partial)?);
         out.write_all(MAGIC)?;
-        for count in [sets.len(), pieces.len(), entries.len(), lists.len()] {
+        for count in [0, pieces.len(), entries.len(), lists.len()] {
             out.write_all(&(count as u32).to_le_bytes())?;
         }
-        for set in &sets {
-            out.write_all(&set.to_le_bytes())?;
-        }
-        let mut at = (HEAD + sets.len() * 8 + pieces.len() * PIECE + entries.len() * ENTRY + lists.len() * 4) as u64;
+        let mut at = (HEAD + pieces.len() * PIECE + entries.len() * ENTRY + lists.len() * 4) as u64;
         for (hash, from) in &pieces {
             let len = length(from);
             out.write_all(&hash.to_le_bytes())?;
@@ -373,13 +436,13 @@ fn write_merged(
             out.write_all(&at.to_le_bytes())?;
             at += len as u64;
         }
-        for (key, check, day, list) in &entries {
+        for (key, check, (order, day), list) in &entries {
             out.write_all(&key.to_le_bytes())?;
             out.write_all(&check.to_le_bytes())?;
             out.write_all(&day.to_le_bytes())?;
             out.write_all(&list.start.to_le_bytes())?;
             out.write_all(&(list.end - list.start).to_le_bytes())?;
-            out.write_all(&[0; 4])?;
+            out.write_all(&order.to_le_bytes())?;
         }
         for at in &lists {
             out.write_all(&at.to_le_bytes())?;
@@ -401,6 +464,26 @@ fn write_merged(
     })();
     written.and_then(|()| std::fs::rename(&partial, path)).inspect_err(|_| drop(std::fs::remove_file(&partial)))?;
     Ok(true)
+}
+
+/// Marks the pipelines numbered in `orders` as used `today`, after every
+/// other, in the index of the file at `path`: nothing else in it changes,
+/// so programs reading it go on finding what they did. Does nothing when
+/// they are marked so already, as after a run of the same tests.
+fn mark_used(path: &Path, on_disk: &Index, orders: &HashMap<u64, u32>, today: u32) -> std::io::Result<()> {
+    let (used, others): (Vec<_>, Vec<_>) = on_disk.entries.iter().partition(|(key, _)| orders.contains_key(key));
+    let last_other = others.iter().map(|(_, entry)| entry.order).max();
+    if used.iter().all(|(_, entry)| entry.day >= today && Some(entry.order) > last_other) {
+        return Ok(());
+    }
+    let mut file = File::options().write(true).open(path)?;
+    for (key, entry) in used {
+        file.seek(SeekFrom::Start(entry.at + ENTRY_DAY as u64))?;
+        file.write_all(&today.to_le_bytes())?;
+        file.seek(SeekFrom::Start(entry.at + ENTRY_ORDER as u64))?;
+        file.write_all(&orders[key].to_le_bytes())?;
+    }
+    Ok(())
 }
 
 /// Cuts `data` into pieces where its content says, so the same bytes are
@@ -569,13 +652,42 @@ mod tests {
     }
 
     fn kept(path: &Path) -> Kept {
-        Kept { path: path.to_path_buf(), state: Mutex::new(State { read: Index::read(path), ..State::default() }) }
+        holding(path, HELD_AT_MOST)
     }
 
+    /// What a renderer makes its pipelines through, the file holding `most` bytes.
+    fn holding(path: &Path, most: u64) -> Kept {
+        let state = Mutex::new(State { read: Index::read(path), ..State::default() });
+        Kept { path: path.to_path_buf(), most, making: path.with_extension("making"), turn: Mutex::default(), state }
+    }
+
+    /// Makes the pipelines of `keys`, in order, as a renderer does: taken from the file, or compiled and kept, each
+    /// 100 KB that no other shares. Then saves them. How many it compiled.
+    fn run(kept: Kept, keys: std::ops::RangeInclusive<u64>) -> usize {
+        for key in keys {
+            match kept.find(key).or_else(|| kept.wait_to_compile().then(|| kept.find(key)).flatten()) {
+                Some(_) => kept.used(key),
+                None => kept.keep(key, (0..12_500).flat_map(|at| scramble(key << 32 | at).to_le_bytes()).collect()),
+            }
+        }
+        let compiled = kept.state.lock().unwrap().counts.1;
+        save(kept);
+        compiled
+    }
+
+    /// The keys of the pipelines a file holds.
+    fn held(path: &Path) -> Vec<u64> {
+        let mut keys: Vec<u64> = Index::read(path).entries.keys().copied().collect();
+        keys.sort();
+        keys
+    }
+
+    /// Room for ten of the pipelines [`run`] makes.
+    const TEN: u64 = 1_000_000;
+
     /// Saves what `kept` made and used, as a renderer does.
-    fn save(kept: Kept, set: u64) {
-        let mut file = PipelineCacheFile { kept: Arc::new(kept), set, making: None };
-        file.save();
+    fn save(kept: Kept) {
+        PipelineCacheFile { kept: Arc::new(kept) }.save();
     }
 
     #[test]
@@ -621,14 +733,13 @@ mod tests {
         first.keep(1, b"one".to_vec());
         first.keep(2, b"two, longer".to_vec());
         assert_eq!(first.find(1).as_deref(), Some(&b"one"[..]), "found before it is written");
-        save(first, 7);
+        save(first);
 
         let second = kept(&path);
-        assert_eq!(second.state.lock().unwrap().read.sets, [7], "the set is marked made");
         assert_eq!(second.find(2).as_deref(), Some(&b"two, longer"[..]));
         second.used(1);
         second.keep(3, b"three".to_vec());
-        save(second, 8);
+        save(second);
 
         let third = kept(&path);
         let found: Vec<_> = (1..=3).map(|key| third.find(key)).collect();
@@ -636,7 +747,6 @@ mod tests {
         std::fs::remove_dir_all(&folder).unwrap();
         let expected = [Some(b"one".to_vec()), Some(b"two, longer".to_vec()), Some(b"three".to_vec())];
         assert_eq!(found, expected);
-        assert_eq!(third.state.lock().unwrap().read.sets, [8, 7]);
         assert_eq!(files, 2, "the file and its lock, with no part-written file left over");
     }
 
@@ -650,7 +760,7 @@ mod tests {
         let first = kept(&path);
         first.keep(1, one.clone());
         first.keep(2, two.clone());
-        save(first, 7);
+        save(first);
         let size = path.metadata().unwrap().len();
         let second = kept(&path);
         let found = (second.find(1), second.find(2));
@@ -666,19 +776,88 @@ mod tests {
         let first = kept(&path);
         first.keep(1, b"old".to_vec());
         first.keep(2, b"used".to_vec());
-        save(first, 7);
+        save(first);
         // Made as though written three weeks ago.
         let mut aged = Index::read(&path);
         aged.entries.values_mut().for_each(|entry| entry.day -= 21);
-        let mut now = State::default();
-        now.used.insert(2);
-        assert!(write_merged(&path, &aged, (&now.made, &now.used), 7).unwrap());
+        assert!(write_merged(&path, &aged, (&HashMap::new(), &[2]), HELD_AT_MOST).unwrap());
         drop(aged);
 
-        let read = Index::read(&path);
-        let mut keys: Vec<_> = read.entries.keys().copied().collect();
-        keys.sort();
+        let keys = held(&path);
         std::fs::remove_dir_all(&folder).unwrap();
         assert_eq!(keys, [2], "the one used now is kept, the one unused for three weeks let go");
+    }
+
+    #[test]
+    fn a_full_file_keeps_the_pipelines_made_last() {
+        let folder = folder("full");
+        let path = folder.join(format!("x.{EXTENSION}"));
+        // All on one day, the later ones with the higher keys, then with the lower.
+        run(holding(&path, TEN), 101..=108);
+        let made_after = run(holding(&path, TEN), 201..=206);
+        let after = held(&path);
+        let made_again = run(holding(&path, TEN), 201..=206);
+        run(holding(&path, TEN), 1..=6);
+        let last = held(&path);
+        std::fs::remove_dir_all(&folder).unwrap();
+        assert_eq!((made_after, made_again), (6, 0), "compiled once, and found by the next to need them");
+        assert_eq!(after, [105, 106, 107, 108, 201, 202, 203, 204, 205, 206], "those made first let go");
+        assert_eq!(last, [1, 2, 3, 4, 5, 6, 203, 204, 205, 206]);
+    }
+
+    #[test]
+    fn a_full_file_keeps_what_is_still_used_over_what_was_made_later() {
+        let folder = folder("still-used");
+        let path = folder.join(format!("x.{EXTENSION}"));
+        run(holding(&path, TEN), 1..=5);
+        run(holding(&path, TEN), 11..=15);
+        let written = |path: &Path| std::fs::read(path).unwrap();
+        let before = written(&path);
+        // Found, not made: only when they were used is marked, in the file as it is.
+        let compiled = run(holding(&path, TEN), 1..=5);
+        let marked = written(&path);
+        run(holding(&path, TEN), 1..=5);
+        let marked_again = written(&path);
+        run(holding(&path, TEN), 21..=23);
+        let keys = held(&path);
+        std::fs::remove_dir_all(&folder).unwrap();
+        assert_eq!(compiled, 0);
+        assert!(before != marked && before.len() == marked.len(), "marked in place");
+        assert!(marked == marked_again, "nothing to write when they were the last used already");
+        assert_eq!(keys, [1, 2, 3, 4, 5, 14, 15, 21, 22, 23]);
+    }
+
+    #[test]
+    fn renderers_starting_together_compile_each_pipeline_once() {
+        let folder = folder("together");
+        let path = folder.join(format!("x.{EXTENSION}"));
+        // Both opened before either has compiled, as tests starting together are.
+        let (first, second) = (kept(&path), kept(&path));
+        assert!(first.wait_to_compile(), "its turn, with nothing to wait for");
+        let (done, waiting) = std::sync::mpsc::channel();
+        let running = std::thread::spawn(move || done.send(run(second, 1..=5)));
+        let early = waiting.recv_timeout(Duration::from_millis(200));
+        let compiled = (run(first, 1..=5), waiting.recv());
+        running.join().unwrap().unwrap();
+        std::fs::remove_dir_all(&folder).unwrap();
+        assert!(early.is_err(), "the second waits for the first");
+        assert_eq!(compiled, (5, Ok(0)), "and finds what it kept");
+    }
+
+    #[test]
+    fn a_renderer_that_has_started_or_failed_keeps_no_other_waiting() {
+        let folder = folder("waiting");
+        let path = folder.join(format!("x.{EXTENSION}"));
+        let failed = PipelineCacheFile { kept: Arc::new(kept(&path)) };
+        assert!(failed.kept.wait_to_compile(), "its turn, with nothing to wait for");
+        drop(failed);
+        let mut started = PipelineCacheFile { kept: Arc::new(kept(&path)) };
+        assert!(started.kept.wait_to_compile());
+        started.save();
+        assert!(!started.kept.wait_to_compile(), "a project's own shaders compile without taking a turn");
+        // Would wait for ever if either still had the turn.
+        let compiled = run(kept(&path), 1..=2);
+        std::fs::remove_dir_all(&folder).unwrap();
+        assert_eq!(compiled, 2);
     }
 }

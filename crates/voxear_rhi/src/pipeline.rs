@@ -161,6 +161,27 @@ pub trait PipelineStore: Send + Sync {
     fn keep(&self, key: u64, data: Vec<u8>);
     /// The pipeline with `key` was made from what [`find`](Self::find) gave.
     fn used(&self, key: u64);
+    /// Waits, before a pipeline is compiled, while another renderer compiles
+    /// the same ones. Whether to ask [`find`](Self::find) again after.
+    fn wait_to_compile(&self) -> bool;
+}
+
+/// What the driver gives back when asked for pipelines.
+type Made = std::result::Result<Vec<vk::Pipeline>, (Vec<vk::Pipeline>, vk::Result)>;
+
+/// Where the driver says how it made a pipeline.
+type Told<'a> = vk::PipelineCreationFeedbackCreateInfo<'a>;
+
+/// What `make` made through `cache` with `flags` added, and what the driver
+/// said of it.
+fn asked(
+    make: impl Fn(vk::PipelineCache, vk::PipelineCreateFlags, &mut Told) -> Made,
+    cache: vk::PipelineCache,
+    flags: vk::PipelineCreateFlags,
+) -> (Made, vk::PipelineCreationFeedbackFlags) {
+    let mut feedback = vk::PipelineCreationFeedback::default();
+    let made = make(cache, flags, &mut Told::default().pipeline_creation_feedback(&mut feedback));
+    (made, feedback.flags)
 }
 
 /// What makes pipelines through a [`Gpu`]'s pipeline store or cache, and
@@ -368,8 +389,8 @@ impl PipelineMaker {
             None => info.vertex_input_state(&vertex_input).input_assembly_state(&assembly),
             Some(_) => info,
         };
-        let made = self.through_store(key, |cache, feedback| unsafe {
-            self.device.create_graphics_pipelines(cache, &[info.push_next(feedback)], None)
+        let made = self.through_store(key, flags, |cache, more, feedback| unsafe {
+            self.device.create_graphics_pipelines(cache, &[info.flags(flags | more).push_next(feedback)], None)
         });
         self.named(made, desc.name).with_context(|| format!("creating pipeline {}", desc.name))
     }
@@ -386,54 +407,68 @@ impl PipelineMaker {
             .name(entry);
         let info = vk::ComputePipelineCreateInfo::default().flags(flags).stage(stage).layout(layout);
         let key = Key::default().word(4).word(module.key).text(entry).word(u64::from(kept_flags(flags))).0;
-        let made = self.through_store(key, |cache, feedback| unsafe {
-            self.device.create_compute_pipelines(cache, &[info.push_next(feedback)], None)
+        let made = self.through_store(key, flags, |cache, more, feedback| unsafe {
+            self.device.create_compute_pipelines(cache, &[info.flags(flags | more).push_next(feedback)], None)
         });
         self.named(made, name).with_context(|| format!("creating compute pipeline {name}"))
     }
 
     /// Makes a pipeline with `make`, given the cache to make it through and
-    /// where the driver says whether it was found there. With a store, that
-    /// is a cache of its own holding only the data kept for `key`, and what
-    /// the driver compiled is kept for the next run.
+    /// flags to add to its own `flags`. With a store, that is a cache of its
+    /// own holding only the data kept for `key`, and what the driver
+    /// compiled is kept for the next run.
     fn through_store(
         &self,
         key: u64,
-        make: impl FnOnce(
-            vk::PipelineCache,
-            &mut vk::PipelineCreationFeedbackCreateInfo,
-        ) -> std::result::Result<Vec<vk::Pipeline>, (Vec<vk::Pipeline>, vk::Result)>,
-    ) -> std::result::Result<Vec<vk::Pipeline>, (Vec<vk::Pipeline>, vk::Result)> {
-        let mut feedback = vk::PipelineCreationFeedback::default();
-        let mut told = vk::PipelineCreationFeedbackCreateInfo::default().pipeline_creation_feedback(&mut feedback);
-        let Some(store) = &self.store else { return make(self.cache, &mut told) };
-        let kept = store.find(key);
-        let info = match &kept {
-            Some(data) => vk::PipelineCacheCreateInfo::default().initial_data(data),
-            None => vk::PipelineCacheCreateInfo::default(),
-        };
-        let cache = unsafe { self.device.create_pipeline_cache(&info, None) };
-        // The driver has its own copy now.
-        let seeded = kept.is_some();
-        drop(kept);
-        let Ok(cache) = cache else { return make(self.cache, &mut told) };
-        let made = make(cache, &mut told);
-        if made.is_ok() {
-            let flags = feedback.flags;
-            let found = match flags.contains(vk::PipelineCreationFeedbackFlags::VALID) {
-                true => flags.contains(vk::PipelineCreationFeedbackFlags::APPLICATION_PIPELINE_CACHE_HIT),
-                false => seeded,
-            };
-            match found {
-                true => store.used(key),
-                false => match unsafe { self.device.get_pipeline_cache_data(cache) } {
-                    Ok(data) if data.len() > CACHE_HEADER => store.keep(key, data),
-                    _ => {}
-                },
-            }
+        flags: vk::PipelineCreateFlags,
+        make: impl Fn(vk::PipelineCache, vk::PipelineCreateFlags, &mut Told) -> Made,
+    ) -> Made {
+        let compiling = |cache| asked(&make, cache, vk::PipelineCreateFlags::empty()).0;
+        let Some(store) = &self.store else { return compiling(self.cache) };
+        let kept = || store.find(key).and_then(|data| self.from_kept(&data, &make));
+        let compiles = !flags.contains(vk::PipelineCreateFlags::FAIL_ON_PIPELINE_COMPILE_REQUIRED);
+        let asked_again = || (compiles && store.wait_to_compile()).then(kept).flatten();
+        if let Some(pipeline) = kept().or_else(asked_again) {
+            store.used(key);
+            return Ok(vec![pipeline]);
+        }
+        // Through an empty cache, not one holding data the driver would not have: it leaves that there in place of
+        // what it compiles, so the same data would be kept, and refused, on every run after.
+        let cache = unsafe { self.device.create_pipeline_cache(&Default::default(), None) };
+        let Ok(cache) = cache else { return compiling(self.cache) };
+        let made = compiling(cache);
+        if made.is_ok()
+            && let Ok(data) = unsafe { self.device.get_pipeline_cache_data(cache) }
+            && data.len() > CACHE_HEADER
+        {
+            store.keep(key, data);
         }
         unsafe { self.device.destroy_pipeline_cache(cache, None) };
         made
+    }
+
+    /// The pipeline `make` makes from the `data` kept for it, without
+    /// compiling; `None` where the driver will not have the data. It may
+    /// refuse data whose header is right: one packs each program's with what
+    /// it learnt from that program's pipelines, and takes no other's.
+    fn from_kept(
+        &self,
+        data: &[u8],
+        make: impl Fn(vk::PipelineCache, vk::PipelineCreateFlags, &mut Told) -> Made,
+    ) -> Option<vk::Pipeline> {
+        let info = vk::PipelineCacheCreateInfo::default().initial_data(data);
+        let cache = unsafe { self.device.create_pipeline_cache(&info, None) }.ok()?;
+        let (made, said) = asked(make, cache, vk::PipelineCreateFlags::FAIL_ON_PIPELINE_COMPILE_REQUIRED);
+        unsafe { self.device.destroy_pipeline_cache(cache, None) };
+        let pipeline = made.ok()?[0];
+        // A driver may have it in a cache of its own though it refused the data; one that does not say took it.
+        let refused = said.contains(vk::PipelineCreationFeedbackFlags::VALID)
+            && !said.contains(vk::PipelineCreationFeedbackFlags::APPLICATION_PIPELINE_CACHE_HIT);
+        if refused {
+            self.destroy(pipeline);
+            return None;
+        }
+        Some(pipeline)
     }
 
     /// The pipeline the driver made, named; `None` where it needed
